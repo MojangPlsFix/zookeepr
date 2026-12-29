@@ -154,12 +154,12 @@ fn ac_config_08_a_control_writes_its_key_and_reset_undoes_it() {
             let mut d = over_template();
             let config = file(&mut d);
             d.click(LOGIN);
-            assert_eq!(label(&mut d, LOGIN), "Off");
-            let off = TEMPLATE.replace("#start_at_login = true", "start_at_login = false");
-            assert_eq!(config.text(), off);
+            assert_eq!(label(&mut d, LOGIN), "On");
+            let on = TEMPLATE.replace("#start_at_login = false", "start_at_login = true");
+            assert_eq!(config.text(), on);
             d.click("settings.reset:app.start_at_login");
             assert_eq!(config.text(), TEMPLATE);
-            assert_eq!(label(&mut d, LOGIN), "On");
+            assert_eq!(label(&mut d, LOGIN), "Off");
         },
     );
 }
@@ -175,7 +175,7 @@ fn ac_config_08_a_value_is_in_force_at_once_and_its_reset_leaves_the_others() {
             let mut d = over_template();
             let config = file(&mut d);
             d.click(LOGIN);
-            let off = TEMPLATE.replace("#start_at_login = true", "start_at_login = false");
+            let on = TEMPLATE.replace("#start_at_login = false", "start_at_login = true");
             // In force at once, for the keymap and the terminals as for the file.
             let cell = read(&mut d, |root, _| root.terminal_cell());
             show(&mut d, "Terminal");
@@ -190,7 +190,7 @@ fn ac_config_08_a_value_is_in_force_at_once_and_its_reset_leaves_the_others() {
             d.keys("right enter");
             // The pressed Reset is gone; its row keeps the focus.
             assert_eq!(focus(&mut d).as_deref(), Some(FONT));
-            assert_eq!(config.text(), off);
+            assert_eq!(config.text(), on);
         },
     );
 }
@@ -261,14 +261,14 @@ fn ac_config_09_a_change_that_is_not_saved_says_why() {
             let config = file(&mut d);
             config.set_read_only(true);
             d.click(LOGIN);
-            assert_eq!(label(&mut d, LOGIN), "On");
+            assert_eq!(label(&mut d, LOGIN), "Off");
             assert_eq!(config.text(), TEMPLATE);
             let error = "settings.error:app.start_at_login";
             assert!(d.text_dump().has("Not saved: the file is read-only."));
             assert!(d.capture().has_id(error));
             config.set_read_only(false);
             d.click(LOGIN);
-            assert_eq!(label(&mut d, LOGIN), "Off");
+            assert_eq!(label(&mut d, LOGIN), "On");
             assert!(!d.capture().has_id(error));
         },
     );
@@ -291,7 +291,7 @@ fn ac_config_09_a_change_is_made_to_the_file_as_it_is() {
                 "[terminal]\nfont_size = 20\n\n[notify]\nos_toasts = false\n"
             );
             assert_eq!(label(&mut d, FONT), "20 px");
-            assert_eq!(label(&mut d, LOGIN), "On");
+            assert_eq!(label(&mut d, LOGIN), "Off");
 
             // The switch adds to the list as the file has it, not as the page last read it.
             let arch = "settings.control:environments.hidden:wsl:Arch";
@@ -328,7 +328,7 @@ fn ac_config_10_a_broken_file_makes_the_page_read_only() {
             edit(&mut d, "[terminal]\nfont_size = 20\n");
             assert!(!d.capture().has_id("settings.broken"));
             d.click(LOGIN);
-            assert_eq!(label(&mut d, LOGIN), "Off");
+            assert_eq!(label(&mut d, LOGIN), "On");
             // Broken while the page is open, before the app saw it.
             config.put("[terminal\n");
             d.click(LOGIN);

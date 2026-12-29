@@ -234,7 +234,7 @@ Drag an environment's icon in the rail to move it, or press `Alt+↑` / `Alt+↓
 
 Right-click an icon, or use `⋯` beside the environment's name, to give it its own name, icon and colour, or to hide it. **Settings › Environments** shows a hidden one again.
 
-Selecting a WSL distro that is not running asks before starting it; zookeepr never boots a distro by itself except at login, when it starts the distros that had live agents. The first connection copies zookeepr's Linux core into the distro (`~/.local/share/zookeepr`), and checks it on every start. Nothing needs installing inside WSL. Keep projects on the distro's own file system (`~/…`); git is much slower under `/mnt/c`.
+Selecting a WSL distro that is not running asks before starting it; zookeepr never boots a distro by itself except when it starts after a reboot: then it starts the distros that had live agents. The first connection copies zookeepr's Linux core into the distro (`~/.local/share/zookeepr`), and checks it on every start. Nothing needs installing inside WSL. Keep projects on the distro's own file system (`~/…`); git is much slower under `/mnt/c`.
 
 A core stays running while it has terminals. A core with no terminals and no app connected exits after 60 seconds. In a WSL distro with systemd it stays, and keeps the distro running, while something you [left running outside its tab](#quit-semantics) still runs.
 
@@ -369,7 +369,7 @@ The screen contents and scrollback are not saved: a resumed terminal is new, and
 
 A resume that fails (the program exits with an error within 10 seconds) is retried five times with growing delays, then the tab shows **Could not resume**. If the core itself crashed three times within five minutes, nothing resumes and a banner says **Core crashed repeatedly** with **Resume all**.
 
-After a reboot, zookeepr starts at login (tray only) and resumes your agents without opening a window; on Windows it also starts the WSL distros that had live agents. Agents with a newer version wait for your answer first (a row in the tray menu); **Settings › Agents** turns that question off. Turn all resuming off with `enabled = false` under `[resume]`.
+After a reboot, zookeepr resumes your agents when you open it; on Windows it also starts the WSL distros that had live agents. **Settings › General › Start at login** does that in the tray as soon as you log in; it is off until you turn it on. Agents with a newer version wait for your answer first (a row in the tray menu); **Settings › Agents** turns that question off. Turn all resuming off with `enabled = false` under `[resume]`.
 
 ### When terminals will not survive: `persistence: "degraded"`
 

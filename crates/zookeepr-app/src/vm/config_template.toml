@@ -9,7 +9,7 @@
 
 [app]
 # Start a background tray client at login.
-#start_at_login = true
+#start_at_login = false
 # Ask GitHub for a newer zookeepr at the start and every hour. Nothing is installed without a click.
 #check_updates = true
 

@@ -1,6 +1,6 @@
 //! Start at login (M1.U24, D12; PLAN §Tray and login lifecycle; AC-PKG-17..20, AC-TRAY-24).
 //!
-//! `app.start_at_login` (default true) registers the app's login launch, `<abs zookeepr-app> --background`, which
+//! `app.start_at_login` (default false) registers the app's login launch, `<abs zookeepr-app> --background`, which
 //! starts tray-only; false removes it. The registration is reconciled at start and whenever the setting changes:
 //!
 //! - Windows: `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` value `zookeepr` = `"<exe>" --background`; a

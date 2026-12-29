@@ -112,7 +112,7 @@ flowchart LR
 
 Closing the window destroys the window and GPU resources but leaves `zookeepr-app` running as a tray client connected to daemon events. Open recreates the window; Quit exits the app without stopping cores; Quit and stop all terminals says how many agents and terminals end, stops the cores and exits; the next start resumes what it stopped. The latter is also a palette action. Above them the menu names the agents that need the user, the counts and the usage limits (`vm/tray/menu.rs`; DECISIONS "The tray menu tells what is going on"). Windows uses `Shell_NotifyIconW` through `windows-sys`; Linux implements StatusNotifierItem over D-Bus with `ksni`, assessing its transitive dependency and runtime cost without introducing a second async runtime. If no Linux tray host exists, close quits the app and cores keep running. GPUI must keep its event loop alive with zero windows; M0 S3 gates this and the tray-only private-memory budget (D25a).
 
-`app.start_at_login` defaults to true: register a Windows `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` entry or Linux `~/.config/autostart/zookeepr.desktop` to launch the app in the background without opening a window. On startup, including login, the app boots only WSL distros whose cached snapshots had live agent terminals, plus the selected environment; daemons never register themselves for autostart. Disabling the setting removes the registration.
+`app.start_at_login` defaults to false (DECISIONS 2026-12-29). Turned on, it registers a Windows `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` entry or Linux `~/.config/autostart/zookeepr.desktop` to launch the app in the background without opening a window. On startup, including login, the app boots only WSL distros whose cached snapshots had live agent terminals, plus the selected environment; daemons never register themselves for autostart. Disabling the setting removes the registration.
 
 ### Threading model (D15)
 
@@ -1178,7 +1178,7 @@ check_updates = true               # User decisions 2026-12-22: ask the harnesse
 update_before_resume = "ask"       # User decisions 2026-12-22: "ask" | "always" | "never": update an outdated harness before its lost sessions resume
 
 [app]
-start_at_login = true              # D12: background tray client at login
+start_at_login = false             # D12: background tray client at login
 check_updates = true               # D55: ask GitHub for a newer zookeepr at the start and every hour
 
 [notify]
