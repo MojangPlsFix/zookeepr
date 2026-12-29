@@ -227,14 +227,14 @@ zookeepr asks GitHub for a newer version when it starts and every hour, and show
 An environment is a place where terminals run, each with its own core process:
 
 - **Native**: Windows itself on Windows, the machine you are on in Linux. Windows tabs run `pwsh` (PowerShell 7) if it is installed, otherwise Windows PowerShell.
-- **WSL distros** (Windows only): every distro you have, as `wsl:<name>`, in the rail on the left. `docker-desktop*` is never listed; hide others with `hidden = ["wsl:Name"]` under `[environments]`.
+- **WSL distros** (Windows only): those you add. `+` below the environments lists the distros of your PC; zookeepr goes into none of them before you choose it. `docker-desktop*` is never listed.
 - **Servers** you reach with SSH: Linux, and from Windows also Windows PCs and Windows Server. See [below](#servers-over-ssh).
 
 Drag an environment's icon in the rail to move it, or press `Alt+↑` / `Alt+↓` while the icon has the focus. The palette has `Move environment up` and `down`.
 
 Right-click an icon, or use `⋯` beside the environment's name, to give it its own name, icon and colour, or to hide it. **Settings › Environments** shows a hidden one again.
 
-Selecting a WSL distro that is not running asks before starting it; zookeepr never boots a distro by itself except when it starts after a reboot: then it starts the distros that had live agents. The first connection copies zookeepr's Linux core into the distro (`~/.local/share/zookeepr`), and checks it on every start. Nothing needs installing inside WSL. Keep projects on the distro's own file system (`~/…`); git is much slower under `/mnt/c`.
+Choosing a distro behind `+` starts it if it is stopped, copies zookeepr's Linux core into it (`~/.local/share/zookeepr`) and makes `zookeepr` a command in its terminals (a link in `~/.local/bin`, where nothing has that name). After that zookeepr connects it whenever it runs, and never boots it by itself except at its start, when it starts the distros that had live agents and the one you had selected. **Remove WSL distro…** in the same menu takes it out of zookeepr again; what is in the distro stays there until you uninstall zookeepr. Nothing needs installing inside WSL by hand. Keep projects on the distro's own file system (`~/…`); git is much slower under `/mnt/c`.
 
 A core stays running while it has terminals. A core with no terminals and no app connected exits after 60 seconds. In a WSL distro with systemd it stays, and keeps the distro running, while something you [left running outside its tab](#quit-semantics) still runs.
 
@@ -242,7 +242,7 @@ A core stays running while it has terminals. A core with no terminals and no app
 
 A server works like a WSL distro: it has its own projects, terminals, agents and usage, and its programs run there, not on your PC.
 
-**Add one.** Click `+` below the environments and type `user@server`. Add `:2222` for another port, or type a name from your `~/.ssh/config`. **Settings › Environments** lists your servers, with `Connect`, `Disconnect`, `Edit` and `Remove`.
+**Add one.** Click `+` below the environments (then `Server over SSH…`, if it lists WSL distros) and type `user@server`. Add `:2222` for another port, or type a name from your `~/.ssh/config`. **Settings › Environments** lists your servers, with `Connect`, `Disconnect`, `Edit` and `Remove`.
 
 **Signing in.** zookeepr uses the SSH program of your PC, with your keys and settings. The first time it shows the server's fingerprint, and you decide whether it is the right one. If SSH needs a password, a passphrase or a code, a window asks for it. zookeepr never stores the answer and only asks after you click. With a key that needs no question it connects by itself, at its start and after a lost connection.
 

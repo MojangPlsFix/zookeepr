@@ -18,7 +18,7 @@ use crate::vm::config::{ChangeError, Config, Edit, keys_path};
 use crate::vm::keymap::{Chord, Key};
 use crate::vm::panel;
 use crate::vm::programs;
-use crate::vm::rail::{EnvState, NATIVE_ID, wsl_env_id};
+use crate::vm::rail::{Distro, EnvState, NATIVE_ID, wsl_env_id};
 use crate::vm::remove::{Notice, NoticeKind};
 use crate::vm::settings::shortcuts::Shortcuts;
 use crate::vm::settings::{HIDDEN, Input, Page, ServerRow};
@@ -38,7 +38,11 @@ fn action_titles(config: &Config) -> Vec<(&'static str, &'static str)> {
         .programs
         .iter()
         .map(|p| (programs::action(p), programs::title(p)));
-    actions::ACTIONS.iter().map(|a| (a.id, a.title)).chain(own).collect()
+    // Only Windows has distros.
+    let here = actions::ACTIONS
+        .iter()
+        .filter(|a| cfg!(windows) || !a.id.starts_with("distro."));
+    here.map(|a| (a.id, a.title)).chain(own).collect()
 }
 
 impl RootView {
@@ -79,6 +83,8 @@ impl RootView {
                 SettingsEvent::Set { path, value } => this.change_setting(path, value.as_ref(), cx),
                 SettingsEvent::Update(action) => this.run_update(*action, cx),
                 SettingsEvent::Server { id, what } => this.page_server_act(id, *what, window, cx),
+                SettingsEvent::Distro { id, add: true } => this.add_distro(id, true, window, cx),
+                SettingsEvent::Distro { id, add: false } => this.ask_remove_distro(id, window, cx),
                 SettingsEvent::Show { id, shown } => {
                     let (_, result) = this.set_shown(id, *shown, cx);
                     this.setting_changed(HIDDEN, (false, result), cx);
@@ -195,13 +201,14 @@ impl RootView {
                 }
             })
             .collect();
-        let distros: Vec<String> = config.distros().iter().map(|d| wsl_env_id(&d.name)).collect();
+        let ids = |distros: &[Distro]| -> Vec<String> { distros.iter().map(|d| wsl_env_id(&d.name)).collect() };
         Some(Page::build(&Input {
             config: config.config(),
             is_set: &|path| config.loader().is_set(path),
             problems: config.problems(),
             broken: config.loader().broken(),
-            distros: &distros,
+            distros: &ids(config.distros()),
+            offered: &ids(config.offered()),
             servers: &servers,
             actions: &action_titles(config.config()),
             keymap: &self.keymap,

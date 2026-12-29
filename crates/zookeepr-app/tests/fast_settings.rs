@@ -43,6 +43,11 @@ fn page(text: &str) -> Page {
 
 /// [`page`] with the servers the app lists.
 fn page_with(text: &str, servers: &[ServerRow]) -> Page {
+    page_offering(text, servers, &[])
+}
+
+/// [`page_with`] on a computer with the distros `offered` that the user has not added.
+fn page_offering(text: &str, servers: &[ServerRow], offered: &[String]) -> Page {
     let checked = check(text, &Config::default(), &ids());
     let broken = checked
         .as_ref()
@@ -63,6 +68,7 @@ fn page_with(text: &str, servers: &[ServerRow]) -> Page {
         problems: &problems,
         broken: broken.as_ref(),
         distros: &["wsl:Ubuntu".to_owned(), "wsl:Arch".to_owned()],
+        offered,
         servers,
         actions: &ACTIONS,
         keymap: &keymap,
@@ -383,10 +389,10 @@ fn values_read_as_words_and_a_change_offers_the_default_back() {
     ] {
         assert_eq!(row(&page, path).about.as_deref(), Some(about));
     }
-    // Written in the file but the default all the same: nothing to reset.
+    // Written in the file but the default all the same: nothing to reset. An environment has its `Remove` there.
     let resets: Vec<&str> = page
         .rows()
-        .filter(|row| row.reset.is_some())
+        .filter(|row| row.reset.is_some() && !row.entry())
         .map(|row| row.id.as_str())
         .collect();
     assert_eq!(
@@ -640,6 +646,55 @@ fn the_keys_move_by_line_and_within_one() {
     ] {
         assert_eq!(Step::parse(key, true), step, "{key}");
         assert_eq!(Step::parse(key, false), None, "{key}");
+    }
+}
+
+/// AC-CONFIG-22: a distro the user has not added has `Add` alone, under the sentence that says what adding does; an added one
+/// has its switch and `Remove`. Both work while the file is broken, which does not hold them, and the focus stays on the row
+/// whose button did it.
+#[test]
+fn distros_are_added_and_removed_on_the_page() {
+    let debian = ["wsl:Debian".to_owned()];
+    let act = |page: &Page, stop: &str| page.cell(stop).and_then(|cell| cell.act.clone());
+    let distro = |id: &str, add| Some(Act::Distro { id: id.into(), add });
+    for text in [
+        "[environments]\nhidden = [\"wsl:Debian\", \"wsl:Gone\"]\n",
+        "[environments",
+    ] {
+        let page = page_offering(text, &[], &debian);
+        assert_eq!(act(&page, "settings.distro.add:wsl:Debian"), distro("wsl:Debian", true));
+        assert_eq!(act(&page, "settings.distro.remove:wsl:Arch"), distro("wsl:Arch", false));
+        assert_eq!(act(&page, "settings.distro.add:wsl:Arch"), None);
+    }
+    let page = page_offering(
+        "[environments]\nhidden = [\"wsl:Debian\", \"wsl:Gone\"]\n",
+        &[],
+        &debian,
+    );
+    let offered = row(&page, "environments.hidden:wsl:Debian");
+    assert_eq!((offered.about.as_deref(), offered.cells.len()), (Some("Not added."), 1));
+    assert_eq!(offered.reset, None);
+    let gone = row(&page, "environments.hidden:wsl:Gone");
+    assert_eq!(gone.about.as_deref(), Some("Not found on this computer."));
+    assert_eq!(gone.reset, None, "nothing of it is there to remove");
+    let list = |page: &Page| row(page, "environments.hidden").about.clone().expect("a line");
+    assert!(
+        list(&page).contains("the command zookeepr (~/.local/bin)"),
+        "{}",
+        list(&page)
+    );
+    assert!(!list(&page_with("", &[])).contains("Adding"), "there is none to add");
+
+    // The row that comes in its place has the same id.
+    let shown = Shown::new(page, Some("Environments"));
+    for (gone, there) in [
+        ("settings.distro.remove:wsl:Debian", "settings.distro.add:wsl:Debian"),
+        (
+            "settings.distro.add:wsl:Ubuntu",
+            "settings.control:environments.hidden:wsl:Ubuntu",
+        ),
+    ] {
+        assert_eq!(shown.stand_in(gone), Some(there));
     }
 }
 

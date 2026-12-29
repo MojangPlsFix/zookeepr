@@ -18,7 +18,8 @@ pub struct Limit {
 
 #[derive(Debug, Subcommand)]
 pub enum EnvCmd {
-    /// List the environments of the app: this computer, WSL distros and servers, the hidden ones last.
+    /// List the environments of the app: this computer, WSL distros and servers, the hidden ones last, then the distros that the
+    /// user has not added.
     List,
     /// Add a server over SSH (Linux, or a Windows PC from the app on Windows) and connect it, without a question: a password or a new fingerprint is the user's.
     Add {
@@ -41,10 +42,10 @@ pub enum EnvCmd {
         #[arg(long)]
         address: Option<String>,
     },
-    /// Take a server out of the app; what runs there goes on unless --uninstall.
+    /// Take a server or a WSL distro out of the app; what runs there goes on unless --uninstall. Only the user adds a distro again.
     Remove {
         env: String,
-        /// Stop everything of zookeepr there and take it off the server first.
+        /// Servers only: stop everything of zookeepr there and take it off the server first.
         #[arg(long)]
         uninstall: bool,
         /// Also while terminals run there.

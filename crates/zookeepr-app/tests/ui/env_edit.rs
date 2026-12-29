@@ -52,7 +52,7 @@ fn every_environment_has_a_menu() {
             app.d.keys("escape");
             app.d.capture();
             app.d.right_click("rail.env:wsl:Ubuntu-22.04");
-            assert_eq!(menu(&mut app), [edit, hide, up, down]);
+            assert_eq!(menu(&mut app), [edit, hide, up, down, "Remove WSL distro…"]);
             app.d.keys("escape");
             app.d.capture();
             app.d.right_click("rail.env:ssh:bee");

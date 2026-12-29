@@ -81,6 +81,9 @@ mod e2e_41_two_computers;
 #[cfg(target_os = "linux")]
 #[path = "journeys/e2e_42_pictures.rs"]
 mod e2e_42_pictures;
+// The user adds a distro (E2E-43).
+#[path = "journeys/e2e_43_add_distro.rs"]
+mod e2e_43_add_distro;
 #[path = "journeys/life_steps.rs"]
 mod life_steps;
 #[cfg(target_os = "linux")]

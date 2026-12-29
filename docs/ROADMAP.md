@@ -849,6 +849,7 @@ The rest of what was planned here ships in alpha 6 too (DECISIONS, 2026-12-25). 
   - CSV and TSV as a table whose head stays.
   - Logs with their colours instead of the escape codes.
   - GIFs that move.
+- [x] **A distro is added by the user** (user, 2026-12-29, "so we don't just install ourselves like a worm without askin"): a new installation shows this computer and `+`; DECISIONS "A distro is added by the user".
 - [ ] **The web app** for the browser and the phone: `spikes/w-web.md`, DECISIONS "User direction (2026-12-21)" with what was
   added on 2026-12-25 (SolidJS, QR code, no cloud).
   With the four rules of [Pi roam and Herdr](research/ideas-pi-roam.md): reconnect at once, an answer counts once, the device's key out of reach of

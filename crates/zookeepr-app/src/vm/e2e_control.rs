@@ -345,6 +345,10 @@ pub struct TestEnv {
     pub stopped: bool,
     #[serde(default)]
     pub real: bool,
+    /// The user has not added the distro: what the app knows of it from before decides, as at every start, and else `+` offers
+    /// it. Without this it is added.
+    #[serde(default)]
+    pub offered: bool,
 }
 
 impl TestEnv {
@@ -382,8 +386,13 @@ pub fn test_envs(value: Option<&str>) -> Result<Vec<TestEnv>, String> {
     for (i, env) in envs.iter().enumerate() {
         match env.id.parse() {
             Ok(EnvId::Wsl(_)) => {}
-            Ok(EnvId::Ssh(_)) if !env.real && !env.stopped => {}
-            Ok(EnvId::Ssh(_)) => return Err(format!("{TEST_ENVS}: {} is a server: not real or stopped", env.id)),
+            Ok(EnvId::Ssh(_)) if !env.real && !env.stopped && !env.offered => {}
+            Ok(EnvId::Ssh(_)) => {
+                return Err(format!(
+                    "{TEST_ENVS}: {} is a server: not real, stopped or offered",
+                    env.id
+                ));
+            }
             Ok(EnvId::Native) | Err(_) => {
                 return Err(format!("{TEST_ENVS}: {:?} is not a wsl:<name> or ssh:<key> id", env.id));
             }
@@ -461,6 +470,7 @@ mod tests {
                 env: vec![("A".into(), "1".into())],
                 stopped: false,
                 real: false,
+                offered: false,
             }]
         );
         assert_eq!((envs[0].distro(), envs[0].server()), (Some("Fake"), None));

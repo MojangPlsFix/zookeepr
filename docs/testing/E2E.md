@@ -314,7 +314,7 @@ All exist only with the cargo feature `test-hooks`, which release builds never e
 | `ZOOKEEPR_TEST_CONPTY=inbox`: forces the inbox-ConPTY path | E2E-13 |
 | `ZOOKEEPR_TEST_JOB=<name>` (Windows): after its own breakaway and membership check, the daemon joins the named test job, so cleanup can kill the whole tree | §2.13 |
 | `ZOOKEEPR_TEST_OUTER_JOB=none` (Windows): stands in for the job the core was started in. The UI suite's cores have it: a suite started from WSL is in a kill-on-close job, which would put the `degraded` banner above every terminal | UI suite |
-| App `--e2e-control stdio` (M2); app `ZOOKEEPR_TEST_ENVS=<json>`: extra pseudo distros and servers `[{id: "wsl:<name>" or "ssh:<key>", argv, env, stopped?}]`, a distro listed as running (stopped with `stopped: true`) and bridged by `argv` with exactly `env` (Linux and Windows); on Windows a `{id: "wsl:<distro>", real: true}` entry is a real distro instead: its running state from `wsl.exe -l --running -q`, the production deploy and `wsl.exe` bridge (§3.3) | §2.6, E2E-15, E2E-18, E2E-30, E2E-20 … E2E-23 |
+| App `--e2e-control stdio` (M2); app `ZOOKEEPR_TEST_ENVS=<json>`: extra pseudo distros and servers `[{id: "wsl:<name>" or "ssh:<key>", argv, env, stopped?, offered?}]`, a distro listed as running (stopped with `stopped: true`) and added by the user (with `offered: true` only when `ui.json` or an older app's snapshot says so, AC-RAIL-30) and bridged by `argv` with exactly `env` (Linux and Windows); on Windows a `{id: "wsl:<distro>", real: true}` entry is a real distro instead: its running state from `wsl.exe -l --running -q`, the production deploy and `wsl.exe` bridge (§3.3) | §2.6, E2E-15, E2E-18, E2E-30, E2E-20 … E2E-23 |
 | App `ZOOKEEPR_TEST_KEYBOARD_LAYOUT=de`: the app matches its chords as a German keyboard delivers them (`Ctrl+Shift+<digit>` by position, zoom and letters by character) and answers `press` requests. GPUI cannot type on a layout in a headless window, so the keystrokes a layout delivers are the vendored platform mappers' pinned ones (`vm::e2e_control::Layout`); `us` or unset leaves the platform's mapper | E2E-34 |
 
 ### 2.11 Logs and artefacts on failure
@@ -465,6 +465,7 @@ Processes: **APP** `zookeepr-app` (AppDriver) · **BR** `zookeepr core connect` 
 | E2E-40 | One server in the list twice, and the program the Linux package puts on a server | APP D | L | fast | M5 |
 | E2E-41 | Two computers on one server: a tab that moves between them, a notification for both, one that quits, and a stop that no app undoes | APP D | L | fast | M5 |
 | E2E-42 | A program's pictures in a distro and on a server over SSH: drawn, and again after another environment, a restart of the core and one of the app | APP BR D CLI | L (pseudo-WSL) | fast | M5 |
+| E2E-43 | A WSL distro is added by the user: a first start that enters none, one chosen behind `+` and there at the next start, and the first start after an app that connected every distro | APP BR D CLI GIT | L, W (pseudo-WSL) | fast | M5 |
 | E2E-20 | WSL: deploy into a fresh distro home, bridge, mixed native + WSL app, a newer app and an old core, `/mnt/wslg` exclusion | APP BR D WSL GIT | WSL, WSL2 | full | M2, M3 |
 | E2E-21 | WSL: headless CLI start, keepalive with every WSL window closed, interop off | D CLI KA WSL APP | WSL, WSL2 | full | M2, M3 |
 | E2E-22 | WSL: distro terminate / `wsl --shutdown` → stopped from cache → selection → resume | APP BR D KA WSL FH | WSL, WSL2 | full | M3 |
@@ -975,6 +976,15 @@ Runs on `windows-2025` with `ZOOKEEPR_ALLOW_ELEVATED=1`.
   3. **Cleared**, none is drawn.
 - **ACs:** AC-CORE-63, AC-TERM-26.
 
+#### E2E-43 · A distro is added by the user
+
+- **Setup:** Linux and Windows. An instance and two more as the distros `wsl:Fake` (with the project `lib`) and `wsl:Other`, which WSL has and the user did not add (`offered_env`, §2.10).
+- **Steps** (`e2e_43_the_user_adds_a_distro`, `e2e_43_an_update_keeps_the_distro_in_use`):
+  1. **First start.** The rail has this computer alone, the app one bridge, and no core runs in either distro (AC-RAIL-30).
+  2. **Behind `+`** `Fake` is chosen: connected, shown, a shell works in it, and `ui.json` names it; nothing runs in `Other` (AC-RAIL-29). The next start has it without a question.
+  3. **An update.** An app that connects every distro has a shell in `Fake`; its `ui.json` is made one of alpha 7. The next start has `Fake` with that shell, still running, and `Other` behind `+` (AC-RAIL-30).
+- **ACs:** AC-RAIL-29, AC-RAIL-30.
+
 ### 3.3 WSL journeys (Windows + WSL1 in CI, WSL2 locally)
 
 These run from the Windows side (`crates/zookeepr-testkit/tests/e2e_wsl.rs`) against throwaway distros imported fresh by `ci/wsl/setup.ps1` (§5.3) and named by `ZOOKEEPR_TEST_WSL_DISTRO`, `ZOOKEEPR_TEST_WSL_SECOND` and `ZOOKEEPR_TEST_WSL_NOINTEROP` (CI: `zk-e2e-ubuntu`, `zk-e2e-second`, `zk-e2e-nointerop`). The testkit refuses any distro whose name does not start with `zk-e2e-` or `zk-ci-`. The app sees only those distros: a `ZOOKEEPR_TEST_ENVS` entry `{"id": "wsl:<distro>", "real": true}` (§2.10) keeps the production deploy and `wsl.exe` bridge and the real discovery of that distro, and hides every other one.
@@ -1446,6 +1456,7 @@ UI criteria (`docs/ui/ACCEPTANCE.md`) cited in journeys keep their primary metho
 | E2E-40 | AC-SSH-40, AC-SSH-43, AC-SSH-72, AC-SSH-73 |
 | E2E-41 | AC-SSH-56, AC-SSH-75, AC-SSH-76, AC-SSH-77 |
 | E2E-42 | AC-CORE-63, AC-TERM-26 |
+| E2E-43 | AC-RAIL-29, AC-RAIL-30 |
 | E2E-20 | AC-WSL-01, AC-WSL-04, AC-WSL-21, AC-WSL-26, AC-WSL-31, AC-WSL-33, AC-PROTO-09, AC-ENV-05, AC-ENV-10, AC-ENV-17, AC-PERSIST-22, AC-WSL-51, AC-SHELL-01, AC-SHELL-11, AC-SHELL-18, AC-CORE-25, AC-WSL-13, AC-PTY-13, AC-GIT-05, AC-PROJ-31, AC-SKILL-19, AC-VT-12 |
 | E2E-21 | AC-WSL-08, AC-WSL-09, AC-WSL-10, AC-WSL-12, AC-WSL-37, AC-WSL-38, AC-WSL-39, AC-WSL-40, AC-WSL-41, AC-WSL-45, AC-WSL-58, AC-WSL-60, AC-CORE-43 |
 | E2E-22 | AC-RESUME-26, AC-STATE-06, AC-STATE-07, AC-STATE-25, AC-WSL-21 |

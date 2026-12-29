@@ -13,6 +13,7 @@ use zookeepr_app::conn::{Item, Launch};
 use zookeepr_app::ui::root::RootView;
 use zookeepr_app::ui::window::AppConfig;
 use zookeepr_app::vm::config::Trigger;
+use zookeepr_app::vm::distro_list::Registered;
 use zookeepr_app::vm::rail::{Distro, EnvState};
 use zookeepr_app::vm::server::End;
 use zookeepr_proto::msg::DaemonMsg;
@@ -280,7 +281,8 @@ fn an_agent_does_with_a_server_what_the_user_can() {
     assert_eq!(agent.ok("env show wsl:Ubuntu")["shown"], true);
     for (line, code) in [
         ("env hide native", "bad_request"),
-        ("env remove wsl:Ubuntu", "bad_request"),
+        ("env remove native", "bad_request"),
+        ("env remove wsl:Ubuntu --uninstall", "bad_request"),
         ("env connect wsl:Ubuntu", "bad_request"),
         ("env disconnect nowhere", "env_not_found"),
     ] {
@@ -469,8 +471,64 @@ fn a_distro_may_ask_and_does_not_hide_itself() {
         (&json!("wsl:Ubuntu"), &json!("connected"))
     );
     assert_eq!(agent.refused("env hide Ubuntu").0, "caller_inside");
+    assert_eq!(agent.refused("env remove Ubuntu --force").0, "caller_inside");
     assert_eq!(agent.ok("env move Ubuntu 0")["order"], 0);
     assert_eq!(agent.rail(), ["wsl:Ubuntu", "native"]);
+}
+
+/// AC-CLI-64: an agent reads which distros this computer has, and none of its commands adds one: that is the user's, also for
+/// one that an agent took out of the list.
+#[test]
+fn an_agent_never_puts_zookeepr_into_a_distro() {
+    let mut agent = Agent::start("");
+    let registered = |name: &str| Registered {
+        name: name.into(),
+        guid: format!("{{{name}}}"),
+        setting_up: false,
+    };
+    let root = agent.app.root.clone();
+    let now = vec![registered("Ubuntu"), registered("Arch")];
+    agent
+        .app
+        .driver
+        .cx
+        .update(|cx| root.update(cx, |r, cx| r.distros_registered(now, cx)));
+    let arch = agent.ok("env list")[2].clone();
+    assert_eq!((&arch["id"], &arch["shown"]), (&json!("wsl:Arch"), &json!(false)));
+    let why = arch["reason"].as_str().expect("why").to_owned();
+    assert!(why.contains("only the user adds a WSL distro"), "{why}");
+
+    let refused = |agent: &mut Agent| {
+        for line in [
+            "add wsl:Arch",
+            "show Arch",
+            "connect wsl:Arch",
+            "edit Arch --name A",
+            "remove Arch",
+        ] {
+            let (code, said) = agent.refused(&format!("env {line}"));
+            assert_eq!(code, "needs_user", "{line}: {said}");
+        }
+        assert_eq!(
+            agent
+                .app
+                .read(|r, _| r.bridge_pids().iter().filter(|(id, _)| id == "wsl:Arch").count()),
+            0
+        );
+    };
+    refused(&mut agent);
+    assert_eq!(agent.rail(), ["native", "wsl:Ubuntu"]);
+    assert_eq!(agent.refused("env add wsl:Ubuntu").0, "conflict");
+
+    let gone = agent.ok("env remove Ubuntu");
+    assert_eq!(gone, json!({"removed": "wsl:Ubuntu", "uninstalled": false}));
+    assert_eq!(agent.rail(), ["native"]);
+    let notices = agent.app.driver.text_dump();
+    assert!(
+        notices.has("The terminal “planner” removed the WSL distro “Ubuntu” from the list."),
+        "the user reads who did it"
+    );
+    assert_eq!(agent.refused("env add wsl:Ubuntu").0, "needs_user");
 }
 
 /// AC-SSH-74: a server's core gets the same refusal for everything, and learns nothing of the other environments.

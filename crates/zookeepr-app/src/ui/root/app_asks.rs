@@ -20,11 +20,12 @@ use crate::vm::config::ChangeError;
 use crate::vm::config::servers::Step;
 use crate::vm::conn_state::Phase;
 use crate::vm::files::state::Files;
-use crate::vm::rail::NATIVE_ID;
+use crate::vm::rail::{NATIVE_ID, wsl_env_id};
 use crate::vm::remove::{Notice, NoticeKind};
 use crate::vm::server::Server;
 use crate::vm::server_remove::There;
 use crate::vm::ssh_remove::Kept;
+use crate::vm::wsl_id;
 
 /// The questions whose answer takes a server.
 #[derive(Default)]
@@ -69,6 +70,17 @@ fn busy(message: String) -> ErrorBody {
     ErrorBody::new(ErrorCode::Busy, message)
 }
 
+/// The distros of this computer that the user has not added.
+fn offered_rows(cx: &gpui::App) -> impl Iterator<Item = EnvRow> {
+    let config = cx.try_global::<AppConfig>().into_iter();
+    config.flat_map(|config| {
+        config.offered().iter().map(|distro| {
+            let id = wsl_env_id(&distro.name);
+            app_asks::offered(&id, &config.config().name_of(&id, &distro.name))
+        })
+    })
+}
+
 impl RootView {
     pub(super) fn app_asked(
         &mut self,
@@ -109,8 +121,17 @@ impl RootView {
         cx: &mut Context<Self>,
     ) -> Result<Done, ErrorBody> {
         let who = self.who_asks(from, asked.by.as_ref());
-        let rows = self.env_rows(cx);
-        let find = |env: &str| app_asks::find(&rows, env).cloned();
+        let mut rows = self.env_rows(cx);
+        let added = rows.len();
+        rows.extend(offered_rows(cx));
+        // What is not added is listed, and nothing else: only the user puts zookeepr into a distro.
+        let find = |env: &str| {
+            let row = app_asks::find(&rows, env)?;
+            match rows[added..].contains(row) {
+                true => Err(app_asks::not_added(&row.name)),
+                false => Ok(row.clone()),
+            }
+        };
         match asked.op {
             AppOp::EnvList => value(&rows).map(Done::Now),
             AppOp::Program { name } => {
@@ -125,6 +146,11 @@ impl RootView {
                         Err(app_asks::no_program(&name, &names))
                     }
                 }
+            }
+            AppOp::EnvAdd { address, .. } if wsl_id::distro_of(&address).is_some() => {
+                let row = find(&address)?;
+                let there = format!("{} is there already", row.name);
+                Err(ErrorBody::new(ErrorCode::Conflict, there))
             }
             AppOp::EnvAdd { address, name } => {
                 let name = name.unwrap_or_default();
@@ -183,7 +209,7 @@ impl RootView {
             }
             AppOp::EnvRemove { env, uninstall, force } => {
                 let row = find(&env)?;
-                self.remove_for_agent(&row, uninstall, force, who, window, cx)
+                self.remove_for_agent(&row, uninstall, force, (from, who), window, cx)
             }
             AppOp::EnvEdit {
                 env,
@@ -274,7 +300,7 @@ impl RootView {
         app_asks::who(by.map(|t| t.title.as_str()))
     }
 
-    /// Every environment the app knows: those on the rail in its order, then the hidden ones.
+    /// Every environment: those on the rail in its order, then the hidden ones.
     fn env_rows(&self, cx: &gpui::App) -> Vec<EnvRow> {
         let Some(s) = self.session.as_ref() else {
             return Vec::new();
@@ -372,17 +398,18 @@ impl RootView {
         Ok(())
     }
 
+    /// `by`: the environment that asks, and who the user reads it was.
     fn remove_for_agent(
         &mut self,
         row: &EnvRow,
         uninstall: bool,
         force: bool,
-        who: String,
+        (from, who): (usize, String),
         window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) -> Result<Done, ErrorBody> {
         let Some(server) = Self::server(&row.id, cx) else {
-            return Err(app_asks::servers_only(row, "removed").with_hint("zookeepr env hide takes it off the rail"));
+            return self.remove_distro_for_agent(row, uninstall, force, (from, who), window, cx);
         };
         let env = self.free(row)?;
         let name = &row.name;
@@ -417,6 +444,40 @@ impl RootView {
         self.change_servers(|_| Ok(vec![Step::Remove(server.key.clone())]), false, window, cx)
             .map_err(refused)?;
         self.tell_change(app_asks::removed(&who, name));
+        value(&EnvRemoved {
+            removed: row.id.clone(),
+            uninstalled: false,
+        })
+        .map(Done::Now)
+    }
+
+    /// Takes the distro of `row` out of the list; nothing in it changes.
+    fn remove_distro_for_agent(
+        &mut self,
+        row: &EnvRow,
+        uninstall: bool,
+        force: bool,
+        (from, who): (usize, String),
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) -> Result<Done, ErrorBody> {
+        if wsl_id::distro_of(&row.id).is_none() {
+            return Err(ErrorBody::bad_request("this computer cannot be removed"));
+        }
+        if uninstall {
+            return Err(app_asks::servers_only(row, "uninstalled from here"));
+        }
+        let env = self.free(row)?;
+        let name = &row.name;
+        if env == from {
+            let inside = format!("this command runs in {name}, which ends its connection");
+            return Err(ErrorBody::new(ErrorCode::CallerInside, inside));
+        }
+        if !force && self.running(env) > 0 {
+            return Err(app_asks::runs(name, self.running(env), "would leave the window"));
+        }
+        self.remove_distro(&row.id, window, cx);
+        self.tell_change(app_asks::distro_removed(&who, name));
         value(&EnvRemoved {
             removed: row.id.clone(),
             uninstalled: false,

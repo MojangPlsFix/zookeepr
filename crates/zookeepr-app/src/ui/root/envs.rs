@@ -253,9 +253,7 @@ impl RootView {
                 self.leave_settings(window, cx);
                 self.go_to_env(&id, window, cx);
             }
-            RailAction::AddServer => {
-                self.run_action(super::servers::SERVER_ADD, window, cx);
-            }
+            RailAction::Add => self.add_environment(window, cx),
             RailAction::Menu(id) => self.open_env_menu(&id, window, cx),
             RailAction::Move { id, to } => self.move_env(&id, to, cx),
             RailAction::OpenErrors => self.open_errors(window, cx),

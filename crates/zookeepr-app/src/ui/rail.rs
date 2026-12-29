@@ -525,8 +525,8 @@ impl Render for Rail {
         let envs = self.env_buttons(window, cx);
         let add = self
             .model
-            .add_server
-            .then(|| self.simple_button(Stop::Add, Icon::Add, false, window, cx));
+            .add
+            .map(|_| self.simple_button(Stop::Add, Icon::Add, false, window, cx));
         let usage = self.usage_buttons(window, cx);
         let search = self
             .model

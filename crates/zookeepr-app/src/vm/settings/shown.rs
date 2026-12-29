@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use super::catalog::{CONFIG_OPEN, SERVER_ADD};
-use super::{Act, Cell, Look, Page, Row, Section, Step};
+use super::{Act, Cell, HIDDEN, Look, Page, Row, Section, Step};
 use crate::vm::filter;
 
 /// The search field's element id.
@@ -213,13 +213,16 @@ impl Shown {
     /// row that has one. For a server that is gone it is the row that adds one.
     pub fn stand_in(&self, stop: &str) -> Option<&str> {
         let id = stop.split_once(':').map_or("", |(_, id)| id);
-        // A server's row is an entry of the list of servers.
-        let server = |row: &Row| row.id.strip_prefix(SERVER_ADD).and_then(|rest| rest.strip_prefix(':')) == Some(id);
+        // The row of a distro or a server is an entry of its list.
+        let entry = |row: &Row| {
+            let of = |list: &str| row.id.strip_prefix(list).and_then(|rest| rest.strip_prefix(':')) == Some(id);
+            of(HIDDEN) || of(SERVER_ADD)
+        };
         let from = |own: &dyn Fn(&Row) -> bool| {
             let mut rows = self.rows().skip_while(|row| !own(row));
             rows.find_map(|row| row.stops().next())
         };
-        from(&|row| row.id == id || server(row))
+        from(&|row| row.id == id || entry(row))
             .or_else(|| from(&|row| stop.starts_with("settings.server.") && row.id == SERVER_ADD))
             .map(|cell| cell.id.as_str())
             .or_else(|| self.first_control())

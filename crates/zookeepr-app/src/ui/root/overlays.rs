@@ -14,7 +14,7 @@ use crate::vm::conn_state::not_connected;
 use crate::vm::errors::Command as ErrorsCommand;
 use crate::vm::new_worktree::Command as WorktreeCommand;
 use crate::vm::palette::{Mode, Outcome, Palette, Step, routed_prefix};
-use crate::vm::{folder, jump, programs, tabs as tabs_vm};
+use crate::vm::{distro_add, folder, jump, programs, tabs as tabs_vm};
 
 impl RootView {
     /// `worktree.create` (`Ctrl+Shift+N`): the `New worktree ›` step for the project whose menu it was chosen in, else
@@ -110,13 +110,17 @@ impl RootView {
         };
         let entries = tabs_vm::chooser_entries(s.env().harnesses());
         let items = self.chooser_items(&entries, cx);
-        view.update(cx, |view, cx| view.replace_chooser(items, cx));
+        view.update(cx, |view, cx| view.replace_chooser(&Mode::NewTab, items, cx));
     }
 
-    /// A chosen palette row that is not an action: a worktree jump or a program for a new tab.
+    /// A chosen palette row that is not an action: a distro to add, a worktree jump or a program for a new tab.
     pub(super) fn pick(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if let Some(tab) = closed_tabs::of_row(key) {
             self.reopen_tab(Some(tab), window, cx);
+            return true;
+        }
+        if let Some(id) = distro_add::of_row(key) {
+            self.add_distro(id, false, window, cx);
             return true;
         }
         if let Some(worktree) = jump::worktree_of(key) {
