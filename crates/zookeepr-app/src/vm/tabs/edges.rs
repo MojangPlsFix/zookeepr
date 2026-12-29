@@ -54,6 +54,8 @@ pub struct More {
     pub span: Span,
     /// Its own room, at the outer end of that.
     pub room: f32,
+    /// It begins within a tab that is in sight, not where one ends (which has a line there).
+    pub cuts: bool,
     pub count: usize,
     /// The most urgent state among the hidden tabs that asks for the user.
     pub asks: Option<TabStatus>,
@@ -102,21 +104,23 @@ impl Edges {
             let asking = asking.min_by_key(|(rank, _)| *rank).map(|(_, tab)| tab);
             let nearest = beyond.first()?;
             let to = asking.unwrap_or(nearest);
-            let (span, wanted) = match edge {
+            let (span, wanted, cuts) = match edge {
                 Edge::Left => {
                     let w = pad.max(nearest.span.right() - offset);
-                    (Span { x: viewport.x, w }, to.span.right() + pad - viewport.w)
+                    (Span { x: viewport.x, w }, to.span.right() + pad - viewport.w, false)
                 }
                 Edge::Right => {
                     let w = pad.max(offset + viewport.w - nearest.span.x);
                     let x = viewport.right() - w;
-                    (Span { x, w }, to.span.x - pad)
+                    let cuts = viewport.x + nearest.span.x - offset > x + 0.5;
+                    (Span { x, w }, to.span.x - pad, cuts)
                 }
             };
             Some(More {
                 edge,
                 span,
                 room: pad,
+                cuts,
                 count: beyond.len(),
                 asks: asking.and_then(|tab| tab.status),
                 tab: to.tab,
@@ -212,6 +216,12 @@ mod tests {
         let right = right.expect("hidden at the right");
         assert_eq!((right.tab, right.offset, right.asks), (4, 400.0 - W, None));
         assert_eq!(counts(at(&ten, right.offset)), [4, 3]);
+        assert!(right.cuts, "3 goes on under it");
+        // 6 ends where the number begins.
+        assert_eq!(
+            at(&ten, 300.0 + W)[1].map(|more| (more.count, more.cuts)),
+            Some((3, false))
+        );
         let [left, _] = at(&ten, 600.0);
         let left = left.expect("hidden at the left");
         assert_eq!((left.tab, left.offset), (5, 600.0 + W - 400.0));

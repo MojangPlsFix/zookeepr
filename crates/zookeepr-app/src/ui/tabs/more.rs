@@ -55,8 +55,7 @@ impl Tabs {
             .children(sign)
             .child(more_text(more.count));
         let sides = theme::Sides {
-            // The tab that ends where it begins has its line there.
-            left: edge == Edge::Right && more.span.w <= more.room,
+            left: more.cuts,
             ..theme::Sides::RIGHT
         };
         let el = div()
