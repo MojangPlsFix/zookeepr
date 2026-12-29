@@ -3,7 +3,7 @@
 /// The longest a sound plays, seconds: a notice is no song.
 const MAX_SECONDS: u32 = 10;
 /// The largest file read: ten seconds of the finest format taken.
-pub const MAX_BYTES: u64 = 16 << 20;
+pub const MAX_BYTES: u64 = 16_777_216;
 
 /// `copy.settings_sound_wrong`.
 pub const NOT_WAV: &str = "this is not a WAV file that can be played";
@@ -35,7 +35,6 @@ impl Samples {
     fn read(self, bytes: &[u8]) -> f32 {
         match (self, bytes) {
             (Samples::Whole(_), &[a]) => (f32::from(a) - 128.0) / 128.0,
-            (Samples::Whole(_), &[a, b]) => f32::from(i16::from_le_bytes([a, b])) / 32_768.0,
             // The top 16 bits are all that is played.
             (Samples::Whole(_), &[.., a, b]) => f32::from(i16::from_le_bytes([a, b])) / 32_768.0,
             (Samples::Float, &[a, b, c, d]) => {
@@ -187,6 +186,10 @@ mod tests {
         assert_eq!(at(200), at(100));
         assert_eq!(at(50), [-8_192, 8_192]);
         assert_eq!(at(0), [0, 0]);
+        let head = at_volume(&loud, 100).expect("a sound");
+        let word = |at: usize| u32::from_le_bytes(head[at..at + 4].try_into().expect("four bytes"));
+        // The rate, bytes a second, bytes a frame with the bits of a sample, bytes of all of them.
+        assert_eq!([24, 28, 32, 40].map(word), [8_000, 32_000, 16 << 16 | 4, 4]);
         let mad: Vec<u8> = [9.0f32, f32::NAN].iter().flat_map(|s| s.to_le_bytes()).collect();
         let mad = at_volume(&wav(3, 1, 8_000, 32, &[], &mad), 100).expect("a sound");
         assert_eq!(samples(&mad), [32_767, 0]);

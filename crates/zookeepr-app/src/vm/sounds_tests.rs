@@ -104,6 +104,11 @@ fn the_step_offers_every_sound_none_and_a_file() {
         assert_eq!(shown("none").as_deref(), Some("sound:none"));
         assert_eq!(shown("/x/ding.wav").as_deref(), Some("sound:own"));
     }
+    let rows = items(Moment::Done, "/x/ding.wav");
+    let own = rows.last().expect("the last row");
+    assert_eq!((own.id.as_ref(), own.end.as_deref()), ("sound:own", Some(CHOSEN)));
+    assert!(own.second.as_ref().is_some_and(|second| second.text == "/x/ding.wav"));
+    assert_eq!(rows.iter().filter(|row| row.end.is_some()).count(), 1);
     assert_eq!(of_row("sound:own"), Some(Row::Own));
     assert_eq!(of_row("sound:none"), Some(Row::Value("none")));
     assert_eq!(of_row("tab.close"), None);
