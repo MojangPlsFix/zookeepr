@@ -65,6 +65,7 @@ impl AttentionView {
         let (click, key) = (open.clone(), open);
         let menu = menu_of(s);
         let (press, menu_model) = (menu.clone(), self.model.clone());
+        let (owner, key_owner) = (id.clone(), id.clone());
         let cursor = focused && window.last_input_was_keyboard();
         let first_line = ATT_LINE + 2.0 * ATT_PADDING_Y;
         let more = more(&id, first_line, cursor, menu.clone(), &self.model, zoom);
@@ -129,18 +130,22 @@ impl AttentionView {
             .child(line)
             .children(msg.map(|msg| under_lead(ATT_LEAD).child(msg)))
             .hover(|d| d.bg(theme::FILL_HOVER))
+            .when(menu::held(&id, cx), |d| d.bg(theme::FILL_HOVER))
+            .children(menu::stand(&id, cx))
             .group(SharedString::from(id.clone()))
             .child(more)
             .when(cursor, |d| d.child(outline(window)))
             .tooltip(move |_, cx| note_tooltip(tip.clone(), cx))
             .on_click(move |_: &ClickEvent, _, cx| model.update(cx, |_, cx| cx.emit(click.clone())))
             .on_mouse_down(MouseButton::Right, move |_, _, cx| {
+                menu::from(&owner, cx);
                 menu_model.update(cx, |_, cx| cx.emit(press.clone()));
             })
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                 let stroke = &event.keystroke;
                 if is_menu_key(stroke) {
                     cx.stop_propagation();
+                    menu::from(&key_owner, cx);
                     keyed.update(cx, |_, cx| cx.emit(menu.clone()));
                     return;
                 }

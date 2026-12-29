@@ -206,7 +206,7 @@ impl RootView {
         .detach();
         view.update(cx, |modal, cx| modal.prefill(window, cx));
         window.focus(&view.focus_handle(cx), cx);
-        self.replace_leaving();
+        self.replace_leaving(cx);
         self.editing.modal = Some(view);
         cx.notify();
     }

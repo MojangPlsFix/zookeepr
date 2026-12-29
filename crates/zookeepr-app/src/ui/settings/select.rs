@@ -1,19 +1,20 @@
 //! The select box (AC-CONFIG-25): a field with the value in force, and at it, while it is open, the list to choose from.
 //! The focus stays on the field, whose keys the list takes. Behind the list a clear layer over the whole window keeps
-//! everything else from the pointer; a press on it closes the list. What the keys do is `vm/settings/select.rs`.
+//! everything else from the pointer; a press on it closes the list. The list is that of the menus (`ui/pick_list.rs`).
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use gpui::{Bounds, MouseButton, MouseDownEvent, Pixels, Size, anchored, canvas, deferred};
+use gpui::{Bounds, MouseDownEvent, Pixels, Size, canvas};
 
 use super::*;
-use crate::vm::settings::select::{self, Choice, EDGE, Press};
+use crate::ui::pick_list;
+use crate::vm::pick_list::{Anchor, Press, place, press};
+use crate::vm::settings::select::{self, Choice};
 
 /// `metrics.select`.
 const WIDTH: f32 = EDIT_WIDTH - COLUMN_GAP / 2.0 - CELL_HEIGHT;
 const LIST_WIDTH: f32 = 200.0;
-const ROW_HEIGHT: f32 = 28.0;
 const ICON: f32 = 12.0;
 const LIST: &str = "settings.options";
 
@@ -87,7 +88,8 @@ impl SettingsView {
         let Some(open) = &self.open else { return false };
         let plain = !event.keystroke.modifiers.modified();
         let choices = self.choices(&open.stop);
-        let Some(press) = select::press(choices, open.at, &event.keystroke.key, plain) else {
+        let label = |at: usize| choices[at].label.as_str();
+        let Some(press) = press(choices.len(), label, open.at, &event.keystroke.key, plain) else {
             return false;
         };
         let at = open.at;
@@ -162,82 +164,34 @@ impl SettingsView {
             .map(|(at, choice)| Self::entry(at, choice, at == open.at, cx))
             .collect();
         let size = window.viewport_size().map(f32::from);
-        let wanted = rows.len() as f32 * ROW_HEIGHT;
-        let ends = (f32::from(field.top()), f32::from(field.bottom()));
-        let (top, height) = select::place(ends, wanted, size.height);
-        // It ends where the field does.
-        let width = f32::from(field.size.width).max(LIST_WIDTH).min(size.width - 2.0 * EDGE);
-        let left = (f32::from(field.right()) - width).max(EDGE);
-        let rows = div()
-            .id(LIST)
-            .role(Role::ListBox)
-            .aria_label(cell.name.clone())
-            .size_full()
-            .overflow_y_scroll()
-            .track_scroll(&open.scroll)
-            .children(rows);
-        let list = div()
-            .absolute()
-            .top(px(top))
-            .left(px(left))
-            .w(px(width))
-            .h(px(height))
-            .occlude()
-            .bg(theme::BG)
-            .font(ui_font(400))
-            .text_size(px(BODY_SIZE))
-            .line_height(px(LINE_HEIGHT))
-            .on_mouse_down(MouseButton::Left, |_, window, cx| {
-                // The field keeps the focus.
-                window.prevent_default();
-                cx.stop_propagation();
-            })
-            .child(rows)
-            .child(scrollbar("settings.options.scrollbar", &open.scroll))
-            .hairline_frame(theme::LINE_STRONG, window);
+        let height = pick_list::height(rows.len() as f32 * pick_list::ROW_HEIGHT).min(select::LIST_MAX);
+        let width = f32::from(field.size.width).max(LIST_WIDTH);
+        let anchor = Anchor::BelowEnd([field.left(), field.top(), field.right(), field.bottom()].map(f32::from));
+        let place = place(anchor, (width, height), (size.width, size.height));
+        let name = (Role::ListBox, cell.name.clone().into());
         let away = cx.listener(|this, _: &MouseDownEvent, window, cx| {
             window.prevent_default();
             cx.stop_propagation();
             this.close_list(cx);
         });
-        let layer = div()
-            .id("settings.options.layer")
-            .size(px(0.0))
-            .w(px(size.width))
-            .h(px(size.height))
-            .occlude()
+        let layer = pick_list::layer("settings.options.layer", size)
             .on_any_mouse_down(away)
-            .child(ui_id(list, LIST));
-        let layer = anchored().position(point(px(0.0), px(0.0))).child(layer);
-        Some(deferred(layer).with_priority(1).into_any_element())
+            .child(pick_list::list(LIST, name, rows, place, &open.scroll, window));
+        Some(pick_list::over(layer))
     }
 
     fn entry(at: usize, choice: &Choice, marked: bool, cx: &mut Context<Self>) -> AnyElement {
         let id = format!("settings.option:{at}");
-        let row = div()
-            .id(SharedString::from(id.clone()))
-            .role(Role::ListBoxOption)
+        let row = pick_list::row(&id, Role::ListBoxOption, marked)
             .aria_label(choice.label.clone())
             .when_some(choice.about, |d, about| d.aria_description(about))
             .aria_selected(choice.chosen)
-            .when(marked, |d| d.aria_active_descendant())
-            .flex_none()
-            .h(px(ROW_HEIGHT))
-            .px(px(COLUMN_GAP))
-            .gap(px(COLUMN_GAP))
-            .flex()
-            .items_center()
-            .justify_between()
-            .text_color(if marked { theme::FG_STRONG } else { theme::FG })
-            .map(|d| {
-                if marked {
-                    d.bg(theme::FILL_SELECTED)
-                } else {
-                    d.hover(|s| s.bg(theme::FILL_HOVER))
-                }
-            })
-            .child(div().min_w_0().truncate().child(choice.label.clone()))
-            .children(choice.chosen.then(|| icon(Icon::Check, ICON, theme::FG_STRONG)))
+            .child(div().flex_1().min_w_0().truncate().child(choice.label.clone()))
+            .children(
+                choice
+                    .chosen
+                    .then(|| icon(Icon::Check, pick_list::ICON, theme::FG_STRONG)),
+            )
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
                 this.choose_entry(at, window, cx);

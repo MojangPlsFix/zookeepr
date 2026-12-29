@@ -143,6 +143,7 @@ impl RootView {
         self.refresh_taskbar(None, cx);
         self.window_subs.clear();
         self.palette = None;
+        self.drop_menu(cx);
         self.chooser = None;
         self.start_prompt = None;
         self.search = None;

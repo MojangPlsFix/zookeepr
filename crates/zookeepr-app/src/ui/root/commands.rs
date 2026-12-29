@@ -251,7 +251,7 @@ impl RootView {
     /// Enter on the open palette's row `id`: the palette closes, then the row runs (an environment choice, a
     /// place the search found, a worktree jump, a program for a new tab, or an action). False when nothing runs it.
     pub fn run_row(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        // The command list alone has the environments' rows; the menus are palettes too.
+        // The command list alone has the environments' rows.
         if self.chooser.is_some() && self.ui.record_used(id) {
             self.changed(cx);
         }
@@ -262,8 +262,6 @@ impl RootView {
         if let Some(Command::Start(env)) = &command {
             self.lists.jump.confirm(env);
         }
-        let (env, project) = (self.menu_env.take(), self.menu_project.take());
-        let tab = self.menu_tab.take();
         let file = self.files.take_menu();
         self.close_palette(window, cx);
         if let Some(request) = moved {
@@ -280,13 +278,8 @@ impl RootView {
                 true
             }
             None => {
-                // A row of an environment's, a project's or a tab's menu is about that one.
-                (self.menu_env, self.menu_project) = (env, project);
-                self.menu_tab = tab;
                 self.files.set_menu(file);
                 let ran = self.pick(id, window, cx) || self.run_action(id, window, cx);
-                (self.menu_env, self.menu_project) = (None, None);
-                self.menu_tab = None;
                 // The list of agents for that file may be open now.
                 if self.palette.is_none() {
                     self.files.set_menu(None);

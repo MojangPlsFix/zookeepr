@@ -12,7 +12,7 @@ use crate::vm::files::ask;
 use crate::vm::files::comments::{Comments, Item, Message, Stands, takers};
 use crate::vm::files::state::Files;
 use crate::vm::notice::NoticeKind;
-use crate::vm::palette::{Group, Lead, Mode, Palette, PaletteItem};
+use crate::vm::palette::{Group, Lead, PaletteItem};
 use crate::vm::projects::tab_worktree;
 use crate::vm::tabs::{Harness, TabStatus};
 
@@ -120,7 +120,7 @@ impl RootView {
 
     pub(super) fn open_changes_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let items = self.menu_items(MENU, cx);
-        self.open_palette(Palette::open(Mode::Commands, items), window, cx);
+        self.open_menu("Changes", items, 0, window, cx);
     }
 
     /// The agents of the current worktree and how each of them stands.
@@ -181,7 +181,7 @@ impl RootView {
             item
         });
         let items = items.collect();
-        self.open_palette(Palette::open(Mode::Pick(prompt), items), window, cx);
+        self.open_choice(prompt, items, window, cx);
     }
 
     /// A row of [`RootView::pick_taker`]; false for any other.

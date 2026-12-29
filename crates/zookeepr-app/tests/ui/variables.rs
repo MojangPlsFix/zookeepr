@@ -3,7 +3,11 @@
 use crate::conn::{App, Home};
 use crate::harness::{config::MemConfig, report::untimed};
 use crate::root_wiring::through_root::config;
-use crate::tab_menu::choose;
+
+/// Chooses the row `id` of the open palette.
+fn choose(app: &mut App, id: &str) {
+    app.driver.click(&format!("palette.row:{id}"));
+}
 
 fn open(app: &mut App) {
     app.driver.keys("ctrl-shift-p").type_text("variables").keys("enter");

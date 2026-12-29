@@ -26,8 +26,7 @@ fn a_removed_group_comes_back() {
     let row = groups(&mut app).remove(0);
     app.driver
         .right_click(&format!("panel.tree.row:{row}"))
-        .type_text("remove group")
-        .keys("enter");
+        .click("menu.row:group.remove");
     app.wait("it to go", |a| groups(a).is_empty());
     let undo = "term.notice.action:Undo";
     app.wait("the notice", |a| a.driver.layout().has_id(undo));

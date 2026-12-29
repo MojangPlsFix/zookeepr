@@ -180,33 +180,33 @@ pub fn tint(color: Option<&str>, swatches: &[(&str, u32)]) -> Option<u32> {
     swatches.iter().find(|(n, _)| *n == color).map(|(_, rgb)| *rgb)
 }
 
-/// The palette actions `⋯` lists for a row (AC-TREE-12, D29): those that act on the tree's cursor row of its kind,
-/// in this order once the host filters them. `New worktree…` does what the row's `+` does (user, 2026-12-26), so a folder
+/// What the menu of a row lists (AC-TREE-12), as far as it can be done: moving a row is the pointer's, the keyboard's and the
+/// palette's. `New worktree…` does what the row's `+` does (user, 2026-12-26), so a folder
 /// project (`worktrees` is false) has neither.
 pub fn row_actions(key: &RowKey, worktrees: bool) -> &'static [&'static str] {
-    let all: &[&str] = match key {
-        RowKey::Project(_) => &[
-            "worktree.create",
-            "project.rename",
-            "group.create",
-            "project.move_up",
-            "project.move_down",
-            "project.remove",
-        ],
-        RowKey::Group { .. } => &["worktree.create", "group.rename", "group.remove"],
-        RowKey::Worktree(_) => &[
-            "worktree.create",
+    match key {
+        RowKey::Project(_) if worktrees => &["project.rename", "worktree.create", "group.create", "project.remove"],
+        RowKey::Project(_) => &["project.rename", "group.create", "project.remove"],
+        RowKey::Group { .. } if worktrees => &["group.rename", "worktree.create", "group.remove"],
+        RowKey::Group { .. } => &["group.rename", "group.remove"],
+        RowKey::Worktree(_) if worktrees => &[
             "worktree.rename",
             "worktree.move",
             "worktree.reveal",
             "worktree.copy_path",
             "worktree.copy_branch",
-            "worktree.move_up",
-            "worktree.move_down",
+            "worktree.create",
             "worktree.remove",
         ],
-    };
-    if worktrees { all } else { &all[1..] }
+        RowKey::Worktree(_) => &[
+            "worktree.rename",
+            "worktree.move",
+            "worktree.reveal",
+            "worktree.copy_path",
+            "worktree.copy_branch",
+            "worktree.remove",
+        ],
+    }
 }
 
 /// The tree's state.
@@ -335,6 +335,21 @@ impl Tree {
                 .iter()
                 .find(|w| w.id.as_str() == id)
                 .map(|w| w.project.as_str()),
+        }
+    }
+
+    /// What the row `key` is called.
+    pub fn name_of<'a>(&'a self, key: &'a RowKey) -> &'a str {
+        match key {
+            RowKey::Project(id) => {
+                let project = self.projects.iter().find(|p| p.project.id.as_str() == id);
+                project.map_or("", |p| p.project.alias.as_deref().unwrap_or(&p.project.name))
+            }
+            RowKey::Group { name, .. } => name,
+            RowKey::Worktree(id) => {
+                let worktree = self.worktrees.iter().find(|w| w.id.as_str() == id);
+                worktree.map_or("", |w| w.display_name())
+            }
         }
     }
 

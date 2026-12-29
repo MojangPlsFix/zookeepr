@@ -279,6 +279,51 @@ pub fn listed_items(ids: &[&str], keymap: &Keymap, handles: &dyn Fn(&str) -> boo
         .collect()
 }
 
+/// What a title says of the thing it is about, by its action, and what stands for that in the thing's own menu, where one
+/// sees it.
+const SHORT: [(&str, &str, &str); 28] = [
+    ("tab.copy_path", " of tab", ""),
+    ("tab.to_worktree", " tab", ""),
+    ("tab.pin", " tab", ""),
+    ("tab.close_others", " other tabs", " others"),
+    ("tab.close", " tab", ""),
+    ("worktree.move", " worktree", ""),
+    ("worktree.copy_path", " of worktree", ""),
+    ("worktree.copy_branch", " of worktree", ""),
+    ("worktree.remove", " worktree", ""),
+    ("project.remove", " project", ""),
+    ("group.remove", " group", ""),
+    ("env.edit", " environment", ""),
+    ("env.hide", " environment", ""),
+    ("server.connect", " server", ""),
+    ("server.disconnect", " server", ""),
+    ("server.remove", " server", ""),
+    ("distro.remove", " WSL distro", ""),
+    ("file.show", " file", ""),
+    ("change.fold", " file", ""),
+    ("changes.stage", " file", ""),
+    ("changes.unstage", " file", ""),
+    ("file.give", " file", ""),
+    ("file.open_editor", " file", ""),
+    ("file.copy_path", " of file", ""),
+    ("file.copy_relative_path", " of file", ""),
+    ("file.reveal", " file", ""),
+    ("worktree.reveal", " folder", ""),
+    ("changes.base", " changes", ""),
+];
+
+/// The rows of a menu in fewer words than the palette has, where nothing says what is meant.
+pub fn shorten(items: &mut [PaletteItem]) {
+    for item in items {
+        let short = SHORT.iter().find(|(id, ..)| *id == item.id);
+        if let Some((_, long, short)) = short {
+            item.title = item.title.replacen(long, short, 1).into();
+        } else if item.id.ends_with(".rename") {
+            item.title = "Edit…".into();
+        }
+    }
+}
+
 /// Whether `keystroke` opens the menu of what has the focus: the menu key, or `Shift+F10`.
 pub fn is_menu_key(keystroke: &Keystroke) -> bool {
     let m = keystroke.modifiers;
@@ -365,6 +410,33 @@ mod tests {
             assert_eq!(action.id, harness.action());
             assert_eq!(action.title, format!("New {} tab", harness.name()));
         }
+    }
+
+    /// AC-MENU-06: every short word is one of the spec's, and says something else than the palette.
+    #[test]
+    fn a_menu_leaves_out_what_one_sees() {
+        let spec: toml::Table = include_str!("../../../../docs/ui/ui-spec.toml")
+            .parse()
+            .expect("the spec");
+        let words = spec["copy"]["menu_rows"].as_array().expect("a list");
+        let ids = SHORT.iter().map(|(id, ..)| *id);
+        let ids = ids.chain(["tab.rename", "worktree.rename", "project.rename", "group.rename"]);
+        for id in ids {
+            let long = listed_items(&[id], &Keymap::defaults(), &|_| true);
+            let mut short = long.clone();
+            shorten(&mut short);
+            let (long, short) = (&long[0].title, short[0].title.as_ref());
+            assert_ne!(long, short, "{id}");
+            // The programs' names follow the system.
+            let known = words.iter().any(|word| word.as_str() == Some(short));
+            assert!(
+                known || short.starts_with("Show in ") || short == "Open in editor",
+                "{id}: {short}"
+            );
+        }
+        let mut other = listed_items(&["worktree.create"], &Keymap::defaults(), &|_| true);
+        shorten(&mut other);
+        assert_eq!(other[0].title, "New worktree…");
     }
 
     #[test]

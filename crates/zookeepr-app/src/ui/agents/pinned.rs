@@ -68,7 +68,10 @@ impl PinnedView {
         };
         let down = Chord::ctrl_shift(Key::Down);
         match chord_from_keystroke(stroke) {
-            _ if is_menu_key(stroke) => self.model.update(cx, |_, cx| cx.emit(menu_of(s))),
+            _ if is_menu_key(stroke) => {
+                menu::from(&format!("panel.pinned.row:{}", s.tab), cx);
+                self.model.update(cx, |_, cx| cx.emit(menu_of(s)));
+            }
             Some(chord) if [Key::Enter, Key::Space].map(Chord::bare).contains(&chord) => {
                 self.model.update(cx, |_, cx| cx.emit(open));
             }
@@ -102,7 +105,7 @@ impl PinnedView {
             env: s.env.clone(),
             tab: s.tab.clone(),
         };
-        let (menu, name) = (menu_of(s), s.agent_tooltip());
+        let (menu, name, owner) = (menu_of(s), s.agent_tooltip(), id.clone());
         let cursor = focused && window.last_input_was_keyboard();
         let more = more(&id, ROW_HEIGHT, cursor, menu.clone(), &self.model, zoom);
         let (model, menu_model, view) = (self.model.clone(), self.model.clone(), cx.weak_entity());
@@ -134,6 +137,8 @@ impl PinnedView {
             .child(more)
             .when(cursor, |d| d.child(outline(window)))
             .hover(|d| d.bg(theme::FILL_HOVER))
+            .when(menu::held(&id, cx), |d| d.bg(theme::FILL_HOVER))
+            .children(menu::stand(&id, cx))
             .tooltip(move |_, cx| note_tooltip(tip.clone(), cx))
             .on_click(move |event: &ClickEvent, _, cx| {
                 // Enter acts on key down; GPUI's key-up click for it is ignored.
@@ -142,6 +147,7 @@ impl PinnedView {
                 }
             })
             .on_mouse_down(MouseButton::Right, move |_, _, cx| {
+                menu::from(&owner, cx);
                 menu_model.update(cx, |_, cx| cx.emit(menu.clone()));
             })
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {

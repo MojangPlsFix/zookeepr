@@ -58,6 +58,8 @@ pub const TOOLTIP_HIDE_PANEL: &str = "Hide panel  Ctrl+Shift+B";
 /// The caption buttons' accessible names, minimize to close. They have no tooltip: over maximize Windows opens its snap
 /// layouts there.
 pub const CAPTION_NAMES: [&str; 3] = ["Minimize", "Maximize", "Close"];
+/// `copy.tooltip_new_tab` without its chord: the menu under `+`, and the button of a worktree without tabs.
+pub const NEW_TAB: &str = "New tab";
 /// `copy.palette_rename_tab_path`: the palette step of `tab.rename` (AC-TABS-23).
 pub const RENAME_TAB_PATH: &str = "Rename tab ›";
 

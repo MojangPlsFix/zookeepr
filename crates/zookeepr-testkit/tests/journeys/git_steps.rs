@@ -60,21 +60,36 @@ pub fn tree_row(app: &mut AppDriver, branch: &str) -> Value {
     })
 }
 
-/// The palette's result keys.
+/// The keys of the rows of the open menu, else of the palette's.
 pub fn results(state: &Value) -> Vec<String> {
-    state["palette"]["results"]
-        .as_array()
+    let menu = &state["menu"]["rows"];
+    let rows = if menu.is_null() {
+        &state["palette"]["results"]
+    } else {
+        menu
+    };
+    rows.as_array()
         .map(|r| r.iter().filter_map(|k| k.as_str().map(str::to_owned)).collect())
         .unwrap_or_default()
 }
 
-/// Moves the palette selection onto row `key` (with ↑/↓, as a user would) once the row is listed.
+/// The key of the row Enter takes, in the open menu or the palette.
+fn marked(state: &Value) -> &Value {
+    let menu = &state["menu"]["marked"];
+    if menu.is_null() {
+        &state["palette"]["selected"]
+    } else {
+        menu
+    }
+}
+
+/// Moves the mark of the open menu or palette onto row `key` (with ↑/↓, as a user would) once the row is listed.
 #[track_caller]
 pub fn select_row(app: &mut AppDriver, key: &str) {
-    let (at, from) = until(app, &format!("palette row {key}"), |state| {
+    let (at, from) = until(app, &format!("the row {key}"), |state| {
         let rows = results(state);
         let at = rows.iter().position(|k| k == key)?;
-        let from = state["palette"]["selected"]
+        let from = marked(state)
             .as_str()
             .and_then(|sel| rows.iter().position(|k| k == sel));
         Some((at, from))
@@ -85,7 +100,9 @@ pub fn select_row(app: &mut AppDriver, key: &str) {
     for _ in 0..(at - from).unsigned_abs() {
         app.keys(key_name);
     }
-    app.wait(json!({"path": "$.palette.selected", "eq": key}));
+    until(app, &format!("the mark on {key}"), |state| {
+        (marked(state) == key).then_some(())
+    });
 }
 
 /// Selects the worktree `id` by clicking its tree row, once the row is drawn.

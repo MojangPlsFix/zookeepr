@@ -6,7 +6,7 @@ use zookeepr_proto::terminal::LocatedFile;
 
 use super::RootView;
 use crate::vm::links::{self, Opens};
-use crate::vm::palette::{Group, Line, Mode, Palette, PaletteItem};
+use crate::vm::palette::{Group, Line, PaletteItem};
 
 /// `terminal.clear`, `Ctrl+Shift+L`.
 pub(super) const TERMINAL_CLEAR: &str = "terminal.clear";
@@ -39,7 +39,7 @@ fn menu(opens: &Opens) -> [PaletteItem; 2] {
             };
             (
                 row(format!("{OPEN_FILE}{line}:{path}"), "Open file"),
-                row(format!("{COPY_PATH}{path}"), "Copy path of file"),
+                row(format!("{COPY_PATH}{path}"), "Copy path"),
                 place,
             )
         }
@@ -93,7 +93,7 @@ impl RootView {
             Opens::Address(_) => "Link",
             Opens::File { .. } => "File",
         };
-        self.open_palette(Palette::open(Mode::Pick(title), menu(opens).into()), window, cx);
+        self.open_menu(title, menu(opens).into(), 0, window, cx);
     }
 
     /// A row of [`RootView::open_link_menu`]; false for any other.
@@ -148,7 +148,7 @@ mod tests {
             rows(file(Some(12))),
             [
                 row("Open file", "link:file:12:src/a.rs", Some("src/a.rs:12")),
-                row("Copy path of file", "link:path:src/a.rs", None)
+                row("Copy path", "link:path:src/a.rs", None)
             ]
         );
         assert_eq!(

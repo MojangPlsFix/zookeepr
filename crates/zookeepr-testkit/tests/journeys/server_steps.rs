@@ -140,13 +140,12 @@ pub fn agent_tab(app: &mut AppDriver, shell: &str) -> String {
     app.action("tab.new_claude");
     // The welcome of a core that just started may not name the programs yet: then the chooser asks which one.
     let chooses = until(app, "the server's claude", |state| {
-        let programs = state["palette"]["results"].as_array();
+        let programs = state["menu"]["rows"].as_array();
         let chooses = programs.is_some_and(|rows| rows.contains(&json!("harness:claude")));
         (chooses || tabs(state).len() == 2).then_some(chooses)
     });
     if chooses {
-        app.type_text("claude");
-        app.keys("enter");
+        app.click_shown("menu.row:harness:claude");
     }
     until(app, "the agent's tab", |state| {
         let active = state["active_tab"].as_str()?;

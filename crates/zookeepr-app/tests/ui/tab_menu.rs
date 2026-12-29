@@ -3,25 +3,22 @@
 
 use crate::{
     conn::{App, Home},
+    menus,
     panel_pinned::focus_row,
 };
 
-/// The rows of the open palette: id and title.
+/// The rows of the open menu: id and title.
 fn menu(app: &mut App) -> Vec<(String, String)> {
-    app.read(|r, cx| {
-        let palette = r.palette().expect("the menu").read(cx).palette();
-        let rows = palette.results().iter().map(|r| &palette.items()[r.index]);
-        rows.map(|item| (item.id.to_string(), item.title.to_string())).collect()
-    })
+    menus::open(&mut app.driver).expect("the menu").0
 }
 
 fn titles(app: &mut App) -> Vec<String> {
-    menu(app).into_iter().map(|(_, title)| title).collect()
+    menus::titles(&mut app.driver)
 }
 
 /// Chooses the row `id` of the open menu.
 pub(crate) fn choose(app: &mut App, id: &str) {
-    app.driver.click(&format!("palette.row:{id}"));
+    menus::choose(&mut app.driver, id);
 }
 
 fn has(app: &mut App, id: &str) -> bool {
@@ -42,13 +39,7 @@ fn ac_tabs_34_a_tab_is_pinned_from_its_menu_and_named_there() {
 
     // The tab that is not in front.
     app.driver.right_click(&format!("tabs.tab:{first}"));
-    let all = [
-        "Rename tab…",
-        "Copy path of tab",
-        "Pin tab",
-        "Close other tabs",
-        "Close tab",
-    ];
+    let all = ["Edit…", "Copy path", "Pin", "Close others", "Close"];
     assert_eq!(titles(&mut app), all);
     assert_eq!(app.read(|r, _| r.active_tab().map(str::to_owned)), Some(second.clone()));
     choose(&mut app, "tab.pin");
@@ -59,19 +50,23 @@ fn ac_tabs_34_a_tab_is_pinned_from_its_menu_and_named_there() {
 
     // From its row, by the pointer and by the menu key.
     app.driver.right_click(&row(&first));
-    assert!(titles(&mut app).contains(&"Unpin tab".to_owned()));
+    assert!(titles(&mut app).contains(&"Unpin".to_owned()));
     app.driver.keys("escape");
     focus_row(&mut app, &row(&first));
     app.driver.keys("shift-f10");
-    assert!(titles(&mut app).contains(&"Unpin tab".to_owned()));
+    assert!(titles(&mut app).contains(&"Unpin".to_owned()));
     choose(&mut app, "tab.pin");
     app.wait("the section to go", |a| !has(a, "panel.pinned"));
 
     // The palette is about the tab in front.
     app.driver.keys("ctrl-shift-p").type_text("pin tab");
-    let found = menu(&mut app).into_iter().find(|(id, _)| id == "tab.pin");
-    assert_eq!(found.map(|(_, title)| title).as_deref(), Some("Pin tab"));
-    choose(&mut app, "tab.pin");
+    let found = app.read(|r, cx| {
+        let palette = r.palette().expect("the palette").read(cx).palette();
+        let row = palette.items().iter().find(|row| row.id == "tab.pin");
+        row.map(|row| row.title.to_string())
+    });
+    assert_eq!(found.as_deref(), Some("Pin tab"));
+    app.driver.click("palette.row:tab.pin");
     app.wait("the row of the tab in front", |a| has(a, &row(&second)));
 
     // Renaming and closing from a menu mean its tab, not the one in front.
@@ -145,9 +140,12 @@ fn ac_tabs_38_39_40_a_tab_beside_another_the_others_closed_and_one_moved() {
     });
     app.driver.right_click(&format!("tabs.tab:{}", before[1]));
     choose(&mut app, "tab.to_worktree");
-    let rows = menu(&mut app);
+    let rows = app.read(|r, cx| {
+        let palette = r.palette().expect("the worktrees").read(cx).palette();
+        palette.items().iter().map(|row| row.id.to_string()).collect::<Vec<_>>()
+    });
     assert_eq!(rows.len(), 1, "the one it is in is no place to go: {rows:?}");
-    choose(&mut app, &rows[0].0);
+    app.driver.click(&format!("palette.row:{}", rows[0]));
     app.wait("the tab to go", |a| ids(a) == [&before[0], &new].map(String::clone));
     let list = home.cli(&["terminal", "list", "--worktree", &place], &[]);
     assert_eq!(

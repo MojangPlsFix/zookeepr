@@ -434,7 +434,7 @@ impl RootView {
             let _ = weak.update(cx, |view, cx| view.set_hosts(hosts, cx));
         })
         .detach();
-        self.replace_leaving();
+        self.replace_leaving(cx);
         self.servers.dialog = Some(view);
         cx.notify();
     }

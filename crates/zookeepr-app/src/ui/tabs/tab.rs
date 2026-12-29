@@ -14,6 +14,7 @@ use crate::ui::theme::{self, Hairlines as _};
 use crate::ui::{
     fonts::ui_font,
     icons::icon_hovered,
+    menu,
     test_ids::{ui_focus_id, ui_id},
 };
 use crate::vm::metrics::ZoomStep;
@@ -99,6 +100,7 @@ impl Tabs {
         let ink = tone_color(self.model.tone(tab));
         let id = tab.id.clone();
         let element_id = tab.element_id();
+        let owner = element_id.clone();
         let handle = self
             .focus
             .get(&id)
@@ -173,6 +175,7 @@ impl Tabs {
             // The right padding, and the room of the button where the tab always has one.
             .child(div().flex_none().w(px(end_width(keeps_end))))
             .children(close)
+            .children(menu::stand(&element_id, cx))
             // The ring's right side is the tab's own right hairline turned `muted`, so the focused tab shows one loop
             // and no hairline beside it (AC-A11Y-05).
             .when(ring, |d| {
@@ -211,7 +214,10 @@ impl Tabs {
             // On the press, as every menu.
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(move |_, _, _, cx| cx.emit(TabsEvent::Menu(menu_id.clone()))),
+                cx.listener(move |_, _, _, cx| {
+                    menu::from(&owner, cx);
+                    cx.emit(TabsEvent::Menu(menu_id.clone()));
+                }),
             )
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                 // A close button that goes away with the hover reports no leave of its own.

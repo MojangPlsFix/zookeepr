@@ -32,6 +32,7 @@ use crate::{
         actions::is_menu_key,
         fonts::ui_font,
         icons::icon,
+        menu,
         root::UiZoom,
         test_ids::{ui_focus_id, ui_id},
         theme::{self, Color},
@@ -87,7 +88,7 @@ fn tone_color(tone: Tone) -> Color {
 }
 
 /// Width of `text` in the tab title style (Geist regular at `size`, 13 at 100 %), logical px.
-fn text_width(window: &Window, text: &str, size: f32) -> f32 {
+pub(in crate::ui) fn text_width(window: &Window, text: &str, size: f32) -> f32 {
     if text.is_empty() {
         return 0.0;
     }
@@ -268,6 +269,10 @@ impl Tabs {
         }
         if is_menu_key(&event.keystroke) {
             cx.stop_propagation();
+            let tab = self.model.tabs().iter().find(|tab| tab.id == id);
+            if let Some(tab) = tab {
+                menu::from(&tab.element_id(), cx);
+            }
             cx.emit(TabsEvent::Menu(id.to_string()));
             return;
         }
@@ -437,6 +442,8 @@ impl Render for Tabs {
                     .id("tabs.add")
                     .size(px(ADD_BUTTON))
                     .hover(|s| s.bg(theme::FILL_HOVER))
+                    .when(menu::held("tabs.add", cx), |d| d.bg(theme::FILL_HOVER))
+                    .children(menu::stand("tabs.add", cx))
                     .tooltip(|window, cx| below(tooltip(TOOLTIP_NEW_TAB, cx), window, cx)),
                 "tabs.add",
                 Name::of(TOOLTIP_NEW_TAB),

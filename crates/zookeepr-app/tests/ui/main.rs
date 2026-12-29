@@ -34,6 +34,7 @@ mod key_focus;
 mod launch;
 mod layout;
 mod lost_focus;
+mod menus;
 mod motion;
 mod narrow;
 mod one_look;

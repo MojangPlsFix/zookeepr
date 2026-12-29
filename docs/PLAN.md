@@ -39,7 +39,7 @@ zookeepr is a local, terminal-first multiplexer for coding agents (Claude Code, 
 | G16 | Sibling worktree location | D33 | [Worktree create flow](#create-flow) |
 | G17 | Standard Windows build (native MSVC) | D17 | [Build](#build-ci-packaging-dev-setup) |
 | G18 | Apache-2.0, Herdr code reusable | D19 | [Repository layout](#repository-layout) |
-| G19 | Keyboard-first, palette instead of menus | D29 | [Keybindings](#keybindings) |
+| G19 | Keyboard-first: the palette for what is typed, small menus for what is picked | D29 | [Keybindings](#keybindings) |
 | G20 | Survey other ADEs before deciding | — | [What we take](#what-we-take-from-herdr--orca--other-ades-and-what-we-cut) (`research/other-ades.md`) |
 
 ### Non-goals (D2)
@@ -654,7 +654,9 @@ Logo (D28a, chosen): **"On the terminal"** (`mockups/logo/zookeepr-mark.svg` wit
 
 ### Palette and action registry (D29)
 
-`Ctrl+Shift+P`, 560 px, top-centred, with a black modal scrim: actions (with key hints), jump (`env › project › worktree › tab`, agents, attention items), prompts (new worktree source and name, add project with path completion via `fs.complete`, rename tab, confirmations, start stopped distro), new-tab chooser, usage details, reorder project/worktree, `Open settings`, `Open config file`, `Reload config`, `Open logs folder`, `Quit and stop all terminals`. Registry: `struct ActionDef { id: &'static str, title, keys: &'static [&'static str], ctx: Global|Terminal|List|Palette }`; ids equal CLI method names where a CLI verb exists (`worktree.create`, `agent.wait`, `usage.refresh`); keys rebindable or `"none"` in `[keys]`. Dispatch: palette → global → focused list → terminal; one root `on_key_down` matcher (avoid GPUI keymap pitfalls, Herdr G11).
+`Ctrl+Shift+P`, 560 px, top-centred, with a black modal scrim: actions (with key hints), jump (`env › project › worktree › tab`, agents, attention items), prompts (new worktree source and name, add project with path completion via `fs.complete`, rename tab, start stopped distro), usage details, reorder project/worktree, `Open settings`, `Open config file`, `Reload config`, `Open logs folder`, `Quit and stop all terminals`. Registry: `struct ActionDef { id: &'static str, title, keys: &'static [&'static str], ctx: Global|Terminal|List|Palette }`; ids equal CLI method names where a CLI verb exists (`worktree.create`, `agent.wait`, `usage.refresh`); keys rebindable or `"none"` in `[keys]`. Dispatch: palette → global → focused list → terminal; one root `on_key_down` matcher (avoid GPUI keymap pitfalls, Herdr G11).
+
+**The small menu** (user, 2026-12-29; AC-MENU-01 to 06): where one only picks, `ui/menu.rs` opens at the pointer, at the row of the keyboard or under a button, as wide as its rows and without a scrim. A view says what a menu belongs to (`menu::from`, `menu::under`) in the event that asks for it; the root (`ui/root/menus.rs`) opens it, and the thing draws itself as held and tells where it stands. Its list is that of the select boxes (`ui/pick_list.rs`, `vm/pick_list.rs`).
 
 **Search (D30b):** one palette mode over all environments the rail shows. Nothing typed: the open tabs by recency. A query matches tabs by title, harness, worktree or agent status message, projects by name or alias, and worktrees by name, alias or branch; rows it names come before tabs found only by place or message, and tabs before projects and worktrees. `Ctrl+Shift+O` opens it; `Ctrl+Shift+S` opens the project filter. The palette and new-worktree flow expose new, local and remote branch sources and reuse existing checkouts.
 

@@ -497,7 +497,10 @@ fn ac_tabs_21_new_tab_chooser_rows() {
                     on_path: ["shell", "claude", "codex", "omp"].contains(&harness.id()),
                 })
                 .collect();
-            let mut palette = Palette::open(Mode::NewTab, jump::harness_items(&entries, &Keymap::defaults()));
+            let mut palette = Palette::open(
+                Mode::Pick("New tab"),
+                jump::harness_items(&entries, &Keymap::defaults()),
+            );
             palette.select(&jump::harness_key(Harness::Claude));
             let mut t = open(palette, false, no_paths);
             assert_eq!(
@@ -543,7 +546,7 @@ fn ac_tabs_31_opencode_in_the_chooser() {
                 .map(|harness| ChooserEntry { harness, on_path: true })
                 .collect();
             let keymap = Keymap::defaults();
-            let mut palette = Palette::open(Mode::NewTab, jump::harness_items(&entries, &keymap));
+            let mut palette = Palette::open(Mode::Pick("New tab"), jump::harness_items(&entries, &keymap));
             palette.select("harness:opencode");
             let mut t = open(palette, false, no_paths);
             assert_eq!(t.rows().last().map(String::as_str), Some("harness:opencode"));
@@ -556,7 +559,7 @@ fn ac_tabs_31_opencode_in_the_chooser() {
             let (bound, warnings) = Keymap::from_config(&keys, DEFAULT_KEYS.iter().map(|(id, _)| *id));
             assert!(warnings.is_empty(), "{warnings:?}");
             let mut t = open(
-                Palette::open(Mode::NewTab, jump::harness_items(&entries, &bound)),
+                Palette::open(Mode::Pick("New tab"), jump::harness_items(&entries, &bound)),
                 false,
                 no_paths,
             );

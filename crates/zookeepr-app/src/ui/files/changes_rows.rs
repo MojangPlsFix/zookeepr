@@ -19,6 +19,7 @@ use crate::icons::Icon;
 use crate::ui::actions::is_menu_key;
 use crate::ui::fonts::ui_font;
 use crate::ui::icons::icon;
+use crate::ui::menu;
 use crate::ui::root::UiZoom;
 use crate::ui::tabs::{keep_focus, note_tooltip, tooltip};
 use crate::ui::test_ids::{ui_focus_id, ui_id};
@@ -43,6 +44,11 @@ pub(super) const COMMENTED: &str = "has comments";
 const UNSTAGE: &str = "Unstage";
 const HEADING_WEIGHT: u16 = 500;
 
+/// The id of the row `key`.
+fn row_id(key: &Key) -> String {
+    format!("changes.row:{}", key.ui_key())
+}
+
 impl FilesList {
     /// `Not committed` and `Against main ⌄`; the second one chosen again opens the list of branches.
     fn scope_bar(&self, zoom: ZoomStep, window: &Window, cx: &mut Context<Self>) -> AnyElement {
@@ -64,6 +70,7 @@ impl FilesList {
                     (0, _) => Against::Commit,
                     (_, Some(base)) if !on => Against::Branch(base.clone()),
                     _ => {
+                        menu::under(id, cx);
                         this.hub.update(cx, |_, cx| cx.emit(HubEvent::Run(CHOOSE_BASE)));
                         return;
                     }
@@ -89,6 +96,7 @@ impl FilesList {
                 .text_color(if on { theme::FG_STRONG } else { theme::MUTED })
                 .when(on, |d| d.bg(theme::FILL_SELECTED))
                 .when(!on, |d| d.hover(|s| s.bg(theme::FILL_HOVER)))
+                .children(menu::stand(id, cx))
                 .child(name(text.into()))
                 .when(at == 1, |d| {
                     d.child(icon(Icon::ChevronDown, look::ICON_SMALL, theme::MUTED))
@@ -213,7 +221,7 @@ impl FilesList {
         if is_menu_key(&event.keystroke) {
             if let Some(Key::File(id)) = key {
                 cx.stop_propagation();
-                self.open_menu(&id.path, cx);
+                self.open_menu(&row_id(&Key::File(id.clone())), &id.path, cx);
             }
             return;
         }
@@ -325,7 +333,11 @@ impl FilesList {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let zoom = UiZoom::get(cx);
-        let id = format!("changes.row:{}", of.key.ui_key());
+        let id = row_id(&of.key);
+        let state = RowState {
+            hovered: state.hovered || menu::held(&id, cx),
+            ..state
+        };
         let files = self.hub.read(cx).files();
         let list = &files.list;
         let small = px(zoom.scaled(look::SMALL_TEXT));
@@ -409,7 +421,7 @@ impl FilesList {
         };
         let shows = state.hovered || state.cursor;
         let actions = shows.then(|| self.change_actions(&id, &of.key, state, cx));
-        let (click, menu, hover) = (of.key.clone(), of.key.clone(), of.key.clone());
+        let (click, menu, hover, owner) = (of.key.clone(), of.key.clone(), of.key.clone(), id.clone());
         let line = row(&id, of.level, state, zoom)
             .role(Role::TreeItem)
             .aria_label(label)
@@ -432,10 +444,11 @@ impl FilesList {
                     this.hub
                         .update(cx, |hub, cx| hub.act(cx, |files, _| files.list.set_cursor(&key)));
                     if let Key::File(id) = &menu {
-                        this.open_menu(&id.path, cx);
+                        this.open_menu(&owner, &id.path, cx);
                     }
                 }),
             )
+            .children(menu::stand(&id, cx))
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                 let (key, hovered) = (hover.clone(), *hovered);
                 this.hub

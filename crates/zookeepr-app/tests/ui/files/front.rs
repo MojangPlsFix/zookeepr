@@ -13,6 +13,7 @@ use super::live::Repo;
 use crate::conn::{App, Home};
 use crate::harness::config::MemConfig;
 use crate::key_focus::foreground;
+use crate::menus;
 use crate::root_wiring::through_root::config;
 
 fn active(a: &mut App) -> Option<String> {
@@ -136,13 +137,10 @@ fn a_path_stands_apart_from_a_half_typed_word() {
     repo.app.driver.click("files.tree.row:a.txt");
     repo.wait("the file", |a| a.driver.layout().has_id("page.more"));
     repo.app.driver.click("page.more");
-    let title = repo.app.read(|r, cx| {
-        let palette = r.palette().expect("the menu").read(cx).palette();
-        let row = palette.items().iter().find(|item| item.id == "file.give");
-        row.expect("a row").title.to_string()
-    });
-    assert!(title.starts_with("Give file to ") && !title.contains('…'), "{title}");
-    repo.app.driver.type_text("give file").keys("enter");
+    let (rows, _) = menus::open(&mut repo.app.driver).expect("the menu");
+    let title = rows.into_iter().find(|(id, _)| id == "file.give").expect("a row").1;
+    assert!(title.starts_with("Give to ") && !title.contains('…'), "{title}");
+    menus::choose(&mut repo.app.driver, "file.give");
     // It says so once it read the words with the path behind them.
     repo.app.wait("the path after a space", |a| {
         a.screen().is_some_and(|s| s.contains("given"))

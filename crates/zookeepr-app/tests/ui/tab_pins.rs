@@ -110,19 +110,9 @@ fn ac_files_06_the_tab_of_a_file_stands_beside_the_terminal_it_was_opened_from()
 
     // Its menu is its file's, and closes it; right-click and `Enter` do not.
     app.driver.right_click("tabs.page");
-    let drawn = app.driver.layout();
-    let mut rows: Vec<_> = drawn
-        .ids
-        .iter()
-        .filter(|row| row.id.starts_with("palette.row:"))
-        .collect();
-    rows.sort_by(|a, b| a.bounds.y.total_cmp(&b.bounds.y));
-    let ids: Vec<&str> = rows
-        .iter()
-        .map(|row| row.id.trim_start_matches("palette.row:"))
-        .collect();
-    assert!(ids.contains(&"file.copy_path"), "{ids:?}");
-    assert_eq!(ids.last(), Some(&"tab.close"));
+    let ids = crate::menus::ids(&mut app.driver);
+    assert!(ids.iter().any(|id| id == "file.copy_path"), "{ids:?}");
+    assert_eq!(ids.last().map(String::as_str), Some("tab.close"));
     choose(&mut app, "tab.close");
     assert_eq!(strip(&mut app), [&a, &b, &c].map(String::clone));
 

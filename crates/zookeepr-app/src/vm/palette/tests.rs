@@ -121,30 +121,33 @@ fn groups_sort_first_and_headings_need_a_mix() {
 
 #[test]
 fn a_chooser_refresh_keeps_a_still_listed_selection() {
-    let mut p = Palette::open(Mode::NewTab, items(&["harness:shell", "harness:codex", "harness:pi"]));
+    let mut p = Palette::open(
+        Mode::Pick("Which one"),
+        items(&["harness:shell", "harness:codex", "harness:pi"]),
+    );
     p.select("harness:codex");
     p.replace_chooser(
-        &Mode::NewTab,
+        &Mode::Pick("Which one"),
         items(&["harness:shell", "harness:claude", "harness:codex"]),
     );
     assert_eq!(p.items().len(), 3);
     assert_eq!(p.selected().map(|i| i.id.to_string()).as_deref(), Some("harness:codex"));
-    p.replace_chooser(&Mode::NewTab, items(&["harness:shell", "harness:claude"]));
+    p.replace_chooser(&Mode::Pick("Which one"), items(&["harness:shell", "harness:claude"]));
     assert_eq!(p.selected().map(|i| i.id.to_string()).as_deref(), Some("harness:shell"));
     let mut other = Palette::open(Mode::Commands, items(&["a"]));
-    other.replace_chooser(&Mode::NewTab, items(&["b", "c"]));
+    other.replace_chooser(&Mode::Pick("Which one"), items(&["b", "c"]));
     assert_eq!(other.items().len(), 1, "another step is left alone");
 }
 
 #[test]
 fn select_by_key() {
-    let mut p = Palette::open(Mode::NewTab, items(&["harness:shell", "harness:codex"]));
+    let mut p = Palette::open(Mode::Pick("Which one"), items(&["harness:shell", "harness:codex"]));
     p.select("harness:codex");
     assert_eq!(p.selected_index(), Some(1));
     p.select("harness:pi");
     assert_eq!(p.selected_index(), Some(1), "an absent key keeps the selection");
     assert_eq!(p.handle(PaletteKey::Enter), run("harness:codex"));
-    assert_eq!(p.mode().placeholder(), NEW_TAB_PLACEHOLDER);
+    assert_eq!(p.mode().placeholder(), "Which one");
     assert_eq!(p.mode().path(), None);
 }
 

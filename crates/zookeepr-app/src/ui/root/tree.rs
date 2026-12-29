@@ -6,8 +6,7 @@ use zookeepr_proto::model::{ProjectView, Worktree};
 
 use super::editing::GROUP_REMOVE;
 use super::{PROJECT_REMOVE, RootEvent, RootView, WORKTREE_REMOVE};
-use crate::ui::{actions, projects::ProjectsEvent};
-use crate::vm::palette::{Mode, Palette};
+use crate::ui::projects::ProjectsEvent;
 use crate::vm::tree::{Reorder, RowKey, row_actions};
 
 impl RootView {
@@ -105,13 +104,14 @@ impl RootView {
         }
     }
 
-    /// A row's `⋯` (AC-TREE-12): the palette of the actions that run on that row now (the tree's cursor is on it).
+    /// The menu of a row (AC-TREE-12): what can be done with it now (the tree's cursor is on it).
     fn open_row_actions(&mut self, key: &RowKey, window: &mut Window, cx: &mut Context<Self>) {
-        let worktrees = self.projects.read(cx).tree().has_worktrees(key);
-        let items = actions::listed_items(row_actions(key, worktrees), &self.keymap, &|id| self.handles(id, cx));
-        if !items.is_empty() {
-            self.open_palette(Palette::open(Mode::Commands, items), window, cx);
-            self.menu_project = self.projects.read(cx).tree().project_of(key).map(str::to_owned);
+        let tree = self.projects.read(cx).tree();
+        let (worktrees, project) = (tree.has_worktrees(key), tree.project_of(key).map(str::to_owned));
+        let name = tree.name_of(key).to_owned();
+        let items = self.menu_items(row_actions(key, worktrees), cx);
+        if self.open_menu(&name, items, 0, window, cx) {
+            self.menu_project = project;
         }
     }
 

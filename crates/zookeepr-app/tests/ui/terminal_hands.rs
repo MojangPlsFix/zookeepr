@@ -79,8 +79,8 @@ fn a_terminal_in_the_hands_of_the_user() {
     click(&mut app, (3, row), MouseButton::Right, 1, Modifiers::default());
     let row_id = |a: &mut App| {
         a.read(|r, cx| {
-            let palette = r.palette()?.read(cx).palette();
-            palette.selected().map(|row| row.id.to_string())
+            let menu = r.menu()?.read(cx);
+            Some(menu.items()[menu.marked()].id.to_string())
         })
     };
     app.wait("the menu", |a| {

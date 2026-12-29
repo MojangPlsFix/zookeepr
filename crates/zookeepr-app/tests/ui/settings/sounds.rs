@@ -181,7 +181,13 @@ fn ac_config_25_the_list_fits_every_window() {
         || {
             let text = include_str!("../../../../../docs/ui/ui-spec.toml");
             let sizes: toml::Table = text.parse().expect("the spec");
-            let spec = |key: &str| sizes["metrics"]["select"][key].as_integer().expect("a length") as f32;
+            let spec = |key: &str| {
+                ["select", "menu"]
+                    .into_iter()
+                    .find_map(|of| sizes["metrics"][of].get(key))
+                    .and_then(toml::Value::as_integer)
+                    .expect("a length") as f32
+            };
             for ((w, h), scale) in [
                 ((1280.0, 800.0), 1.0),
                 ((640.0, 360.0), 1.0),
