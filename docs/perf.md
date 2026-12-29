@@ -19,6 +19,19 @@ failed with 0.00 wakeups/s. The timed wait in the timer rows is the software ren
 Over budget for real: the binaries (`zookeepr` 11.61 MB of 10, `zookeepr-app` 41.19 MB of 40) and the warm first frame (p95
 303 ms of 300). Windows was not measured again: its numbers are those of alpha 1 below.
 
+## Counting the lines of every worktree (2026-12-29)
+
+20 dirty worktrees of one repository (2,000 files, 30 of them changed in each), a list refresh every 5 s as with agents at work, 40 s, debug build on
+Linux, processor time of the core and of the git processes it starts:
+
+| | Core | git |
+|---|---|---|
+| No window focused: nothing is counted | 0.1 s | 3.0 s |
+| A window focused (AC-GIT-34) | 0.5 s | 6.2 s |
+
+So the counts take 9 % of one core at most in this case, within the tenth they are held to; all 20 rows had their number after 12 s. One count is three git comparisons, about 0.1 s of processor
+time in the zookeepr repository. Without a focused window there are none.
+
 ## Binary sizes (alpha 7, 2026-12-28)
 
 MB are 10^6 bytes. Alpha 6 as released; the same code with the size profile of `Cargo.toml` and without GPUI's keyring and
