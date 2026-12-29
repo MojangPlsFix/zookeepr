@@ -51,9 +51,17 @@ fn kept_errors_are_written_as_this_version() {
 /// this build's with everything else in them.
 #[test]
 fn the_view_states_of_older_builds_are_taken_over() {
+    let mut now: serde_json::Value = serde_json::from_slice(&fixture(StateFile::Ui, 10)).expect("JSON");
+    now["version"] = 11.into();
+    let written = next_write::<UiState>(FILE_NAME, &fixture(StateFile::Ui, 10));
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&written).expect("JSON"),
+        now,
+        "before the tab of a file was kept"
+    );
     for with_ticks in [9, 8] {
         let mut now: serde_json::Value = serde_json::from_slice(&fixture(StateFile::Ui, with_ticks)).expect("JSON");
-        now["version"] = 10.into();
+        now["version"] = 11.into();
         let files = now["files"].as_object_mut().expect("files");
         files.remove("ticks").expect("files he had ticked as seen");
         let written = next_write::<UiState>(FILE_NAME, &fixture(StateFile::Ui, with_ticks));
@@ -64,7 +72,7 @@ fn the_view_states_of_older_builds_are_taken_over() {
         );
     }
     let mut now: serde_json::Value = serde_json::from_slice(&fixture(StateFile::Ui, 7)).expect("JSON");
-    now["version"] = 10.into();
+    now["version"] = 11.into();
     let written = next_write::<UiState>(FILE_NAME, &fixture(StateFile::Ui, 7));
     assert_eq!(
         serde_json::from_slice::<serde_json::Value>(&written).expect("JSON"),
@@ -72,7 +80,7 @@ fn the_view_states_of_older_builds_are_taken_over() {
         "before the files opened last were kept"
     );
     let mut now: serde_json::Value = serde_json::from_slice(&fixture(StateFile::Ui, 6)).expect("JSON");
-    now["version"] = 10.into();
+    now["version"] = 11.into();
     let written = next_write::<UiState>(FILE_NAME, &fixture(StateFile::Ui, 6));
     assert_eq!(
         serde_json::from_slice::<serde_json::Value>(&written).expect("JSON"),
@@ -80,7 +88,7 @@ fn the_view_states_of_older_builds_are_taken_over() {
         "before there were diagrams"
     );
     let mut now: serde_json::Value = serde_json::from_slice(&fixture(StateFile::Ui, 5)).expect("JSON");
-    now["version"] = 10.into();
+    now["version"] = 11.into();
     let written = next_write::<UiState>(FILE_NAME, &fixture(StateFile::Ui, 5));
     assert_eq!(
         serde_json::from_slice::<serde_json::Value>(&written).expect("JSON"),
@@ -223,10 +231,10 @@ fn an_older_file_migrates_instead_of_being_set_aside() {
 /// emptied, as the primary or as the `.bak`.
 #[test]
 fn a_newer_file_is_left_as_it_is() {
-    let current = String::from_utf8(fixture(StateFile::Ui, 10)).expect("utf-8");
+    let current = String::from_utf8(fixture(StateFile::Ui, 11)).expect("utf-8");
     let by_value = "holds data of a newer build";
     for (from, to, said) in [
-        ("\"version\": 10", "\"version\": 11", "version 11 is newer than 10"),
+        ("\"version\": 11", "\"version\": 12", "version 12 is newer than 11"),
         ("\"code\": [", "\"code\": [\n      \"pdf\",", by_value),
         ("\"zoom\": 2", "\"zoom\": 2, \"theme\": \"light\"", by_value),
         ("\"width\": 300", "\"width\": 300, \"side\": \"right\"", by_value),

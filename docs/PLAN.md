@@ -1277,7 +1277,7 @@ Every file zookeepr writes and reads back as state. The versions and the pure lo
 | `tabs.json` (+`.bak`) | 1 | core → next core | starts without closed tabs and typed options and never writes the file | ladder |
 | `clones.json` (+`.bak`) | 1 | core → next core | clones all the same, keeps its notes in memory and never writes the file | ladder |
 | `marks.json` (+`.bak`) | 1 | core → next core | starts without pins and the icons and colours of worktrees and tabs, and never writes the file | ladder |
-| `ui.json` (+`.bak`) | 10 | app → app | runs on defaults and never saves | the ladder migrates it in memory; the next save writes it, the old bytes in `.bak` |
+| `ui.json` (+`.bak`) | 11 | app → app | runs on defaults and never saves | the ladder migrates it in memory; the next save writes it, the old bytes in `.bak` |
 | `envs/native.json`, `envs/wsl-<hash8>.json`, `envs/ssh-<key>.json` (+`.bak`) | 2 | app → app | draws nothing cached for that environment and never saves it | as `ui.json` |
 
 **A newer file** has a higher `version`, or, at the reader's own version, an enum value the reader does not have, or a key or value that reading it and writing it back would drop. It is never renamed, rewritten or replaced with defaults, as the primary or as the `.bak`. Refusing rather than carrying unknown records along is what loses nothing when two builds take turns: a build that cannot interpret a record would still prune, reorder or reconcile the records around it. So **every change of what a file holds raises its version**, adds the ladder rung and a new fixture, and leaves the old fixtures; the unknown-value and unknown-key rules only catch a change that forgot to.

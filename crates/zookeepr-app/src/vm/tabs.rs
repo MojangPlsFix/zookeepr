@@ -12,7 +12,6 @@
 use zookeepr_proto::model::Style;
 
 use crate::icons::Icon;
-use crate::vm::command_sign::CommandSign;
 use crate::vm::rail::{Tone, Tooltip};
 
 // Metrics (`ui-spec [metrics.strip]`, `[metrics]`, `[limits]`; logical px at scale 1).
@@ -36,8 +35,6 @@ pub const COLLAPSED_LABEL_GAP: f32 = 4.0;
 pub const HARNESS_ICON: f32 = 14.0;
 /// Status glyph box (R10).
 pub const STATUS_GLYPH: f32 = 14.0;
-/// `metrics.strip.fresh_dot`: new output, in the middle of a tab's right padding.
-pub const FRESH_DOT: f32 = 5.0;
 /// Close `×`, `+` and caption glyphs (`metrics.icon_small`).
 pub const ICON_SMALL: f32 = 12.0;
 pub const HAIRLINE: f32 = 1.0;
@@ -115,10 +112,6 @@ pub struct TabInput {
     pub status: Option<TabStatus>,
     /// The agent's status message (`msg`), unsanitized; the glyph tooltip's second line (AC-STAT-16).
     pub msg: Option<String>,
-    /// How the shell's command goes, where no agent has a state.
-    pub command: Option<CommandSign>,
-    /// Something was printed since the user looked.
-    pub fresh: bool,
     /// The user pinned it: it stands before the others and does not scroll away.
     pub pinned: bool,
     /// The user's icon and colour, in the place of its program's.
@@ -233,9 +226,8 @@ pub enum TabsEvent {
     ResetZoom,
     /// The caption close button (Linux CSD; on Windows the OS sends the close request).
     CloseWindow,
-    /// A drag or `tab.move_left`/`tab.move_right` moved a tab and sent its order; the host's tab list follows the
-    /// strip ([`follow_strip`]).
-    Moved,
+    /// A drag or `tab.move_left`/`tab.move_right` moved a tab; the host's tab list follows the strip ([`follow_strip`]).
+    Moved(Moved),
 }
 
 /// The tabs of `strip` take the places they had in `list`, in its order. True when one moved.
@@ -274,12 +266,12 @@ mod pending;
 #[path = "tabs/title.rs"]
 mod title;
 use drag::Drag;
-pub use drag::DragEnd;
+pub use drag::{DragEnd, Moved};
 pub use edges::{Edge, Edges, Lined, MORE_GAP, MORE_PADDING_X, More, more_label, more_text, more_width};
 pub(crate) use harness::agents;
 pub use harness::{ACTIONS, AGENTS, Harness, KEYS, TITLES, around};
 pub use layout::{Files, LayoutInput, StripButton, StripLayout};
-pub use page::{PAGE, PageSpots, StripPage};
+pub use page::{PAGE, Spot, StripPage};
 pub use peek::{ASKED as PEEK_ASKED, Peek};
 pub use pending::{PENDING_PREFIX, PendingTab, PendingTabs};
 use title::{cut, full_title};
@@ -463,8 +455,6 @@ pub struct Tab {
     pub full_title: String,
     pub status: Option<TabStatus>,
     pub msg: Option<String>,
-    pub command: Option<CommandSign>,
-    pub fresh: bool,
     pub pinned: bool,
     pub style: Style,
     /// It shows a file or the changes, by this icon: none of a core's terminals.
@@ -473,11 +463,6 @@ pub struct Tab {
 }
 
 impl Tab {
-    /// Whether a sign stands behind its title, of its agent or its shell's command.
-    pub fn has_sign(&self) -> bool {
-        self.status.is_some() || self.command.is_some()
-    }
-
     /// The `tabs.tab:<id>` element id, `tabs.page` of the page's.
     pub fn element_id(&self) -> String {
         match self.page {
@@ -526,8 +511,6 @@ impl TabStrip {
                     full_title,
                     id: t.id,
                     harness: t.harness,
-                    command: t.command.filter(|_| t.status.is_none()),
-                    fresh: t.fresh,
                     pinned: t.pinned,
                     style: t.style,
                     page: None,
@@ -556,8 +539,9 @@ impl TabStrip {
         strip
     }
 
-    /// Takes a new daemon snapshot; the pointer stays over whatever tab it hovers, a drag in progress ends. False for
-    /// one that shows what the strip shows already: then nothing changes.
+    /// Takes a new daemon snapshot; the pointer stays over whatever tab it hovers, and a drag goes on while the
+    /// tabs are the same: a title or a sign may change meanwhile. False for one that shows what the strip shows already: then
+    /// nothing changes.
     pub fn set_input(&mut self, input: StripInput) -> bool {
         let mut next = TabStrip {
             widths: self.widths.clone(),
@@ -570,24 +554,26 @@ impl TabStrip {
         if next == *self {
             return false;
         }
+        let drag = next.drag.take().filter(|_| next.has_tabs_of(self));
         *self = TabStrip {
             widths: Vec::new(),
-            drag: None,
+            drag,
             ..next
         };
         true
     }
 
+    /// Whether the same tabs stand in the same places in `other`.
+    fn has_tabs_of(&self, other: &TabStrip) -> bool {
+        let ids = self.tabs.iter().map(|tab| &tab.id);
+        ids.eq(other.tabs.iter().map(|tab| &tab.id))
+    }
+
     /// What hovering `tab` says: its whole title, and on the second line where it is.
     pub fn tooltip(&self, tab: &Tab) -> Tooltip {
-        let place = self.place.clone();
-        let command = tab.command.map(CommandSign::words);
         Tooltip {
             title: tab.full_title.clone(),
-            note: match (place, command) {
-                (Some(place), Some(command)) => Some(format!("{place} · {command}")),
-                (place, command) => place.or(command),
-            },
+            note: self.place.clone(),
         }
     }
 
@@ -636,7 +622,7 @@ impl TabStrip {
         let tab = &self.tabs[i];
         tab_width(
             self.widths.get(i).copied().unwrap_or(0.0),
-            tab.has_sign(),
+            tab.status.is_some(),
             tab.active || tab.pinned,
         )
     }
@@ -687,7 +673,6 @@ impl TabStrip {
                         tab,
                         span,
                         status: self.tabs[tab].status,
-                        sign: self.tabs[tab].has_sign(),
                     })
                     .collect(),
                 ..Edges::default()
@@ -727,11 +712,6 @@ impl TabStrip {
         }
     }
 
-    /// The dot of new output, unless the user looks at the tab or its close button has taken the room.
-    pub fn shows_fresh(&self, tab: &Tab) -> bool {
-        tab.fresh && !tab.active && (tab.pinned || !self.shows_close(tab))
-    }
-
     /// Whether the width of `tab` has room for the button at its end ([`tab_width`]).
     pub fn keeps_end(&self, tab: &Tab) -> bool {
         tab.pinned || tab.active
@@ -742,7 +722,7 @@ impl TabStrip {
     pub fn end_fits(&self, i: usize) -> bool {
         let tab = &self.tabs[i];
         let title = self.widths.get(i).copied().unwrap_or(0.0);
-        let sign = tab.has_sign();
+        let sign = tab.status.is_some();
         self.keeps_end(tab) || content_width(title, sign, true) <= self.width(i)
     }
 

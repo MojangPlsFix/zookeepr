@@ -121,8 +121,6 @@ fn strip(active: &str) -> StripInput {
                 user_title: None,
                 status: t.status,
                 msg: None,
-                command: None,
-                fresh: false,
                 pinned: false,
                 style: Default::default(),
             })

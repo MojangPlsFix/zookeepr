@@ -434,13 +434,7 @@ impl Sink for Report {
     }
 
     fn flush_at(&self, _terminal: &TerminalId, at: Instant) {
-        // One time a terminal, the earliest: what waits longer is asked for again then.
-        let at = {
-            let mut info = lock(&self.info);
-            let at = info.flush.map_or(at, |before| before.min(at));
-            info.flush = Some(at);
-            at
-        };
+        lock(&self.info).flush = Some(at);
         self.host.flush_at(self.key, at);
     }
 

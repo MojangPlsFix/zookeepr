@@ -173,6 +173,7 @@ impl EnvConn {
         let gone: Vec<String> = gone.into_iter().map(|(id, _)| id).collect();
         for id in &gone {
             self.pace.forget(id);
+            self.commands.forget(id);
             self.plan.forget(id);
             if let Some(stream) = self.stream_of(id) {
                 self.streams.remove(&stream);

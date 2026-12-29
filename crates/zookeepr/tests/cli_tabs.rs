@@ -5,11 +5,9 @@ use std::fs;
 use std::path::Path;
 
 use serde_json::{Value, json};
-#[cfg(unix)]
-use zookeepr_proto::msg::EventBody;
 use zookeepr_testkit::Instance;
 #[cfg(unix)]
-use zookeepr_testkit::{PATIENCE, TestApp, wait_for};
+use zookeepr_testkit::{PATIENCE, wait_for};
 
 #[track_caller]
 fn ok(inst: &Instance, args: &[&str]) -> Value {
@@ -92,26 +90,4 @@ fn the_list_tells_how_the_last_command_went() {
     until(json!({"state": "running"}));
     ok(&inst, &["terminal", "send-key", &t, "ctrl+d"]);
     until(json!({"state": "ended", "code": 0}));
-}
-
-/// AC-TABS-42: what a program prints last is told too, though it comes within the second in which output was told already.
-#[cfg(unix)]
-#[test]
-fn the_last_output_is_told() {
-    let inst = Instance::builder().build();
-    inst.start_daemon_direct();
-    let dir = inst.path("src").join("app");
-    fs::create_dir_all(&dir).unwrap();
-    ok(&inst, &["project", "add", &s(&dir), "--folder"]);
-    let mut app = TestApp::connect(&inst);
-    app.subscribe();
-    let run = "printf a; sleep 0.1; printf b; sleep 1000";
-    ok(&inst, &["terminal", "new", "--cwd", &s(&dir), "--", "sh", "-c", run]);
-    app.until("a word for each second with output", |app| {
-        let told = app
-            .events
-            .iter()
-            .filter(|e| matches!(&e.body, EventBody::Activity { .. }));
-        told.count() == 2
-    });
 }
