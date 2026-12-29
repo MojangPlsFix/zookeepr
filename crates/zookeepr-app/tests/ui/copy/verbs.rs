@@ -4,11 +4,11 @@ use super::*;
 
 /// Imperative verbs an action title or button label may start with (AC-COPY-03): the statement's examples and
 /// the other verbs the app's actions use. A new verb is added here; a noun never is.
-const VERBS: [&str; 45] = [
+const VERBS: [&str; 48] = [
     "Close", "Open", "New", "Create", "Edit", "Rename", "Move", "Remove", "Next", "Previous", "Add", "Search",
     "Reload", "Restart", "Resume", "Start", "Quit", "Save", "Cancel", "Choose", "Hide", "Show", "Reset", "Set up",
     "Update", "Manage", "Filter", "Focus", "Toggle", "Zoom", "Scroll", "Find", "Check", "Compare", "Stage", "Unstage",
-    "Give", "Copy", "Comment", "Mark", "Ask", "Reopen", "Pin", "Unpin", "Clear",
+    "Give", "Copy", "Comment", "Mark", "Ask", "Reopen", "Pin", "Unpin", "Clear", "Enter", "Leave", "Undo",
 ];
 
 fn starts_with_verb(label: &str) -> bool {

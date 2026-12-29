@@ -15,7 +15,7 @@ use crate::notify_sys;
 use crate::tray_sys::Sink;
 use crate::ui::window::AppConfig;
 use crate::vm::agents::{Session, with_latest_msgs};
-use crate::vm::attention::{Facts, Notifier, Now, Order, Route, click_target};
+use crate::vm::attention::{Facts, Kind, Notifier, Now, Order, Route, click_target};
 use crate::vm::rail::env_label;
 use crate::vm::trust;
 use zookeepr_proto::notify::Attention;
@@ -58,8 +58,8 @@ fn server_label(conn: &EnvConn) -> Option<String> {
 }
 
 impl RootView {
-    /// An `attention` or `notify` update from environment `env`: a toast unless `notify.os_toasts` is off, the
-    /// user sees the terminal ([`RootView::sees`]) in the focused window (`focused`) or a `notify` is rate-limited.
+    /// An `attention`, `command_ended` or `notify` update from environment `env`: a toast unless the user wants none, the
+    /// user sees the terminal ([`RootView::sees`]) in the focused window (`focused`) or it is rate-limited; with it its sound.
     pub(super) fn raise_toast(&mut self, env: usize, update: &Update, focused: bool, cx: &mut Context<Self>) {
         if !cx.has_global::<Toasts>() {
             return;
@@ -70,28 +70,39 @@ impl RootView {
         let server = server_label(conn);
         let terminal = match update {
             Update::Attention(attention) => Some(attention.terminal.as_str()),
+            Update::CommandEnded(ended) => Some(ended.terminal.as_str()),
             Update::Notify(notify) => notify.terminal.as_ref().map(|t| t.as_str()),
             _ => return,
         };
+        let kind = match update {
+            Update::Attention(attention) => Kind::of(attention.reason),
+            Update::CommandEnded(ended) => Kind::of_command(ended),
+            _ => Kind::Notify,
+        };
         let watched = focused && terminal.is_some_and(|terminal| self.sees(&env_id, terminal));
         let sessions = self.toast_sessions(cx);
+        let now_ms = self.now_ms(cx);
+        let notify = &AppConfig::get(cx).config().notify;
         let facts = Facts {
-            enabled: AppConfig::get(cx).config().notify.os_toasts,
+            enabled: notify.wants(kind),
+            sounds: notify.sound,
             watched,
-            now_ms: self.now_ms(cx),
+            now_ms,
             session: terminal.and_then(|t| sessions.iter().find(|x| x.env == env_id && x.tab == t)),
             server: server.as_deref(),
         };
-        cx.update_global::<Toasts, _>(|toasts, _| {
+        let raised = cx.update_global::<Toasts, _>(|toasts, _| {
             let toast = match update {
                 Update::Attention(attention) => toasts.notifier.on_attention(&env_id, attention, facts),
+                Update::CommandEnded(ended) => toasts.notifier.on_command(&env_id, ended, facts),
                 Update::Notify(notify) => toasts.notifier.on_notify(&env_id, notify, facts),
                 _ => None,
             };
-            if let Some(toast) = toast {
-                (toasts.platform)(Order::Show(toast));
-            }
+            toast.map(|toast| (toasts.platform)(Order::Show(toast))).is_some()
         });
+        if raised {
+            Self::sound(kind, now_ms, cx);
+        }
     }
 
     /// Delivers the `attention` events that waited for their terminal to be listed, now that it may be.
@@ -100,7 +111,7 @@ impl RootView {
             return;
         }
         let sessions = self.toast_sessions(cx);
-        let enabled = AppConfig::get(cx).config().notify.os_toasts;
+        let notify = AppConfig::get(cx).config().notify.clone();
         let now_ms = self.now_ms(cx);
         let envs = self.session.iter().flat_map(|s| &s.envs);
         let servers: HashMap<&str, String> = envs
@@ -109,18 +120,25 @@ impl RootView {
         let facts_of = |env: &str, attention: &Attention| {
             let terminal = attention.terminal.as_str();
             Facts {
-                enabled,
+                enabled: notify.wants(Kind::of(attention.reason)),
+                sounds: notify.sound,
                 watched: focused && self.sees(env, terminal),
                 now_ms,
                 session: sessions.iter().find(|x| x.env == env && x.tab == terminal),
                 server: servers.get(env).map(String::as_str),
             }
         };
-        cx.update_global::<Toasts, _>(|toasts, _| {
-            for toast in toasts.notifier.retry_deferred(facts_of) {
+        let raised = cx.update_global::<Toasts, _>(|toasts, _| {
+            let raised = toasts.notifier.retry_deferred(facts_of);
+            let kinds: Vec<Kind> = raised.iter().map(|toast| toast.kind).collect();
+            for toast in raised {
                 (toasts.platform)(Order::Show(toast));
             }
+            kinds
         });
+        for kind in raised {
+            Self::sound(kind, now_ms, cx);
+        }
     }
 
     /// Takes back the toasts that are answered, and with `looks` (the window has the focus, and what it shows is

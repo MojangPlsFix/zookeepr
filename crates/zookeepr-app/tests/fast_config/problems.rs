@@ -123,16 +123,16 @@ fn wrong_values_fall_back_alone_to_the_values_before() {
 /// A shortcut that is none, that D29 does not allow or that two actions want.
 #[test]
 fn bad_and_clashing_shortcuts() {
-    let before = good("[keys]\n\"tab.close\" = \"Ctrl+Shift+J\"\n");
+    let before = good("[keys]\n\"tab.close\" = \"Ctrl+Shift+Y\"\n");
     for (line, shown, chord) in [
         (
             "\"tab.close\" = \"Ctrl+Hyper+J\"",
-            "\"Ctrl+Hyper+J\" is not a shortcut for \"tab.close\". Using Ctrl+Shift+J.",
-            Some("Ctrl+Shift+J"),
+            "\"Ctrl+Hyper+J\" is not a shortcut for \"tab.close\". Using Ctrl+Shift+Y.",
+            Some("Ctrl+Shift+Y"),
         ),
         (
             "\"tab.new\" = \"Alt+1\"",
-            "Alt+1 cannot be the shortcut for \"tab.new\": only Ctrl+Shift with a key, Ctrl+Tab and the zoom keys can. \
+            "Alt+1 cannot be the shortcut for \"tab.new\": only Ctrl+Shift with a key, Ctrl+Tab, F11 and the zoom keys can. \
              Using Ctrl+Shift+T.",
             None,
         ),
@@ -143,7 +143,7 @@ fn bad_and_clashing_shortcuts() {
         ),
         (
             "\"config.open\" = \"F5\"",
-            "F5 cannot be the shortcut for \"config.open\": only Ctrl+Shift with a key, Ctrl+Tab and the zoom keys can. \
+            "F5 cannot be the shortcut for \"config.open\": only Ctrl+Shift with a key, Ctrl+Tab, F11 and the zoom keys can. \
              It is ignored.",
             None,
         ),

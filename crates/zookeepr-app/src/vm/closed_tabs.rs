@@ -4,8 +4,8 @@ use zookeepr_proto::closed::ClosedTab;
 use zookeepr_proto::ids::TerminalId;
 
 use crate::vm::new_worktree::age;
+use crate::vm::notice::{Notice, NoticeKind};
 use crate::vm::palette::{Group, Lead, Line, PaletteItem};
-use crate::vm::remove::{Notice, NoticeKind};
 use crate::vm::tabs::Harness;
 
 /// What a row's key starts with; the closed tab's id follows.

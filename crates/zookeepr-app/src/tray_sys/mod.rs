@@ -17,9 +17,14 @@ use crate::vm::tray::menu::View;
 #[cfg(windows)]
 mod dark_menu;
 #[cfg(target_os = "linux")]
+pub mod launcher;
+#[cfg(target_os = "linux")]
 pub mod linux;
 #[cfg(windows)]
 mod net;
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub mod taskbar;
 #[cfg(windows)]
 pub mod windows;
 

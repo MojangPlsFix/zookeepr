@@ -239,6 +239,7 @@ impl Host {
             | Action::Paste { .. }
             | Action::Agents(_)
             | Action::CloseOthers(_)
+            | Action::RestartAgent { .. }
             | Action::UpdateFirst { .. } => {}
         }
     }

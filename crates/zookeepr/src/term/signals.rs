@@ -12,6 +12,7 @@ use zookeepr_vt::Terminal;
 
 use super::line::{Line, Typed};
 use super::look::{self, Around, Composer, Look, Place};
+use super::ran::{Ran, Runs};
 use super::session::Mark;
 use super::waiting::{Commands, Finder};
 use crate::pty::Exit;
@@ -83,6 +84,10 @@ pub struct State {
     prompted: bool,
     /// The last key was the Ctrl+C of [`State::line_empty`].
     ended: bool,
+    /// The command of the user's that runs in the shell.
+    runs: Option<Runs>,
+    /// One of those that ended, until it is told.
+    ran: Option<Ran>,
 }
 
 /// Ends a begun key in bash, zsh and fish, in their vi modes too (tried: Ctrl+G does not in bash's), and leaves an empty
@@ -341,7 +346,19 @@ impl Signals {
             }
             Mark::CommandEnd { .. } => {}
         }
-        state.commands.mark(mark, now)
+        let told = state.commands.mark(mark, now);
+        match told {
+            // One that another agent had typed there is waited for by that agent.
+            Some(CommandState::Running) => state.runs = (!state.typed_for).then(|| Runs::since(now)),
+            Some(CommandState::Ended { code }) => state.ran = state.runs.take().and_then(|runs| runs.ended(code, now)),
+            _ => {}
+        }
+        told
+    }
+
+    /// The long command that the last mark ended.
+    pub(crate) fn ran(&self) -> Option<Ran> {
+        self.lock().ran.take()
     }
 
     /// The agent there began a turn at `now`: it took what Enter sent. Returns whether that ends anything.
@@ -364,6 +381,9 @@ impl Signals {
             if state.anchored {
                 // Without it the wait looks at more.
                 let _ = vt.follow_anchor(bytes);
+            }
+            if let Some(runs) = &mut state.runs {
+                runs.look(vt);
             }
             let entering = state.commands.entering(now).is_some();
             let prompted = std::mem::take(&mut state.prompted);

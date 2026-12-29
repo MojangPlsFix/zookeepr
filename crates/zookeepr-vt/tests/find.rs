@@ -377,3 +377,21 @@ fn a_marked_prompt_tells_whether_something_is_typed_at_it() {
     assert_eq!(t.prompt_input_empty().unwrap(), None);
     assert!(t.has_prompts().unwrap());
 }
+
+/// AC-NOTIF-23: what was typed is read above what its command prints, over the rows it wrapped to, without the prompt before
+/// and beside it; the line of an earlier prompt is not mistaken for it.
+#[test]
+fn the_line_whose_command_began_is_read_from_the_screen() {
+    let mut t = term(12, 8);
+    let read = |t: &zookeepr_vt::Terminal, max| t.typed_line(max).unwrap();
+    assert_eq!(read(&t, 99), None);
+    t.write(b"\x1b]133;A\x07$ \x1b]133;B\x07ls\r\n\x1b]133;C\x07out\r\n\x1b]133;D;0\x07");
+    assert_eq!(read(&t, 99).as_deref(), Some("ls"));
+    // Two lines of prompt, one drawn at the right, a line that wraps and one that goes on.
+    t.write(b"\x1b]133;A\x07top\r\n$ \x1b]133;P;k=r\x07\x1b[10Gzz\x1b[3G\x1b]133;B\x07");
+    t.write("npm\x1b[K\r\n\x1b]133;P;k=s\x07> \x1b]133;B\x07run bü1234567\r\n\x1b]133;C\x07more\r\n".as_bytes());
+    assert_eq!(read(&t, 99).as_deref(), Some("npm run bü1234567"));
+    assert_eq!(read(&t, 5).as_deref(), Some("npm r"));
+    t.write(b"\x1b[?1049h");
+    assert_eq!(read(&t, 99), None, "a program draws");
+}

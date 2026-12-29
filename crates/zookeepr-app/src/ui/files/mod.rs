@@ -12,4 +12,4 @@ mod pictures;
 mod rows;
 mod tick;
 
-pub use rows::{DraggedFile, counts, plain};
+pub use rows::{DraggedFile, Ghost, ahead_behind, counts, plain};

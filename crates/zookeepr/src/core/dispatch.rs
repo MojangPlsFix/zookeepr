@@ -18,8 +18,8 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use zookeepr_proto::agent::{
-    AGENT_LIST, AGENT_MARK_UNREAD, AGENT_OUTPUT, AGENT_REPORT_SESSION, AGENT_SEND, AGENT_SPAWN, AGENT_WAIT, AgentList,
-    AgentSpawn, AgentWait, SessionReport,
+    AGENT_LIST, AGENT_MARK_UNREAD, AGENT_OUTPUT, AGENT_REPORT_SESSION, AGENT_RESTART, AGENT_SEND, AGENT_SPAWN,
+    AGENT_WAIT, AgentList, AgentSpawn, AgentWait, SessionReport,
 };
 use zookeepr_proto::app_ask::{APP_ANSWER, APP_ASK};
 use zookeepr_proto::clone::{PROJECT_CLONE, PROJECT_CLONE_CANCEL, PROJECT_CLONE_PLAN};
@@ -53,8 +53,8 @@ use zookeepr_proto::update::{AGENT_SESSION_UPDATE, AGENT_UPDATE, AGENT_VERSIONS,
 use zookeepr_proto::usage::{USAGE_CLAUDE_STATUSLINE, USAGE_REFRESH, USAGE_SHOW};
 use zookeepr_proto::workspace::{
     FS_COMPLETE, FsComplete, GROUP_CREATE, GROUP_REMOVE, GROUP_RENAME, PROJECT_ADD, PROJECT_LIST, PROJECT_REMOVE,
-    PROJECT_RENAME, PROJECT_UPDATE, WORKTREE_CURRENT, WORKTREE_HIDE, WORKTREE_LIST, WORKTREE_MOVE, WORKTREE_RENAME,
-    WORKTREE_UPDATE,
+    PROJECT_RENAME, PROJECT_UNDO_REMOVE, PROJECT_UPDATE, WORKTREE_CURRENT, WORKTREE_HIDE, WORKTREE_LIST, WORKTREE_MOVE,
+    WORKTREE_RENAME, WORKTREE_UPDATE,
 };
 use zookeepr_proto::worktree::{WORKTREE_BRANCHES, WORKTREE_CREATE, WORKTREE_REMOVE};
 
@@ -75,6 +75,8 @@ mod ask;
 mod decode;
 mod errors;
 mod files;
+#[cfg(feature = "test-hooks")]
+mod hooks;
 mod known;
 mod long;
 mod replies;
@@ -135,6 +137,7 @@ pub enum Method {
     ProjectAdd,
     ProjectList,
     ProjectRemove,
+    ProjectUndoRemove,
     ProjectUpdate,
     WorktreeList,
     WorktreeUpdate,
@@ -160,6 +163,7 @@ pub enum Method {
     SetupAnswer,
     AgentSpawn,
     AgentMarkUnread,
+    AgentRestart,
     AgentList,
     AgentSend,
     AgentOutput,
@@ -185,7 +189,7 @@ pub enum Method {
 }
 
 /// The handler table: wire name → method. `test.clock` joins it in `test-hooks` builds only ([`Method::route`]).
-pub const METHODS: [(&str, Method); 95] = [
+pub const METHODS: [(&str, Method); 97] = [
     (CORE_STATUS, Method::CoreStatus),
     (CORE_STOP, Method::CoreStop),
     (CORE_RESTART, Method::CoreRestart),
@@ -219,6 +223,7 @@ pub const METHODS: [(&str, Method); 95] = [
     (PROJECT_ADD, Method::ProjectAdd),
     (PROJECT_LIST, Method::ProjectList),
     (PROJECT_REMOVE, Method::ProjectRemove),
+    (PROJECT_UNDO_REMOVE, Method::ProjectUndoRemove),
     (PROJECT_UPDATE, Method::ProjectUpdate),
     (WORKTREE_LIST, Method::WorktreeList),
     (WORKTREE_UPDATE, Method::WorktreeUpdate),
@@ -244,6 +249,7 @@ pub const METHODS: [(&str, Method); 95] = [
     (SETUP_ANSWER, Method::SetupAnswer),
     (AGENT_SPAWN, Method::AgentSpawn),
     (AGENT_MARK_UNREAD, Method::AgentMarkUnread),
+    (AGENT_RESTART, Method::AgentRestart),
     (AGENT_LIST, Method::AgentList),
     (AGENT_SEND, Method::AgentSend),
     (AGENT_OUTPUT, Method::AgentOutput),
@@ -283,20 +289,10 @@ pub const METHODS: [(&str, Method); 95] = [
     (PROJECT_CLONE_CANCEL, Method::Clone),
 ];
 
-/// Wire methods that exist only in `test-hooks` builds (never in a release binary, `just no-test-hooks`).
-#[cfg(feature = "test-hooks")]
-fn test_hook_route(name: &str) -> Option<Method> {
-    match name {
-        TEST_CLOCK => Some(Method::TestClock),
-        crate::ipc::hold::TEST_RELEASE => Some(Method::TestRelease),
-        _ => None,
-    }
-}
-
 impl Method {
     pub fn route(name: &str) -> Option<Method> {
         #[cfg(feature = "test-hooks")]
-        if let Some(method) = test_hook_route(name) {
+        if let Some(method) = hooks::route(name) {
             return Some(method);
         }
         METHODS
@@ -671,6 +667,7 @@ fn on_request(conn: &mut Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
         },
         Method::AgentSend => terminal(req, |p| TermOp::AgentSend(p, caller(conn).terminal)),
         Method::AgentMarkUnread => terminal(req, TermOp::MarkUnread),
+        Method::AgentRestart => terminal(req, TermOp::Restart),
         Method::AgentOutput => terminal(req, TermOp::AgentOutput),
         Method::AgentWait => match req.params::<AgentWait>().and_then(known::agent_wait) {
             Ok(params) => Action::Terminal {
@@ -695,7 +692,6 @@ fn on_request(conn: &mut Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
         Method::TerminalAttach => terminal(req, TermOp::Attach),
         Method::TerminalUpdate => terminal(req, TermOp::Update),
         Method::TerminalResume => terminal(req, TermOp::Resume),
-        // No params; unknown ones are ignored (additive protocol).
         Method::CoreResumeAll => Action::Terminal {
             id: req.id,
             op: TermOp::ResumeAll,
@@ -710,6 +706,7 @@ fn on_request(conn: &mut Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
             op: ProjectOp::List,
         },
         Method::ProjectRemove => project(req, ProjectOp::Remove),
+        Method::ProjectUndoRemove => project(req, ProjectOp::UndoRemove),
         Method::ProjectUpdate => project(req, ProjectOp::Update),
         Method::WorktreeList => project(req, ProjectOp::WorktreeList),
         Method::WorktreeUpdate => project(req, |p| ProjectOp::WorktreeUpdate(p, caller(conn))),

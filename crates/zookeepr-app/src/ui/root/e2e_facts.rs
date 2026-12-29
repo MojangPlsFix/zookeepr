@@ -105,6 +105,7 @@ impl RootView {
                 Action::UpdateFirst { .. } => ("update_first", None, None),
                 Action::RemoveWorktree(r) => ("remove_worktree", Some(r.id.as_str()), Some(Kind::Worktree)),
                 Action::RemoveProject { id, .. } => ("remove_project", Some(id.as_str()), Some(Kind::Project)),
+                Action::RestartAgent { id } => ("restart_agent", Some(id.as_str()), Some(Kind::Terminal)),
                 Action::HideWorktree(h) => ("hide_worktree", Some(h.id.as_str()), Some(Kind::Worktree)),
             };
             let env = target.zip(of).and_then(|(id, of)| owner(s, of, id));

@@ -10,8 +10,8 @@ use crate::conn::env::Update;
 use crate::ui::window::AppConfig;
 use crate::vm::command_notice;
 use crate::vm::env_chooser::{self, Command, EnvOp};
+use crate::vm::notice::{Notice, NoticeKind};
 use crate::vm::rail::{EnvState, NATIVE_ID, RailAction, wsl_env_id};
-use crate::vm::remove::{Notice, NoticeKind};
 use crate::vm::settings::ServerAct;
 use crate::vm::wsl_id;
 

@@ -4,6 +4,7 @@
 mod hover;
 mod servers;
 mod shown;
+mod sounds;
 mod version;
 
 use zookeepr_app::ui::root::RootView;
@@ -285,6 +286,7 @@ fn ac_config_09_a_change_is_made_to_the_file_as_it_is() {
             let mut d = over_template();
             let config = file(&mut d);
             config.put("[terminal]\nfont_size = 20\n");
+            show(&mut d, "Notifications");
             d.click("settings.control:notify.os_toasts");
             assert_eq!(
                 config.text(),
@@ -531,7 +533,7 @@ fn ac_config_13_the_controls_have_roles_and_names(cx: &mut gpui::TestAppContext)
             cores: Vec::new(),
         },
     });
-    let named: [(&str, &[(&str, &str)]); 8] = [
+    let named: [(&str, &[(&str, &str)]); 9] = [
         (
             "General",
             &[
@@ -539,6 +541,14 @@ fn ac_config_13_the_controls_have_roles_and_names(cx: &mut gpui::TestAppContext)
                 ("Update now", "Button"),
                 ("Check now for a newer zookeepr", "Button"),
                 ("Open config file", "Button"),
+            ],
+        ),
+        (
+            "Notifications",
+            &[
+                ("A long command ended", "Switch"),
+                ("When an agent asks: Owl", "Button"),
+                ("Volume of the sounds: 100 %", "Button"),
             ],
         ),
         ("Terminal", &[("Font size: 13 px", "Button")]),
@@ -651,6 +661,19 @@ fn ac_config_14_golden_s_settings_broken() {
 #[test]
 fn ac_config_14_golden_s_settings_record() {
     golden("ac_config_14_golden_s_settings_record", "s-settings-record");
+}
+
+#[test]
+fn ac_config_14_golden_s_settings_notifications() {
+    golden(
+        "ac_config_14_golden_s_settings_notifications",
+        "s-settings-notifications",
+    );
+}
+
+#[test]
+fn ac_config_14_golden_s_settings_sounds() {
+    golden("ac_config_14_golden_s_settings_sounds", "s-settings-sounds");
 }
 
 /// The close button keeps its glyph under the pointer, on the hover fill.

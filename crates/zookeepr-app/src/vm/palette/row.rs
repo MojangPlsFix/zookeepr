@@ -19,6 +19,8 @@ pub type Span = std::ops::Range<usize>;
 /// visible rows mix kinds (AC-PAL-08); [`Group::Choices`] never has one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Group {
+    /// What was chosen last in the command list, on top of it while nothing is typed (AC-PAL-28).
+    LastUsed,
     /// Create rows, harness rows, path completions, refs, projects: the step's own choices.
     Choices,
     Actions,
@@ -33,6 +35,7 @@ impl Group {
     /// The heading (`copy.group_*`); `None` for [`Group::Choices`].
     pub const fn heading(self) -> Option<&'static str> {
         match self {
+            Group::LastUsed => Some("Last used"),
             Group::Choices => None,
             Group::Actions => Some("Actions"),
             Group::Worktrees => Some("Worktrees"),
@@ -44,6 +47,7 @@ impl Group {
     /// The `palette.group:<slug>` id.
     pub const fn slug(self) -> &'static str {
         match self {
+            Group::LastUsed => "last_used",
             Group::Choices => "choices",
             Group::Actions => "actions",
             Group::Worktrees => "worktrees",
@@ -100,6 +104,8 @@ pub struct PaletteItem {
     pub second: Option<Line>,
     /// Right-aligned `type.roles.time` text when there is no chord (project name, `Open worktree`, age).
     pub end: Option<Cow<'static, str>>,
+    /// Whether `end` has the counters of a branch, which are coloured ([`crate::vm::ahead`]).
+    pub counted: bool,
     /// Listed for every query, before the ranked rows of its group and without a highlight (the Create rows).
     pub fixed: bool,
     /// Matched but not drawn (a session's harness names).
@@ -122,6 +128,7 @@ impl PaletteItem {
             detail: None,
             second: None,
             end: None,
+            counted: false,
             fixed: false,
             keywords: None,
             typed_only: false,
@@ -171,7 +178,16 @@ impl PaletteItem {
         self
     }
 
+    /// An end text with the counters of a branch in it.
+    pub fn counted_end(self, end: impl Into<Cow<'static, str>>) -> PaletteItem {
+        PaletteItem {
+            counted: true,
+            ..self.end(end)
+        }
+    }
+
     pub fn end(mut self, end: impl Into<Cow<'static, str>>) -> PaletteItem {
+        self.counted = false;
         self.end = Some(end.into());
         self
     }

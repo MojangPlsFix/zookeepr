@@ -45,6 +45,7 @@ More commands:
     zookeepr agent spawn codex --worktree app/login-fix --prompt "Review the diff."   (also --project, --cwd,
                                           --prompt-file F, --title T, --quiet; harness arguments after --)
     zookeepr agent resume t_…             start a stopped agent again; --all: the lost and safe-mode ones
+    zookeepr agent restart t_… [--force]  end an agent and start it again in its conversation: after an update, for new skills
     zookeepr agent update [--check]       installed and newest version of each agent program; changes nothing
     zookeepr agent update claude | --all  run its own updater; refused (`busy`) while an agent of it runs here
     zookeepr terminal new --worktree W [--title T] [-- argv…]    a shell, or the command after --
@@ -54,7 +55,7 @@ More commands:
     zookeepr terminal wait t_… [--for TEXT] [--timeout S]     until the running command ends, or TEXT appears
     zookeepr terminal read t_… [--lines N]       (60 lines by default, 2000 at most)
     zookeepr terminal rename t_… NAME  |  terminal move t_… [PLACE] [--worktree W]      "" brings the program's title back; 0 is the first tab
-    zookeepr terminal pin t_…  |  terminal unpin t_…     on top of the app's list of agents; the user's choice, so only when he asks
+    zookeepr terminal pin t_…  |  terminal unpin t_…     on top of the app's panel; the user's choice, so only when he asks
     zookeepr terminal close t_… [--force]        ends what runs in it and removes the tab
     zookeepr terminal closed             closed tabs that can be opened again, the last first (the last 20, 7 days)
     zookeepr terminal reopen [t_…] [--focus]     open one: an agent with its conversation, a shell in its folder

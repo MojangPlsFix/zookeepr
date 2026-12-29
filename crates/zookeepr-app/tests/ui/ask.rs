@@ -459,6 +459,15 @@ mod with_ssh {
         app.driver.type_text("wrong").keys("enter");
         app.wait("the question again", |a| sheet(a).is_some_and(|sheet| sheet.again));
         app.driver.type_text("open sesame").keys("enter");
+        // AC-SSH-104: signed in, zookeepr is not there, and nothing is before the yes.
+        let title = "Set up zookeepr on Build box?";
+        app.wait(title, |a| {
+            a.read(|r, cx| r.dialog(cx).is_some_and(|dialog| dialog.title == title))
+        });
+        assert!(sheet(&mut app).is_none());
+        assert!(!sshd.home().join(".local/share/zookeepr").exists());
+        app.driver.capture();
+        app.driver.click("dialog.btn:action");
         let end_of_it = end(&mut app);
         assert!(matches!(end_of_it, End::NotInstalled(_)), "signed in: {end_of_it:?}");
         assert!(sheet(&mut app).is_none());

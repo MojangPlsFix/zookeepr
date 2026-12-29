@@ -43,6 +43,21 @@ pub struct Attention {
     pub reason: AttentionReason,
 }
 
+/// The `command_ended` event: a command the user started in a shell ran for long and ended while its tab is not watched.
+/// Sent as [`Attention`] is. Nothing tells of one that he stopped, of an agent, or of what a command of an agent's started.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommandEnded {
+    pub terminal: TerminalId,
+    /// What he typed, short and without what reads like a secret; absent where the shell does not mark it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    /// How long it ran.
+    pub ms: u64,
+    /// Its exit code, where the shell says it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<i32>,
+}
+
 /// Why an agent asks for the user.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

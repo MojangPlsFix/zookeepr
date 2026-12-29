@@ -57,7 +57,7 @@ SCRIPTS = ["dist/*", f"{APP}/assets/*.sh", f"{APP}/src/*ssh*", f"{APP}/src/*depl
 
 # Code that compiles for one platform or talks to it: natively on Windows too, once per merge.
 WINDOWS = [
-    "*windows*", "*/win_*", "*/wsl*", "*conpty*", "*/tray_sys/*", "*/notify_sys/*", "*/dozen.rs", f"{CORE}/src/ipc/platform/*",
+    "*windows*", "*/win_*", "*/wsl*", "*conpty*", "*/tray_sys/*", "*/notify_sys/*", "*/sound_sys/*", "*/dozen.rs", f"{CORE}/src/ipc/platform/*",
     f"{KIT}/src/probe/*", "dist/install.ps1", "dist/tests/install_ps1.Tests.ps1", "ci/win.sh", "ci/*.ps1",
 ]
 

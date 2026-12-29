@@ -326,7 +326,12 @@ impl RootView {
     }
 
     /// `decide` on what the selected environment knows about closing tab `id`; `None` when it lists no such tab.
-    fn judge_close<R>(&self, id: &str, decide: impl FnOnce(&TabFacts<'_>) -> R, cx: &gpui::App) -> Option<R> {
+    pub(super) fn judge_close<R>(
+        &self,
+        id: &str,
+        decide: impl FnOnce(&TabFacts<'_>) -> R,
+        cx: &gpui::App,
+    ) -> Option<R> {
         let one = std::slice::from_ref(&id);
         self.with_tab_facts(one, |facts| facts.first().map(decide), cx)
             .flatten()
@@ -378,6 +383,11 @@ impl RootView {
                     } else {
                         conn.try_close(&id);
                     }
+                }
+            }
+            Action::RestartAgent { id } => {
+                if let Some(conn) = s.envs.iter_mut().find(|e| e.spec.id == env) {
+                    conn.restart_agent(&id, true);
                 }
             }
             Action::Quit => self.stop_and_exit(cx),
@@ -659,14 +669,14 @@ impl RootView {
         true
     }
 
-    /// `agent.next_blocked`: shows the next blocked agent of any connected environment, oldest first.
-    pub(super) fn next_blocked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// `agent.next_blocked`: shows the next agent of any connected environment that needs the user, in Attention's order.
+    pub(super) fn next_waiting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let all = self.sessions_now(cx);
         let current = self
             .session
             .as_ref()
             .and_then(|s| Some((s.env().spec.id.as_str(), s.active.as_deref()?)));
-        let target = crate::vm::agents::next_blocked(&all, current).map(Target::of);
+        let target = crate::vm::agents::next_waiting(&all, current).map(Target::of);
         if let Some(target) = target {
             self.open_session(target, window, cx);
         }

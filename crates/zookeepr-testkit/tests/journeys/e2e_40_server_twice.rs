@@ -49,6 +49,8 @@ zk_journey! {
 
         let shell = j.step("the server, a project and a shell", &["AC-SSH-40"], || {
             add(&mut app, "box");
+            dialog(&mut app, "Set up zookeepr on box?");
+            press(&mut app, "action");
             until(&mut app, "the server", |s| {
                 (s["facts"]["env"] == SERVER && s["phase"] == "connected" && !shows(s, "server")).then_some(())
             });
@@ -60,9 +62,12 @@ zk_journey! {
             echo_product(&mut app, 6, 7);
             shell
         });
-        j.step("added again by another name, the dialog says which one it is", &["AC-SSH-73"], || {
+        j.step("added again by another name, nothing is asked and the dialog says which one it is", &["AC-SSH-73", "AC-SSH-104"], || {
             add(&mut app, "again");
-            until(&mut app, "the reason", |s| shows(s, "server.error").then_some(()));
+            until(&mut app, "the reason", |s| {
+                assert!(s["dialog"].is_null(), "zookeepr is there already: {s:#}");
+                shows(s, "server.error").then_some(())
+            });
             app.keys("escape");
             let config = std::fs::read_to_string(&file).must("config.toml");
             assert!(!config.contains("[servers.again]"), "{config}");
@@ -148,6 +153,8 @@ zk_journey! {
             std::fs::remove_file(&own).must("the development build goes");
             std::fs::copy(&program, &own).must("the package's program");
             app.keys("enter");
+            dialog(&mut app, "Set up zookeepr on box?");
+            press(&mut app, "action");
             until(&mut app, "the server's core", |s| {
                 (s["facts"]["env"] == SERVER && s["phase"] == "connected" && !shows(s, "server")).then_some(())
             });

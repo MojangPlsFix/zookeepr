@@ -225,6 +225,17 @@ fn mutators() -> Vec<Mutator> {
         (Section::Agents, |c| c.agents.check_updates = false),
         (Section::Agents, |c| c.agents.update_before_resume = UpdateFirst::Never),
         (Section::Notify, |c| c.notify.os_toasts = false),
+        (Section::Notify, |c| c.notify.asks = false),
+        (Section::Notify, |c| c.notify.done = false),
+        (Section::Notify, |c| c.notify.failed = false),
+        (Section::Notify, |c| c.notify.commands = false),
+        (Section::Notify, |c| c.notify.sound = true),
+        (Section::Notify, |c| c.notify.sound_asks = "gecko".to_owned()),
+        (Section::Notify, |c| c.notify.sound_done = "none".to_owned()),
+        (Section::Notify, |c| {
+            c.notify.sound_failed = r"C:\sounds\ding.wav".to_owned()
+        }),
+        (Section::Notify, |c| c.notify.sound_volume = 0),
         (Section::Usage, |c| c.usage.show_remaining = true),
         (Section::Usage, |c| c.usage.claude.enabled = false),
         (Section::Usage, |c| c.usage.claude.poll = false),

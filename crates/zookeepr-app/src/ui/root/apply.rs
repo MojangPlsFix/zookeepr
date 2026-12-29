@@ -8,6 +8,7 @@ use super::focus::Focus;
 use super::{RootView, Update};
 use crate::ui::pictures::Ask;
 use crate::ui::window::AppConfig;
+use crate::vm::close::restart_refused;
 use crate::vm::trust::is_server;
 
 impl RootView {
@@ -35,7 +36,7 @@ impl RootView {
             }
             // OS notifications (M3.U9); the attention badges follow the status records instead. Tray-only nothing is
             // watched: every toast the vm allows is raised (AC-NOTIF-08).
-            update @ (Update::Notify(_) | Update::Attention(_)) => {
+            update @ (Update::Notify(_) | Update::Attention(_) | Update::CommandEnded(_)) => {
                 let focused = window.is_some_and(|window| window.is_window_active());
                 self.raise_toast(env, &update, focused, cx);
             }
@@ -91,6 +92,8 @@ impl RootView {
             | Update::WorktreeRemoved { .. }
             | Update::WorktreeRemoveFailed { .. }
             | Update::ProjectRemoveFailed { .. }
+            | Update::OffList { .. }
+            | Update::UndoFailed { .. }
             | Update::RemovalChecked(_)
             | Update::WorktreeShown(_)
             | Update::WorktreeHideFailed { .. }) => self.flow_update(env, update, window, cx),
@@ -118,6 +121,7 @@ impl RootView {
             | Update::OthersChecked(_)
             | Update::Peeked(_)
             | Update::CloseRefused(_)
+            | Update::RestartRefused(..)
             | Update::Refused(_)
             | Update::ClosedTabs(_)
             | Update::FilePut { .. }) => {
@@ -358,6 +362,11 @@ impl RootView {
             Update::CloseRefused(id) => {
                 if selected {
                     self.ask_refused_close(&id, window, cx);
+                }
+            }
+            Update::RestartRefused(id, why) => {
+                if selected && let Some(dialog) = self.judge_close(&id, |tab| restart_refused(tab, &why), cx) {
+                    self.open_dialog(dialog, window, cx);
                 }
             }
             Update::Refused(notice) => {

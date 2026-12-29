@@ -122,6 +122,7 @@ mod tests {
             key: RowKey::Worktree(key.to_owned()),
             level,
             kind: RowKind::Worktree(WorktreeRow {
+                lines: None,
                 name: name.to_owned(),
                 branch: branch.map(str::to_owned),
                 counters: String::new(),

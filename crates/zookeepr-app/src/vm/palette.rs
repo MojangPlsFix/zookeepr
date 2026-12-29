@@ -3,7 +3,8 @@
 //! Modes: the command list (actions, then the current environment's worktree jump rows), settings, confirmations,
 //! the search, the new-tab chooser, and one-line text steps (`Add project ›` with `fs.complete` rows,
 //! `Rename tab ›`, `New worktree ›` and its `from ›` ref step). Rows sort by kind first ([`Group`]); a kind's
-//! heading is drawn only when the visible rows mix kinds (AC-PAL-08).
+//! heading is drawn only when the visible rows mix kinds (AC-PAL-08). What was used last in the command list stands on top
+//! of it until something is typed (AC-PAL-28).
 //!
 //! Scoring lives in `score`, row types in `row`, the add-project paths in `text`.
 
@@ -16,6 +17,7 @@ use std::borrow::Cow;
 
 use crate::vm::keymap::PaletteKey;
 use crate::vm::new_worktree::{self, Choice, Command, Source};
+use crate::vm::sounds::Moment;
 
 mod clone;
 mod row;
@@ -87,6 +89,8 @@ pub enum Mode {
     Pick(&'static str),
     /// `Reopen closed tab…` (`vm/closed_tabs.rs`).
     Closed,
+    /// The sound of a notice (`vm/sounds.rs`): the step stays, so that one can be heard after the other.
+    Sound(Moment),
     Text(Step),
 }
 
@@ -114,6 +118,7 @@ impl Mode {
             Mode::MoveToGroup => Cow::Borrowed(MOVE_GROUP_PLACEHOLDER),
             Mode::Pick(what) => Cow::Borrowed(what),
             Mode::Closed => Cow::Borrowed("Reopen closed tab"),
+            Mode::Sound(moment) => Cow::Borrowed(moment.step()),
             Mode::Text(Step::NewWorktree(_)) => Cow::Borrowed(BRANCH_PLACEHOLDER),
             Mode::Text(Step::AddProject) => Cow::Borrowed(ADD_PROJECT_PLACEHOLDER),
             Mode::Text(Step::CloneTo { .. }) => Cow::Borrowed(CLONE_TO_PLACEHOLDER),
@@ -141,6 +146,8 @@ pub enum Outcome {
     Close,
     /// Closed; the chosen row's key (an action id, `wt:<id>`, `harness:<kind>`).
     Run(Cow<'static, str>),
+    /// Stays open; the row with this key was chosen.
+    Try(Cow<'static, str>),
     /// Closed; a text step's trimmed, non-empty text (the path to add, the tab's new name).
     Submit(String),
     /// Stays open; the field now reads this text (an accepted path completion, the next step's empty query).
@@ -169,6 +176,8 @@ pub struct Palette {
     no_base: Option<String>,
     /// An address in the add steps: what the core said about it.
     clone: clone::Asked,
+    /// How many of the first items were used last, by the kind each has while something is typed ([`Palette::last_used`]).
+    last_used: Vec<Group>,
 }
 
 impl Palette {
@@ -185,9 +194,33 @@ impl Palette {
             pending: None,
             no_base: None,
             clone: clone::Asked::default(),
+            last_used: Vec::new(),
         };
         palette.refresh();
         palette
+    }
+
+    /// The rows with the keys `ids`, the last used one first, stand on top under a heading of their own while nothing is
+    /// typed (AC-PAL-28). With a query each is among its kind again, where it goes first of what matches alike.
+    #[must_use]
+    pub fn last_used(mut self, ids: &[String]) -> Palette {
+        let mut top = Vec::with_capacity(self.items.len());
+        for id in ids {
+            let at = self.items.iter().position(|item| item.id == *id);
+            top.extend(at.map(|at| self.items.remove(at)));
+        }
+        self.last_used = top.iter().map(|item| item.group).collect();
+        top.append(&mut self.items);
+        self.items = top;
+        self.regroup();
+        self.refresh();
+        self
+    }
+
+    fn regroup(&mut self) {
+        for (item, kind) in self.items.iter_mut().zip(&self.last_used) {
+            item.group = if self.query.is_empty() { Group::LastUsed } else { *kind };
+        }
     }
 
     /// A text step holding `text` (a rename starts from the current name).
@@ -323,6 +356,7 @@ impl Palette {
             self.items = items;
         }
         self.retype_clone();
+        self.regroup();
         self.refresh();
     }
 
@@ -346,6 +380,7 @@ impl Palette {
             .find(|i| Some(i.id.as_ref()) == pending.as_deref())
         {
             row.end = Some(Cow::Borrowed(PENDING_END));
+            row.counted = false;
         }
         let selected = self.selected;
         self.refresh();
@@ -358,6 +393,7 @@ impl Palette {
     /// New rows for the current query (path completions as they arrive).
     pub fn set_items(&mut self, items: Vec<PaletteItem>) {
         self.items = items;
+        self.last_used.clear();
         self.refresh();
     }
 
@@ -521,6 +557,7 @@ impl Palette {
                     None => Outcome::Stay,
                 }
             }
+            Mode::Sound(_) => Outcome::Try(item.id),
             _ => Outcome::Run(item.id),
         }
     }

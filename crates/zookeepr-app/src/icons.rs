@@ -153,6 +153,8 @@ agents! { icons
     Check = "check", '\u{eab2}';
     /// A tab's command runs (`command.runs`).
     CommandRuns = "command_runs", '\u{f04b}';
+    /// Everything counts as read (the Attention header).
+    CheckAll = "check_all", '\u{ebb1}';
     /// Idle (`status.idle.glyph`).
     Circle = "circle", '\u{ebb5}';
     /// Error (`status.error.glyph`).

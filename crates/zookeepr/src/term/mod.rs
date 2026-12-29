@@ -34,6 +34,7 @@ pub mod owner;
 pub mod pictures;
 pub mod program;
 pub mod queue;
+pub mod ran;
 pub mod registry;
 pub mod session;
 pub mod signals;

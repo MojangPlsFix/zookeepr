@@ -219,6 +219,7 @@ fn redraws_itself(update: &Update) -> bool {
             | Update::Clipboard(_)
             | Update::Notify(_)
             | Update::Attention(_)
+            | Update::CommandEnded(_)
     )
 }
 

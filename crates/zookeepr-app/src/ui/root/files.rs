@@ -33,9 +33,9 @@ use crate::vm::files::goes::Goes;
 use crate::vm::files::state::{Files, Page, Showing, Side, Status};
 use crate::vm::files::{bar, tree};
 use crate::vm::metrics::ZoomAction;
+use crate::vm::notice::{Notice, NoticeKind};
 use crate::vm::panel;
 use crate::vm::projects::tab_worktree;
-use crate::vm::remove::{Notice, NoticeKind};
 use crate::vm::tabs::{PageSpots, StripButton, StripPage, TabStatus};
 use crate::vm::trust;
 

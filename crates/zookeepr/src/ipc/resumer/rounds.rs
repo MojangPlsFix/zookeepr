@@ -25,9 +25,10 @@ use crate::ipc::agent_update::{self, Ready};
 use crate::ipc::server::Shared;
 use crate::resume::plan::Plan;
 use crate::status;
+use crate::term::control::Ends;
 
 /// How long the ended sessions' programs get: the hangup's grace is over long before.
-const END_WAIT: Duration = Duration::from_secs(10);
+pub(super) const END_WAIT: Duration = Duration::from_secs(10);
 
 /// The agents that hold an update up are looked at this often at most, however much they print.
 const WATCH_GAP: Duration = Duration::from_millis(250);
@@ -358,8 +359,11 @@ fn end(shared: &Shared, ready: &Ready<'_>, ends_none: bool) -> Result<(), ErrorB
     let mut ids = Vec::with_capacity(running.len());
     for at in running {
         let parked = || shared.resumer.change(|sched| sched.park(&at.terminal, harness, 0));
-        let returns = || returns_now(shared, &at.terminal, harness);
-        match shared.terminals.suspend(&at.terminal, SETTLE_MS, returns, parked) {
+        let returns = || returns_now(shared, &at.terminal, harness, shared.resumer.gate(shared));
+        match shared
+            .terminals
+            .suspend(&at.terminal, Ends::Rested(SETTLE_MS), returns, parked)
+        {
             Ok(()) => ids.push(at.terminal),
             // It ended by itself, or the user stopped it: nothing of it comes back.
             Err(err) if err.code == ErrorCode::NotRunning || err.code == ErrorCode::TerminalNotFound => {}

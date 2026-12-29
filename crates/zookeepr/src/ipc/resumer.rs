@@ -42,6 +42,8 @@ use crate::term::registry::Resumed;
 use crate::term::{Records, Watch};
 
 mod reopen;
+mod restart;
+use restart::kept_options;
 mod returns;
 pub(crate) use returns::returning;
 mod rounds;
@@ -110,6 +112,10 @@ enum By {
     Loss,
     /// `core.resume_all`.
     User,
+}
+
+fn no_terminal(id: &TerminalId) -> ErrorBody {
+    ErrorBody::new(ErrorCode::TerminalNotFound, format!("no terminal {id}"))
 }
 
 /// Whether a failed start means the terminal is no longer to be launched (stopped, closed or started meanwhile, or
@@ -470,19 +476,25 @@ impl Resumer {
     /// `worktree_not_found` when its worktree is gone, `busy` while its harness is being updated. A failed launch is a failed attempt like any other: recorded,
     /// and retried after its backoff.
     pub(crate) fn resume_one(&self, shared: &Shared, id: &TerminalId) -> Result<TerminalInfo, ErrorBody> {
-        let _round = lock(&self.launching);
-        let records = shared.projects.terminals();
-        let mut rec = records
-            .iter()
-            .find(|rec| rec.id == *id)
-            .cloned()
-            .ok_or_else(|| ErrorBody::new(ErrorCode::TerminalNotFound, format!("no terminal {id}")))?;
+        let rec = shared.terminals.rec(id).ok_or_else(|| no_terminal(id))?;
         if !matches!(rec.kind, TermKind::Agent { .. }) {
             return Err(ErrorBody::new(
                 ErrorCode::NotAnAgent,
                 format!("terminal {id} is not an agent"),
             ));
         }
+        self.bring_back(shared, id)
+    }
+
+    /// Starts terminal `id` again now, the shell of a hand-typed agent too.
+    fn bring_back(&self, shared: &Shared, id: &TerminalId) -> Result<TerminalInfo, ErrorBody> {
+        let _round = lock(&self.launching);
+        let records = shared.projects.terminals();
+        let mut rec = records
+            .iter()
+            .find(|rec| rec.id == *id)
+            .cloned()
+            .ok_or_else(|| no_terminal(id))?;
         if shared.terminals.is_live(id) {
             return Err(ErrorBody::new(ErrorCode::Conflict, format!("terminal {id} is running")));
         }
@@ -600,13 +612,17 @@ impl Resumer {
                 };
                 let fresh = matches!(kind, Kind::New { .. });
                 let injected = launch_settings(harness, &settings.usage.claude, Some(cwd.as_str()));
-                let flags = fresh.then(|| start_flags(harness, &rec.argv)).flatten();
+                let flags = if fresh {
+                    start_flags(harness, &rec.argv).unwrap_or_default().to_vec()
+                } else {
+                    kept_options(harness, &rec.argv, &cwd)
+                };
                 let launch = shared.agents.plan(&Request {
                     harness,
                     kind,
                     codex_no_daemon: settings.agents.codex_no_daemon,
                     settings: injected.as_deref(),
-                    extra: flags.unwrap_or_default(),
+                    extra: &flags,
                 })?;
                 if fresh || !matches!(session, Some(AgentSession::Shown { .. })) {
                     rec.typed_agent = None;

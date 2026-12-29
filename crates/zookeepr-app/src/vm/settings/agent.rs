@@ -14,6 +14,7 @@ use crate::vm::config::keys::{self, Kind, SETTINGS};
 use crate::vm::config::{Config, Problem, Section, keys_path};
 use crate::vm::keymap::{Keymap, NONE};
 use crate::vm::programs;
+use crate::vm::sounds::{self, Choice, SOUNDS};
 
 /// Whose a setting is to change.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,7 +32,7 @@ const LOGIN: &str = "decides whether zookeepr uses the login of an agent program
 const STARTS: &str = "decides which programs start, or how";
 
 /// Every key of `config.toml`. One without a line here is the user's ([`right`]), and a test fails.
-const RIGHTS: [(&str, Right); 30] = [
+const RIGHTS: [(&str, Right); 39] = [
     ("app.start_at_login", Right::User(STARTS)),
     ("app.check_updates", Right::User(NETWORK)),
     ("terminal.font_size", Right::Agent),
@@ -66,6 +67,15 @@ const RIGHTS: [(&str, Right); 30] = [
         Right::User("answers a question that zookeepr asks the user"),
     ),
     ("notify.os_toasts", Right::Agent),
+    ("notify.asks", Right::Agent),
+    ("notify.done", Right::Agent),
+    ("notify.failed", Right::Agent),
+    ("notify.commands", Right::Agent),
+    ("notify.sound", Right::Agent),
+    ("notify.sound_asks", Right::Agent),
+    ("notify.sound_done", Right::Agent),
+    ("notify.sound_failed", Right::Agent),
+    ("notify.sound_volume", Right::Agent),
     ("usage.show_remaining", Right::Agent),
     ("usage.claude.enabled", Right::User(LOGIN)),
     ("usage.claude.poll", Right::User(LOGIN)),
@@ -193,6 +203,8 @@ fn allowed(kind: Kind) -> serde_json::Value {
         Kind::Choice(words) => words.iter().map(|word| json!(word.value())).collect(),
         Kind::Shell => json!("auto, or the path of a shell"),
         Kind::Program => json!("a program with its options, or empty for automatic"),
+        // A file is the user's to choose.
+        Kind::Sound => SOUNDS.iter().map(|sound| sound.id).chain([sounds::NONE]).collect(),
         Kind::Environments => json!("a list of environment ids"),
     }
 }
@@ -289,6 +301,10 @@ pub fn value(path: &str, text: &str, shortcuts: &Shortcuts<'_>) -> Result<Value,
         return Err(format!("{path} {wrong}"));
     }
     match (setting.kind, value) {
+        // Reading it could reach another computer (`\\\\server\\share`), with the user's sign-in.
+        (Kind::Sound, Value::String(own)) if matches!(sounds::choice(&own), Some(Choice::Own(_))) => Err(format!(
+            "{path}: a file of his own is the user's to choose, in zookeepr's settings"
+        )),
         (Kind::Decimal { min, max }, value) => {
             let n = value.as_float().or_else(|| Some(value.as_integer()? as f64));
             let within = n.filter(|n| (min..=max).contains(n));

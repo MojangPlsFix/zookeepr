@@ -14,9 +14,9 @@ use crate::ui::{actions, theme};
 use crate::vm::config::ChangeError;
 use crate::vm::edit::Edit;
 use crate::vm::env_look::EnvEdit;
+use crate::vm::notice::{Notice, NoticeKind};
 use crate::vm::palette::{Mode, Palette};
 use crate::vm::rail::{EnvIcon, NATIVE_ID};
-use crate::vm::remove::{Notice, NoticeKind};
 use crate::vm::settings::HIDDEN;
 use crate::vm::wsl_id;
 

@@ -61,6 +61,15 @@ fn an_agent_changes_looks_and_amounts_alone() {
             "shell_integration.enabled",
             "resume.max_parallel_agents",
             "notify.os_toasts",
+            "notify.asks",
+            "notify.done",
+            "notify.failed",
+            "notify.commands",
+            "notify.sound",
+            "notify.sound_asks",
+            "notify.sound_done",
+            "notify.sound_failed",
+            "notify.sound_volume",
             "usage.show_remaining",
             "ui.reduce_motion",
             "log.level",
@@ -119,6 +128,11 @@ fn a_setting_is_listed_with_its_value_and_what_it_takes() {
             s.get("terminal.line_height").unwrap().allowed,
             json!({"min": 0.8, "max": 2.0})
         );
+        let sounds = s.get("notify.sound_asks").unwrap();
+        assert_eq!(
+            (&sounds.value, sounds.allowed.as_array().map(Vec::len)),
+            (&json!("owl"), Some(17))
+        );
         let lines = s.get("terminal.scrollback_lines").unwrap();
         assert!(lines.about.ends_with("Applies to new terminals."), "{}", lines.about);
 
@@ -154,6 +168,8 @@ fn a_value_is_written_as_in_the_file_or_without_quotes() {
             ("ui.reduce_motion", "true", Value::Boolean(true)),
             ("log.level", "debug", Value::String("debug".into())),
             ("log.level", "\"debug\"", Value::String("debug".into())),
+            ("notify.sound_done", "penguin", Value::String("penguin".into())),
+            ("notify.sound_done", "none", Value::String("none".into())),
             ("keys.tab.new", "ctrl+shift+y", Value::String("Ctrl+Shift+Y".into())),
             ("keys.tab.new", "None", Value::String("none".into())),
         ] {
@@ -167,6 +183,14 @@ fn a_value_is_written_as_in_the_file_or_without_quotes() {
             ("terminal.line_height", "nan", "must be a number"),
             ("ui.reduce_motion", "yes", "must be true or false"),
             ("log.level", "loud", "must be \"error\", \"warn\""),
+            ("notify.sound_done", "moo", "must be the name of a sound"),
+            (
+                "notify.sound_done",
+                r"\\elsewhere\x\ding.wav",
+                "is the user's to choose",
+            ),
+            ("notify.sound_done", "/home/zk/ding.wav", "is the user's to choose"),
+            ("notify.sound_volume", "101", "must be from 0 to 100"),
             ("keys.tab.new", "Y", "only Ctrl+Shift"),
             ("keys.tab.new", "hello", "Ctrl+Shift+Y"),
             ("keys.tab.new", "Ctrl+Shift+W", "the shortcut of Close tab"),

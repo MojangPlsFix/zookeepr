@@ -1,6 +1,6 @@
 //! What the terminal registry is asked for.
 
-use zookeepr_proto::agent::{AgentList, AgentSpawn, AgentWait};
+use zookeepr_proto::agent::{AgentList, AgentRestart, AgentSpawn, AgentWait};
 use zookeepr_proto::closed::TerminalReopen;
 use zookeepr_proto::handshake::Caller;
 use zookeepr_proto::ids::TerminalId;
@@ -58,6 +58,8 @@ pub enum TermOp {
     Update(TerminalUpdate),
     /// `terminal.resume`.
     Resume(TerminalTarget),
+    /// `agent.restart`.
+    Restart(AgentRestart),
     /// `terminal.closed`.
     Closed,
     /// `terminal.reopen`.

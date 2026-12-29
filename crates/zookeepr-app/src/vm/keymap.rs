@@ -3,7 +3,7 @@
 //! [`DEFAULT_KEYS`] is the canonical table from PLAN §Keybindings (mirrored in ui-spec.toml `[keys]`). `[keys]`
 //! in config.toml rebinds an action to another chord or disables it with `"none"`; rebinding is the only fix
 //! for harness collisions such as Pi's `Ctrl+Shift+P`/`Ctrl+Shift+O` on Linux. Only `Ctrl+Shift+<key>` and
-//! `Ctrl+Tab`/`Ctrl+Shift+Tab` may be global, plus the zoom chords and `Ctrl+V` ([`GLOBAL_EXCEPTIONS`], the D29
+//! `Ctrl+Tab`/`Ctrl+Shift+Tab` may be global, plus the zoom chords, `Ctrl+V` and `F11` ([`GLOBAL_EXCEPTIONS`], the D29
 //! exceptions); every other chord belongs to the terminal (D29).
 //!
 //! Layout rule (PLAN §Keybindings): letters are matched by character and so are the zoom chords, while
@@ -222,7 +222,7 @@ impl fmt::Display for Chord {
     }
 }
 
-/// The D29 exceptions, app-global like in any app although D29 leaves `Ctrl+<key>` to the program
+/// The D29 exceptions, app-global like in any app although D29 leaves `Ctrl+<key>` and `F1`-`F24` to the program
 /// (ui-spec.toml `keys.rules.global_exceptions`). `[keys]` rebinds or unbinds them like any other chord.
 ///
 /// The zoom chords (user decision 2026-12-14): `Ctrl+=` and `Ctrl++` zoom in, `Ctrl+-` out and `Ctrl+0` reset. They
@@ -231,16 +231,20 @@ impl fmt::Display for Chord {
 ///
 /// `Ctrl+V` pastes like in Windows Terminal (user decision 2026-12-18); binding `edit.paste` to `"none"` or to one
 /// chord gives it back to the program (`^V`).
-pub const GLOBAL_EXCEPTIONS: [Chord; 5] = [
+///
+/// `F11` is full screen, as in a browser and in Windows Terminal (user decision 2026-12-29); a program that wants it gets it
+/// back the same way.
+pub const GLOBAL_EXCEPTIONS: [Chord; 6] = [
     Chord::ctrl(Key::Char('=')),
     Chord::ctrl(Key::Char('+')),
     Chord::ctrl(Key::Char('-')),
     Chord::ctrl(Key::Char('0')),
     Chord::ctrl(Key::Char('v')),
+    Chord::bare(Key::F(11)),
 ];
 
 /// What D29 allows, as a reason after "… cannot be a shortcut".
-pub const ALLOWED_CHORDS: &str = "only Ctrl+Shift with a key, Ctrl+Tab and the zoom keys can";
+pub const ALLOWED_CHORDS: &str = "only Ctrl+Shift with a key, Ctrl+Tab, F11 and the zoom keys can";
 
 /// The canonical default keymap (PLAN §Keybindings; ui-spec.toml `[keys]`): each action's chords, the first one
 /// shown on its palette row. Empty = palette only.
@@ -255,7 +259,7 @@ const KEYS_BEFORE: [(&str, &[&str]); 3] = [
     ("tab.new_shell", &["Ctrl+Shift+1"]),
 ];
 
-const KEYS_AFTER: [(&str, &[&str]); 36] = [
+const KEYS_AFTER: [(&str, &[&str]); 37] = [
     ("tab.close", &["Ctrl+Shift+W"]),
     // A letter, so every layout has it where the letter is.
     ("tab.reopen", &["Ctrl+Shift+R"]),
@@ -286,7 +290,7 @@ const KEYS_AFTER: [(&str, &[&str]); 36] = [
     ("scroll.prompt_next", &[]),
     ("project.add", &[]),
     ("tab.rename", &[]),
-    ("agent.next_blocked", &[]),
+    ("agent.next_blocked", &["Ctrl+Shift+J"]),
     ("tab.move_left", &[]),
     ("tab.move_right", &[]),
     ("config.reload", &[]),
@@ -294,6 +298,7 @@ const KEYS_AFTER: [(&str, &[&str]); 36] = [
     ("zoom.in", &["Ctrl+=", "Ctrl++"]),
     ("zoom.out", &["Ctrl+-"]),
     ("zoom.reset", &["Ctrl+0"]),
+    ("window.full_screen", &["F11"]),
 ];
 
 /// The config value that unbinds an action.

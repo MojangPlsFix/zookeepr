@@ -130,11 +130,13 @@ mod setup;
 mod skills;
 /// The environment snapshots (`envs/*.json`, M2.D2), and the writes of them and of `ui.json`.
 mod snapshots;
+mod sounds;
 /// Agent status: glyphs, badges, the spinner timer (M3.U3, M3.U4, M3.U10).
 mod status;
 /// A tab's menu, and its pin.
 mod tab_menu;
 mod tabs;
+mod taskbar;
 mod terminal_actions;
 /// OS notifications (M3.U9): toasts from `attention` and `notify`, a click opening the exact tab.
 mod toasts;
@@ -156,6 +158,8 @@ mod view;
 mod zoom;
 
 pub use distros::follow_distros;
+pub use sounds::Sounds;
+pub use taskbar::Taskbar;
 pub use toasts::Toasts;
 pub use tray::Errand;
 pub use updates::{Jobs as UpdateJobs, follow_updates};
@@ -207,6 +211,8 @@ const WORKTREE_MOVE_DOWN: &str = "worktree.move_down";
 /// The remove actions `Delete` in the tree runs on its row (AC-TREE-16); their confirmations are M2.U3's.
 pub const WORKTREE_REMOVE: &str = "worktree.remove";
 pub const PROJECT_REMOVE: &str = "project.remove";
+/// The last removal from a list (AC-PROJ-42).
+const PROJECT_UNDO_REMOVE: &str = "project.undo_remove";
 /// Tab and settings actions the root runs once connected.
 const TAB_NEW: &str = "tab.new";
 const TAB_CLOSE: &str = "tab.close";
@@ -223,6 +229,8 @@ const SETTINGS_OPEN: &str = "settings.open";
 const LOGS_OPEN: &str = "logs.open";
 const SKILLS_OPEN: &str = "skills.open";
 const ERRORS_OPEN: &str = "errors.open";
+/// Full screen and back (`F11`, AC-KEY-19).
+const FULL_SCREEN: &str = "window.full_screen";
 const AGENTS_INSTALL_ALL: &str = "agents.install_all";
 const CORE_STOP: &str = "core.stop";
 /// The grid an attach asks for before the terminal area was laid out.
@@ -524,15 +532,19 @@ pub struct RootView {
     /// The open Edit modal (M2.U5).
     editing: editing::Editing,
     /// The create/remove notice above the terminal (M2.U3, `term.notice`).
-    notice: Option<crate::vm::remove::Notice>,
+    notice: Option<crate::vm::notice::Notice>,
+    /// What was taken off a list last, for `Undo last removal`.
+    removed: Option<crate::vm::notice::OffList>,
     /// The user typed in a terminal since he had something cloned: a step does not open under his hands.
     typed_since: bool,
     /// What comes to the front, and whether by him.
     front: front::Front,
     /// What agents did to the servers, the oldest first, until the user dismisses each: shown when `notice` is empty.
-    agent_notices: Vec<crate::vm::remove::Notice>,
+    agent_notices: Vec<crate::vm::notice::Notice>,
     /// The notice that goes by itself, and the timer that ends it, while it shows.
-    passing: Option<(crate::vm::remove::Notice, Task<()>)>,
+    passing: Option<(crate::vm::notice::Notice, Task<()>)>,
+    /// The window fills the screen, as of its last change.
+    full_screen: bool,
     /// The panel's collapse or expand slide while it runs (`motion.panel_slide_ms`).
     panel_slide: Option<PanelSlide>,
     /// Closed overlays while they slide out (`motion.close_slide_ms`).
@@ -560,6 +572,8 @@ pub struct RootView {
     was_covered: bool,
     /// The bound window's title as last set.
     os_title: Option<String>,
+    /// The number on the taskbar's button now.
+    taskbar_count: u32,
     /// What the tray icon says.
     tray: crate::vm::tray::menu::Menu,
 }

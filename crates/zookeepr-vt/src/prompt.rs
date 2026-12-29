@@ -53,6 +53,38 @@ impl Terminal {
         }
     }
 
+    /// What was typed at the last prompt above the cursor, whose command has begun, at most `max` characters: its rows in one
+    /// line. `None` where a program draws, or no marked prompt with text stands near.
+    pub fn typed_line(&self, max: usize) -> Result<Option<String>, Error> {
+        if self.is_alt_screen()? {
+            return Ok(None);
+        }
+        let cols = self.size()?.0;
+        let rows_of = Rows {
+            terminal: self.raw_terminal(),
+            cols,
+        };
+        let history = u32::try_from(self.scrollback_rows()?).unwrap_or(u32::MAX);
+        let cursor = history.saturating_add(u32::from(self.cursor()?.1));
+        let near = cursor.saturating_sub(PROMPT_ROWS)..=cursor;
+        let Some(last) = near.clone().rev().find(|&y| rows_of.typed(y)) else {
+            return Ok(None);
+        };
+        // Up to the row its prompt starts in.
+        let first = near.rev().skip_while(|&y| y > last);
+        let first = first.take_while(|&y| y == last || rows_of.typed(y) && rows_of.prompt(y + 1) != Some(false));
+        let first = first.min().unwrap_or(last);
+        let mut line = String::new();
+        for y in first..=last {
+            if y > first && !rows_of.joins(y) {
+                line.push(' ');
+            }
+            line.extend((0..cols).filter_map(|x| rows_of.typed_at(x, y)));
+        }
+        let line = line.trim();
+        Ok(Some(line.chars().take(max).collect()))
+    }
+
     /// The first and the last row, counted from the start of the history, of the command output around row `at`: what
     /// stands between two prompts a shell marked, less the empty rows at its end. `None` in a prompt or what was typed
     /// there, below the output, on the alternate screen, and without marks.

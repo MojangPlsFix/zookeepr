@@ -7,10 +7,10 @@ use std::time::Instant;
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::{AgentStatus, TermKind, TermState, TerminalRec, Word};
 use zookeepr_proto::msg::{EventBody, InputRejected, TerminalInfo, TerminalKind};
-use zookeepr_proto::notify::Attention;
-use zookeepr_proto::notify::ClipboardWrite;
+use zookeepr_proto::notify::{Attention, ClipboardWrite, CommandEnded};
 
 use super::super::own_marks::OwnMarks;
+use super::super::ran::Ran;
 use super::super::session::{Mark, Sink, VtEvent};
 use super::super::signals::Signals;
 use super::super::{Facts, Host, Records, Watch};
@@ -178,6 +178,26 @@ impl Report {
             || self.told.ends(rec, self.host.wall_ms())
     }
 
+    /// A long command is over: the apps are told unless the user has its tab in front of him. An agent has its own notices, also
+    /// one that never reported.
+    fn command_ended(&self, terminal: &TerminalId, ran: Ran) {
+        {
+            let info = lock(&self.info);
+            if info.removed || info.kind != TerminalKind::Shell || info.harness.is_some() {
+                return;
+            }
+        }
+        if ran.program().is_some_and(is_agent_program) || self.host.watched(terminal) {
+            return;
+        }
+        self.host.to_apps(&EventBody::CommandEnded(CommandEnded {
+            terminal: terminal.clone(),
+            command: ran.command,
+            ms: ran.ms,
+            code: ran.code,
+        }));
+    }
+
     /// The pane reported its harness session id (Codex, M3.A7): stored durably unless the tab was removed.
     pub(super) fn session(&self, terminal: &TerminalId, session: &str) {
         let mut info = lock(&self.info);
@@ -190,6 +210,11 @@ impl Report {
         info.sessions = info.sessions.saturating_add(1);
         self.host.publish(&upsert(&record(terminal, &info, &self.facts)));
     }
+}
+
+/// Whether `program` is the one of a harness.
+fn is_agent_program(program: &str) -> bool {
+    harness::supported().any(|harness| harness.is_program(program))
 }
 
 /// Whether the end of `rec`'s program with exit `code` leaves its tab to a login shell (Agent decisions 2026-12-21, retest 5):
@@ -385,6 +410,7 @@ impl Sink for Report {
                 self.update(terminal, |info| info.cwd = cwd);
             }
             VtEvent::Command(state) => self.update(terminal, |info| info.command = Some(state)),
+            VtEvent::Ran(ran) => self.command_ended(terminal, ran),
             VtEvent::Notify(notify) => self.host.publish(&EventBody::Notify(notify)),
             VtEvent::Clipboard(text) => self.host.to_current_app(&EventBody::Clipboard(ClipboardWrite {
                 terminal: terminal.clone(),

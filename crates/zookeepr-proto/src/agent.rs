@@ -83,6 +83,19 @@ pub const AGENT_WAIT: &str = "agent.wait";
 /// until its tab is left and entered (D39). `conflict` while it works, is blocked or has no finished turn. Also the
 /// `welcome.features` entry of a daemon that takes it.
 pub const AGENT_MARK_UNREAD: &str = "agent.mark_unread";
+/// `agent.restart` [`AgentRestart`] → [`crate::msg::TerminalInfo`]: ends the agent and starts it again in its tab, in the
+/// same conversation. `conflict` where it would not come back with that. Also the `welcome.features` entry of a daemon that
+/// takes it.
+pub const AGENT_RESTART: &str = "agent.restart";
+
+/// `agent.restart` params: `force` also ends one that works or waits for an answer, or whose shell runs something in its
+/// background.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentRestart {
+    pub id: TerminalId,
+    #[serde(default)]
+    pub force: bool,
+}
 
 /// `agent.list` params: only the agents of one project or one worktree (selectors), and/or showing one state.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

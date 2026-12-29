@@ -134,7 +134,10 @@ fn body_markup(conn: &Connection) -> zbus::Result<bool> {
 
 /// One `Notify` call; returns the replying server's bus name and its id for the notification.
 fn notify(conn: &Connection, icon: &str, toast: &Toast, markup: bool) -> zbus::Result<(String, u32)> {
-    let hints: HashMap<&str, Variant<'_>> = HashMap::new();
+    let mut hints: HashMap<&str, Variant<'_>> = HashMap::new();
+    if toast.silent {
+        hints.insert("suppress-sound", true.into());
+    }
     let reply = zbus::block_on(conn.call_method(
         Some(SERVER),
         PATH,
@@ -195,6 +198,7 @@ mod tests {
             body: "Allow edit to docs/PLAN.md?".into(),
             attribution: Some("Claude Code · zookeepr · Linux".into()),
             route: Route::FdoAppIcon,
+            silent: false,
         };
         notifier.carry_out(Order::Show(toast));
         let call = wait_for("one Notify call", PATIENCE, || bus.notify_calls().into_iter().next());
@@ -203,6 +207,7 @@ mod tests {
         assert_eq!(call.summary, "ui-mockups needs input");
         assert_eq!(call.body, "Allow edit to docs/PLAN.md?\nClaude Code · zookeepr · Linux");
         assert_eq!(call.actions, ["default", "Open"]);
+        assert!(!call.suppress_sound, "the desktop's own sound");
         // The fake server numbers notifications from 1. Other actions, other ids, another peer sending the signal
         // and another object path report nothing.
         bus.invoke_action(1, "close");
@@ -227,6 +232,7 @@ mod tests {
             body: body.into(),
             attribution: Some(attribution.into()),
             route: Route::FdoAppIcon,
+            silent: true,
         })
     }
 
@@ -259,6 +265,7 @@ mod tests {
             "&lt;a href=\"x\"&gt;a &amp; b&lt;/a&gt;\nCodex &lt;zookeepr&gt;"
         );
         assert_eq!(calls[1].body, "second &amp; last\nLinux");
+        assert!(calls[1].suppress_sound, "zookeepr plays its own");
         assert_eq!(bus.capability_calls(), 1, "GetCapabilities once");
 
         let plain = FakeSessionBus::start().expect("a second bus");

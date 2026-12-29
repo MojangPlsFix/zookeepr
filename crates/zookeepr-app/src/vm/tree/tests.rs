@@ -2,21 +2,21 @@ use serde_json::{Value, json};
 
 use super::*;
 
-const W_ZK_MAIN: &str = "w_00000001";
-const W_UI: &str = "w_00000002";
-const W_FIX: &str = "w_00000003";
-const W_LOGIN: &str = "w_00000004";
-const W_SPIKE: &str = "w_00000005";
-const W_REPLAY: &str = "w_00000006";
+pub(super) const W_ZK_MAIN: &str = "w_00000001";
+pub(super) const W_UI: &str = "w_00000002";
+pub(super) const W_FIX: &str = "w_00000003";
+pub(super) const W_LOGIN: &str = "w_00000004";
+pub(super) const W_SPIKE: &str = "w_00000005";
+pub(super) const W_REPLAY: &str = "w_00000006";
 const W_HERDR_MAIN: &str = "w_00000007";
-const W_SCROLL: &str = "w_00000008";
+pub(super) const W_SCROLL: &str = "w_00000008";
 const W_DOT_MAIN: &str = "w_00000009";
 const W_NEW: &str = "w_0000000a";
 const W_ORPHAN: &str = "w_0000000b";
 const W_NOPE: &str = "w_0000000c";
-const P_ZK: &str = "p_00000001";
-const P_HERDR: &str = "p_00000002";
-const P_DOT: &str = "p_00000003";
+pub(super) const P_ZK: &str = "p_00000001";
+pub(super) const P_HERDR: &str = "p_00000002";
+pub(super) const P_DOT: &str = "p_00000003";
 const P_NOPE: &str = "p_00000004";
 const P_GONE: &str = "p_00000005";
 
@@ -99,7 +99,7 @@ fn c3() -> (Vec<ProjectView>, Vec<Worktree>) {
     (projects, worktrees)
 }
 
-fn c3_tree() -> Tree {
+pub(super) fn c3_tree() -> Tree {
     let (projects, worktrees) = c3();
     let mut tree = Tree::default();
     tree.refresh(&projects, &worktrees);
@@ -110,15 +110,15 @@ fn keys(tree: &Tree) -> Vec<(String, usize)> {
     tree.rows().iter().map(|r| (r.key.ui_key(), r.level)).collect()
 }
 
-fn wt(id: &str) -> RowKey {
+pub(super) fn wt(id: &str) -> RowKey {
     RowKey::Worktree(id.into())
 }
 
-fn proj(id: &str) -> RowKey {
+pub(super) fn proj(id: &str) -> RowKey {
     RowKey::Project(id.into())
 }
 
-fn group() -> RowKey {
+pub(super) fn group() -> RowKey {
     RowKey::Group {
         project: P_ZK.into(),
         name: "Experiments".into(),
@@ -149,6 +149,25 @@ fn counters_show_only_what_is_non_zero() {
     assert_eq!(counters(Some(&status(json!({"behind": 1})))), "↓1");
     assert_eq!(counters(Some(&status(json!({"staged": 1, "ahead": 2})))), "* ↑2");
     assert_eq!(counters(Some(&status(json!({"ahead": 4})))), "↑4");
+}
+
+/// AC-TREE-28: the changed lines take the place of the `*`, which stays where they were not counted or no line changed.
+#[test]
+fn a_rows_lines_take_the_place_of_the_star() {
+    let row = |v: Value| {
+        let w = worktree(W_UI, P_ZK, 1, json!({ "status": v }));
+        match worktree_row(&w, 1).kind {
+            RowKind::Worktree(row) => (row.lines.map(|l| (l.added, l.removed)), row.beside_lines().to_owned()),
+            RowKind::Folder(_) => panic!("a worktree"),
+        }
+    };
+    let dirty = json!({"unstaged": 1, "ahead": 2, "lines": {"added": 214, "removed": 31}});
+    assert_eq!(row(dirty), (Some((214, 31)), "↑2".to_owned()));
+    let alone = json!({"unstaged": 1, "lines": {"added": 0, "removed": 1}});
+    assert_eq!(row(alone), (Some((0, 1)), String::new()));
+    let mode = json!({"unstaged": 1, "behind": 3, "lines": {"added": 0, "removed": 0}});
+    assert_eq!(row(mode).0, None, "a new mode alone");
+    assert_eq!(row(json!({"unstaged": 1})).0, None, "not counted");
 }
 
 #[test]

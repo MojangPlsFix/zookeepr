@@ -46,6 +46,8 @@ pub const GROUPS: [(&str, &[&str]); 9] = [
             "worktree.move_up",
             "worktree.move_down",
             "worktree.reveal",
+            "worktree.copy_path",
+            "worktree.copy_branch",
             "worktree.remove",
         ],
     ),
@@ -57,6 +59,7 @@ pub const GROUPS: [(&str, &[&str]); 9] = [
             "project.move_up",
             "project.move_down",
             "project.remove",
+            "project.undo_remove",
             "group.create",
             "group.rename",
             "group.remove",
@@ -67,6 +70,8 @@ pub const GROUPS: [(&str, &[&str]); 9] = [
         &[
             "agent.next_blocked",
             "agent.mark_unread",
+            "agent.restart",
+            "agents.mark_read",
             "skills.open",
             "agents.install_all",
             "usage.refresh",
@@ -155,6 +160,7 @@ pub const GROUPS: [(&str, &[&str]); 9] = [
         &[
             "palette.open",
             "session.goto",
+            "window.full_screen",
             "settings.open",
             "variables.open",
             "config.open",

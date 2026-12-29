@@ -84,7 +84,7 @@ fn a_pressed_chord_is_checked_before_it_is_saved() {
         shortcuts.pressed(action, chord(arrived))
     };
     let ok = |text: &str| Ok(Some(text.to_owned()));
-    assert_eq!(press(&keys, "tab.new", "Ctrl+Shift+J"), ok("Ctrl+Shift+J"));
+    assert_eq!(press(&keys, "tab.new", "Ctrl+Shift+H"), ok("Ctrl+Shift+H"));
     // Its own already.
     assert_eq!(press(&keys, "project.add", "Ctrl+Shift+Y"), Ok(None));
     // One of its two chords: that one alone from now on.
@@ -93,7 +93,7 @@ fn a_pressed_chord_is_checked_before_it_is_saved() {
     for refused in ["Alt+F", "Ctrl+J", "Enter", "Ctrl+_"] {
         let error = press(&keys, "tab.new", refused).expect_err(refused);
         assert!(
-            error.ends_with("cannot be a shortcut: only Ctrl+Shift with a key, Ctrl+Tab and the zoom keys can"),
+            error.ends_with("cannot be a shortcut: only Ctrl+Shift with a key, Ctrl+Tab, F11 and the zoom keys can"),
             "{error}"
         );
     }
@@ -129,7 +129,7 @@ fn a_pressed_chord_is_checked_before_it_is_saved() {
 #[test]
 fn a_reset_that_would_clash_is_refused() {
     let keys = BTreeMap::from([
-        ("tab.new".to_owned(), "Ctrl+Shift+J".to_owned()),
+        ("tab.new".to_owned(), "Ctrl+Shift+H".to_owned()),
         ("tab.close".to_owned(), "Ctrl+Shift+T".to_owned()),
     ]);
     let layout = KeyLayout::default();

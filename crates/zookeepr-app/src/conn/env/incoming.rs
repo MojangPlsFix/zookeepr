@@ -2,7 +2,7 @@
 //! `op.done` of long operations, and the event stream folded into the cached terminals, projects and worktrees.
 
 use serde_json::{Value, json};
-use zookeepr_proto::agent::AgentSpawned;
+use zookeepr_proto::agent::{AGENT_RESTART, AgentSpawned};
 use zookeepr_proto::closed::TERMINAL_CLOSED;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::errors::ErrorsList;
@@ -28,7 +28,6 @@ use crate::vm::network_login;
 use crate::vm::palette::completion_answer;
 use crate::vm::server::End;
 use crate::vm::server_state::Linger;
-use crate::vm::status_pace::Offer;
 use crate::vm::tabs::Harness;
 use crate::vm::tabs::Peek;
 use crate::vm::upgrade::{Upgrade, Welcomed};
@@ -234,6 +233,9 @@ impl EnvConn {
                     Pending::Close { terminal } if err.code == ErrorCode::Busy && err.hint.is_some() => {
                         vec![Update::CloseRefused(terminal)]
                     }
+                    Pending::AgentRestart { terminal } if err.code == ErrorCode::Busy && err.hint.is_some() => {
+                        vec![Update::RestartRefused(terminal, err.message)]
+                    }
                     Pending::ProjectAdd { path, folder: false }
                         if err.code == ErrorCode::NotARepo && err.detail.is_none() && self.send_add(&path, true) =>
                     {
@@ -292,7 +294,11 @@ impl EnvConn {
                         code: err.code,
                         message: err.message,
                     }],
-                    Pending::ProjectRemove { name } => vec![Update::ProjectRemoveFailed {
+                    Pending::UndoRemove { name } => vec![Update::UndoFailed {
+                        name,
+                        message: err.message,
+                    }],
+                    Pending::ProjectRemove { name, .. } => vec![Update::ProjectRemoveFailed {
                         name,
                         message: err.message,
                     }],
@@ -322,6 +328,7 @@ impl EnvConn {
                     // The project list waited for this one: the tree shows the projects without their worktrees.
                     Pending::WorktreeList { project: None } => vec![Update::Projects],
                     Pending::Close { .. } => refused(TERMINAL_CLOSE, &err),
+                    Pending::AgentRestart { .. } => refused(AGENT_RESTART, &err),
                     Pending::ClosedTabs => refused(TERMINAL_CLOSED, &err),
                     Pending::ResumeAll => refused(CORE_RESUME_ALL, &err),
                     Pending::Linger => self.lingers(Err(&err)),
@@ -378,12 +385,16 @@ impl EnvConn {
                 self.set_terminals(value);
                 vec![Update::Terminals, Update::RemovalChecked(removal)]
             }
-            Pending::Hide { hidden, .. } => match self.read::<Worktree>(value) {
+            Pending::Hide { hidden, name } => match self.read::<Worktree>(value) {
                 Ok(worktree) => {
                     let id = worktree.id.as_str().to_owned();
                     self.upsert_worktree(worktree);
-                    let shown = (!hidden).then_some(Update::WorktreeShown(id));
-                    [Update::Projects].into_iter().chain(shown).collect()
+                    let told = if hidden {
+                        self.off_list(id, name)
+                    } else {
+                        Some(Update::WorktreeShown(id))
+                    };
+                    [Update::Projects].into_iter().chain(told).collect()
                 }
                 Err(err) => {
                     tracing::error!(%err, "answer to {WORKTREE_HIDE}");
@@ -551,7 +562,10 @@ impl EnvConn {
                 let errors = serde_json::from_value::<ErrorsList>(value).unwrap_or_default().errors;
                 vec![Update::Errors(errors)]
             }
-            Pending::ProjectRemove { .. } | Pending::Close { .. } | Pending::Fire(_) => Vec::new(),
+            Pending::ProjectRemove { id, name } => self.off_list(id, name).into_iter().collect(),
+            Pending::UndoRemove { .. } | Pending::Close { .. } | Pending::AgentRestart { .. } | Pending::Fire(_) => {
+                Vec::new()
+            }
         }
     }
 
@@ -627,26 +641,7 @@ impl EnvConn {
                 self.worktrees.retain(|w| w.id.as_str() != id);
                 vec![Update::Projects]
             }
-            EventBody::Status { terminal, status } => {
-                let view = self.skipped.row("status", status);
-                if view
-                    .as_ref()
-                    .is_some_and(|view| self.said_before(terminal.as_str(), view))
-                {
-                    return Vec::new();
-                }
-                match (self.terminals.iter_mut().find(|t| t.id == terminal), view) {
-                    (Some(info), Some(view)) => match self.pace.offer(terminal.as_str(), now, view) {
-                        Offer::Apply(view) => {
-                            info.status = Some(view);
-                            vec![Update::Terminals]
-                        }
-                        Offer::Hold { due_ms } => vec![Update::StatusDue(due_ms)],
-                        Offer::Held => Vec::new(),
-                    },
-                    _ => Vec::new(),
-                }
-            }
+            EventBody::Status { terminal, status } => self.status_told(&terminal, status, now),
             EventBody::Core(core) => {
                 let before = self.state.clone();
                 let marked = self.apply_core(&core, true);
@@ -666,6 +661,7 @@ impl EnvConn {
             EventBody::AppAsked(asked) => self.app_asked(asked),
             EventBody::Notify(notify) => vec![Update::Notify(notify)],
             EventBody::Attention(attention) => vec![Update::Attention(attention)],
+            EventBody::CommandEnded(ended) => vec![Update::CommandEnded(ended)],
             EventBody::Clipboard(write) => vec![Update::Clipboard(write.text)],
             EventBody::Activity { terminal } => vec![Update::Output(terminal.as_str().to_owned())],
             EventBody::CoreStopped { removed } => self.stopped_elsewhere(removed),

@@ -3,6 +3,7 @@
 //! or frame kind of the app's gets its line here; `zookeepr/tests/going_back.rs` holds the lines against the released
 //! core.
 
+use crate::agent::AGENT_RESTART;
 use crate::clone::{PROJECT_CLONE, PROJECT_CLONE_CANCEL, PROJECT_CLONE_PLAN};
 use crate::closed::{TERMINAL_CLOSED, TERMINAL_REOPEN};
 use crate::files::{
@@ -14,6 +15,7 @@ use crate::notes::{
     CHANGES_SEND_NOTES,
 };
 use crate::terminal::{TERMINAL_CLEAR, TERMINAL_LINE_EMPTY, TERMINAL_LOCATE};
+use crate::workspace::PROJECT_UNDO_REMOVE;
 
 /// The feature of the frame kind `WHEEL`: an older core ends the connection at one.
 pub const WHEEL: &str = "input.wheel";
@@ -39,11 +41,13 @@ pub const METHODS: &[(&str, &str)] = &[
     (TERMINAL_CLOSED, TERMINAL_CLOSED),
     (TERMINAL_REOPEN, TERMINAL_CLOSED),
     (TERMINAL_LINE_EMPTY, TERMINAL_LINE_EMPTY),
+    (AGENT_RESTART, AGENT_RESTART),
     (TERMINAL_CLEAR, TERMINAL_CLEAR),
     (TERMINAL_LOCATE, TERMINAL_LOCATE),
     (PROJECT_CLONE, PROJECT_CLONE),
     (PROJECT_CLONE_PLAN, PROJECT_CLONE),
     (PROJECT_CLONE_CANCEL, PROJECT_CLONE),
+    (PROJECT_UNDO_REMOVE, PROJECT_UNDO_REMOVE),
 ];
 
 /// The feature a core must list before `method` is sent to it.

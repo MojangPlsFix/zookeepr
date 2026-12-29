@@ -11,6 +11,7 @@ use std::path::Path;
 use clap::builder::{PossibleValue, PossibleValuesParser};
 use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
 use serde_json::{Map, Value, json};
+use zookeepr_proto::agent::AGENT_RESTART;
 use zookeepr_proto::clone::{CloneStart, PROJECT_CLONE, PROJECT_CLONE_CANCEL};
 use zookeepr_proto::closed::{TERMINAL_CLOSED, TERMINAL_REOPEN};
 use zookeepr_proto::model::{Choice, Icon, parse_icon};
@@ -452,6 +453,13 @@ pub enum AgentCmd {
         /// Change nothing: show the installed and the newest version. Also what it does without arguments.
         #[arg(long)]
         check: bool,
+    },
+    /// End an agent and start it again in the same conversation (after an update, or for new skills).
+    Restart {
+        terminal: String,
+        /// Also while it works or waits for an answer.
+        #[arg(long)]
+        force: bool,
     },
     /// Resume a stopped agent, or every one with --all.
     #[command(group(ArgGroup::new("which").args(["terminal", "all"]).required(true)))]
@@ -909,6 +917,7 @@ fn agent(cmd: AgentCmd, cwd: &Path) -> Plan {
             wire(AGENT_VERSIONS, to_value(&VersionsParams { harnesses }))
         }
         AgentCmd::Update { harnesses, all, .. } => wire(AGENT_UPDATE, to_value(&UpdateParams { harnesses, all })),
+        AgentCmd::Restart { terminal, force } => wire(AGENT_RESTART, json!({"id": terminal, "force": force})),
         AgentCmd::Resume { terminal: Some(id), .. } => wire("terminal.resume", json!({"id": id})),
         AgentCmd::Resume { terminal: None, .. } => wire("core.resume_all", json!({})),
     }

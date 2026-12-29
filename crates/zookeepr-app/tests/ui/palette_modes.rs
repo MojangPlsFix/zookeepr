@@ -301,6 +301,8 @@ fn ac_pal_08_09_jump_rows_and_headings() {
                     "worktree.rename",
                     "worktree.move",
                     "worktree.remove",
+                    "worktree.copy_path",
+                    "worktree.copy_branch",
                     "worktree.move_up",
                     "worktree.move_down",
                     "tab.to_worktree",

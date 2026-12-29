@@ -29,7 +29,7 @@ use crate::{
     icons::Icon,
     ui::{
         actions::{chord_from_keystroke, is_menu_key},
-        fonts::{mono_font, ui_font},
+        fonts::{mono_font, tabular_font, ui_font},
         icons,
         panel_filter::{self, FilterEvent, PanelFilter},
         root::UiZoom,
@@ -93,7 +93,7 @@ pub const EMPTY_ACTION: &str = "Add project…";
 const HEADER_ADD_NAME: &str = "Add project";
 /// `copy.no_matches` (AC-PANEL-12).
 pub const NO_MATCHES: &str = "No matches";
-/// `type.roles.section_count` weight: a collapsed project's blocked count (AC-TREE-21).
+/// `type.roles.section_count` weight: the blocked count of a folded row (AC-TREE-21).
 const COUNT_WEIGHT: u16 = 500;
 /// `type.roles.match`: matched characters (R4).
 const MATCH_WEIGHT: f32 = 600.0;
@@ -103,10 +103,13 @@ const ANCESTOR_WEIGHT: u16 = 400;
 const PANEL_SEARCH: &str = "panel.search";
 
 mod cells;
+mod drag;
 mod header;
+mod name_on_top;
 
 pub(crate) use cells::dim_branch;
-use cells::{folder_cells, project_count, worktree_cells};
+use cells::{folder_cells, waits_inside, worktree_cells};
+pub(crate) use drag::landing_line;
 
 /// What the tree asks of the root view.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -147,10 +150,12 @@ pub struct ProjectsView {
     stale: bool,
     /// The connection is lost: the rows are as they were then.
     frozen: bool,
-    /// Worktree glyphs and collapsed-project counts (M3.U3).
+    /// Worktree glyphs and what waits in each project and group (M3.U3).
     status: TreeStatus,
     /// The Attention strip (M3.U2), above the header while there are projects.
     attention: Option<gpui::AnyView>,
+    /// The row on its way to another place.
+    dragging: Option<drag::Dragging>,
 }
 
 impl EventEmitter<ProjectsEvent> for ProjectsView {}
@@ -182,6 +187,7 @@ impl ProjectsView {
             frozen: false,
             status: TreeStatus::default(),
             attention: None,
+            dragging: None,
         }
     }
 
@@ -300,7 +306,7 @@ impl ProjectsView {
     /// `sidebar.focus`: keyboard focus with the cursor on the current row (AC-TREE-15).
     pub fn focus_tree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(index) = self.tree.focus() {
-            self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
+            self.reveal(index);
         }
         window.focus(&self.focus, cx);
         cx.notify();
@@ -359,7 +365,7 @@ impl ProjectsView {
             Outcome::Reorder(reorder) => cx.emit(ProjectsEvent::Reorder(reorder)),
         }
         if let Some(index) = self.tree.cursor_index() {
-            self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
+            self.reveal(index);
         }
         cx.notify();
     }
@@ -396,28 +402,29 @@ impl ProjectsView {
     }
 
     fn rows(&mut self, range: Range<usize>, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let focused = self.focus.is_focused(window);
-        let at = self.tree.cursor().filter(|_| focused).cloned();
-        let cursor = at.clone().filter(|_| window.last_input_was_keyboard());
-        let this = &*self;
-        let start = range.start;
-        this.tree
-            .rows()
-            .get(range)
-            .unwrap_or_default()
-            .iter()
-            .enumerate()
-            .map(|(i, row)| {
-                let selected = matches!(&row.key, RowKey::Worktree(id) if this.tree.selected_id() == Some(id.as_str()));
-                let state = RowState {
-                    selected,
-                    hovered: this.tree.hovered() == Some(&row.key),
-                    cursor: cursor.as_ref() == Some(&row.key),
-                };
-                let marks = this.tree.marks().get(start + i);
-                this.row(row, state, at.as_ref() == Some(&row.key), marks, window, cx)
+        // The row that stands on top of the list is drawn there alone. Its place keeps its height, which the list takes
+        // that of all its rows from.
+        let on_top = self.on_top(range.start);
+        let height = px(UiZoom::get(cx).scaled(ROW_HEIGHT));
+        let empty = || div().h(height).into_any_element();
+        range
+            .map(|index| {
+                let row = (on_top != Some(index)).then(|| self.draw(index, window, cx));
+                row.flatten().unwrap_or_else(empty)
             })
             .collect()
+    }
+
+    /// Row `index` as it is now.
+    fn draw(&self, index: usize, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let row = self.tree.rows().get(index)?;
+        let at = self.tree.cursor() == Some(&row.key) && self.focus.is_focused(window);
+        let state = RowState {
+            selected: matches!(&row.key, RowKey::Worktree(id) if self.tree.selected_id() == Some(id.as_str())),
+            hovered: self.tree.hovered() == Some(&row.key),
+            cursor: at && window.last_input_was_keyboard(),
+        };
+        Some(self.row(row, state, at, self.tree.marks().get(index), window, cx))
     }
 
     fn row(
@@ -441,8 +448,13 @@ impl ProjectsView {
                 None => (worktree.name.clone(), None),
             },
         };
-        let mut body = div()
-            .id(SharedString::from(element_id.clone()))
+        let shown_name = match &row.kind {
+            RowKind::Folder(folder) => &folder.name,
+            RowKind::Worktree(worktree) => &worktree.name,
+        };
+        let body = div().id(SharedString::from(element_id.clone()));
+        let mut body = self
+            .draggable(body, &row.key, shown_name, cx)
             .role(Role::TreeItem)
             .aria_label(name)
             .aria_level(row.level + 1)
@@ -466,12 +478,9 @@ impl ProjectsView {
             .when_some(state.fill(), |d, fill| d.bg(fill));
         body = match &row.kind {
             RowKind::Folder(folder) => {
-                let count = match &row.key {
-                    RowKey::Project(id) if !folder.open => self.status.project_count(id),
-                    _ => None,
-                };
+                let inside = (!folder.open).then(|| self.status.inside(&key));
                 body.children(folder_cells(&key, folder, row, &marks))
-                    .children(count.map(|count| project_count(&key, count, zoom)))
+                    .children(inside.and_then(|inside| waits_inside(&key, inside, zoom, cx)))
             }
             RowKind::Worktree(worktree) => {
                 let tip = worktree.tooltip.clone();
@@ -488,7 +497,11 @@ impl ProjectsView {
                         )
                         .into_any_element()
                     });
-                body.children(worktree_cells(&key, worktree, glyph, &marks, zoom))
+                // The list is laid out before its rows: this frame's width.
+                let width = f32::from(self.scroll.0.borrow().base_handle.bounds().size.width);
+                let before = INDENT_BASE + row.level as f32 * INDENT_STEP + LEAD + LEAD_MARGIN;
+                let room = width - before - PADDING_RIGHT;
+                body.children(worktree_cells(&key, worktree, glyph, &marks, room, window, zoom))
                     .tooltip(move |_, cx| tooltip(&tip, cx))
             }
         };
@@ -665,13 +678,14 @@ impl Render for ProjectsView {
                 "panel.tree.no_matches",
             ));
         } else {
+            let landing = self.landing_line(window, cx);
             let list = uniform_list("panel.tree.list", self.tree.rows().len(), cx.processor(Self::rows))
+                .with_decoration(name_on_top::NameOnTop(cx.entity()))
                 .track_scroll(&self.scroll)
                 .flex_1()
                 .min_h_0();
             tree = tree.child(ui_id(
-                div()
-                    .id("panel.tree.list")
+                Self::drop_target(div().id("panel.tree.list"), cx)
                     .track_focus(&self.focus)
                     .on_key_down(cx.listener(Self::key_down))
                     .relative()
@@ -680,6 +694,7 @@ impl Render for ProjectsView {
                     .flex()
                     .flex_col()
                     .child(list)
+                    .children(landing)
                     // Muted rows are weak enough.
                     .when(self.frozen && !self.stale, |d| d.child(theme::dim()))
                     .child(scrollbar("panel.tree.scrollbar", &self.scroll.0.borrow().base_handle)),

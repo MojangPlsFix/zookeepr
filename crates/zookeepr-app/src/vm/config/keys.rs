@@ -6,6 +6,7 @@ use toml::Value;
 
 use crate::editor_plan::words;
 use crate::vm::metrics::{LINE_HEIGHT_MAX, LINE_HEIGHT_MIN};
+use crate::vm::sounds::{self, Moment};
 
 /// One value of a [`Kind::Choice`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,6 +43,8 @@ pub enum Kind {
     Shell,
     /// A program with its arguments, or nothing.
     Program,
+    /// A sound of ours, none, or the path of a file ([`sounds::choice`]).
+    Sound,
     /// Environment ids.
     Environments,
 }
@@ -75,7 +78,7 @@ const LINE_HEIGHT: (f64, f64) = (0.8, 2.0);
 const _: () = assert!(LINE_HEIGHT.0 as f32 == LINE_HEIGHT_MIN && LINE_HEIGHT.1 as f32 == LINE_HEIGHT_MAX);
 
 /// Every key, in file order.
-pub const SETTINGS: [Setting; 30] = [
+pub const SETTINGS: [Setting; 39] = [
     setting("app.start_at_login", Kind::Switch),
     setting("app.check_updates", Kind::Switch),
     setting("terminal.font_size", Kind::Whole { min: 6, max: 96 }),
@@ -113,6 +116,15 @@ pub const SETTINGS: [Setting; 30] = [
     setting("agents.check_updates", Kind::Switch),
     setting("agents.update_before_resume", Kind::Choice(&UPDATE_FIRST)),
     setting("notify.os_toasts", Kind::Switch),
+    setting("notify.asks", Kind::Switch),
+    setting("notify.done", Kind::Switch),
+    setting("notify.failed", Kind::Switch),
+    setting("notify.commands", Kind::Switch),
+    setting(sounds::SWITCH, Kind::Switch),
+    setting(Moment::Asks.path(), Kind::Sound),
+    setting(Moment::Done.path(), Kind::Sound),
+    setting(Moment::Failed.path(), Kind::Sound),
+    setting(sounds::VOLUME, Kind::Whole { min: 0, max: 100 }),
     setting("usage.show_remaining", Kind::Switch),
     setting("usage.claude.enabled", Kind::Switch),
     setting("usage.claude.poll", Kind::Switch),
@@ -134,6 +146,7 @@ impl Kind {
     pub fn wrong(&self, value: Option<&Value>) -> Option<String> {
         let ok = match (self, value) {
             (Kind::Switch, Some(Value::Boolean(_))) | (Kind::Shell, Some(Value::String(_))) => true,
+            (Kind::Sound, Some(Value::String(text))) => sounds::choice(text).is_some(),
             (Kind::Program, Some(Value::String(text))) => text.trim().is_empty() || words(text).is_ok(),
             (Kind::Whole { min, max }, Some(Value::Integer(n))) => (min..=max).contains(&n),
             (Kind::Decimal { .. }, Some(Value::Integer(_))) => true,
@@ -154,6 +167,7 @@ impl Kind {
             (Kind::Shell, _) => "must be \"auto\" or a path in quotes".to_owned(),
             (Kind::Program, Some(Value::String(text))) => words(text).err().unwrap_or_default().to_owned(),
             (Kind::Program, _) => "must be a program in quotes".to_owned(),
+            (Kind::Sound, _) => "must be the name of a sound, \"none\" or the whole path of a WAV file".to_owned(),
             (Kind::Environments, _) => "must be a list such as [\"wsl:Arch\"]".to_owned(),
         })
     }

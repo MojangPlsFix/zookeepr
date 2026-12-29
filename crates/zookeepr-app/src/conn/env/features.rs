@@ -1,7 +1,7 @@
 //! The requests only some cores take (`welcome.features`): offered only where they are listed.
 
 use serde_json::{Value, json};
-use zookeepr_proto::agent::AGENT_MARK_UNREAD;
+use zookeepr_proto::agent::{AGENT_MARK_UNREAD, AGENT_RESTART};
 use zookeepr_proto::closed::TERMINAL_CLOSED;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::mgmt::CORE_STOP_RESUME;
@@ -107,6 +107,32 @@ impl EnvConn {
             AGENT_MARK_UNREAD,
             json!({ "id": terminal }),
             Pending::Fire(AGENT_MARK_UNREAD),
+        )
+    }
+
+    /// Whether the core takes `agent.restart`: only then is it offered.
+    pub fn restarts_agents(&self) -> bool {
+        self.has_feature(AGENT_RESTART)
+    }
+
+    /// `agent.restart {id, force}`; the core's `upsert`s tell of the end and the start.
+    pub fn restart_agent(&mut self, terminal: &str, force: bool) -> bool {
+        let pending = if force {
+            Pending::Fire(AGENT_RESTART)
+        } else {
+            let terminal = terminal.to_owned();
+            Pending::AgentRestart { terminal }
+        };
+        self.live_request(AGENT_RESTART, json!({ "id": terminal, "force": force }), pending)
+    }
+
+    /// `terminal.update {id, seen}`: the agent's result counts as looked at, as when its tab is shown. False without a live
+    /// connection.
+    pub fn mark_read(&mut self, terminal: &str) -> bool {
+        self.live_request(
+            TERMINAL_UPDATE,
+            json!({ "id": terminal, "seen": true }),
+            Pending::Fire(TERMINAL_UPDATE),
         )
     }
 

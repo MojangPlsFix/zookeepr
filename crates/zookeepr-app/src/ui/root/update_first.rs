@@ -11,7 +11,7 @@ use super::setup::{may_ask, serving};
 use super::{RootView, Session};
 use crate::conn::env::EnvConn;
 use crate::vm::close::Action;
-use crate::vm::remove::{Notice, NoticeKind};
+use crate::vm::notice::{Notice, NoticeKind};
 use crate::vm::session_updates::{self, Env, Named, SessionUpdates};
 
 /// The rail's environments that may ask now ([`may_ask`]) with what each core told of its updates with sessions.

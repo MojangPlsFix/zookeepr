@@ -17,3 +17,5 @@ the Windows zip) next to `LICENSE` and `THIRD-PARTY-NOTICES`. Audit and hashes: 
 | `Geist-LICENSE-2023-Vercel.txt` | same; the repository's `LICENSE.txt` (older copyright line, same OFL 1.1) | https://github.com/vercel/geist-font/blob/v1.10.0/LICENSE.txt |
 | `JetBrainsMono-OFL-1.1.txt` | JetBrains Mono 2.304 | https://github.com/JetBrains/JetBrainsMono/blob/v2.304/OFL.txt |
 | `symbols-nerd-font/` | Symbols Nerd Font Mono 3.5.1, one text per bundled icon set, plus `NOTICE.md` (attribution table) | https://github.com/ryanoasis/nerd-fonts/tree/v3.5.1 and each set's upstream; see `symbols-nerd-font/NOTICE.md` |
+
+The sounds in `assets/sounds/` are zookeepr's own: `ci/sounds.py` computes them from formulas, without a recording or a sample of anybody. They are under `LICENSE` like the code and need no text here.

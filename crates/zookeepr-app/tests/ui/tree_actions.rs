@@ -348,6 +348,8 @@ fn ac_tree_12_plus_opens_new_worktree_for_that_project() {
                 "worktree.rename",
                 "worktree.move",
                 "worktree.reveal",
+                "worktree.copy_path",
+                "worktree.copy_branch",
                 "worktree.move_up",
                 "worktree.move_down",
                 "worktree.remove",
@@ -449,7 +451,7 @@ fn ac_key_10_worktree_next_prev_by_chord_rebinding_and_palette() {
             assert_eq!(current(&app).as_deref(), Some(W_SCROLL));
 
             let keys: BTreeMap<String, String> = [
-                ("worktree.next".to_owned(), "Ctrl+Shift+J".to_owned()),
+                ("worktree.next".to_owned(), "Ctrl+Shift+Y".to_owned()),
                 ("worktree.prev".to_owned(), "Ctrl+Shift+K".to_owned()),
             ]
             .into();
@@ -461,7 +463,7 @@ fn ac_key_10_worktree_next_prev_by_chord_rebinding_and_palette() {
                 .update(|cx| root.update(cx, |root, cx| root.set_keymap(keymap, cx)));
             app.driver.keys("ctrl-shift-]");
             assert_eq!(current(&app).as_deref(), Some(W_SCROLL), "the old chord is free");
-            app.driver.keys("ctrl-shift-j");
+            app.driver.keys("ctrl-shift-y");
             assert_eq!(current(&app).as_deref(), Some(W_ZK_MAIN));
             app.driver.keys("ctrl-shift-k ctrl-shift-k");
             assert_eq!(current(&app).as_deref(), Some(W_HERDR_MAIN));
@@ -481,7 +483,7 @@ fn ac_key_10_worktree_next_prev_by_chord_rebinding_and_palette() {
             });
             assert_eq!(
                 chord.as_deref(),
-                Some("Ctrl+Shift+J"),
+                Some("Ctrl+Shift+Y"),
                 "the palette row shows the rebound chord"
             );
             app.driver.type_text("next worktree").keys("enter");

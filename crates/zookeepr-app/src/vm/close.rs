@@ -49,6 +49,8 @@ pub enum Action {
     CloseTab { id: String, force: bool },
     /// The tabs beside one close ([`crate::vm::close_others`]).
     CloseOthers(crate::vm::close_others::Others),
+    /// `agent.restart {id, force: true}`: the agent ends and comes back in its conversation.
+    RestartAgent { id: String },
     /// `core.stop` to every connected core of this computer, then exit ([`QuitStop`]).
     Quit,
     /// The core that a login over the network started stops, and starts again from this desktop.
@@ -158,7 +160,9 @@ impl Dialog {
     /// Cancel.
     pub fn subject(&self) -> Subject<'_> {
         match &self.action {
-            Action::CloseTab { id, .. } | Action::Paste { terminal: id, .. } => Subject::Tab(id),
+            Action::CloseTab { id, .. } | Action::RestartAgent { id } | Action::Paste { terminal: id, .. } => {
+                Subject::Tab(id)
+            }
             Action::CloseOthers(all) => Subject::Tab(&all.kept),
             Action::RemoveWorktree(r) => Subject::Worktree(&r.id),
             Action::HideWorktree(h) => Subject::Worktree(&h.id),
@@ -304,6 +308,33 @@ pub fn close_refused(tab: &TabFacts<'_>) -> Dialog {
         ask_blocked(tab)
     } else {
         ask_working(tab)
+    }
+}
+
+/// The question after the core refused to restart the agent of `tab` (AC-RESUME-47): it works, it waits, or `why`, that
+/// something runs beside it in its shell.
+pub fn restart_refused(tab: &TabFacts<'_>, why: &str) -> Dialog {
+    let name = tab.harness.name();
+    let back = format!("Restarting stops it. {name} then comes back in the same conversation.");
+    let (title, body) = match tab.status {
+        Some(TabStatus::Working) => (
+            "Restart a working agent?",
+            format!("{name} is still working in {}. {back}", tab.worktree),
+        ),
+        Some(status) if counts_blocked(status) => (
+            "Restart a blocked agent?",
+            format!("{name} is waiting for input in {}. {back}", tab.worktree),
+        ),
+        _ => ("Restart the agent?", format!("{why}. {back}")),
+    };
+    Dialog {
+        title: title.to_owned(),
+        body,
+        confirm: "Restart agent".to_owned(),
+        action: Action::RestartAgent { id: tab.id.to_owned() },
+        alternate: None,
+        decline: None,
+        option: None,
     }
 }
 

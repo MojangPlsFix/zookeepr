@@ -9,9 +9,11 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::vm::attention::Kind;
 use crate::vm::env_look::Look;
 use crate::vm::metrics::TerminalFont;
 use crate::vm::rail::NativeOs;
+use crate::vm::sounds::Moment;
 use crate::vm::wsl_id;
 use zookeepr_proto::closed::ClosedLimits;
 use zookeepr_proto::model::EnvId;
@@ -322,11 +324,58 @@ impl Default for Agents {
 #[serde(default)]
 pub struct Notify {
     pub os_toasts: bool,
+    /// Which notices there are: an agent asks, is done, hit an error, a long command ended.
+    pub asks: bool,
+    pub done: bool,
+    pub failed: bool,
+    pub commands: bool,
+    /// Whether they are heard, and with what ([`sounds::choice`]).
+    pub sound: bool,
+    pub sound_asks: String,
+    pub sound_done: String,
+    pub sound_failed: String,
+    /// Percent.
+    pub sound_volume: u8,
 }
 
 impl Default for Notify {
     fn default() -> Self {
-        Self { os_toasts: true }
+        Self {
+            os_toasts: true,
+            asks: true,
+            done: true,
+            failed: true,
+            commands: true,
+            sound: false,
+            sound_asks: "owl".to_owned(),
+            sound_done: "zookeepers-keys".to_owned(),
+            sound_failed: "turtle".to_owned(),
+            sound_volume: 100,
+        }
+    }
+}
+
+impl Notify {
+    /// Whether a notice of `kind` is raised.
+    pub fn wants(&self, kind: Kind) -> bool {
+        self.os_toasts
+            && match kind {
+                Kind::Blocked => self.asks,
+                Kind::Done => self.done,
+                Kind::Error => self.failed,
+                Kind::Command { .. } => self.commands,
+                // A program or an agent says it on purpose.
+                Kind::Notify => true,
+            }
+    }
+
+    /// The value of the sound for `moment`.
+    pub fn sound_for(&self, moment: Moment) -> &str {
+        match moment {
+            Moment::Asks => &self.sound_asks,
+            Moment::Done => &self.sound_done,
+            Moment::Failed => &self.sound_failed,
+        }
     }
 }
 

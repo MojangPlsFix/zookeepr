@@ -8,8 +8,8 @@ use zookeepr_proto::variables::{Place, VARIABLES, Variables};
 use super::RootView;
 use crate::ui::window::AppConfig;
 use crate::vm::config::{ChangeError, Key};
+use crate::vm::notice::{Notice, NoticeKind};
 use crate::vm::palette::{Mode, Palette, Step};
-use crate::vm::remove::{Notice, NoticeKind};
 use crate::vm::variables::{self, Chosen, Here, NOTE, PICK, Target};
 
 impl RootView {

@@ -25,7 +25,7 @@ use zookeepr_proto::msg::{
 };
 #[cfg(test)]
 use zookeepr_proto::msg::{TERMINAL_CLOSE, TERMINAL_LIST, TERMINAL_NEW};
-use zookeepr_proto::notify::{Attention, Notify};
+use zookeepr_proto::notify::{Attention, CommandEnded, Notify};
 use zookeepr_proto::picture::{PictureKey, PicturePart};
 use zookeepr_proto::setup::SetupStatus;
 use zookeepr_proto::terminal::LocatedFile;
@@ -39,8 +39,9 @@ use crate::vm::close::{Action, StopResult};
 use crate::vm::conn_state::{ConnState, EnvView};
 use crate::vm::files::ask::Ask;
 use crate::vm::harness_versions::HarnessVersions;
+use crate::vm::notice::Notice;
 use crate::vm::palette::Answer;
-use crate::vm::remove::{Notice, RemoveWorktree};
+use crate::vm::remove::RemoveWorktree;
 use crate::vm::server::Destination;
 use crate::vm::server_state::Linger;
 use crate::vm::setup::SetupCall;
@@ -162,6 +163,10 @@ enum Pending {
     Close {
         terminal: String,
     },
+    /// An unforced `agent.restart` of `terminal`, whose guard ends in [`Update::RestartRefused`].
+    AgentRestart {
+        terminal: String,
+    },
     /// `terminal.list` read before quitting, for the programs that run.
     QuitCheck,
     /// `terminal.detached`, asked right before that.
@@ -178,8 +183,13 @@ enum Pending {
     },
     /// `worktree.remove` (a long operation).
     WorktreeRemove(RemoveWorktree),
-    /// `project.remove` of project `name`.
+    /// `project.remove` of project `id`, called `name`.
     ProjectRemove {
+        id: String,
+        name: String,
+    },
+    /// `project.undo_remove` of what was called `name`.
+    UndoRemove {
         name: String,
     },
     /// `terminal.list` read before hiding or deleting a worktree (an unconfirmed `HideWorktree` or
@@ -315,6 +325,8 @@ pub enum Update {
     Notify(Notify),
     /// The `attention` event: an agent in an unwatched tab asks for the user.
     Attention(Attention),
+    /// The `command_ended` event: a long command of the user's in an unwatched tab.
+    CommandEnded(CommandEnded),
     /// The terminals were read again for quitting, or cannot be.
     QuitChecked,
     /// The core answered `core.stop` (or was gone).
@@ -329,6 +341,8 @@ pub enum Update {
     OthersChecked(String),
     /// The core kept the tab: its agent is busy, so closing it takes a confirmation.
     CloseRefused(String),
+    /// The core left the agent of this tab running, for this reason: restarting it takes a confirmation.
+    RestartRefused(String, String),
     /// `worktree.create` ended: `worktree` was created (or, `created:false`, an existing checkout was reused).
     WorktreeCreated {
         worktree: Worktree,
@@ -349,6 +363,15 @@ pub enum Update {
         message: String,
     },
     ProjectRemoveFailed {
+        name: String,
+        message: String,
+    },
+    /// Project or worktree `id` is off the list, and the core can put it back.
+    OffList {
+        id: String,
+        name: String,
+    },
+    UndoFailed {
         name: String,
         message: String,
     },

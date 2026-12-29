@@ -18,7 +18,7 @@ use crate::handshake::{Hello, Persistence, Refused, Welcome};
 use crate::ids::{OpId, ProjectId, TerminalId, WorktreeId};
 use crate::mgmt::CoreStatus;
 use crate::model::{StatusView, TermState};
-use crate::notify::{Attention, ClipboardWrite, Notify};
+use crate::notify::{Attention, ClipboardWrite, CommandEnded, Notify};
 pub use crate::settings::{
     AgentSettings, DEFAULT_MAX_PARALLEL_AGENTS, DEFAULT_SCROLLBACK_LINES, DEFAULT_SCROLLBACK_MAX_BYTES, ResumeSettings,
     Scrollback, Settings, UpdateBeforeResume,
@@ -130,6 +130,9 @@ pub enum EventBody {
     /// An agent asks for the user (M3.A11); app-only, like `focus_requested`.
     #[serde(rename = "attention")]
     Attention(Attention),
+    /// A long command ended; app-only.
+    #[serde(rename = "command_ended")]
+    CommandEnded(CommandEnded),
     /// A program wrote the clipboard (OSC 52); app-only, to the current app.
     #[serde(rename = "clipboard")]
     Clipboard(ClipboardWrite),

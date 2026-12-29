@@ -505,6 +505,7 @@ The app creates a fresh mirror VT per paint, registers **no** `WRITE_PTY` callba
 | `app.answer` | `{ask, ok\|err}` → ok: the answer to `app.asked`, only from the app connection that was asked | app |
 | `fs.complete` | `{prefix}` → `[path]`: the folders matching the text as typed; `~`, `~/…`, a relative path and an empty prefix start at the environment's home, and the answers keep the typed spelling (`~/src` → `~/src/app`); UNC prefixes are refused | palette add-project prompt |
 | `project.add` / `project.list` / `project.remove` / `project.rename` / `project.update` | see CLI; `rename` accepts optional name, icon and color; `update` = order | CLI, app |
+| `project.undo_remove` | `{id}` → `{}`: what `project.remove` or `worktree.hide` took off the list, back in its place with its tabs opened again (AC-PROJ-42); feature of the same name | app |
 | `project.clone_plan` | `{address, path}` → `{address, name, path, exists?}`: where a clone would go for the folder `path` the user chose: in it, or it when it is not there; `exists`: a checkout of that repository is there. Nothing is cloned. A core that takes the three `project.clone*` lists `project.clone` in `welcome.features` | app Add project step |
 | `project.clone` | `{address, path, into?, focus?}`: exactly to `path`, or with `into` under its own name in it → `op`, then the `project.add` answer with `cloned` (false: the checkout was there); an `err` with `detail: "folder"` is the folder's fault, not the address's. The same clone asked for again waits for the one that runs | app, `project clone` |
 | `project.clone_cancel` | `{op}` → `{cancelled}`; the clone's end is an `err` with `detail: "cancelled"` | app Cancel, `project clone-cancel` |
@@ -659,7 +660,7 @@ Logo (D28a, chosen): **"On the terminal"** (`mockups/logo/zookeepr-mark.svg` wit
 
 ### Keybindings
 
-This table is the canonical keymap. Only `Ctrl+Shift+<key>`, `Ctrl+Tab`/`Ctrl+Shift+Tab`, the zoom chords (`Ctrl+=`/`Ctrl++`, `Ctrl+-`, `Ctrl+0`) and `Ctrl+V` (paste) are global (D29 exceptions); never other bare `Ctrl+<key>`, `Alt+<letter>`, `Esc`, `Shift+Tab`, F-keys or `Ctrl+Shift+-` (= `Ctrl+_` undo). Every chord is rebindable or disabled (`"none"`) under `[keys]` (D29).
+This table is the canonical keymap. Only `Ctrl+Shift+<key>`, `Ctrl+Tab`/`Ctrl+Shift+Tab`, the zoom chords (`Ctrl+=`/`Ctrl++`, `Ctrl+-`, `Ctrl+0`) `Ctrl+V` (paste) and `F11` (full screen) are global (D29 exceptions); never other bare `Ctrl+<key>`, `Alt+<letter>`, `Esc`, `Shift+Tab`, other F-keys or `Ctrl+Shift+-` (= `Ctrl+_` undo). Every chord is rebindable or disabled (`"none"`) under `[keys]` (D29).
 
 **Known harness collisions.** Pi on native Linux uses `Ctrl+Shift+P` and `Ctrl+Shift+O`, which are zookeepr's palette and search shortcuts. Rebind the affected action under `[keys]`; that is the only fix. Claude's `Shift+Tab` and `Ctrl+_` undo, readline digit arguments and Codex/omp defaults are checked in M1/M3 manual tests. With legacy key encoding, `Ctrl+Shift+2` on US layouts is `Ctrl+@` (NUL, an Emacs set-mark key); quick launch takes it, so users who need it rebind `tab.new_claude`.
 
@@ -688,6 +689,8 @@ This table is the canonical keymap. Only `Ctrl+Shift+<key>`, `Ctrl+Tab`/`Ctrl+Sh
 | `session.goto` | `Ctrl+Shift+O` | search over all environments: tabs, projects, worktrees |
 | `sidebar.focus` / `agents.focus` | `Ctrl+Shift+E` / `Ctrl+Shift+A` | list keys: ↑↓ ←→ Enter Esc, `[`/`]` env, Delete remove |
 | `sidebar.toggle` | `Ctrl+Shift+B` | layout C |
+| `agent.next_blocked` | `Ctrl+Shift+J` | user, 2026-12-29: the next agent that needs the user, finished ones too, in Attention's order |
+| `window.full_screen` | `F11` | user, 2026-12-29: D29 exception; `"none"` gives `F11` to the programs |
 | `project.move_up` / `project.move_down`, `worktree.move_up` / `worktree.move_down` | `Ctrl+Shift+↑` / `Ctrl+Shift+↓` in a focused list | persisted user order (D26) |
 | `files.toggle` | `Ctrl+Shift+G` | user, 2026-12-27: opens the sidebar "Files and changes" with the keyboard in it, and closes it |
 | `change.next` / `change.prev` | `Ctrl+Shift+.` / `Ctrl+Shift+,` | the next change and the one before; from a terminal they show the changes first |
@@ -746,7 +749,7 @@ Embedded unmodified with `include_bytes!` and registered via `add_fonts` (D28): 
 
 ### Attention and notifications (D30)
 
-Window title `(N) zookeepr` (N = blocked agents across connected envs); rail badges are a plain number in the state colour (`1` … `9`, then `9+`; no plate, user 2026-12-14). There is no taskbar flash or urgency hint (D30). `focus_requested` (CLI `--focus`) and `app.activate` select the target and raise the window; ordinary `upsert`s never move focus. BEL never raises attention (D30). The app raises OS notifications by default (`notify.os_toasts = true`), including in tray-only mode: on entering blocked or error, or finishing while the tab is not focused, limited to one per terminal per 5 s; clicking opens the exact tab. Windows toast notifications require an AppUserModelID (AUMID) on the Start-menu shortcut created by `install.ps1`; an uninstalled dev build without that shortcut may not show toasts, so use a dev shortcut with the same AUMID to test. Linux uses `org.freedesktop.Notifications`. When the app is quit, daemons do not raise OS notifications. The AUMID is `zookeepr.app`: the app registers it for the current user (`HKCU\Software\Classes\AppUserModelId\zookeepr.app`, `DisplayName` and `IconUri` = the Huddle PNG), so a build without the shortcut also shows toasts, and `install.ps1`'s shortcut carries the same id. The Huddle PNG (the 16 px grid at 4×, white on `#000`) is `icons\zookeepr-toast.png` beside the exe when shipped, else written to the app state dir; Linux passes it as a `file://` `app_icon` and, lacking an attribution field, puts the attribution on the body's last line.
+Window title `(N) zookeepr` (N = blocked agents across connected envs); rail badges are a plain number in the state colour (`1` … `9`, then `9+`; no plate, user 2026-12-14). The taskbar's button has the same number (AC-TRAY-34). There is no taskbar flash or urgency hint (D30). `focus_requested` (CLI `--focus`) and `app.activate` select the target and raise the window; ordinary `upsert`s never move focus. BEL never raises attention (D30). The app raises OS notifications by default (`notify.os_toasts = true`), including in tray-only mode: on entering blocked or error, or finishing while the tab is not focused, limited to one per terminal per 5 s; clicking opens the exact tab. Windows toast notifications require an AppUserModelID (AUMID) on the Start-menu shortcut created by `install.ps1`; an uninstalled dev build without that shortcut may not show toasts, so use a dev shortcut with the same AUMID to test. Linux uses `org.freedesktop.Notifications`. When the app is quit, daemons do not raise OS notifications. The AUMID is `zookeepr.app`: the app registers it for the current user (`HKCU\Software\Classes\AppUserModelId\zookeepr.app`, `DisplayName` and `IconUri` = the Huddle PNG), so a build without the shortcut also shows toasts, and `install.ps1`'s shortcut carries the same id. The Huddle PNG (the 16 px grid at 4×, white on `#000`) is `icons\zookeepr-toast.png` beside the exe when shipped, else written to the app state dir; Linux passes it as a `file://` `app_icon` and, lacking an attribution field, puts the attribution on the body's last line.
 
 ---
 
@@ -1185,6 +1188,8 @@ check_updates = true               # D55: ask GitHub for a newer zookeepr at the
 
 [notify]
 os_toasts = true                   # D30, M3
+asks = true                        # which of them (user, 2026-12-29); also done, failed, commands
+sound = false                      # and sound_asks, sound_done, sound_failed, sound_volume
 
 [usage]                            # D48–D51
 show_remaining = false             # used % by default

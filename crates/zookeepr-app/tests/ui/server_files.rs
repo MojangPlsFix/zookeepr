@@ -6,8 +6,8 @@ use std::path::PathBuf;
 
 use gpui::{ClipboardEntry, ClipboardItem, ExternalPaths, Image, ImageFormat};
 use zookeepr_app::conn::Item;
+use zookeepr_app::vm::notice::NoticeKind;
 use zookeepr_app::vm::paste::sends::Line;
-use zookeepr_app::vm::remove::NoticeKind;
 use zookeepr_app::vm::tree::RowKey;
 
 use crate::conn::{App, Home};

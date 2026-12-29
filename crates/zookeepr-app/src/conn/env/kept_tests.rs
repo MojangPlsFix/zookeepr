@@ -10,7 +10,7 @@ use zookeepr_proto::msg::{ClientMsg, DaemonMsg, Event, EventBody, Reply, Respons
 
 use super::super::tests::{last_request, live, ok, sent};
 use super::super::{EnvConn, Item, Update};
-use crate::vm::remove::{Notice, NoticeKind};
+use crate::vm::notice::{Notice, NoticeKind};
 
 fn kept(message: &str) -> KeptError {
     serde_json::from_value(

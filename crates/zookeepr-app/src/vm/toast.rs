@@ -56,7 +56,11 @@ pub fn toast_xml(toast: &Toast, logo: &str) -> String {
             xml_escape(logo)
         ));
     }
-    xml.push_str("</binding></visual></toast>");
+    xml.push_str("</binding></visual>");
+    if toast.silent {
+        xml.push_str(r#"<audio silent="true"/>"#);
+    }
+    xml.push_str("</toast>");
     xml
 }
 
@@ -164,6 +168,7 @@ mod tests {
             body: "Allow <edit> to \"docs/PLAN.md\" & 'more'?".into(),
             attribution: attribution.map(str::to_owned),
             route,
+            silent: false,
         }
     }
 
@@ -186,6 +191,10 @@ mod tests {
             "{xml}"
         );
         assert!(!toast_xml(&toast(Route::FdoAppIcon, None), logo).contains("image"));
+        let mut silent = toast(Route::AumidIconUri, None);
+        assert!(!toast_xml(&silent, logo).contains("audio"));
+        silent.silent = true;
+        assert!(toast_xml(&silent, logo).ends_with("</visual><audio silent=\"true\"/></toast>"));
     }
 
     #[test]

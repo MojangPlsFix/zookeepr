@@ -138,6 +138,7 @@ impl RootView {
         self.save(cx);
         self.window = None;
         self.os_title = None;
+        self.refresh_taskbar(None, cx);
         self.window_subs.clear();
         self.palette = None;
         self.chooser = None;

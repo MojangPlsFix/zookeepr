@@ -195,3 +195,39 @@ fn a_restriction_that_would_shrink_ends_the_resume() {
         assert_eq!(kept(Harness::Claude, &many), lost, "{switch}");
     }
 }
+
+/// AC-RESUME-47: of the recorded launch of an agent tab the user's own options are repeated, not the shell around it, the
+/// statusline zookeepr added, the session or the prompt.
+#[test]
+fn a_tabs_launch_is_repeated_with_its_own_options_alone() {
+    let ours = r#"{"statusLine":{"type":"command","command":"/z/zookeepr usage report-claude"}}"#;
+    let shell = [
+        "/bin/bash",
+        "-lic",
+        "exec \"$@\"",
+        "zookeepr",
+        "/u/.local/bin:/u/.bun/bin",
+    ];
+    let launch = |own: &[&str]| {
+        let argv = [
+            &shell[..],
+            &["/u/.local/bin/claude", "--session-id", "u", "--settings", ours],
+            own,
+        ];
+        launched(Harness::Claude, &s(&argv.concat()), &folders)
+    };
+    let own = ["--model", "opus", "--add-dir", "../b"];
+    assert_eq!(launch(&[&own[..], &["--", "--model of a prompt"]].concat()), s(&own));
+    assert!(launch(&["--", "fix it"]).is_empty());
+    let node = [
+        "C:\\n\\node.exe",
+        "C:\\n\\node_modules\\@openai\\codex\\bin\\codex.js",
+        "resume",
+        "u",
+        "--model",
+        "m",
+    ];
+    assert_eq!(launched(Harness::Codex, &s(&node), &folders), s(&["--model", "m"]));
+    assert!(restriction_lost(&launch(&["--settings", "sk-ant-api03-AbCdEf"])));
+    assert!(launched(Harness::Claude, &s(&shell), &folders).is_empty());
+}

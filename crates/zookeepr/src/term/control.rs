@@ -62,6 +62,31 @@ pub fn close_refusal(shown: Option<Shown>, force: bool) -> Option<ErrorBody> {
     })
 }
 
+/// Which agents [`super::registry::Terminals::suspend`] ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ends {
+    /// One that has been idle for so long, ms.
+    Rested(u64),
+    /// One the user wants restarted; `force`: also while it works or waits for an answer.
+    Asked { force: bool },
+}
+
+impl Ends {
+    /// Why the agent that displays `shown` since `rested` ms goes on.
+    pub fn refusal(self, shown: Option<Shown>, rested: u64) -> Option<ErrorBody> {
+        match self {
+            Ends::Rested(least) => {
+                let idle = rested >= least && matches!(shown, Some(Shown::Idle | Shown::Done));
+                (!idle).then(|| ErrorBody::new(ErrorCode::Busy, "the agent is not idle"))
+            }
+            Ends::Asked { force } => (matches!(shown, Some(Shown::Working | Shown::Blocked)) && !force).then(|| {
+                ErrorBody::new(ErrorCode::Busy, "the agent is working or waiting for an answer")
+                    .with_hint("pass --force to restart it anyway")
+            }),
+        }
+    }
+}
+
 /// Removing a worktree (`worktree.hide`, `worktree.remove`) stops its terminals: refused like [`close_refusal`]
 /// while one of their agents displays `working` or `blocked` (`shown`, one per terminal), unless `force`
 /// (AC-PROJ-10's rule; consistency fix 2026-12-16).
@@ -150,6 +175,28 @@ mod tests {
         for other in [Some(Shown::Done), Some(Shown::Idle), None] {
             assert_eq!(close_refusal(other, false), None, "{other:?}");
         }
+    }
+
+    #[test]
+    fn a_restart_spares_a_busy_agent_and_an_update_every_one_that_has_not_rested() {
+        let code = |refused: Option<ErrorBody>| refused.map(|err| err.code);
+        let busy = Some(ErrorCode::Busy);
+        let (asked, forced) = (Ends::Asked { force: false }, Ends::Asked { force: true });
+        for shown in [Shown::Working, Shown::Blocked] {
+            assert_eq!(code(asked.refusal(Some(shown), 9)), busy);
+            assert_eq!(forced.refusal(Some(shown), 9), None);
+            assert_eq!(code(Ends::Rested(5).refusal(Some(shown), 9)), busy);
+        }
+        for shown in [Shown::Idle, Shown::Done] {
+            assert_eq!(asked.refusal(Some(shown), 0), None);
+            assert_eq!(Ends::Rested(5).refusal(Some(shown), 5), None);
+            assert_eq!(code(Ends::Rested(5).refusal(Some(shown), 4)), busy);
+        }
+        // One that tells no status: the user sees what he restarts.
+        assert_eq!(
+            (asked.refusal(None, 9), code(Ends::Rested(5).refusal(None, 9))),
+            (None, busy)
+        );
     }
 
     #[test]

@@ -3,13 +3,13 @@
 use zookeepr_proto::agent::AGENT_MARK_UNREAD;
 use zookeepr_proto::picture::{PictureFormat, PictureKey, PicturePart, TERMINAL_PICTURE};
 use zookeepr_proto::terminal::{TERMINAL_PUT_FILE, TERMINAL_PUT_PART};
-use zookeepr_proto::workspace::PROJECT_REMOVE;
+use zookeepr_proto::workspace::{PROJECT_REMOVE, PROJECT_UNDO_REMOVE};
 use zookeepr_proto::worktree::WORKTREE_CREATE;
 use zookeepr_proto::worktree::WORKTREE_REMOVE;
 
 use super::*;
+use crate::vm::notice::NoticeKind;
 use crate::vm::paste::send::Part;
-use crate::vm::remove::NoticeKind;
 
 #[test]
 fn worktree_create_ends_on_op_done_or_the_final_reply_once() {
@@ -144,6 +144,59 @@ fn project_remove_refusal_is_reported() {
     assert_eq!(
         c.on_item(link, ok(req.id, json!({"removed": true, "terminals_closed": []})), 3),
         []
+    );
+}
+
+/// AC-PROJ-42: a core that can puts back what was taken off the list here; an older one is not asked, and nothing is offered.
+#[test]
+fn what_is_off_the_list_can_be_brought_back() {
+    let (mut c, rx, link) = live();
+    let refused = |id, message: &str| {
+        Item::Msg(DaemonMsg::Response(Response {
+            id,
+            reply: Reply::Err(ErrorBody::new(ErrorCode::Conflict, message)),
+        }))
+    };
+    let hidden = |id: u64| {
+        let record = json!({"id": "w_00000001", "project": "p_00000001", "env": "native", "name": "login",
+                            "path": "/src/login", "main": false, "order": 1, "hidden": true});
+        ok(id, record)
+    };
+    assert!(c.hide_worktree("w_00000001", "login", true, false));
+    let req = last_request(&rx);
+    assert_eq!(c.on_item(link, hidden(req.id), 2), [Update::Projects]);
+
+    c.welcome
+        .as_mut()
+        .unwrap()
+        .features
+        .push(PROJECT_UNDO_REMOVE.to_owned());
+    let off = |id: &str, name: &str| Update::OffList {
+        id: id.into(),
+        name: name.into(),
+    };
+    assert!(c.hide_worktree("w_00000001", "login", true, false));
+    let req = last_request(&rx);
+    let told = c.on_item(link, hidden(req.id), 3);
+    assert_eq!(told, [Update::Projects, off("w_00000001", "login")]);
+    assert!(c.remove_project("p_00000001", "shop"));
+    let req = last_request(&rx);
+    let told = c.on_item(link, ok(req.id, json!({"removed": true, "terminals_closed": []})), 4);
+    assert_eq!(told, [off("p_00000001", "shop")]);
+
+    assert!(c.undo_removal("p_00000001", "shop"));
+    let req = last_request(&rx);
+    let want = (PROJECT_UNDO_REMOVE, json!({"id": "p_00000001"}));
+    assert_eq!((req.m.as_str(), req.p.clone()), want);
+    assert_eq!(c.on_item(link, ok(req.id, json!({})), 5), []);
+    assert!(c.undo_removal("p_00000001", "shop"));
+    let req = last_request(&rx);
+    assert_eq!(
+        c.on_item(link, refused(req.id, "shop is in the list again"), 6),
+        [Update::UndoFailed {
+            name: "shop".into(),
+            message: "shop is in the list again".into()
+        }]
     );
 }
 
@@ -368,6 +421,19 @@ fn mark_unread_needs_the_cores_feature() {
     assert!(c.mark_unread("t_1"));
     let req = last_request(&rx);
     assert_eq!((req.m.as_str(), req.p), (AGENT_MARK_UNREAD, json!({"id": "t_1"})));
+}
+
+/// AC-PANEL-61: a result is marked as read like one that was looked at.
+#[test]
+fn a_result_is_marked_as_read() {
+    let (mut c, rx, _link) = live();
+    sent(&rx);
+    assert!(c.mark_read("t_1"));
+    let req = last_request(&rx);
+    assert_eq!(
+        (req.m.as_str(), req.p),
+        ("terminal.update", json!({"id": "t_1", "seen": true}))
+    );
 }
 
 /// AC-PANEL-59: a pin is offered only with a core that lists the feature: an older one would leave it out in silence.

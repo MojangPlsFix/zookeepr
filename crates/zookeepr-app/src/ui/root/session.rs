@@ -120,9 +120,11 @@ impl RootView {
             window_subs: Vec::new(),
             editing: editing::Editing::default(),
             notice: None,
+            removed: None,
             typed_since: false,
             agent_notices: Vec::new(),
             passing: None,
+            full_screen: false,
             panel_slide: None,
             leaving: Vec::new(),
             panel_room: Some(crate::vm::panel::MAX_WIDTH),
@@ -136,6 +138,7 @@ impl RootView {
             drawn: Default::default(),
             was_covered: false,
             os_title: None,
+            taskbar_count: 0,
             tray: Default::default(),
         }
     }

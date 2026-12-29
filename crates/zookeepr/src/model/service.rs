@@ -18,6 +18,7 @@ use zookeepr_proto::variables::Place;
 
 use super::groups::Choices;
 use super::path::{PathStyle, normalize};
+use super::removed::Undone;
 use super::tabs_file::{self, Tabs};
 use super::workspace::{AddOutcome, RemoveOutcome, Workspace};
 use super::worktrees::{Admitted, GitRoot, Listed, SyncOutcome};
@@ -322,6 +323,11 @@ impl<I: FnMut() -> u32> Service<I> {
             } = ws.remove(reference, force)?;
             Ok((terminals_closed, events))
         })
+    }
+
+    /// `project.undo_remove`: durable as the removal was; `now_ms` and `limits` are for the notes of its tabs.
+    pub fn undo_remove(&mut self, id: &str, now_ms: u64, limits: ClosedLimits) -> Result<Outcome<Undone>, ErrorBody> {
+        self.apply(Durability::Sync, |ws, _| ws.undo_remove(id, now_ms, limits))
     }
 
     pub fn update_project_order(&mut self, reference: &str, position: u32) -> Result<Outcome<()>, ErrorBody> {

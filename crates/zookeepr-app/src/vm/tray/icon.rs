@@ -76,7 +76,7 @@ const SIZES: [usize; 4] = [ICON_SIZE, 20, 24, 32];
 const DOT: f32 = 4.0;
 const DOT_GAP: f32 = 1.0;
 /// `status.blocked.color`, as the same state has on the rail.
-const DOT_RGB: [u8; 3] = [0xff, 0xc0, 0x44];
+pub(super) const DOT_RGB: [u8; 3] = [0xff, 0xc0, 0x44];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Pixel {
