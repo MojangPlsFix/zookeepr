@@ -52,8 +52,6 @@ impl TabStrip {
             full_title: page.whole.clone(),
             status: None,
             msg: None,
-            command: None,
-            fresh: false,
             pinned: false,
             page: Some(page.icon),
             active: shown,
@@ -128,8 +126,6 @@ mod tests {
                 user_title: None,
                 status: None,
                 msg: None,
-                command: None,
-                fresh: false,
                 pinned: id < "c",
             })
             .to_vec();

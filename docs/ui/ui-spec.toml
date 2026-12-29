@@ -125,16 +125,6 @@ color = "#c89aff"           # D27
 glyph = "eb37"              # codicon refresh, static (PLAN §Theme tokens "resuming uses a static ↻ glyph"); c3:210
 animated = false            # D27 working is the only animation
 
-[command]
-# The sign of a tab's command, user 2026-12-29 ("Runs, worked, failed": for every command, not only agents). One sign for one
-# meaning in the whole app: colours and glyphs are the agents' for the same words ([status.*]), but for what runs, whose
-# turning arc would never rest. What tells a command from an agent is the size (box, not status.glyph_box), that nothing
-# moves, and the mark of a shell before the title (AC-TABS-41).
-box = 10
-runs = "f04b"               # a filled triangle
-worked = "eab2"             # [status.done]
-failed = "ea87"             # [status.error]; a bare cross stands for closing in the strip
-
 # ---------------------------------------------------------------------------------------------------------------
 [swatches]
 # D31 [user]: 8 muted swatches + none + custom; tint only the project/group glyph icon. c3:11-17.
@@ -319,7 +309,6 @@ tab_padding_x = 12          # c3:96
 tab_gap = 8                 # c3:96
 tab_min_width = 88          # R7; PLAN §Tab strip; c3:96
 tab_max_width = 200         # R7; PLAN §Tab strip; c3:96
-fresh_dot = 5               # agent, 2026-12-29: new output, in the middle of the tab's right padding (AC-TABS-42)
 more_padding_x = 4          # agent, 2026-12-29: around the number of the tabs out of sight (AC-TABS-35)
 more_gap = 4                # between the sign of a state and that number, for which there is always room
 more_between_min = 44       # half a tab: what the two numbers leave between them, else there are none
@@ -585,6 +574,7 @@ cursor_blink = false           # D23; fixed, no switch (scope review)
 max_fps = 60                   # PLAN §Performance defaults: 60 fps cap (fixed)
 agents_time_tick_s = 60        # M3.U1 "time-since with a 60 s tick only while focused"
 status_coalesce_hz = 4         # M1.T8 "coalesced to ≤ 4 Hz per field"
+command_arc_ms = 1000          # agent, 2026-12-30: a command shows that it runs from then on, so that one done sooner does not flash the arc; one one-shot timer (AC-TABS-41)
 activity_hz = 1                # M1.T8
 drain_pacing_ms = 6            # M1.U10
 render_hold_cap_ms = 1000      # PLAN §Rendering pipeline 2
@@ -802,7 +792,6 @@ chevron_left = "eab5"    # back to icons; c3:439
 close = "ea76"           # tab ×, toast ×; c3:393; f3:211
 add = "ea60"             # tab +, Create branch rows; c3:397; f3:281
 more = "ea7c"            # codicon ellipsis: R2's row action `⋯` on worktree rows (user, 2026-12-16)
-command_runs = "f04b"    # agent, 2026-12-29: fa play, a tab's command runs (AC-TABS-41)
 pinned = "eba0"          # agent, 2026-12-29: codicon pinned, at the end of a row of Pinned (AC-PANEL-59)
 minimize = "eaba"        # PLAN chrome-minimize; c3:399
 maximize = "eab9"        # chrome-maximize; c3:399
@@ -1097,8 +1086,7 @@ action_copy_branch = "Copy branch of worktree"  # user 2026-12-29: worktree.copy
 tabs_more = ["{n} more tab to the {side}", "{n} more tabs to the {side}"]      # agent, 2026-12-29: tooltip and accessible name of the number at an edge of the strip; ` · Waits for you: <title>` follows when one of them asks (AC-TABS-35)
 tabs_more_both = ["{n} more tab", "{n} more tabs"]   # user, 2026-12-29 (AC-TABS-43): with pinned tabs, where one number counts both sides
 tooltip_unpin_tab = "Unpin tab"                      # user, 2026-12-29 (AC-TABS-43): the pin of a pinned tab
-tab_new_output = "New output"                        # user, 2026-12-29 (AC-TABS-42): tooltip of the dot
-tab_command = ["Command runs", "Command worked", "Command failed, exit code {n}"]   # user, 2026-12-29 (AC-TABS-41): in the tab's tooltip and the sign's accessible name
+tab_exit_code = "Exit code {n}"                      # user, 2026-12-30 (AC-TABS-41): the second line of the error sign's tooltip, where an agent has its message
 variables_placeholder = "Variables of new terminals and agents"   # user, 2026-12-29 (AC-PAL-29)
 variables_note = "For new terminals and agents. It is kept as plain text in config.toml on this computer."   # agent, 2026-12-29: under the field of the list and its steps
 palette_tab_to_worktree = "Move tab to worktree"     # user, 2026-12-29 (AC-TABS-40): the path of the step
@@ -1223,4 +1211,16 @@ avoid = [
   ['^Got it$', "Dismiss"],
   ['^Refresh\b', "Reload"],
   ['^Manage\b', "Open … page"],
+]
+
+# ---------------------------------------------------------------------------------------------------------------
+[signs]
+# Every sign the app draws, but the marks of the agents, which the harness table has. The set is closed (user, 2026-12-30): a new
+# sign, dot or filled shape is shown to him in a picture first, and stands here only after his yes. The same rule reads it.
+drawn = [
+  "add", "branch", "check", "check_all", "chevron_down", "chevron_left", "chevron_right", "chevron_up", "circle",
+  "claude", "close", "code", "comment", "config", "copilot", "diff", "disconnected", "edit", "env_arch", "env_linux",
+  "env_ubuntu", "env_windows", "error", "file", "files_toggle", "filter", "folder", "image", "loading", "maximize",
+  "minimize", "modified", "more", "none", "openai", "panel_toggle", "pinned", "refresh", "remove", "search", "shell",
+  "split_view", "update", "whitespace", "window_close",
 ]

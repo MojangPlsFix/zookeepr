@@ -36,10 +36,16 @@ impl EnvConn {
         self.terminals_listed
     }
 
-    /// The held statuses whose window ended by `now` (after an [`Update::StatusDue`]): the terminals' glyphs change.
+    /// The held statuses whose window ended by `now` (after an [`Update::StatusDue`]), and the arcs of commands that run
+    /// long enough: the terminals' glyphs change.
     pub fn release_statuses(&mut self, now: u64) -> Vec<Update> {
         let released = self.pace.release(now);
-        self.show_statuses(released)
+        let arcs = self.commands.release(now);
+        let mut updates = self.show_statuses(released);
+        if arcs && updates.is_empty() {
+            updates.push(Update::Terminals);
+        }
+        updates
     }
 
     /// Every held status at once: no window paints the glyphs (tray-only).
@@ -77,9 +83,9 @@ impl EnvConn {
         self.status_now(id).is_some_and(|now| same(now, view))
     }
 
-    /// When the earliest held status is due (ms), if one is held.
+    /// When the earliest held status or arc is due (ms), if there is one.
     pub fn next_status_due(&self) -> Option<u64> {
-        self.pace.next_due()
+        self.pace.next_due().into_iter().chain(self.commands.next_due()).min()
     }
 }
 

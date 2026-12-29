@@ -177,6 +177,14 @@ impl RootView {
         }
     }
 
+    /// Whether a command runs in the selected environment whose arc does not show yet, for the UI harness.
+    #[cfg(feature = "ui-test")]
+    pub fn arc_waits(&self) -> bool {
+        self.session
+            .as_ref()
+            .is_some_and(|s| s.env().commands.next_due().is_some())
+    }
+
     /// The stream that feeds `terminal`'s mirror, while the shown environment has it attached.
     #[cfg(feature = "ui-test")]
     pub fn stream_of(&self, terminal: &str) -> Option<u32> {
@@ -255,7 +263,6 @@ impl RootView {
             restarting: None,
             quit: None,
             pending: PendingTabs::default(),
-            unseen: Default::default(),
             snapshots: None,
             snapshot_task: None,
             strip_worktree: None,

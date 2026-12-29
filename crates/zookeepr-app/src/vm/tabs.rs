@@ -10,7 +10,6 @@
 //! `terminal.update {id, order}` and `terminal.update {id, title}`; the daemon owns the order (PLAN §Tab strip).
 
 use crate::icons::Icon;
-use crate::vm::command_sign::CommandSign;
 use crate::vm::rail::{Tone, Tooltip};
 
 // Metrics (`ui-spec [metrics.strip]`, `[metrics]`, `[limits]`; logical px at scale 1).
@@ -34,8 +33,6 @@ pub const COLLAPSED_LABEL_GAP: f32 = 4.0;
 pub const HARNESS_ICON: f32 = 14.0;
 /// Status glyph box (R10).
 pub const STATUS_GLYPH: f32 = 14.0;
-/// `metrics.strip.fresh_dot`: new output, in the middle of a tab's right padding.
-pub const FRESH_DOT: f32 = 5.0;
 /// Close `×`, `+` and caption glyphs (`metrics.icon_small`).
 pub const ICON_SMALL: f32 = 12.0;
 pub const HAIRLINE: f32 = 1.0;
@@ -115,10 +112,6 @@ pub struct TabInput {
     pub status: Option<TabStatus>,
     /// The agent's status message (`msg`), unsanitized; the glyph tooltip's second line (AC-STAT-16).
     pub msg: Option<String>,
-    /// How the shell's command goes, where no agent has a state.
-    pub command: Option<CommandSign>,
-    /// Something was printed since the user looked.
-    pub fresh: bool,
     /// The user pinned it: it stands before the others and does not scroll away.
     pub pinned: bool,
 }
@@ -471,8 +464,6 @@ pub struct Tab {
     pub full_title: String,
     pub status: Option<TabStatus>,
     pub msg: Option<String>,
-    pub command: Option<CommandSign>,
-    pub fresh: bool,
     pub pinned: bool,
     /// It shows a file or the changes, by this icon: none of a core's terminals.
     pub page: Option<Icon>,
@@ -480,11 +471,6 @@ pub struct Tab {
 }
 
 impl Tab {
-    /// Whether a sign stands behind its title, of its agent or its shell's command.
-    pub fn has_sign(&self) -> bool {
-        self.status.is_some() || self.command.is_some()
-    }
-
     /// The `tabs.tab:<id>` element id, `tabs.page` of the page's.
     pub fn element_id(&self) -> String {
         match self.page {
@@ -533,8 +519,6 @@ impl TabStrip {
                     full_title,
                     id: t.id,
                     harness: t.harness,
-                    command: t.command.filter(|_| t.status.is_none()),
-                    fresh: t.fresh,
                     pinned: t.pinned,
                     page: None,
                     status: t.status,
@@ -586,14 +570,9 @@ impl TabStrip {
 
     /// What hovering `tab` says: its whole title, and on the second line where it is.
     pub fn tooltip(&self, tab: &Tab) -> Tooltip {
-        let place = self.place.clone();
-        let command = tab.command.map(CommandSign::words);
         Tooltip {
             title: tab.full_title.clone(),
-            note: match (place, command) {
-                (Some(place), Some(command)) => Some(format!("{place} · {command}")),
-                (place, command) => place.or(command),
-            },
+            note: self.place.clone(),
         }
     }
 
@@ -642,7 +621,7 @@ impl TabStrip {
         let tab = &self.tabs[i];
         tab_width(
             self.widths.get(i).copied().unwrap_or(0.0),
-            tab.has_sign(),
+            tab.status.is_some(),
             tab.active || tab.pinned,
         )
     }
@@ -693,7 +672,6 @@ impl TabStrip {
                         tab,
                         span,
                         status: self.tabs[tab].status,
-                        sign: self.tabs[tab].has_sign(),
                     })
                     .collect(),
                 ..Edges::default()
@@ -733,11 +711,6 @@ impl TabStrip {
         }
     }
 
-    /// The dot of new output, unless the user looks at the tab or its close button has taken the room.
-    pub fn shows_fresh(&self, tab: &Tab) -> bool {
-        tab.fresh && !tab.active && (tab.pinned || !self.shows_close(tab))
-    }
-
     /// Whether the width of `tab` has room for the button at its end ([`tab_width`]).
     pub fn keeps_end(&self, tab: &Tab) -> bool {
         tab.pinned || tab.active
@@ -748,7 +721,7 @@ impl TabStrip {
     pub fn end_fits(&self, i: usize) -> bool {
         let tab = &self.tabs[i];
         let title = self.widths.get(i).copied().unwrap_or(0.0);
-        let sign = tab.has_sign();
+        let sign = tab.status.is_some();
         self.keeps_end(tab) || content_width(title, sign, true) <= self.width(i)
     }
 

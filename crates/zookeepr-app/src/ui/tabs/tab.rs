@@ -7,8 +7,7 @@ use gpui::{
 };
 
 use super::{
-    CLOSE_GROUP, DragGhost, DraggedTab, Tabs, below, glyph, keep_focus, peek_tooltip, signs, tab_tooltip, tone_color,
-    tooltip,
+    CLOSE_GROUP, DragGhost, DraggedTab, Tabs, below, glyph, keep_focus, peek_tooltip, tab_tooltip, tone_color, tooltip,
 };
 use crate::icons::Icon;
 use crate::ui::theme::{self, Hairlines as _};
@@ -112,7 +111,6 @@ impl Tabs {
         let keeps_end = self.model.keeps_end(tab);
         let close = self.model.shows_close(tab).then(|| self.end_button(index, cx));
         let status = self.sign(tab, cx);
-        let fresh = self.model.shows_fresh(tab).then(|| signs::fresh(&id));
         let (click_id, aux_id, menu_id) = (id.clone(), id.clone(), id.clone());
         let (hover_id, drag_id) = (id.clone(), id.clone());
         let weak = cx.entity().downgrade();
@@ -174,7 +172,6 @@ impl Tabs {
             .children(status)
             // The right padding, and the room of the button where the tab always has one.
             .child(div().flex_none().w(px(end_width(keeps_end))))
-            .children(fresh)
             .children(close)
             // The ring's right side is the tab's own right hairline turned `muted`, so the focused tab shows one loop
             // and no hairline beside it (AC-A11Y-05).

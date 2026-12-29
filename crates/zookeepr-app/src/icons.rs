@@ -150,8 +150,6 @@ agents! { icons
     Loading = "loading", '\u{eb19}';
     /// Done (`status.done.glyph`), a checked option, an installed skill.
     Check = "check", '\u{eab2}';
-    /// A tab's command runs (`command.runs`).
-    CommandRuns = "command_runs", '\u{f04b}';
     /// Everything counts as read (the Attention header).
     CheckAll = "check_all", '\u{ebb1}';
     /// Idle (`status.idle.glyph`).

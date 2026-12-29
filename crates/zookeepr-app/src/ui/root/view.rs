@@ -50,6 +50,18 @@ impl RootView {
         }
     }
 
+    /// The user looks at terminal `id` of the selected environment, or at none: how its last command ended goes.
+    pub(super) fn look(&mut self, id: Option<&str>, window: Option<&mut Window>, cx: &mut Context<Self>) {
+        let Some(s) = self.session.as_mut() else { return };
+        let mut went = false;
+        for (at, conn) in s.envs.iter_mut().enumerate() {
+            went |= conn.commands.look(id.filter(|_| at == s.selected));
+        }
+        if let (true, Some(window)) = (went, window) {
+            self.refresh_tabs(window, cx);
+        }
+    }
+
     /// `app.view` on every connection (AC-PROTO-38).
     fn send_views(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Closed meanwhile: the cores were told that nothing is visible.
@@ -65,6 +77,7 @@ impl RootView {
             self.seen(id, window, cx);
             self.withdraw_toasts(true, cx);
         }
+        self.look(visible.as_deref().filter(|_| focused), Some(window), cx);
         let Some(s) = self.session.as_mut() else { return };
         let selected_env = s.env().spec.id.clone();
         let input = ViewInput {

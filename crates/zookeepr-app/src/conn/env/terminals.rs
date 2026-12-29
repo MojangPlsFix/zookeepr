@@ -13,9 +13,10 @@ impl EnvConn {
     /// Lists `info`: nothing to tell for a record that arrives equal. A terminal that was not running and now is, under
     /// the same id (a retried or resumed program), is relaunched: the daemon dropped the old program's streams, so
     /// nothing is attached to it.
-    pub(super) fn upsert_terminal(&mut self, mut info: TerminalInfo) -> Vec<Update> {
+    pub(super) fn upsert_terminal(&mut self, mut info: TerminalInfo, now: u64) -> Vec<Update> {
         // The record is whole and newer than any status held for it.
         self.pace.forget(info.id.as_str());
+        self.commands.told(&info, now);
         let mut updates = vec![Update::Terminals];
         let known = self.terminals.iter_mut().find(|t| t.id == info.id);
         // An event does not tell the program in front: what the last list said of it holds until the next one.
@@ -40,17 +41,21 @@ impl EnvConn {
             }
             None => self.terminals.push(info),
         }
+        updates.extend(self.commands.next_due().map(Update::StatusDue));
         updates
     }
 
     /// The terminals as the core listed them: nothing held for the old list applies any more.
-    pub(super) fn set_terminals(&mut self, list: Value) {
+    pub(super) fn set_terminals(&mut self, list: Value, now: u64) -> Vec<Update> {
         self.pace.clear();
         if let Some(terminals) = self.records("terminal", list) {
             self.terminals = terminals;
             self.terminals_listed = true;
             self.reads_programs = false;
+            self.commands.listed(&self.terminals, now);
         }
+        let due = self.commands.next_due().map(Update::StatusDue);
+        std::iter::once(Update::Terminals).chain(due).collect()
     }
 
     /// `terminal.new` of `argv` (empty: the default shell) in `cwd`, started at `grid` (cols, rows: the area it will

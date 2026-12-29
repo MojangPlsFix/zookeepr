@@ -118,12 +118,6 @@ impl Events {
             .collect()
     }
 
-    /// [`Events::take`] without the times asked for, which the pulse has too.
-    fn told(&self) -> Vec<Rec> {
-        let log = self.take().into_iter();
-        log.filter(|rec| !matches!(rec, Rec::FlushAt(_))).collect()
-    }
-
     fn wait(&self, what: &str, done: impl Fn(&[Rec]) -> bool) {
         let log = self.log.lock().unwrap();
         let (log, timeout) = self
@@ -204,7 +198,7 @@ impl Term {
         assert_eq!(self.events.take(), [], "a flush before the window ends emits nothing");
         self.clock.set(last);
         self.session.flush(last);
-        self.events.told()
+        self.events.take()
     }
 
     fn cwd(&self) -> Option<String> {
@@ -304,7 +298,7 @@ fn cwd_event_from_osc7() {
     term.step(b"\x1b]7;file://elsewhere.invalid/tmp/remote\x1b\\");
     term.step(b"\x1b]7;file://localhost/srv\x1b\\");
     assert_eq!(
-        term.events.told(),
+        term.events.take(),
         [],
         "malformed, remote and unchanged reports emit nothing"
     );
@@ -329,7 +323,7 @@ fn title_notify_and_coalescing() {
     term.step(b"\x1b]9;hello\x1b\\");
     term.step(b"\x1b]777;notify;T;B\x1b\\");
     assert_eq!(
-        term.events.told(),
+        term.events.take(),
         [
             Rec::Event(VtEvent::Notify(Notify {
                 terminal: Some(terminal.clone()),
@@ -359,8 +353,9 @@ fn title_notify_and_coalescing() {
         term.wait_title(&format!("c{i}"));
         for rec in term.events.take() {
             match rec {
-                // Another one is the pulse's, a second later.
-                Rec::FlushAt(at) => due = Some(due.map_or(at, |due| due.min(at))),
+                Rec::FlushAt(at) => {
+                    assert_eq!(due.replace(at), None, "one window at a time");
+                }
                 Rec::Event(VtEvent::Title(title)) => titles.push(title),
                 other => panic!("unexpected {other:?}"),
             }
@@ -370,7 +365,7 @@ fn title_notify_and_coalescing() {
     assert!(last <= term.clock.at(start + 1000));
     term.clock.set(last);
     term.session.flush(last);
-    titles.extend(term.events.told().into_iter().map(|rec| match rec {
+    titles.extend(term.events.take().into_iter().map(|rec| match rec {
         Rec::Event(VtEvent::Title(title)) => title,
         other => panic!("unexpected {other:?}"),
     }));
@@ -387,19 +382,7 @@ fn title_notify_and_coalescing() {
     }
     term.wait_screen("1,000 dots", |screen| screen.matches('.').count() == 1000);
     let log = std::mem::take(&mut *term.events.log.lock().unwrap());
-    assert_eq!(log[0], Rec::Event(VtEvent::Activity));
-    // The last of them is told too, once: unless all came as one piece.
-    let more = match log[1..] {
-        [] => 0,
-        [Rec::FlushAt(due)] => {
-            term.session.flush(due);
-            1
-        }
-        _ => panic!("one pulse, and the time of the next: {log:?}"),
-    };
-    term.session.flush(term.clock.at(25_000));
-    let log = std::mem::take(&mut *term.events.log.lock().unwrap());
-    assert_eq!(log, vec![Rec::Event(VtEvent::Activity); more]);
+    assert_eq!(log, [Rec::Event(VtEvent::Activity)]);
 }
 
 /// OSC 133 marks reach the sink in order with their exit codes (`D` without one is unknown).
@@ -415,7 +398,10 @@ fn prompt_marks_in_order() {
         Mark::CommandEnd { exit_code: Some(1) },
         Mark::CommandEnd { exit_code: None },
     ];
-    assert_eq!(term.events.told(), marks.map(|mark| Rec::Event(VtEvent::Mark(mark))));
+    let mut events = term.events.take();
+    // What the marks say of the command is told once its window ends.
+    events.retain(|rec| !matches!(rec, Rec::FlushAt(_)));
+    assert_eq!(events, marks.map(|mark| Rec::Event(VtEvent::Mark(mark))));
 }
 
 /// AC-SHELL-14/16 (session half): without a report the cwd comes from `/proc` on demand; a report wins; a full

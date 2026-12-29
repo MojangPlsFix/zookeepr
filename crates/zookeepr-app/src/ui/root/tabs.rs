@@ -5,7 +5,7 @@ use gpui::{AppContext as _, Context, Focusable as _, Window};
 use zookeepr_proto::msg::TerminalInfo;
 
 use super::programs;
-use super::status::{tab_close_status, tab_command, tab_harness, tab_msg, tab_status};
+use super::status::{tab_close_status, tab_harness, tab_sign};
 use super::{RootEvent, RootView, native_host};
 use crate::conn::env::Place;
 use crate::ui::close_confirm::{ConfirmEvent, ConfirmView};
@@ -101,29 +101,24 @@ impl RootView {
             tabs_vm::place_line(project, w.display_name(), w.branch_beside())
         });
         let last_used = self.ui.new_tab_kind();
-        let page = self.files_page_shown();
-        let now = self.now_ms(cx);
         let Some(s) = self.session.as_mut() else { return };
-        s.unseen.show(active.as_deref().filter(|_| !page), now);
-        let envs = &s.envs;
-        let listed = |id: &str| envs.iter().any(|e| e.terminals.iter().any(|t| t.id.as_str() == id));
-        s.unseen.retain(listed);
         let mut input = StripInput::new(titlebar::chrome(window, cx));
         input.chooser = tabs_vm::chooser_entries(s.env().harnesses());
         input.last_used = last_used;
         input.tabs = terminals
             .iter()
-            .map(|t| TabInput {
-                id: t.id.as_str().to_owned(),
-                harness: tab_harness(t),
-                name: resume::tab_title(&t.title, resume::resuming(t.state.as_ref())),
-                osc_title: None,
-                user_title: None,
-                status: tab_status(s.env(), t),
-                msg: tab_msg(t),
-                command: tab_command(s.env(), t),
-                fresh: tab_harness(t) == Harness::Shell && s.unseen.is_marked(t.id.as_str()),
-                pinned: t.pinned,
+            .map(|t| {
+                let (status, msg) = tab_sign(s.env(), t);
+                TabInput {
+                    id: t.id.as_str().to_owned(),
+                    harness: tab_harness(t),
+                    name: resume::tab_title(&t.title, resume::resuming(t.state.as_ref())),
+                    osc_title: None,
+                    user_title: None,
+                    status,
+                    msg,
+                    pinned: t.pinned,
+                }
             })
             .collect();
         for (key, beside) in pending {
@@ -136,8 +131,6 @@ impl RootView {
                 user_title: None,
                 status: None,
                 msg: None,
-                command: None,
-                fresh: false,
                 pinned: false,
             };
             input.tabs.insert(at.map_or(input.tabs.len(), |at| at + 1), tab);
