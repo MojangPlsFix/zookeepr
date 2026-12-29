@@ -29,6 +29,7 @@ user asks for it. Read this before researching other tools again, and add what i
 |Sleeping tabs (stop an idle agent, resume it when opened)|User, 2026-12-22: closing the agent does the same|
 |Chat view, phone apps, relays, bots, MCP server, plugins, split panes, editor, diff review, browser pane, cloud, sign-in|Non-goals (D2)|
 |Switching accounts at a usage limit|Would store and rotate credentials (D51)|
+|An interaction pane: a side `Agent` in which an agent shows questions, choices, pictures and progress|User, 2026-12-29, after seeing pictures: "a bit too much? feels like we creating a harness here not just an project ai terminal manager". An agent asks in its own terminal, and the tab waits under Attention|
 |Automatic clean-up or hibernation|Nothing acts without the user (D35)|
 |Setup scripts and settings from a repository|zookeepr never runs commands from a repository (D34)|
 |`Alt+<digit>` for tabs|User (D29)|

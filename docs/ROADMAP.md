@@ -849,15 +849,6 @@ The rest of what was planned here ships in alpha 6 too (DECISIONS, 2026-12-25). 
   - CSV and TSV as a table whose head stays.
   - Logs with their colours instead of the escape codes.
   - GIFs that move.
-- [ ] **An interaction pane** (user, 2026-12-28: "that decision thing we always do could we integrate that maybe into zookeepr itself", then "instead of ask it should be
-  like an interaction pane"), after the kinds of files. **Pictures for him first; built only when he likes them.** The proposal he was shown:
-  - A third side `Agent` of the sidebar beside Files and Changes, one per terminal, so the terminal stays in sight; larger on a click.
-  - An agent fills and changes it live through the CLI, in WSL and on servers too, and gets every click and text back at once. The tab waits under Attention.
-  - Made of our parts only: text, pictures, before and after, tables, buttons, checkboxes, fields, progress. Data, never HTML or code of an agent's. Not a chat.
-  - Later in the web app as well.
-  - He asked whether it belongs to the chat view (`research/chat-acp.md`) instead. Proposed: its parts are built so that a chat can show the same ones between
-    its lines; the pane comes first, since it works with every agent in its terminal. One of the pictures shows it in a chat, to compare.
-
 - [ ] **The web app** for the browser and the phone: `spikes/w-web.md`, DECISIONS "User direction (2026-12-21)" with what was
   added on 2026-12-25 (SolidJS, QR code, no cloud).
   With the four rules of [Pi roam and Herdr](research/ideas-pi-roam.md): reconnect at once, an answer counts once, the device's key out of reach of
