@@ -121,7 +121,8 @@ impl RootView {
         match event {
             HubEvent::Ask(env, asks) => self.ask_files(env, asks.clone(), cx),
             HubEvent::Keep(place, kept) => {
-                if self.ui.files.record(&place.env, &place.worktree, (**kept).clone()) {
+                let new = self.ui.files.record(&place.env, &place.worktree, (**kept).clone());
+                if new {
                     self.changed(cx);
                 }
             }

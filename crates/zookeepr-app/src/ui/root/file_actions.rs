@@ -137,7 +137,7 @@ impl RootView {
         let files = self.files.hub.read(cx).files();
         let read = || self.files.page.read(cx).change_read(cx).filter(|_| self.files.shown);
         let cursor = || match files.list.cursor()? {
-            changes::Key::File(id) => Some(id.clone()).filter(|_| self.files_side(cx) == Side::Changes),
+            changes::Key::File(id) => (self.files_side(cx) == Side::Changes).then(|| id.clone()),
             _ => None,
         };
         let Some(menu) = &self.files.menu else {
