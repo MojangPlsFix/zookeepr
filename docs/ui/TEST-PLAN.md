@@ -560,8 +560,8 @@ Setup for all of them:
 **MAN-TOAST-LINUX (GNOME and KDE; `org.freedesktop.Notifications`)** Steps 1–5 of MAN-TOAST-WIN. Also expect: the notification's `app_icon` is the Huddle mark (route `fdo_app_icon`, AC-TRAY-19).
 
 **MAN-LOGIN**
-1. Windows: confirm `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` has the zookeepr entry, sign out and back in. Expect: tray icon only, no window.
-2. Linux: confirm `~/.config/autostart/zookeepr.desktop` exists, log out and back in. Expect: tray icon only.
+1. Windows: turn `Start at login` on, confirm `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` has the zookeepr entry, sign out and back in. Expect: tray icon only, no window.
+2. Linux: turn `Start at login` on, confirm `~/.config/autostart/zookeepr.desktop` exists, log out and back in. Expect: tray icon only.
 3. Set `app.start_at_login = false`. Expect: the entry or file is removed.
 
 **MAN-IME (Windows 11, GNOME Wayland, X11)** WSLg is a known limitation for IME. The CJK IME check (step 3) runs on a native Linux host or VM as manual `human-pending` evidence recorded in `docs/checklists/release-evidence.md`.

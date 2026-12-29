@@ -87,7 +87,7 @@ impl From<CodexNoDaemon> for CodexNoDaemonRaw {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct App {
-    /// D12: background tray client at login.
+    /// Background tray client at login, for who turns it on (DECISIONS 2026-12-29).
     pub start_at_login: bool,
     /// D55: ask GitHub for a newer zookeepr at the app's start and every hour.
     pub check_updates: bool,
@@ -96,7 +96,7 @@ pub struct App {
 impl Default for App {
     fn default() -> Self {
         Self {
-            start_at_login: true,
+            start_at_login: false,
             check_updates: true,
         }
     }

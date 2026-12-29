@@ -1220,7 +1220,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 
 #### AC-PKG-17 — Start at login on Windows (HKCU Run)
 - **Statement:**
-  - **Registration.** With `app.start_at_login = true` (the default), app start writes `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` value `zookeepr` = `"<abs path of the running zookeepr-app.exe>" --background`. A stale value that points elsewhere is rewritten.
+  - **Registration.** With `app.start_at_login = true` (the default is `false`, DECISIONS 2026-12-29), app start writes `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` value `zookeepr` = `"<abs path of the running zookeepr-app.exe>" --background`. A stale value that points elsewhere is rewritten.
   - **Toggle off.** Setting the key to `false` and running "Reload config" deletes the value.
   - **Toggle on.** Setting it back to `true` recreates the value.
 - **Verify:** unit (registration logic against an injected registry store); windows (Pester on the ephemeral runner)

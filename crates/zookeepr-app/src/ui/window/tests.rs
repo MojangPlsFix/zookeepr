@@ -214,17 +214,17 @@ fn applied_reloads_run_the_hook_and_failed_ones_do_not() {
         log.borrow_mut()
             .push((c.app.start_at_login, diff.contains(Section::App)))
     }));
-    fs.put(2, "[app]\nstart_at_login = false\n");
+    fs.put(2, "[app]\nstart_at_login = true\n");
     assert!(config.check(Trigger::Focus));
     fs.put(3, "[app\n");
     assert!(!config.check(Trigger::Focus));
     assert!(
-        !config.config().app.start_at_login,
+        config.config().app.start_at_login,
         "the previous settings stay in force"
     );
     assert!(!config.check(Trigger::Action), "still broken");
-    fs.put(4, "[app]\nstart_at_login = false\n");
+    fs.put(4, "[app]\nstart_at_login = true\n");
     assert!(config.check(Trigger::Action));
-    assert_eq!(*seen.borrow(), [(false, true), (false, false)]);
+    assert_eq!(*seen.borrow(), [(true, true), (true, false)]);
     assert_eq!(config.generation(), 2);
 }

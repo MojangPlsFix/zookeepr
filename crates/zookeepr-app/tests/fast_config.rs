@@ -179,7 +179,7 @@ type Mutator = (Section, fn(&mut Config));
 
 fn mutators() -> Vec<Mutator> {
     vec![
-        (Section::App, |c| c.app.start_at_login = false),
+        (Section::App, |c| c.app.start_at_login = true),
         (Section::Terminal, |c| c.terminal.font_size = 17),
         (Section::Terminal, |c| {
             c.terminal.line_height = LineHeight::try_from(1.25).expect("finite")
@@ -263,7 +263,7 @@ fn every_section_round_trips_and_diffs_as_exactly_that_section() {
 fn diff_lists_several_sections_in_file_order() {
     let mut new = Config::default();
     new.log.level = "trace".to_owned();
-    new.app.start_at_login = false;
+    new.app.start_at_login = true;
     new.keys.insert("tab.new".to_owned(), "none".to_owned());
     let diff = Config::default().diff(&new);
     assert_eq!(diff.changed, vec![Section::App, Section::Keys, Section::Log]);

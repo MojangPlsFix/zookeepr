@@ -338,12 +338,12 @@ fn a_problem_brings_its_category_into_view() {
 #[test]
 fn values_read_as_words_and_a_change_offers_the_default_back() {
     let page = page(
-        "[app]\nstart_at_login = false\n[terminal]\nfont_size = 15\nline_height = 1.25\nscrollback_max_bytes = 1572864\n\
+        "[app]\nstart_at_login = true\n[terminal]\nfont_size = 15\nline_height = 1.25\nscrollback_max_bytes = 1572864\n\
          [shell]\nunix = \"/nix/store/abcdefghijklmnop-fish-4.0/bin/fish\"\n[agents]\ncodex_no_daemon = false\n\
          [log]\nlevel = \"info\"\n",
     );
     for (path, shown) in [
-        ("app.start_at_login", &["Off"][..]),
+        ("app.start_at_login", &["On"][..]),
         ("notify.os_toasts", &["On"]),
         ("terminal.font_size", &["15 px"]),
         ("terminal.line_height", &["1.25"]),
@@ -422,7 +422,7 @@ fn a_control_asks_for_its_change() {
             text: text.to_owned(),
         })
     };
-    assert_eq!(acts("app.start_at_login"), [set("app.start_at_login", false)]);
+    assert_eq!(acts("app.start_at_login"), [set("app.start_at_login", true)]);
     assert_eq!(acts("ui.reduce_motion"), [set("ui.reduce_motion", true)]);
     assert_eq!(acts("terminal.line_height"), [edit("terminal.line_height", "1.5")]);
     assert_eq!(
@@ -447,7 +447,7 @@ fn a_control_asks_for_its_change() {
     // The whole path for a screen reader, whatever the field shows.
     assert_eq!(row(&page, "shell.unix").cells[1].name, "Shell on Linux path: /bin/fish");
     assert_eq!(row(&page, "shell.windows").cells[1].look, Look::Field { set: false });
-    assert_eq!(row(&page, "app.start_at_login").cells[0].look, Look::Switch(true));
+    assert_eq!(row(&page, "app.start_at_login").cells[0].look, Look::Switch(false));
 }
 
 /// The environments found, and those the list still names, each with its own switch. A distro goes by its name in any
@@ -550,7 +550,7 @@ fn a_broken_file_leaves_nothing_to_change() {
         assert_eq!(shown.first_control(), first.copied());
     }
     assert_eq!(page.close.act, Some(Act::Close));
-    assert_eq!(labels(row(&page, "app.start_at_login")), ["On"], "still readable");
+    assert_eq!(labels(row(&page, "app.start_at_login")), ["Off"], "still readable");
 }
 
 #[test]
