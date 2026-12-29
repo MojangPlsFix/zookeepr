@@ -183,6 +183,9 @@ API_KEY = "hunter2"
             config.variables_of("wsl:Ubuntu-22.04").projects["/home/u/my.shop"].len(),
             1
         );
+        // A section within a section stays one.
+        let poll = change("", Key::at("usage.claude.poll"), Some(&Value::Boolean(false))).expect("set");
+        assert_eq!(poll, "[usage.claude]\npoll = false\n");
         let gone = change(&set, key, None).expect("reset");
         assert!(
             check(&gone, &Config::default(), &[])
