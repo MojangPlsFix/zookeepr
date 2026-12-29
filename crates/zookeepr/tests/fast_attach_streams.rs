@@ -10,7 +10,7 @@ mod attach_client;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use attach_client::{Viewer, screen, visible};
+use attach_client::{Viewer, screen};
 use zookeepr::term::attach::{Key, Outlet, Streams};
 use zookeepr_proto::frame::{CREDIT_WINDOW, CloseReason, Decoder, Kind, LIVE_BACKLOG_MAX, Origin, SizeMsg};
 use zookeepr_vt::{CONTINUATION_MAX_BYTES, Hooks, Terminal};
@@ -170,11 +170,6 @@ impl Rig {
 
     fn assert_equal(&self, key: Key, what: &str) {
         assert_eq!(screen(self.viewer(key).mirror()), screen(&self.vt), "{what}");
-    }
-
-    /// After a recovery paint only the screen matches: it carries no history.
-    fn assert_visible(&self, key: Key, what: &str) {
-        assert_eq!(visible(self.viewer(key).mirror()), visible(&self.vt), "{what}");
     }
 }
 

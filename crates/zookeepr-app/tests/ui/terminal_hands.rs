@@ -237,7 +237,12 @@ fn ac_term_34_a_long_output_is_copied_whole() {
     assert!(dragged.contains(&lines(1..=400)) && dragged.contains(&lines(1..=2900)));
 
     app.driver.keys("ctrl-shift-1");
-    app.wait("another tab", |a| a.read(|r, cx| r.tab_ids(cx).len()) == 2);
+    app.wait("another tab", |a| {
+        let there = a.read(|r, cx| r.tab_ids(cx).len() == 2 && r.active_tab().is_some_and(|id| id.starts_with("t_")));
+        there
+            && a.screen()
+                .is_some_and(|s| !s.trim().is_empty() && !s.contains("of the output"))
+    });
     app.driver.keys("ctrl-tab");
     printed(&mut app, 3000);
     assert_whole(&three_clicks(&mut app, (3, 5)), &lines(1..=3000), "after another tab");
