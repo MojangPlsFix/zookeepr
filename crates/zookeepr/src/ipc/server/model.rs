@@ -11,6 +11,7 @@ use zookeepr_proto::closed::ClosedLimits;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::model::{AgentStatus, EnvPath, ProjectEvent, TermId, TermState, TerminalRec, Word};
 use zookeepr_proto::msg::{EventBody, RecordKind, Reply, Response};
+use zookeepr_proto::variables::Place;
 
 use super::Shared;
 use super::git::Git;
@@ -325,6 +326,11 @@ impl Records for Model {
         .unwrap_or(Ok(start))
     }
 
+    fn place(&self, folder: &str) -> Place {
+        let guard = self.lock();
+        guard.as_ref().map(|model| model.place_of(folder)).unwrap_or_default()
+    }
+
     fn remove(&self, id: &TermId) -> Result<(), ErrorBody> {
         self.change(|model| model.forget_terminal(id)).unwrap_or(Ok(()))
     }
@@ -370,6 +376,11 @@ impl Records for Model {
 
     fn move_to(&self, id: &TermId, order: usize) -> Result<(), ErrorBody> {
         self.change(|model| model.move_terminal(id, order))
+            .map_or(Ok(()), |done| done.map(drop))
+    }
+
+    fn move_to_worktree(&self, id: &TermId, worktree: &EnvPath) -> Result<(), ErrorBody> {
+        self.change(|model| model.move_to_worktree(id, worktree))
             .map_or(Ok(()), |done| done.map(drop))
     }
 

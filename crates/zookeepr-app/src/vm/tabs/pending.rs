@@ -10,6 +10,9 @@ pub struct PendingTab {
     pub key: String,
     /// The tab that was visible before it opened, shown again when the terminal is not created.
     pub previous: Option<String>,
+    /// The tab it stands behind: the one that was visible, or another pending one's key until that has its terminal. `None`:
+    /// behind them all.
+    pub beside: Option<String>,
     /// Opened by `agent.spawn` rather than `terminal.new`: a refusal is shown in the notice bar.
     pub agent: bool,
     /// A closed tab opened again: it may belong to another worktree, which is shown once it exists.
@@ -37,6 +40,7 @@ impl PendingTabs {
         let key = self.open(env, request, previous);
         if let Some(pending) = self.0.last_mut() {
             pending.reopen = true;
+            pending.beside = None;
         }
         key
     }
@@ -63,6 +67,7 @@ impl PendingTabs {
         let key = format!("{PENDING_PREFIX}{env}:{request}");
         self.0.push(PendingTab {
             key: key.clone(),
+            beside: previous.clone(),
             previous,
             agent,
             reopen: false,
@@ -87,6 +92,23 @@ impl PendingTabs {
     pub fn take(&mut self, env: usize, request: u64) -> Option<PendingTab> {
         let at = self.0.iter().position(|p| p.env == env && p.request == request)?;
         Some(self.0.remove(at))
+    }
+
+    /// The pending tab `key` became `terminal`: what stood behind it stands behind that. Returns the terminal the tab
+    /// `beside` stands behind, past those that have none yet.
+    pub fn became(&mut self, key: &str, terminal: &str, beside: Option<String>) -> Option<String> {
+        for pending in &mut self.0 {
+            for tab in [&mut pending.beside, &mut pending.previous].into_iter().flatten() {
+                if tab == key {
+                    *tab = terminal.to_owned();
+                }
+            }
+        }
+        let mut beside = beside?;
+        while let Some(pending) = self.0.iter().find(|p| p.key == beside) {
+            beside = pending.beside.clone()?;
+        }
+        Some(beside)
     }
 
     /// The link of `env` ended: no answer comes for its requests, so its pending tabs are over.

@@ -74,6 +74,26 @@ if [[ -o interactive ]]; then
         __zk_report_cwd
     }
 
+    # Tab behind `zookeepr`: the words come from the program itself, and where it has none zsh offers files. The first is
+    # for the completion system of `compinit`, the second for a zsh without it.
+    __zk_complete() {
+        local -a offers
+        offers=(${(f)"$(command zookeepr core complete "=$PREFIX" "${(@)words[2,CURRENT-1]}" 2>/dev/null)"})
+        if (( $#offers )); then
+            offers=(${${offers//:/\\:}//$'\t'/:})
+            _describe zookeepr offers
+        else
+            _files
+        fi
+    }
+    __zk_compctl() {
+        local -a line
+        local at
+        read -cA line
+        read -cn at
+        reply=(${${(f)"$(command zookeepr core complete "=$1" "${(@)line[2,at-1]}" 2>/dev/null)"}%%$'\t'*})
+    }
+
     # Runs once, at the first prompt (after every startup file): the terminal's own CLI first in PATH, and the
     # hooks in their place, the first before and the last after hooks the user's files added.
     __zk_first_precmd() {
@@ -81,6 +101,11 @@ if [[ -o interactive ]]; then
             path=($ZOOKEEPR_BIN_DIR $path)
         fi
         precmd_functions=(__zk_precmd ${precmd_functions:#(__zk_precmd|__zk_prompt_marks|__zk_first_precmd)} __zk_prompt_marks)
+        if (( $+functions[compdef] )); then
+            (( $+_comps[zookeepr] )) || compdef __zk_complete zookeepr
+        else
+            compctl -K __zk_compctl + -f zookeepr
+        fi
         __zk_report_cwd
         __zk_prompt_marks
     }

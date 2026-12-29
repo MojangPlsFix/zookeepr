@@ -46,6 +46,7 @@ use crate::vm::server::Destination;
 use crate::vm::server_state::Linger;
 use crate::vm::setup::SetupCall;
 use crate::vm::status_pace::StatusPacer;
+use crate::vm::tabs::Peek;
 use crate::vm::trust::Shows;
 use crate::vm::upgrade::Upgrade;
 use crate::vm::usage::UsageStore;
@@ -151,10 +152,13 @@ enum Pending {
         routed: String,
     },
     ClosedTabs,
-    /// `terminal.list` read before closing `terminal`, for its foreground program.
+    /// `terminal.list` read before closing `terminal`, or the `others` beside it, for the programs in front.
     CloseCheck {
         terminal: String,
+        others: bool,
     },
+    /// `terminal.read` of `terminal` for the tooltip of its tab.
+    Peek(String),
     /// An unforced `terminal.close` of `terminal`: `busy` ends in [`Update::CloseRefused`].
     Close {
         terminal: String,
@@ -334,6 +338,12 @@ pub enum Update {
     Stopped(StopResult),
     /// The terminals were read again for closing this tab: its `foreground` is current.
     CloseChecked(String),
+    /// This terminal printed something; at most once a second.
+    Output(String),
+    /// The last lines of a terminal, for its tab's tooltip.
+    Peeked(Peek),
+    /// The same before the tabs beside this one close.
+    OthersChecked(String),
     /// The core kept the tab: its agent is busy, so closing it takes a confirmation.
     CloseRefused(String),
     /// The core left the agent of this tab running, for this reason: restarting it takes a confirmation.

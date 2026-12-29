@@ -612,9 +612,10 @@ fn serve() -> i32 {
     let mut info = daemon_info(&layout, outer_job);
     // `core serve` keeps per-terminal files (`terminal.put_file`), runs its terminals in a PTY holder (they keep
     // running across its restart), and a WSL one says where the drives are mounted.
+    use zookeepr_proto::{files, terminal};
     let more = [
-        zookeepr_proto::terminal::TERMINAL_PUT_FILE,
-        zookeepr_proto::terminal::TERMINAL_PUT_PART,
+        terminal::TERMINAL_PUT_FILE,
+        terminal::TERMINAL_PUT_PART,
         zookeepr_proto::picture::TERMINAL_PICTURE,
         zookeepr_proto::handshake::PTY_HOLDER,
         zookeepr_proto::mgmt::CORE_STOP_RESUME,
@@ -623,16 +624,18 @@ fn serve() -> i32 {
         zookeepr_proto::agent::AGENT_RESTART,
         zookeepr_proto::errors::ERRORS_LIST,
         // All of `files.*` and `changes.*`.
-        zookeepr_proto::files::FILES_LIST,
+        files::FILES_LIST,
         zookeepr_proto::notes::CHANGES_NOTES,
-        zookeepr_proto::files::FILES_PART,
-        zookeepr_proto::files::CHANGES_FILE,
+        files::FILES_PART,
+        files::CHANGES_FILE,
         zookeepr_proto::closed::TERMINAL_CLOSED,
         zookeepr_proto::since::WHEEL,
-        zookeepr_proto::terminal::TERMINAL_LINE_EMPTY,
-        zookeepr_proto::terminal::TERMINAL_CLEAR,
-        zookeepr_proto::terminal::TERMINAL_LOCATE,
-        zookeepr_proto::terminal::TERMINAL_PIN,
+        terminal::TERMINAL_LINE_EMPTY,
+        terminal::TERMINAL_CLEAR,
+        terminal::TERMINAL_LOCATE,
+        terminal::TERMINAL_PIN,
+        terminal::TERMINAL_TO_WORKTREE,
+        zookeepr_proto::variables::VARIABLES,
         zookeepr_proto::update::AGENT_UPDATE,
         zookeepr_proto::update::AGENT_SESSION_UPDATE,
         zookeepr_proto::setup::SETUP_STATUS,

@@ -90,6 +90,9 @@ fn tab(id: &str, name: &str) -> TabInput {
         user_title: None,
         status: None,
         msg: None,
+        command: None,
+        fresh: false,
+        pinned: false,
     }
 }
 
@@ -188,7 +191,7 @@ struct Path {
 
 const POINTER_ONLY: &[Path] = &[
     Path {
-        id: "tabs.tab.close",
+        id: "tabs.tab.close.hit",
         scene: "c3-main",
         keys: ("ctrl-shift-w", "", ""),
         effect: Effect::Shows("Close an agent that waits for you?"),
@@ -396,7 +399,7 @@ fn ac_a11y_06_every_pointer_only_control_has_a_keyboard_path() {
     every_clickable_has_a_path(
         "ac_a11y_06_every_pointer_only_control_has_a_keyboard_path",
         "c3-main",
-        &["rail.config", "tabs.tab.close", "panel.tree.row.actions.more.hit"],
+        &["rail.config", "tabs.tab.close.hit", "panel.tree.row.actions.more.hit"],
     );
 }
 
@@ -434,7 +437,7 @@ macro_rules! path_cases {
 }
 
 path_cases! {
-    ac_a11y_06_path_tab_close => "tabs.tab.close",
+    ac_a11y_06_path_tab_close => "tabs.tab.close.hit",
     ac_a11y_06_path_mark_read => "panel.attention.read",
     ac_a11y_06_path_header_add => "panel.tree.header.add",
     ac_a11y_06_path_header_filter => "panel.tree.header.filter",

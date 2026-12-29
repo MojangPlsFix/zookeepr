@@ -48,6 +48,8 @@ export RUSTC_WRAPPER='$repo/ci/rustc-slot.sh' ZK_RUSTC_INNER=\$(command -v sccac
 export SCCACHE_BASEDIRS='$basedirs' SCCACHE_CACHE_SIZE=25G
 export SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS=CARGO_MANIFEST_DIR,CARGO_MANIFEST_PATH
 export NEXTEST_TEST_THREADS=10
+# A test over a real sshd fails here and names ci/fetch-sshd.sh, instead of passing as skipped (testing/E2E.md §2.7).
+export ZOOKEEPR_TEST_CAPS=sshd
 export WIN_CLONE='C:\\dev\\zk-$slot' WIN_BARE='C:\\dev\\zk-$slot.git'
 # aws-lc's C code goes through the cache too: a minute and a half of a new slot's first build. The mutation gate sets
 # CARGO_INCREMENTAL, with which sccache refuses even C unless told otherwise.

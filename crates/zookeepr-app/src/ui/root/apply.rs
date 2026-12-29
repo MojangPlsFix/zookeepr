@@ -40,6 +40,7 @@ impl RootView {
                 let focused = window.is_some_and(|window| window.is_window_active());
                 self.raise_toast(env, &update, focused, cx);
             }
+            Update::Output(terminal) => self.tab_output(&terminal, window, cx),
             Update::Subscribed => self.subscribed(env, window, cx),
             Update::Lost { freed } => self.link_lost(env, &freed, window, cx),
             Update::Picture { key, part } => {
@@ -117,6 +118,8 @@ impl RootView {
             | Update::Stream { .. }
             | Update::Closed { .. }
             | Update::CloseChecked(_)
+            | Update::OthersChecked(_)
+            | Update::Peeked(_)
             | Update::CloseRefused(_)
             | Update::RestartRefused(..)
             | Update::Refused(_)
@@ -232,6 +235,11 @@ impl RootView {
                 }
             }
             Update::Relaunched(terminal) => {
+                let now = self.now_ms(cx);
+                if let Some(s) = self.session.as_mut() {
+                    s.unseen.started(&terminal, now);
+                }
+                let Some(s) = self.session.as_mut() else { return };
                 // The visible tab's program started again (an early-exit retry, a resume): its stream ended with
                 // the old one, so it attaches again (a hidden one attaches when it is next shown).
                 if selected
@@ -253,6 +261,10 @@ impl RootView {
                         s.envs[env].close_terminal(old);
                     }
                     s.mirrors.rename(&pending.key, &terminal);
+                    self.files.spots.borrow_mut().became(&pending.key, &terminal);
+                    if let Some(beside) = s.pending.became(&pending.key, &terminal, pending.beside) {
+                        s.envs[env].place_beside(&terminal, &beside);
+                    }
                     let looking = s.active.as_deref() == Some(pending.key.as_str());
                     if looking {
                         s.active = Some(terminal.clone());
@@ -335,6 +347,16 @@ impl RootView {
             Update::CloseChecked(id) => {
                 if selected {
                     self.decide_close(&id, window, cx);
+                }
+            }
+            Update::OthersChecked(kept) => {
+                if selected {
+                    self.decide_close_others(&kept, window, cx);
+                }
+            }
+            Update::Peeked(peek) => {
+                if let Some(s) = &self.session {
+                    s.tabs.update(cx, |tabs, cx| tabs.set_peek(peek, cx));
                 }
             }
             Update::CloseRefused(id) => {

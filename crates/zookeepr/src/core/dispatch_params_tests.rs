@@ -424,6 +424,7 @@ fn terminal_methods_decode_their_params_for_the_registry() {
             id: 7,
             op: TermOp::Update(TerminalUpdate {
                 id: TerminalId::from_u32(0x9f2c_1a00),
+                worktree: None,
                 order: Some(2),
                 title: None,
                 seen: None,
@@ -437,6 +438,7 @@ fn terminal_methods_decode_their_params_for_the_registry() {
             id: 8,
             op: TermOp::Update(TerminalUpdate {
                 id: TerminalId::from_u32(0x9f2c_1a00),
+                worktree: None,
                 order: None,
                 title: Some("logs".to_owned()),
                 seen: None,

@@ -439,7 +439,7 @@ fn terminal(
         },
         TermOp::Close(params) => reply(queue, result(request, terminals.close_guarded(&params))),
         TermOp::MarkUnread(params) => reply(queue, result(request, terminals.mark_unread(&params.id))),
-        TermOp::Update(params) => match terminals.update(&params) {
+        TermOp::Update(params) => match term_ops::update(shared, &params) {
             Ok(()) => reply(queue, done(request)),
             Err(err) => reply(queue, result::<Value>(request, Err(err))),
         },

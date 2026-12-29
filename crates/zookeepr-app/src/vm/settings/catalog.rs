@@ -222,6 +222,13 @@ pub const SECTIONS: [Section; 8] = [
                 "Shell integration",
                 "Lets a shell report its folder and its prompts.",
             ),
+            Item::Action(Action {
+                id: crate::vm::variables::OPEN,
+                title: "Variables",
+                about: "Environment variables for new terminals and agents, for all, a project or a worktree. Kept as plain text.",
+                button: "Edit",
+                name: "Edit variables",
+            }),
         ],
     },
     Section {

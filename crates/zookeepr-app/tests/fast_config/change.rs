@@ -287,6 +287,30 @@ fn a_change_goes_to_the_file_behind_the_link_with_its_permissions() {
     assert_eq!(names(&real), ["zk.toml"], "nothing left beside it");
 }
 
+/// AC-CONFIG-24: other users of the computer cannot read a file with variables.
+#[cfg(unix)]
+#[test]
+fn a_file_with_variables_is_the_users_alone() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = Dir::new("private");
+    let path = dir.0.join("config.toml");
+    std::fs::write(&path, "[app]\n").expect("write");
+    std::fs::set_permissions(&path, PermissionsExt::from_mode(0o644)).expect("mode");
+    let mode = || std::fs::metadata(&path).expect("stat").permissions().mode() & 0o777;
+    let loader = dir.loader();
+    let key = |name| zookeepr_app::vm::config::Key {
+        table: "variables",
+        name,
+    };
+    let secret = Some(toml::Value::String("hunter2".to_owned()));
+    assert_eq!(loader.change_keys(&[(key("A"), secret), (key("B"), None)]), Ok(true));
+    assert_eq!(
+        std::fs::read_to_string(&path).expect("read"),
+        "[app]\n\n[variables]\nA = \"hunter2\"\n"
+    );
+    assert_eq!(mode(), 0o600);
+}
+
 #[test]
 fn a_read_only_file_is_not_replaced() {
     let dir = Dir::new("read-only");

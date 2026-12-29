@@ -12,7 +12,7 @@ use super::flows;
 use super::programs::own;
 use super::search::SESSION_GOTO;
 use super::servers;
-use super::tab_menu::{AGENT_RESTART, TAB_PIN};
+use super::tab_menu::{AGENT_RESTART, TAB_CLOSE_OTHERS, TAB_COPY_PATH, TAB_PIN, TAB_TO_WORKTREE};
 use super::terminal_actions::TERMINAL_CLEAR;
 use super::{
     AGENTS_INSTALL_ALL, CONFIG_OPEN, CONFIG_RELOAD, CORE_STOP, ERRORS_OPEN, FULL_SCREEN, LOGS_OPEN, PANEL_RESET_WIDTH,
@@ -35,6 +35,7 @@ use crate::vm::scroll_step::ScrollStep;
 use crate::vm::setup::Plan;
 use crate::vm::tabs::{self as tabs_vm, Move};
 use crate::vm::update;
+use crate::vm::variables;
 
 impl RootView {
     /// Runs action `id` when [`RootView::handles`] accepts it; true when it ran.
@@ -142,6 +143,7 @@ impl RootView {
             AGENTS_MARK_READ => self.mark_all_read(cx),
             AGENT_MARK_UNREAD => self.mark_unread(cx),
             TAB_PIN => self.pin_tab(cx),
+            TAB_CLOSE_OTHERS | TAB_COPY_PATH | TAB_TO_WORKTREE => self.run_tab(id, window, cx),
             AGENT_RESTART => self.restart_agent(),
             PROJECT_ADD => self.open_add_project(window, cx),
             PROJECT_UNDO_REMOVE => {
@@ -166,6 +168,7 @@ impl RootView {
                     self.close_tab(&id, window, cx);
                 }
             }
+            variables::OPEN => self.open_variables(window, cx),
             TAB_REOPEN => self.reopen_tab(None, window, cx),
             TAB_CLOSED => self.list_closed(),
             TAB_NEXT => self.cycle_tab(true, window, cx),
@@ -229,8 +232,10 @@ impl RootView {
             }
             TAB_CLOSE | TAB_RENAME => self.session.is_some() && self.menu_tab_here(),
             TAB_REOPEN | TAB_CLOSED => self.session.as_ref().is_some_and(|s| s.env().keeps_closed()),
+            variables::OPEN => self.has_variables(cx),
             AGENT_MARK_UNREAD => self.mark_target(cx).is_some(),
             TAB_PIN => self.pin_target(cx).is_some(),
+            TAB_CLOSE_OTHERS | TAB_COPY_PATH | TAB_TO_WORKTREE => self.tab_handles(id, cx),
             AGENT_RESTART => self.restart_target().is_some(),
             TERMINAL_CLEAR => self.can_clear(),
             id => jump::launch_harness(id).is_some_and(|harness| {

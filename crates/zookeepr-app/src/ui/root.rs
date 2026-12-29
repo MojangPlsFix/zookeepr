@@ -147,6 +147,7 @@ mod update_first;
 mod updates;
 /// The rail's usage buttons, the usage popover and the reload (M4.U2, M4.U3, M4.U6).
 mod usage;
+mod variables;
 /// Which terminal the user sees (`app.view`).
 mod view;
 /// The terminal zoom pill.
@@ -359,6 +360,8 @@ struct Session {
     quit: Option<QuitStop>,
     /// Tabs whose `terminal.new` is in flight: shown, focused and holding typed keys until their terminal exists.
     pending: PendingTabs,
+    /// Which tabs printed something nobody looked at.
+    unseen: crate::vm::unseen::Unseen,
     /// The environments' `envs/*.json` (M2.D2); `None` where nothing is persisted.
     snapshots: Option<crate::vm::env_snapshot::Snapshots>,
     /// The armed debounced snapshot write.
@@ -622,14 +625,13 @@ impl RootView {
             .map(|w| w.id.as_str().to_owned())
     }
 
-    /// The tabs of the strip, in order.
+    /// The terminals of the strip, in order.
     pub fn tab_ids(&self, cx: &gpui::App) -> Vec<String> {
-        self.session.as_ref().map_or_else(Vec::new, |s| {
-            s.tabs.read(cx).model().tabs().iter().map(|t| t.id.clone()).collect()
-        })
+        let tabs = self.strip_tabs(cx).into_iter();
+        tabs.filter(|tab| tab.page.is_none()).map(|tab| tab.id).collect()
     }
 
-    /// The tab strip's tabs (id, drawn title, glyph), in strip order.
+    /// The tab strip's tabs (id, drawn title, glyph), in strip order, with the one of a file.
     pub fn strip_tabs(&self, cx: &gpui::App) -> Vec<crate::vm::tabs::Tab> {
         self.session
             .as_ref()

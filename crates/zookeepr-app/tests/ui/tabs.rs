@@ -95,6 +95,9 @@ fn tab(id: &str, harness: Harness, name: &str) -> TabInput {
         user_title: None,
         status: None,
         msg: None,
+        command: None,
+        fresh: false,
+        pinned: false,
     }
 }
 
@@ -540,13 +543,16 @@ fn ac_tabs_05_close_on_active_and_hover_without_fill() {
             shot.assert_width("tabs.tab.close:t_update_ui_plan", ICON_SMALL);
             assert_ink(&shot, "tabs.tab.close:t_update_ui_plan", token("muted"));
             let before = shot.bounds_of("tabs.tab:t_zsh");
+            let title = shot.bounds_of("tabs.tab.title:t_zsh");
             opened.driver.hover("tabs.tab:t_zsh");
             let shot = opened.driver.capture();
             assert!(shot.has_id("tabs.tab.close:t_zsh"));
             shot.assert_absent("tabs.tab.close:t_nvim");
             assert_ink(&shot, "tabs.tab.close:t_zsh", token("muted"));
-            // The close slot is reserved: hover does not resize the tab, and adds no fill.
+            // The cross lies over the padding: hover changes neither the tab's width nor its title, and adds no fill.
             assert_eq!(shot.bounds_of("tabs.tab:t_zsh"), before);
+            assert_eq!(shot.bounds_of("tabs.tab.title:t_zsh"), title);
+            assert!(shot.bounds_of("tabs.tab.close:t_zsh").x >= title.right());
             shot.probe_region(
                 Rect {
                     x: before.x + 1.0,
@@ -716,6 +722,7 @@ fn ac_tabs_09_drawn_regions_match_the_hit_test_map() {
                 zoom_width: None,
                 files: Default::default(),
                 content,
+                pinned: 0.0,
                 active: None,
                 edges: Default::default(),
             }
@@ -836,6 +843,11 @@ fn ac_tabs_28_hover_shows_the_whole_title_and_the_place() {
                 text.strings()
             );
             assert!(surface.w <= TOOLTIP_MAX_WIDTH, "wrapped: {}", surface.w);
+            assert!(
+                (HEIGHT..HEIGHT + 2.0).contains(&surface.y),
+                "below the strip, over none of its tabs: {}",
+                surface.y
+            );
             // The glyph and the close button say their own and nothing of the tab's.
             for (id, own) in [
                 ("tabs.tab.glyph:t_update_ui_plan", "Waits for you"),

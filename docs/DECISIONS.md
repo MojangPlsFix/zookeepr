@@ -3701,6 +3701,54 @@ every registered distro stood in the rail, and one that ran when the app started
 - **`zookeepr env`**: `list` names the distros that are not added, with the sentence that only the user adds them. Every other command on one of them is `needs_user`. `env remove` takes a distro out as a
   server; the terminals that run there and `--force` count as for servers, the caller's own is `caller_inside`, and the user reads who did it.
 
+## What a tab can do and tell (user, 2026-12-29)
+
+Picked by him from what other terminal managers have. In his words where quoted; the rest is by the agent.
+
+- **The menu of a tab** **[user]**: "rename, close others, copy path", "but still able to rename". `Close other tabs` asks once, for all together, and only where a program or an
+  agent works in one; pinned tabs stay, as a pin says that one is to be kept.
+  What closes stands last, in this and every menu: the first row is chosen when a menu opens, and a right-click and `Enter` closed the tab.
+- **To another worktree** **[user]**: from the menu, the palette and `zookeepr terminal move --worktree`. The program goes on in the folder it is in: a running program cannot be
+  told to change it, and a silent `cd` would type into it. Not by a drag, which would be a second way for something rare.
+- **A new tab beside the current one** **[user]**, done by the app with the `order` the core has long had, so it works with an older core. What an agent or a script opens
+  goes to the end: it does not push itself between what the user looks at.
+- **Runs, worked, failed, for every command** **[user]**, from the marks our shell integration sets (OSC 133). Only in tabs without an agent, whose own state says more. The colours are the
+  agents' for the same words, and so are the check and the circled cross, so that a sign means one thing in the whole app (a bare cross closes); they are
+  smaller, and what runs has a still triangle for the turning arc. Not after `Ctrl+C`: the user knows. A program's own
+  tab says by being there that it runs. In cmd and in shells without our integration there is no sign rather than a guessed one.
+- **New output** **[user]** is a dot where the tab has its empty right end, white as the unread mark, so that nothing moves. A shell that redraws its prompt when its tab is left, and
+  one that starts, are no news. An agent's tab has none: its state is the news.
+- **What it costs.** The core tells of the end of output once per 250 ms at most and of a command's outcome only when it is another. The app paints when a sign changes, never for more output.
+
+- **A small picture on hover** **[user]**, "depends on the effort and performance": the last eight lines as text in the tooltip that is there anyway, not a drawing of the
+  screen. Measured on his PC: 0.2 ms in the core once per tooltip, and 0.2 ms more in the one frame that draws it. Nothing is asked before it comes or while it stands there.
+
+**The strip**, after he saw it with a file open ("also that looks weird: file and tabs open?? man check that") and pinned a tab ("pin tab is shit why is it in agents tab? and not just on
+top???"). Amends "Files and changes in a sidebar", "Pinned tabs" and "Tabs out of sight":
+
+- **The tab of a file is a tab like all others** **[user]**, beside the one it was opened from. It stood fixed behind the strip's end, with its cross always there, so that two tabs looked open.
+- **Pinned tabs stand first and do not scroll** **[user]**, with a small pin in the place of the cross, which takes the pin away. The order is the core's, so the panel and every app agree.
+- **The number of tabs out of sight is at the edge, never between tabs** **[user]**. With pinned tabs the left edge is between them and the others, so there is one number then, at the right.
+
+## Your own variables (user, 2026-12-29)
+
+"global ones and project/worktree specifics with overrides". The rest is by the agent.
+
+- **Worktree over project over all** **[user]**, for new terminals and agents. What runs keeps what it began with, as every program does.
+- **They are the app's, in `config.toml`**, as every setting: one place for all environments, to read and to change by hand. Never in the repository: a file there would be shared with
+  others, and an opened project could set variables for the user's programs without being asked. A project is known by its environment and its folder, not by an id only we know.
+- **Values may be secrets.** They are plain text in `config.toml` and, for terminals opened while no app runs, in the core's own folder, which only the user can read; the app
+  says so where one is set and takes other users' right to read the file. A keyring was not taken: none is there in WSL and on servers. No log, error or banner has a value, and the list
+  hides those whose name says that they are secret.
+- **`PATH` is refused** beside zookeepr's own names. It would replace the one of the user's shell and nothing would be found; no `$NAME` in a value is replaced either.
+- **No command for agents:** they see their own variables, and the others are none of their business.
+
+## `Tab` completes zookeepr's commands (user, 2026-12-29)
+
+- **In our terminals only, by the shell integration** that is there already. Nothing is written into the user's shell files or completion folders ("nothing is auto installed. I think that
+  feels sneaky"), so other terminals have none.
+- **The program answers itself** from its own grammar (`zookeepr core complete`, hidden), so that no list in four languages falls behind it. It asks no core: names of tabs and
+  worktrees are not offered, and the shell offers files there as before.
 ## The hands on the terminal (user, 2026-12-29)
 
 He picked these from pictures; what is not marked is by the agent. Amends D28 (bold), D29 and AC-TERM-10 (the right click), D27 (one more movement).
@@ -3853,4 +3901,7 @@ The user wants zookeepr to look and behave the same everywhere: one meaning for 
 - **The letter of a changed file is left of its name** in Files as in Changes.
 - **`zookeepr changes comment`** is the command for what the window calls a comment; `note` and its kin still work.
 - **`Copied`** answers everything the user copies (AC-COPY-15).
+- **A tab keeps its width and its name under the pointer**, and its signs too: the cross comes over the padding at its end. A tooltip of the strip stands below the strip, not over the tabs beside the one it is about.
+- **What has no word says it in a tooltip** (AC-A11Y-13), and nothing that opens is wider than the window (AC-MODAL-44).
+- **Checks hold it**: `ci/test-policy.py` (rule `one-look`) reads the words the app does not say from `[words]` in the spec and knows the files that own a colour, a sign and a button's frame; the scenes are walked for the rest.
 - Left for a task of its own: the UI zoom does not reach dialogs, the palette and the settings.

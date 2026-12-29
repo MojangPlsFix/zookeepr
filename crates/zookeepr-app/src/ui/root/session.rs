@@ -255,6 +255,7 @@ impl RootView {
             restarting: None,
             quit: None,
             pending: PendingTabs::default(),
+            unseen: Default::default(),
             snapshots: None,
             snapshot_task: None,
             strip_worktree: None,

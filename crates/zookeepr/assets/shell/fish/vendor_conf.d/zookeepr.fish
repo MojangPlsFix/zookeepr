@@ -59,6 +59,19 @@ if status is-interactive; and not set -q __zk_integrated
         end
     end
 
+    # Tab behind `zookeepr`: the words come from the program itself, and where it has none fish offers files.
+    function __zk_complete
+        set -l typed (commandline -ct)
+        set -l words (commandline -opc)
+        set -l offers (command zookeepr core complete "=$typed" $words[2..-1] 2>/dev/null)
+        if set -q offers[1]
+            printf '%s\n' $offers
+        else
+            __fish_complete_path $typed
+        end
+    end
+    complete -c zookeepr -f -a '(__zk_complete)'
+
     function __zk_status
         return $argv[1]
     end

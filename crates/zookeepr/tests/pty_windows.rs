@@ -493,6 +493,10 @@ impl Book {
 }
 
 impl Records for Book {
+    fn place(&self, _: &str) -> zookeepr_proto::variables::Place {
+        Default::default()
+    }
+
     fn terminals(&self) -> Vec<TerminalRec> {
         self.0.lock().unwrap().clone()
     }
@@ -540,6 +544,10 @@ impl Records for Book {
 
     fn move_to(&self, id: &TermId, _: usize) -> Result<(), ErrorBody> {
         self.edit(id, |_| {})
+    }
+
+    fn move_to_worktree(&self, id: &TermId, worktree: &EnvPath) -> Result<(), ErrorBody> {
+        self.edit(id, |rec| rec.worktree.clone_from(worktree))
     }
 
     fn set_status(&self, id: &TermId, status: &AgentStatus) {

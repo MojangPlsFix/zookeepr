@@ -16,6 +16,7 @@ use std::time::Instant;
 use zookeepr_proto::error::ErrorBody;
 use zookeepr_proto::model::{AgentStatus, EnvId, EnvPath, Retry, TermId, TermState, TerminalRec};
 use zookeepr_proto::msg::EventBody;
+use zookeepr_proto::variables::Place;
 
 use crate::core::keeper::Durability;
 use crate::env::Probe;
@@ -80,6 +81,8 @@ pub trait Records: Send + Sync {
     /// Records a new terminal; durable. Returns the worktree it joined: the deepest project worktree at or above
     /// its start cwd, else that cwd.
     fn add(&self, rec: TerminalRec) -> Result<EnvPath, ErrorBody>;
+    /// The project and the worktree that hold `folder`.
+    fn place(&self, folder: &str) -> Place;
     /// Forgets a closed terminal; durable.
     fn remove(&self, id: &TermId) -> Result<(), ErrorBody>;
     /// [`Records::remove`] of a tab that is closed at `now_ms`, a note of which is kept ([`crate::model::closed`]);
@@ -100,6 +103,8 @@ pub trait Records: Send + Sync {
     fn set_title(&self, id: &TermId, title: Option<&str>) -> Result<(), ErrorBody>;
     /// Moves the tab to `order` among its worktree's tabs (clamped); debounced.
     fn move_to(&self, id: &TermId, order: usize) -> Result<(), ErrorBody>;
+    /// Moves the tab behind the tabs of `worktree`; durable: a removed worktree takes its tabs with it.
+    fn move_to_worktree(&self, id: &TermId, worktree: &EnvPath) -> Result<(), ErrorBody>;
     /// The agent status changed (M3.A1); debounced.
     fn set_status(&self, id: &TermId, status: &AgentStatus);
     /// An agent pane reported its session id (Codex, M3.A7); durable. An id another record holds is not bound twice.

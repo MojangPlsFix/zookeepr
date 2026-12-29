@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::closed::ClosedLimits;
 use crate::msg::{AutoBool, UsageSwitches};
+use crate::variables::Variables;
 
 /// `config.toml` `[terminal] scrollback_lines` default (D23).
 pub const DEFAULT_SCROLLBACK_LINES: u32 = 10_000;
@@ -27,6 +28,9 @@ pub struct Settings {
     pub usage: UsageSwitches,
     /// `[terminal] closed_tabs` and `closed_tab_days`.
     pub closed: ClosedLimits,
+    /// The user's variables for new terminals, those of this environment.
+    #[serde(skip_serializing_if = "Variables::is_empty")]
+    pub variables: Variables,
 }
 
 impl Default for Settings {
@@ -39,6 +43,7 @@ impl Default for Settings {
             agents: AgentSettings::default(),
             usage: UsageSwitches::default(),
             closed: ClosedLimits::default(),
+            variables: Variables::default(),
         }
     }
 }

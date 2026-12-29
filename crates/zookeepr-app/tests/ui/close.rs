@@ -122,6 +122,9 @@ fn strip(active: &str) -> StripInput {
                 user_title: None,
                 status: t.status,
                 msg: None,
+                command: None,
+                fresh: false,
+                pinned: false,
             })
             .collect(),
         active: Some(active.into()),
@@ -235,6 +238,7 @@ impl Host {
             | Action::StayOpen
             | Action::Paste { .. }
             | Action::Agents(_)
+            | Action::CloseOthers(_)
             | Action::RestartAgent { .. }
             | Action::UpdateFirst { .. } => {}
         }

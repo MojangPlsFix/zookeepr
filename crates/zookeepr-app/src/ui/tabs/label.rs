@@ -5,7 +5,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
-use super::{Tabs, glyph, tooltip};
+use super::{Tabs, below, glyph, tooltip};
 use crate::icons::Icon;
 use crate::ui::fonts::ui_font;
 use crate::ui::test_ids::ui_id;
@@ -35,7 +35,7 @@ impl Tabs {
                     .h_full()
                     .hover(|s| s.bg(theme::FILL_HOVER))
                     .child(toggle)
-                    .tooltip(|_, cx| tooltip(TOOLTIP_SHOW_PANEL, cx)),
+                    .tooltip(|window, cx| below(tooltip(TOOLTIP_SHOW_PANEL, cx), window, cx)),
                 "tabs.show_panel",
                 Name::of(TOOLTIP_SHOW_PANEL),
                 &self.show_panel_focus,

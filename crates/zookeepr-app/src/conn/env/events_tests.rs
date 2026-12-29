@@ -384,7 +384,7 @@ fn what_arrives_equal_updates_nothing() {
     let activity = event(EventBody::Activity {
         terminal: "t_1".parse().unwrap(),
     });
-    assert_eq!(c.on_item(link, activity, 1), []);
+    assert_eq!(c.on_item(link, activity, 1), [Update::Output("t_1".to_owned())]);
 
     // Each report has its number: a program that draws its screen again after a resize sends one that says the same.
     let mut seq = 0;

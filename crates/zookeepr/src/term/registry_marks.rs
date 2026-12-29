@@ -11,8 +11,7 @@ impl Terminals {
     /// `terminal.update`: the user's title (an empty one clears it) and the pin show at once and are upserted; they and
     /// the new order persist.
     pub fn update(&self, params: &TerminalUpdate) -> Result<(), ErrorBody> {
-        let entry = self.find(&params.id).ok();
-        if entry.is_none() && self.persisted(&params.id).is_none() {
+        if self.find(&params.id).is_err() && self.persisted(&params.id).is_none() {
             return Err(not_found(&params.id));
         }
         if let Some(order) = params.order {
@@ -31,25 +30,59 @@ impl Terminals {
             self.records.set_title(&params.id, title)?;
         }
         if let Some(pinned) = params.pinned {
-            self.records.update(&params.id, &mut |rec| rec.pinned = pinned)?;
+            self.pin(&params.id, pinned)?;
         }
-        let record = match &entry {
-            Some(entry) => {
+        self.changed(&params.id, |info| {
+            if let Some(title) = title {
+                info.user_title = title.map(str::to_owned);
+            }
+            info.pinned = params.pinned.unwrap_or(info.pinned);
+        });
+        Ok(())
+    }
+
+    /// A pinned tab stands behind those that were pinned before it, at the left of its worktree's; one whose pin goes is the
+    /// first of the others.
+    fn pin(&self, id: &TerminalId, pinned: bool) -> Result<(), ErrorBody> {
+        let mut changed = false;
+        self.records.update(id, &mut |rec| {
+            changed = rec.pinned != pinned;
+            rec.pinned = pinned;
+        })?;
+        if !changed {
+            return Ok(());
+        }
+        let records = self.records.terminals();
+        let worktree = records.iter().find(|rec| rec.id == *id).map(|rec| &rec.worktree);
+        let others = records
+            .iter()
+            .filter(|rec| rec.id != *id && Some(&rec.worktree) == worktree);
+        self.records.move_to(id, others.filter(|rec| rec.pinned).count())
+    }
+
+    /// `terminal.update {worktree}`: the tab belongs to `worktree` from now on, behind its tabs.
+    pub fn move_to_worktree(&self, id: &TerminalId, worktree: &EnvPath) -> Result<(), ErrorBody> {
+        if self.settled(id).is_none() && self.persisted(id).is_none() {
+            return Err(not_found(id));
+        }
+        self.records.move_to_worktree(id, worktree)?;
+        self.changed(id, |info| info.worktree.clone_from(&worktree.0));
+        Ok(())
+    }
+
+    /// Terminal `id`'s record changed on the disk: a live one's takes `change` too, and it is published.
+    fn changed(&self, id: &TerminalId, change: impl FnOnce(&mut Info)) {
+        let record = match self.find(id) {
+            Ok(entry) => {
                 let mut info = lock(&entry.info);
-                if let Some(title) = title {
-                    info.user_title = title.map(str::to_owned);
-                }
-                info.pinned = params.pinned.unwrap_or(info.pinned);
+                change(&mut info);
                 (!info.removed).then(|| records::record(&entry.id, &info, &self.facts))
             }
-            None => self
-                .persisted(&params.id)
-                .map(|rec| records::dormant(&rec, &self.facts)),
+            Err(_) => self.persisted(id).map(|rec| records::dormant(&rec, &self.facts)),
         };
         if let Some(record) = record {
             self.host.publish(&records::upsert(&record));
         }
-        Ok(())
     }
 
     /// An app's new view (`app.view`) after `before`, its last on this connection: held marks of the tab it went to and of

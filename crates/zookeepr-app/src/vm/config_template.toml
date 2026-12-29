@@ -63,6 +63,16 @@
 # name = "Dev server"
 # command = ["npm", "run", "dev"]
 
+# Environment variables that new terminals and agents get: here in every project, below in one project or worktree, where the
+# nearest one wins. The app's "Edit variables…" writes them for you. They lie here as plain text, passwords and keys too: keep this
+# file to yourself. What zookeepr sets itself (TERM, PATH, ZOOKEEPR_…) cannot be set.
+# [variables]
+# EDITOR = "nvim"
+# [project_variables."wsl:Ubuntu:/home/you/shop"]
+# NODE_ENV = "development"
+# [worktree_variables."wsl:Ubuntu:/home/you/shop.worktrees/login"]
+# PORT = "3001"
+
 [files]
 # The program files open in, with its options; "" takes VS Code, Cursor, Zed or Sublime Text if installed. It is a name or
 # a whole path, split at spaces ("quotes" keep a part together); no shell reads it. {path} and {line} stand for the file

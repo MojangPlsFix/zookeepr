@@ -117,7 +117,7 @@ fn replace_file(file: &Path, contents: &str, unchanged: impl FnMut() -> io::Resu
     std::fs::OpenOptions::new().write(true).open(file)?;
     let (temp, new) = create_beside(file)?;
     // From here on `temp` is this call's to remove.
-    let landed = write_synced(new, permissions, contents).and_then(|()| {
+    let landed = write_synced(new, private(permissions, contents), contents).and_then(|()| {
         land(
             unchanged,
             || std::fs::rename(&temp, file),
@@ -129,6 +129,21 @@ fn replace_file(file: &Path, contents: &str, unchanged: impl FnMut() -> io::Resu
         let _ = std::fs::remove_file(&temp);
     }
     landed
+}
+
+/// `permissions` for `contents`: without those of other users where it has variables, which may be secrets. On Windows the
+/// folder keeps them out.
+fn private(permissions: std::fs::Permissions, contents: &str) -> std::fs::Permissions {
+    let mut headers = contents.lines().filter(|line| line.trim_start().starts_with('['));
+    if !headers.any(|line| line.contains("variables")) {
+        return permissions;
+    }
+    #[cfg(unix)]
+    let permissions = {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::Permissions::from_mode(permissions.mode() & 0o700)
+    };
+    permissions
 }
 
 /// A new hidden file beside `file`. The time in its name keeps it apart from one that a crash left behind.
@@ -367,6 +382,17 @@ impl<F: ConfigFs> ConfigLoader<F> {
             change(text, Key::at(path), value.as_ref())
                 .map(Some)
                 .map_err(not_edited)
+        })
+    }
+
+    /// Sets or takes away several keys in one write.
+    pub fn change_keys(&self, keys: &[(Key<'_>, Option<toml::Value>)]) -> Result<bool, ChangeError> {
+        self.rewrite(|text, _| {
+            let mut made = text.to_owned();
+            for (key, value) in keys {
+                made = change(&made, *key, value.as_ref()).map_err(not_edited)?;
+            }
+            Ok(Some(made))
         })
     }
 

@@ -92,3 +92,13 @@ if [[ "$(declare -p PROMPT_COMMAND 2>/dev/null)" == "declare -a"* ]]; then
 else
     PROMPT_COMMAND="__zk_precmd${PROMPT_COMMAND:+$'\n'$PROMPT_COMMAND}"$'\n__zk_prompt_marks'
 fi
+
+# Tab behind `zookeepr`: the words come from the program itself; where it has none bash offers files. One of the user stays.
+__zk_complete() {
+    local word
+    COMPREPLY=()
+    while IFS=$'\t' read -r word _; do
+        COMPREPLY+=("$word")
+    done < <(command zookeepr core complete "=${COMP_WORDS[COMP_CWORD]}" "${COMP_WORDS[@]:1:COMP_CWORD-1}" 2>/dev/null)
+}
+complete -p zookeepr >/dev/null 2>&1 || complete -o default -F __zk_complete zookeepr

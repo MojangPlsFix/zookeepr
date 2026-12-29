@@ -4,16 +4,6 @@
 use zookeepr_proto::model::LineCount;
 
 use super::*;
-use crate::icons::Icon;
-
-/// The tab of a file or the changes. It is none of a core's terminals, and always the last.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct StripPage {
-    pub title: String,
-    pub icon: Icon,
-    /// It is the tab in front.
-    pub shown: bool,
-}
 
 /// The button of the sidebar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,13 +16,14 @@ pub struct StripButton {
 /// What "Files and changes" has in the strip.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Files {
-    /// The width of the tab that shows a file or the changes.
-    pub page: Option<f32>,
     /// The width of the sidebar's button with its numbers, and without.
     pub button: Option<(f32, f32)>,
     /// The strip goes on over the open sidebar, whose head takes this much of its right end.
     pub sidebar: f32,
 }
+
+/// What pinned tabs leave the others at least beside a number, else they scroll with them.
+const STILL_MIN: f32 = TAB_MIN_WIDTH + TAB_MIN_WIDTH / 2.0;
 
 /// Everything [`StripLayout`] needs besides the width, so a view can lay out once its width is known.
 #[derive(Clone, Debug, PartialEq)]
@@ -44,8 +35,9 @@ pub struct LayoutInput {
     /// The terminal zoom label's width, while it shows (`vm::zoom_indicator`).
     pub zoom_width: Option<f32>,
     pub files: Files,
-    /// Total width of the tabs.
+    /// Total width of the tabs, and of the pinned ones at their start.
     pub content: f32,
+    pub pinned: f32,
     /// The active tab and its span in content coordinates.
     pub active: Option<(String, Span)>,
     pub edges: Edges,
@@ -55,14 +47,14 @@ pub struct LayoutInput {
 #[derive(Clone, Debug, PartialEq)]
 pub struct StripLayout {
     pub label: Option<Span>,
-    /// The clipped window onto the tabs; as wide as the tabs until they overflow.
+    /// The pinned tabs, which stand still; none where they would leave the others no room, and all scroll together.
+    pub pinned: Option<Span>,
+    /// The clipped window onto the other tabs; as wide as they are until they overflow.
     pub viewport: Span,
-    /// The tabs' scroll offset inside the viewport.
+    /// Where the window begins, in the coordinates of [`TabStrip::spans`].
     pub offset: f32,
     /// The numbers of the tabs out of sight, over the viewport's ends.
     pub more: [Option<More>; 2],
-    /// The tab that shows a file or the changes, after the terminals'.
-    pub page: Option<Span>,
     pub add: Span,
     /// The free gap between `+` and the zoom label or the caption buttons.
     pub drag: Span,
@@ -77,7 +69,10 @@ pub struct StripLayout {
 impl StripLayout {
     /// Strip x → tab content x (the coordinates of [`TabStrip::spans`]).
     pub fn content_x(&self, strip_x: f32) -> f32 {
-        strip_x - self.viewport.x + self.offset
+        match self.pinned.filter(|pinned| strip_x < pinned.right()) {
+            Some(pinned) => strip_x - pinned.x,
+            None => strip_x - self.viewport.x + self.offset,
+        }
     }
 
     /// Hit-test of a strip-relative point.
@@ -124,7 +119,7 @@ impl LayoutInput {
         // The collapsed-panel label, then the zoom label, take what is left once the drag gap, `+` and one tab at its
         // minimum width have theirs (AC-TABS-27): in a narrow strip the zoom label gives way first, then the label.
         let one_tab = self.content.min(TAB_MIN_WIDTH);
-        let least = add_width + min_drag + one_tab + self.files.page.map_or(0.0, |w| w.min(TAB_MIN_WIDTH));
+        let least = add_width + min_drag + one_tab;
         let others = self.label_width.unwrap_or(0.0) + self.zoom_width.unwrap_or(0.0);
         let button = self.files.button.and_then(|(full, icon)| {
             let spare = end - least - others;
@@ -140,18 +135,20 @@ impl LayoutInput {
         let start = label.map_or(0.0, Span::right);
         let zoom_width = self.zoom_width.map(|w| w.min(spare - start));
         let room = (end - start - add_width - min_drag - zoom_width.unwrap_or(0.0)).max(0.0);
-        let page_width = self
-            .files
-            .page
-            .map(|w| w.min((room - one_tab).max(TAB_MIN_WIDTH)).min(room));
-        let room = room - page_width.unwrap_or(0.0);
+        let still = if self.pinned > 0.0 && (self.content <= room || room - self.pinned >= STILL_MIN + self.edges.width)
+        {
+            self.pinned
+        } else {
+            0.0
+        };
+        let pinned = (still > 0.0).then_some(Span { x: start, w: still });
+        let (start, room) = (start + still, room - still);
         let viewport = Span {
             x: start,
-            w: self.content.min(room),
+            w: (self.content - still).min(room),
         };
-        let page = page_width.map(|w| Span { x: viewport.right(), w });
         let add = Span {
-            x: page.map_or(viewport.right(), Span::right),
+            x: viewport.right(),
             w: add_width,
         };
         let gap = (end - add.right()).max(0.0);
@@ -169,15 +166,23 @@ impl LayoutInput {
                 w: CAPTION_BUTTON_WIDTH,
             })
         });
-        let active = self.active.as_ref().map(|(id, span)| (id.as_str(), *span));
-        let pad = self.edges.pad(viewport.w, self.content);
-        let offset = scroll.fit(viewport.w, self.content, pad, active);
+        // The scroll and the numbers are about what moves.
+        let shift = |span: Span| Span {
+            x: span.x - still,
+            ..span
+        };
+        let active = self.active.as_ref().filter(|(_, span)| span.right() > still);
+        let active = active.map(|(id, span)| (id.as_str(), shift(*span)));
+        let edges = self.edges.behind(still);
+        let content = self.content - still;
+        let pad = edges.pads(viewport.w, content);
+        let offset = scroll.fit(viewport.w, edges.reach(viewport.w, content), pad, active);
         StripLayout {
             label,
+            pinned,
             viewport,
-            offset,
-            more: self.edges.numbers(viewport, offset, self.content),
-            page,
+            offset: offset + still,
+            more: edges.numbers(viewport, offset, content),
             add,
             drag,
             zoom,

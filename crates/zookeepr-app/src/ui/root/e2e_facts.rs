@@ -93,6 +93,7 @@ impl RootView {
             let (kind, target, of) = match &d.action {
                 Action::CloseTab { id, .. } => ("close_tab", Some(id.as_str()), Some(Kind::Terminal)),
                 Action::Paste { terminal, .. } => ("paste", Some(terminal.as_str()), Some(Kind::Terminal)),
+                Action::CloseOthers(all) => ("close_others", Some(all.kept.as_str()), Some(Kind::Terminal)),
                 Action::Quit => ("quit", None, None),
                 Action::RestartHere => ("restart_here", None, None),
                 Action::Leave => ("leave", None, None),

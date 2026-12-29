@@ -323,6 +323,7 @@ impl TerminalView {
         let tip = scroll_step::newest_tip(&self.keymap);
         let button = div()
             .id("term.newest")
+            // one-look: over the terminal, with its sign before the word
             .role(Role::Button)
             .aria_label(NEWEST)
             .relative()

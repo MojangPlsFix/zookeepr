@@ -20,21 +20,19 @@
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use gpui::{
-    AnyElement, AppContext as _, ClickEvent, Context, DragMoveEvent, EventEmitter, FocusHandle,
+    AnyElement, AppContext as _, ClickEvent, Context, DragMoveEvent, Entity, EventEmitter, FocusHandle,
     InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Render, Role, ScrollEvent,
     SharedString, StatefulInteractiveElement as _, Styled as _, TextRun, Window, container_query, div,
     prelude::FluentBuilder as _, px,
 };
 
-use crate::ui::theme::Hairlines as _;
 use crate::{
     icons::Icon,
     ui::{
         actions::is_menu_key,
         fonts::ui_font,
-        icons::{icon, icon_hovered},
+        icons::icon,
         root::UiZoom,
-        status,
         test_ids::{ui_focus_id, ui_id},
         theme::{self, Color},
         titlebar::{self, CaptionDrag},
@@ -43,11 +41,9 @@ use crate::{
         a11y::{Name, Rove, activates, rove_to, roving_stop},
         metrics::ZoomStep,
         rail::Tone,
-        status as status_vm,
         tabs::{
-            ADD_BUTTON, CAPTION_NAMES, HARNESS_ICON, HEIGHT, Hit, ICON_SMALL, Move, RenamePrompt, Scroll, Span,
-            StripInput, StripLayout, TAB_GAP, TAB_PADDING_X, TITLE_SIZE, TOOLTIP_CLOSE_TAB, TOOLTIP_NEW_TAB,
-            TabRequests, TabStrip, label_width,
+            ADD_BUTTON, CAPTION_NAMES, HEIGHT, Hit, ICON_SMALL, Move, Peek, RenamePrompt, Scroll, Span, StripInput,
+            StripLayout, TITLE_SIZE, TOOLTIP_NEW_TAB, TabRequests, TabStrip, label_width,
         },
         zoom_indicator,
     },
@@ -56,19 +52,17 @@ use crate::{
 use crate::vm::tabs::DragEnd;
 pub use crate::vm::tabs::TabsEvent;
 pub use files::FilesStrip;
-use tooltip::tab_tooltip;
+use tooltip::{below, peek_tooltip, tab_tooltip};
 pub(crate) use tooltip::{cover, is_covered, link_tooltip, note_tooltip, said_tooltip, tooltip};
 
 mod files;
 mod label;
 mod more;
+mod signs;
+mod tab;
 mod tooltip;
 mod zoom_label;
 
-/// The least right padding of a hovered tab showing its close (`metrics.spacing` first step).
-const HOVER_PADDING_MIN: f32 = 4.0;
-/// Flex weight that makes the right padding shrink before the title.
-const PADDING_SHRINK: f32 = 1000.0;
 /// The tab index of `+` and the caption buttons. The strip paints them before the tabs (AC-TABS-03); this index
 /// puts them after every other chrome stop, so Tab goes tabs → `+` → min → max → close (FIXTURES §7.2.1).
 const AFTER_TABS: isize = 1;
@@ -174,12 +168,13 @@ pub struct Tabs {
     zoom_focus: FocusHandle,
     /// The numbers of the tabs out of sight, left and right.
     more_focus: [FocusHandle; 2],
-    /// "Files and changes": its tab and its button, with their keyboard focus.
+    /// "Files and changes": its tab, which the model has too, and its button with its keyboard focus.
     files: FilesStrip,
-    page_focus: FocusHandle,
     files_focus: FocusHandle,
     /// The pointer is on a status glyph or a close button: the tab's own tooltip stays away from theirs.
     over_control: bool,
+    /// What the tooltip of a tab shows of its terminal.
+    peek: Entity<Peek>,
 }
 
 impl EventEmitter<TabsEvent> for Tabs {}
@@ -201,10 +196,20 @@ impl Tabs {
             zoom_focus: after(cx),
             more_focus: [stop(cx), stop(cx)],
             files: FilesStrip::default(),
-            page_focus: stop(cx),
             files_focus: after(cx),
             over_control: false,
+            peek: cx.new(|_| Peek::default()),
         }
+    }
+
+    /// The last lines of a terminal came, for the tooltip that asked.
+    pub fn set_peek(&mut self, peek: Peek, cx: &mut Context<Self>) {
+        self.peek.update(cx, |now, cx| {
+            if *now != peek {
+                *now = peek;
+                cx.notify();
+            }
+        });
     }
 
     /// The terminal zoom level changed (or is first known): the label follows it.
@@ -218,6 +223,7 @@ impl Tabs {
     /// What the strip shows of the files.
     pub fn set_files(&mut self, files: FilesStrip, cx: &mut Context<Self>) {
         if self.files != files {
+            self.model.set_page(files.page.clone());
             self.files = files;
             cx.notify();
         }
@@ -257,7 +263,7 @@ impl Tabs {
         let key = event.keystroke.key.as_str();
         if activates(key, plain) {
             cx.stop_propagation();
-            cx.emit(TabsEvent::Activate(id.to_string()));
+            cx.emit(tab::activated(id));
             return;
         }
         if is_menu_key(&event.keystroke) {
@@ -329,191 +335,11 @@ impl Tabs {
         if self.model.dragging() {
             match self.model.end_drag(&mut *self.requests) {
                 DragEnd::Moved => cx.emit(TabsEvent::Moved),
-                DragEnd::OnItself(id) if on_strip => cx.emit(TabsEvent::Activate(id)),
+                DragEnd::OnItself(id) if on_strip => cx.emit(tab::activated(&id)),
                 DragEnd::OnItself(_) | DragEnd::Back => {}
             }
             cx.notify();
         }
-    }
-
-    fn tab(
-        &self,
-        index: usize,
-        span: Span,
-        zoom: ZoomStep,
-        stop: bool,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let tab = &self.model.tabs()[index];
-        let ink = tone_color(self.model.tone(tab));
-        let id = tab.id.clone();
-        let element_id = tab.element_id();
-        let handle = self
-            .focus
-            .get(&id)
-            .cloned()
-            .unwrap_or_else(|| cx.focus_handle())
-            .tab_stop(stop);
-        let focused = handle.is_focused(window);
-        let ring = focused && window.last_input_was_keyboard();
-        let key_id = id.clone();
-        let shows_close = self.model.shows_close(tab);
-        let close = shows_close.then(|| {
-            let close_id = id.clone();
-            ui_id(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .size(px(ICON_SMALL))
-                    .group(CLOSE_GROUP)
-                    .child(icon_hovered(
-                        Icon::Close,
-                        ICON_SMALL,
-                        theme::MUTED,
-                        CLOSE_GROUP,
-                        theme::FG_STRONG,
-                    ))
-                    .id(SharedString::from(format!("tabs.tab.close:{id}")))
-                    // A press here is none on the tab: it neither drags nor activates it.
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
-                        cx.stop_propagation();
-                        cx.emit(TabsEvent::Close(close_id.clone()));
-                    }))
-                    .tooltip(|_, cx| tooltip(TOOLTIP_CLOSE_TAB, cx))
-                    .on_hover(cx.listener(Self::hover_control)),
-                format!("tabs.tab.close:{id}"),
-            )
-        });
-        let status = tab.status.map(|status| {
-            let tip = status_vm::tooltip(status, tab.msg.as_deref());
-            ui_id(
-                status::glyph(status, SharedString::from(format!("tabs.tab.glyph:{id}")), cx)
-                    .ml(px(TAB_GAP))
-                    .tooltip(move |_, cx| note_tooltip(tip.clone(), cx))
-                    .on_hover(cx.listener(Self::hover_control)),
-                format!("tabs.tab.glyph:{id}"),
-            )
-        });
-        let (click_id, aux_id, hover_id, drag_id) = (id.clone(), id.clone(), id.clone(), id.clone());
-        let weak = cx.entity().downgrade();
-        let tip = self.model.tooltip(tab);
-        let el = div()
-            .id(SharedString::from(element_id.clone()))
-            .role(Role::Tab)
-            .aria_label(tab.title.clone())
-            .aria_selected(tab.active)
-            .track_focus(&handle)
-            .when(!self.over_control, |d| {
-                d.tooltip(move |_, cx| tab_tooltip(tip.clone(), cx))
-            })
-            .absolute()
-            .top_0()
-            .left(px(span.x))
-            .w(px(span.w))
-            .h(px(zoom.scaled(HEIGHT)))
-            .flex()
-            .flex_row()
-            .items_center()
-            .pl(px(TAB_PADDING_X))
-            .when(tab.active, |d| {
-                // The active tab is boxed: `bg` over the strip's bottom hairline and a left hairline over the
-                // previous tab's right one (the mockup's `margin-left: -1px`).
-                d.bg(theme::BG).child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left(-theme::hairline(window))
-                        .w(theme::hairline(window))
-                        .h_full()
-                        .bg(theme::LINE),
-                )
-            })
-            .child(ui_id(
-                glyph(tab.harness.icon(), HARNESS_ICON, ink),
-                format!("tabs.tab.icon:{id}"),
-            ))
-            .child(ui_id(
-                div()
-                    .ml(px(TAB_GAP))
-                    .flex_shrink(1.0)
-                    .min_w_0()
-                    .truncate()
-                    .font(ui_font(400))
-                    .text_size(px(zoom.scaled(TITLE_SIZE)))
-                    .text_color(ink)
-                    .child(tab.title.clone()),
-                format!("tabs.tab.title:{id}"),
-            ))
-            .children(status)
-            .child(div().flex_1().when(shows_close, |d| d.min_w(px(TAB_GAP))))
-            .children(close)
-            // The right padding. A hovered tab shows its close inside the width it has: the padding gives way
-            // first, down to the smallest spacing step, and only then the title (ellipsis).
-            .child(
-                div()
-                    .flex_shrink(PADDING_SHRINK)
-                    .w(px(TAB_PADDING_X))
-                    .min_w(px(HOVER_PADDING_MIN))
-                    .h_full(),
-            )
-            // The ring's right side is the tab's own right hairline turned `muted`, so the focused tab shows one loop
-            // and no hairline beside it (AC-A11Y-05).
-            .when(ring, |d| {
-                d.child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .w(px(span.w) - theme::hairline(window))
-                        .h_full()
-                        .border_t(theme::hairline(window))
-                        .border_l(theme::hairline(window))
-                        .border_b(theme::hairline(window))
-                        .border_color(theme::MUTED),
-                )
-            })
-            .hairlines(
-                theme::Sides::RIGHT,
-                if ring { theme::MUTED } else { theme::LINE },
-                window,
-            )
-            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
-                this.tab_key(&key_id, event, window, cx);
-            }))
-            .on_click(cx.listener(move |_, event: &ClickEvent, _, cx| {
-                // Enter and Space activate on key down (`tab_key`); GPUI's key-up click for them is ignored.
-                if event.standard_click() && !event.is_keyboard() {
-                    cx.emit(TabsEvent::Activate(click_id.clone()));
-                }
-            }))
-            .on_aux_click(cx.listener(move |_, event: &ClickEvent, _, cx| {
-                if event.is_middle_click() {
-                    cx.emit(TabsEvent::Close(aux_id.clone()));
-                } else if event.is_right_click() {
-                    cx.emit(TabsEvent::Menu(aux_id.clone()));
-                }
-            }))
-            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                // A close button that goes away with the hover reports no leave of its own.
-                if !*hovered {
-                    this.over_control = false;
-                }
-                if this.model.hover(&hover_id, *hovered) {
-                    cx.notify();
-                }
-            }))
-            .on_drag(DraggedTab, move |_, offset, _, cx| {
-                let _ = weak.update(cx, |this, cx| {
-                    this.model.begin_drag(&drag_id, f32::from(offset.x));
-                    cx.notify();
-                });
-                cx.new(|_| DragGhost)
-            });
-        ui_focus_id(keep_focus(el), element_id, focused).into_any_element()
     }
 
     /// A focusable button of the strip: the accessible `name`, `ring` while focused, `Enter`/`Space` and clicks run
@@ -593,15 +419,14 @@ impl Render for Tabs {
         let stop =
             roving_stop(&refs, focused.as_deref(), self.model.active().map(|t| t.id.as_str())).map(str::to_owned);
 
-        let tabs: Vec<AnyElement> = self
-            .model
-            .spans()
-            .into_iter()
-            .map(|(i, span)| {
-                let is_stop = stop.as_deref() == Some(self.model.tabs()[i].id.as_str());
-                self.tab(i, span, zoom, is_stop, window, cx)
-            })
-            .collect();
+        let mut pinned: Vec<AnyElement> = Vec::new();
+        let mut tabs: Vec<AnyElement> = Vec::new();
+        for (i, span) in self.model.spans() {
+            let is_stop = stop.as_deref() == Some(self.model.tabs()[i].id.as_str());
+            let still = self.model.tabs()[i].pinned;
+            let tab = self.tab(i, span, zoom, is_stop, window, cx);
+            if still { &mut pinned } else { &mut tabs }.push(tab);
+        }
         let label = self
             .model
             .label()
@@ -613,7 +438,7 @@ impl Render for Tabs {
                     .id("tabs.add")
                     .size(px(ADD_BUTTON))
                     .hover(|s| s.bg(theme::FILL_HOVER))
-                    .tooltip(|_, cx| tooltip(TOOLTIP_NEW_TAB, cx)),
+                    .tooltip(|window, cx| below(tooltip(TOOLTIP_NEW_TAB, cx), window, cx)),
                 "tabs.add",
                 Name::of(TOOLTIP_NEW_TAB),
                 &self.add_focus,
@@ -623,8 +448,6 @@ impl Render for Tabs {
                 cx,
             )
         });
-        let page = self.files.page.clone();
-        let page = page.map(|page| self.page_tab(&page, &self.page_focus, zoom, window, cx));
         // With its numbers and without: which of them has room only the layout says.
         let files_button = self.files.button.map(|button| {
             [false, true].map(|numbers| self.files_button(&button, numbers, &self.files_focus, zoom, window, cx))
@@ -701,6 +524,16 @@ impl Render for Tabs {
                     .h(px(height))
                     .child(el)
             };
+            let (still, scrolled) = match layout.pinned {
+                Some(span) => (Some((span, pinned)), tabs),
+                None => (None, pinned.into_iter().chain(tabs).collect()),
+            };
+            let still = still.map(|(span, pinned)| {
+                ui_id(
+                    place(span, div().size_full().relative().children(pinned).into_any_element()),
+                    "tabs.pinned",
+                )
+            });
             let viewport = ui_id(
                 div()
                     .absolute()
@@ -717,7 +550,7 @@ impl Render for Tabs {
                             .left(px(-layout.offset))
                             .w(px(content))
                             .h(px(height))
-                            .children(tabs),
+                            .children(scrolled),
                     ),
                 "tabs.viewport",
             );
@@ -763,9 +596,9 @@ impl Render for Tabs {
                 // The label (left of the tabs, clear of the hairline) before the tabs: Tab reaches its button
                 // first.
                 .children(layout.label.zip(label).map(|(span, el)| place(span, el)))
+                .children(still)
                 .child(viewport)
-                .children(more.into_iter().map(|(span, el)| place(span, el)))
-                .children(layout.page.zip(page).map(|(span, el)| place(span, el)));
+                .children(more.into_iter().map(|(span, el)| place(span, el)));
             frame.layout = Some(layout);
             root
         });

@@ -16,13 +16,16 @@ pub const PROGRAMS: &str = "Your programs";
 pub const RECORDING: &str = "Press the keys";
 
 const TABS_BEFORE: [&str; 2] = ["tab.new", "tab.new_shell"];
-const TABS_AFTER: [&str; 9] = [
+const TABS_AFTER: [&str; 12] = [
     "tab.close",
+    "tab.close_others",
     "tab.reopen",
     "tab.closed",
     "tab.next",
     "tab.prev",
     "tab.rename",
+    "tab.copy_path",
+    "tab.to_worktree",
     "tab.pin",
     "tab.move_left",
     "tab.move_right",
@@ -159,6 +162,7 @@ pub const GROUPS: [(&str, &[&str]); 9] = [
             "session.goto",
             "window.full_screen",
             "settings.open",
+            "variables.open",
             "config.open",
             "config.reload",
             "update.check",

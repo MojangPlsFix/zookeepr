@@ -138,8 +138,10 @@ fn no_press_takes_the_keys(name: &str, scene: &str, hover: Option<&str>, known: 
         let empty = [("an empty place", (empty.right() - 20.0, empty.bottom() - 6.0))];
         for (id, at) in places.chain(empty) {
             for button in [MouseButton::Left, MouseButton::Right] {
-                // A right click on a row or an environment opens its menu.
-                if button == MouseButton::Right && (id.contains(".row") || id.starts_with("rail.env")) {
+                // A right click on a row, a tab or an environment opens its menu.
+                if button == MouseButton::Right
+                    && (id.contains(".row") || id.starts_with("rail.env") || id.starts_with("tabs.tab"))
+                {
                     continue;
                 }
                 d.press_and_slide_off(at, button);

@@ -3,14 +3,19 @@
 //! [`TOOLTIP_MAX_WIDTH`].
 
 use gpui::{
-    AnyView, App, AppContext as _, Context, Global, HighlightStyle, IntoElement, ParentElement as _, Pixels, Point,
-    Render, SharedString, Styled as _, StyledText, Window, div, prelude::FluentBuilder as _, px,
+    AnyView, App, AppContext as _, Context, Entity, Global, HighlightStyle, IntoElement, ParentElement as _, Pixels,
+    Point, Render, SharedString, Styled as _, StyledText, Window, div, prelude::FluentBuilder as _, px,
 };
 
 use crate::ui::theme::Hairlines as _;
-use crate::ui::{fonts::ui_font, root::UiZoom, test_ids::ui_id, theme};
+use crate::ui::{
+    fonts::{mono_font, ui_font},
+    root::UiZoom,
+    test_ids::ui_id,
+    theme,
+};
 use crate::vm::rail::Tooltip;
-use crate::vm::tabs::TOOLTIP_MAX_WIDTH;
+use crate::vm::tabs::{HEIGHT, Peek, TOOLTIP_MAX_WIDTH};
 
 /// Tooltip text (`type.roles.secondary` size) and padding (spacing scale 4/8), as the rail's.
 const TOOLTIP_SIZE: f32 = 12.0;
@@ -38,12 +43,51 @@ impl Render for SaidTooltip {
 
 /// A tooltip with an optional `muted` second line (a status glyph's message, AC-STAT-16).
 pub(crate) fn note_tooltip(tip: Tooltip, cx: &mut App) -> AnyView {
-    cx.new(|_| StripTooltip(tip, None)).into()
+    cx.new(|_| StripTooltip::new(tip, None)).into()
+}
+
+/// `view`, a tooltip of the strip, below the strip: at the pointer it would lie over the tabs beside the one it is about.
+pub(super) fn below(view: AnyView, window: &Window, cx: &mut App) -> AnyView {
+    // GPUI puts it 1 px under where the pointer is now.
+    let push = UiZoom::get(cx).scaled(HEIGHT) - f32::from(window.mouse_position().y) - 1.0;
+    cx.new(|_| Below {
+        view,
+        push: push.max(0.0).ceil(),
+    })
+    .into()
+}
+
+struct Below {
+    view: AnyView,
+    push: f32,
+}
+
+impl Render for Below {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .flex()
+            .flex_col()
+            .child(div().h(px(self.push)))
+            .child(self.view.clone())
+    }
 }
 
 /// A tab's tooltip: its whole title, wrapped, over where it is.
 pub(super) fn tab_tooltip(tip: Tooltip, cx: &mut App) -> AnyView {
-    cx.new(|_| StripTooltip(tip, Some(TOOLTIP_MAX_WIDTH))).into()
+    cx.new(|_| StripTooltip::new(tip, Some(TOOLTIP_MAX_WIDTH))).into()
+}
+
+/// [`tab_tooltip`] of terminal `id`, with its last lines once `peek` has them.
+pub(super) fn peek_tooltip(tip: Tooltip, id: &str, peek: &Entity<Peek>, cx: &mut App) -> AnyView {
+    let (id, peek) = (id.to_owned(), peek.clone());
+    cx.new(|cx| {
+        cx.observe(&peek, |_, _, cx| cx.notify()).detach();
+        StripTooltip {
+            peek: Some((id, peek)),
+            ..StripTooltip::new(tip, Some(TOOLTIP_MAX_WIDTH))
+        }
+    })
+    .into()
 }
 
 /// The tooltip of a link in the terminal: `hint` says how to open it or why it does not, under its `address` when that must be told, wrapped like a tab's.
@@ -72,15 +116,49 @@ pub(crate) fn is_covered(window: &Window, cx: &App) -> bool {
     covered == Some(window.mouse_position())
 }
 
-/// The hover surface; the second field is the width its text wraps at.
-pub(super) struct StripTooltip(Tooltip, Option<f32>);
+/// The hover surface.
+struct StripTooltip {
+    tip: Tooltip,
+    /// The width its text wraps at.
+    wrap: Option<f32>,
+    /// The terminal whose last lines stand below.
+    peek: Option<(String, Entity<Peek>)>,
+}
+
+impl StripTooltip {
+    fn new(tip: Tooltip, wrap: Option<f32>) -> StripTooltip {
+        StripTooltip { tip, wrap, peek: None }
+    }
+
+    /// The last lines of the terminal, one below the other.
+    fn lines(&self, cx: &App) -> Option<impl IntoElement> {
+        let (id, peek) = self.peek.as_ref()?;
+        let peek = peek.read(cx);
+        (peek.tab == *id && !peek.lines.is_empty()).then(|| {
+            let lines = peek.lines.iter().map(|line| {
+                // An empty line keeps its height.
+                let text = if line.is_empty() { " " } else { line };
+                div().whitespace_nowrap().child(SharedString::from(text.to_owned()))
+            });
+            ui_id(
+                div()
+                    .pt(px(4.0))
+                    .overflow_hidden()
+                    .font(mono_font(false))
+                    .text_color(theme::MUTED)
+                    .children(lines),
+                "tooltip.peek",
+            )
+        })
+    }
+}
 
 impl Render for StripTooltip {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if is_covered(window, cx) {
             return div().into_any_element();
         }
-        let title = StyledText::new(self.0.title.clone()).with_highlights(self.0.chord().map(|range| {
+        let title = StyledText::new(self.tip.title.clone()).with_highlights(self.tip.chord().map(|range| {
             (
                 range,
                 HighlightStyle {
@@ -93,7 +171,7 @@ impl Render for StripTooltip {
             div()
                 .flex()
                 .flex_col()
-                .when_some(self.1, |d, width| d.max_w(px(width)))
+                .when_some(self.wrap, |d, width| d.max_w(px(width)))
                 .px(px(8.0))
                 .py(px(4.0))
                 .relative()
@@ -104,11 +182,12 @@ impl Render for StripTooltip {
                 .text_color(theme::FG)
                 .child(title)
                 .children(
-                    self.0
+                    self.tip
                         .note
                         .clone()
                         .map(|note| div().text_color(theme::MUTED).child(note)),
                 )
+                .children(self.lines(cx))
                 .hairline_frame(theme::LINE_STRONG, window),
             "tooltip",
         )

@@ -57,8 +57,8 @@ pub fn undo_failed(name: &str, message: &str) -> Notice {
     Notice::new(NoticeKind::Error, format!("Could not bring {name} back: {message}"))
 }
 
-/// A notice is a sentence, also where a core or a program wrote its end.
-fn ended(mut text: String) -> String {
+/// What the user is told is a sentence, also where a core or a program wrote its end.
+pub fn ended(mut text: String) -> String {
     if !text.ends_with(['.', '…', '?', '!', '"', '”']) {
         text.push('.');
     }

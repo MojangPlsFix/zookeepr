@@ -9,6 +9,7 @@ use std::time::Duration;
 use zookeepr_proto::model::{EnvId, TermId};
 use zookeepr_proto::msg::TerminalTarget;
 use zookeepr_proto::terminal::TerminalUpdate;
+use zookeepr_proto::variables::Place;
 
 use super::*;
 use crate::core::lifecycle::STOPPED_BY_USER;
@@ -48,6 +49,13 @@ impl Records for Book {
         let worktree = rec.worktree.clone();
         lock(&self.recs).push(rec);
         Ok(worktree)
+    }
+
+    fn place(&self, folder: &str) -> Place {
+        Place {
+            project: None,
+            worktree: Some(folder.to_owned()),
+        }
     }
 
     fn remove(&self, id: &TermId) -> Result<(), ErrorBody> {
@@ -107,6 +115,13 @@ impl Records for Book {
 
     fn move_to(&self, id: &TermId, order: usize) -> Result<(), ErrorBody> {
         lock(&self.log).push(format!("move {id} {order}"));
+        Ok(())
+    }
+
+    fn move_to_worktree(&self, id: &TermId, worktree: &EnvPath) -> Result<(), ErrorBody> {
+        for rec in lock(&self.recs).iter_mut().filter(|rec| rec.id == *id) {
+            rec.worktree.clone_from(worktree);
+        }
         Ok(())
     }
 
@@ -386,6 +401,7 @@ fn program_status_reaches_record_and_events() {
     );
     let seen = TerminalUpdate {
         id: info.id.clone(),
+        worktree: None,
         order: None,
         title: None,
         seen: Some(true),
@@ -770,6 +786,7 @@ fn earlier_runs_are_listed_until_closed() {
 
     let update = |order: Option<u32>, title: Option<&str>| TerminalUpdate {
         id: one.clone(),
+        worktree: None,
         order,
         title: title.map(str::to_owned),
         seen: None,
@@ -796,6 +813,7 @@ fn earlier_runs_are_listed_until_closed() {
     );
     let gone = TerminalUpdate {
         id: one,
+        worktree: None,
         order: Some(0),
         title: None,
         seen: None,

@@ -11,6 +11,7 @@ use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::{TermKind, TypedAgent};
 use zookeepr_proto::msg::{Settings, TerminalKind};
+use zookeepr_proto::variables::Place;
 
 use super::super::spawn::{self, EnvFacts, Launch, Os, Program, ShellFacts};
 use super::super::{Facts, Relaunch};
@@ -148,11 +149,12 @@ pub(super) struct Launched {
 }
 
 impl Terminals {
-    /// How `program` starts in terminal `id` under `settings`.
+    /// How `program` starts in terminal `id` under `settings`, with the user's variables of the worktree that holds `folder`.
     pub(super) fn launch(
         &self,
         program: Program<'_>,
         id: &TerminalId,
+        folder: &str,
         settings: &Settings,
     ) -> Result<Launched, ErrorBody> {
         let passwd = passwd_shell();
@@ -162,7 +164,15 @@ impl Terminals {
             passwd_shell: passwd.as_deref(),
         };
         let login_path = self.facts.probe.as_deref().and_then(|probe| probe.login_path());
-        let base = spawn::with_login_path(Os::HOST, crate::pty::base_env(), login_path.map(OsStr::new));
+        let mut base = spawn::with_login_path(Os::HOST, crate::pty::base_env(), login_path.map(OsStr::new));
+        let variables = &settings.variables;
+        if !variables.is_empty() {
+            let place = match variables.has_places() {
+                true => self.records.place(folder),
+                false => Place::default(),
+            };
+            spawn::set_variables(&mut base, variables, &place, Os::HOST);
+        }
         let mut env = spawn::env(
             base,
             &EnvFacts {
@@ -201,7 +211,7 @@ impl Terminals {
         };
         // Only its shape matters: nothing is started.
         let id = TerminalId::from_u32(0);
-        let Ok(shell) = self.launch(Program::Shell, &id, settings) else {
+        let Ok(shell) = self.launch(Program::Shell, &id, cwd, settings) else {
             return false;
         };
         let plain_env = shell.plain_env.unwrap_or_default();

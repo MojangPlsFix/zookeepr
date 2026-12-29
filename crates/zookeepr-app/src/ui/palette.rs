@@ -35,6 +35,7 @@ use crate::ui::{
     text_input::{TextInput, TextInputEvent, TextInputStyle},
     theme::{self, Color},
 };
+use crate::vm::notice::ended;
 use crate::vm::{
     keymap::PaletteKey,
     new_worktree::Source,
@@ -463,11 +464,27 @@ impl Render for PaletteView {
         };
         let error = self.palette.error().map(|message| {
             ui_id(
+                div().flex_none().py(px(LIST_PADDING_Y)).child(
+                    row_line()
+                        .text_color(theme::ERROR.color)
+                        .child(ended(message.to_owned())),
+                ),
+                "palette.error",
+            )
+        });
+
+        // Wrapped, not cut: it is to be read.
+        let note = self.palette.note().map(|note| {
+            ui_id(
                 div()
                     .flex_none()
-                    .py(px(LIST_PADDING_Y))
-                    .child(row_line().text_color(theme::ERROR.color).child(message.to_owned())),
-                "palette.error",
+                    .px(px(ROW_PADDING_X))
+                    .pt(px(ROW_GAP))
+                    .text_size(px(SMALL_SIZE))
+                    .line_height(px(LINE))
+                    .text_color(theme::MUTED)
+                    .child(note),
+                "palette.note",
             )
         });
 
@@ -547,6 +564,7 @@ impl Render for PaletteView {
             .occlude()
             .child(ui_id(query, "palette.query"))
             .children(error)
+            .children(note)
             .children(list)
             .child(scrollbar("palette.scrollbar", &self.scroll))
             .hairline_frame(theme::LINE_STRONG, window);

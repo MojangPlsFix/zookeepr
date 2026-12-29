@@ -25,6 +25,7 @@ use crate::ui::scrollbar::scrollbar;
 use crate::ui::text_input::{TextInput, TextInputEvent, TextInputStyle};
 use crate::ui::theme::Hairlines as _;
 use crate::ui::{
+    button,
     fonts::{tabular_font, ui_font},
     icons::icon,
     test_ids::{ui_focus_id, ui_id},
@@ -79,7 +80,6 @@ const TRAIL_WIDTH: f32 = CELL_HEIGHT + 52.0;
 const TIGHT: f32 = 2.0 * PADDING + EDIT_WIDTH + COLUMN_GAP + TRAIL_WIDTH;
 /// The entries of a list start this much further in than the row they belong to.
 const INDENT: f32 = 16.0;
-const CLOSE_SIZE: f32 = 24.0;
 const CLOSE_ICON: f32 = 12.0;
 // The switch: a frame with a square knob, as angular as everything else.
 const SWITCH: (f32, f32) = (26.0, 14.0);
@@ -563,16 +563,9 @@ impl SettingsView {
     }
 
     fn head(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let close = self.cell(&self.page().close, window, cx);
-        let glyph = div()
-            .absolute()
-            .top_0()
-            .left_0()
-            .size(px(CLOSE_SIZE))
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(icon(Icon::Close, CLOSE_ICON, theme::MUTED));
+        let cell = &self.page().close;
+        let close = button::close(CLOSE_ID).aria_label(cell.name.clone());
+        let close = self.control(close, cell, true, window, cx);
         let title = div()
             .id("settings.title")
             .role(Role::Heading)
@@ -612,14 +605,12 @@ impl SettingsView {
                     .items_center()
                     .justify_between()
                     .child(ui_id(title, "settings.title"))
-                    // The glyph last: the button's hover fill is under it. It ends where the values do.
+                    // The cross itself ends where the values do.
                     .child(
                         div()
                             .relative()
-                            .size(px(CLOSE_SIZE))
-                            .left(px((CLOSE_SIZE - CLOSE_ICON) / 2.0))
-                            .child(close)
-                            .child(glyph),
+                            .left(px((button::GLYPH_SIZE - CLOSE_ICON) / 2.0))
+                            .child(close),
                     ),
             )
             .children(self.broken().filter(|_| !self.narrow));

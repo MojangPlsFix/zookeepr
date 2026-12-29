@@ -11,7 +11,7 @@ use zookeepr_proto::mgmt::{CORE_RESTART, CORE_STOP, CoreStatus};
 use zookeepr_proto::model::{ProjectView, Worktree};
 use zookeepr_proto::msg::{
     CORE_RESUME_ALL, CoreEvent, DaemonMsg, EventBody, RecordKind, Reply, TERMINAL_ATTACH, TERMINAL_CLOSE,
-    TERMINAL_LIST, TerminalInfo,
+    TERMINAL_LIST, TerminalInfo, TerminalText,
 };
 use zookeepr_proto::terminal::{Detached, Located, TerminalFilePut};
 use zookeepr_proto::usage::USAGE_REFRESH;
@@ -28,8 +28,8 @@ use crate::vm::network_login;
 use crate::vm::palette::completion_answer;
 use crate::vm::server::End;
 use crate::vm::server_state::Linger;
-use crate::vm::status_pace::Offer;
 use crate::vm::tabs::Harness;
+use crate::vm::tabs::Peek;
 use crate::vm::upgrade::{Upgrade, Welcomed};
 
 /// Why a tab that was attached shows nothing.
@@ -411,9 +411,20 @@ impl EnvConn {
                 self.set_terminals(value);
                 vec![Update::Terminals, Update::QuitChecked]
             }
-            Pending::CloseCheck { terminal } => {
+            Pending::Peek(terminal) => {
+                let read = self.read::<TerminalText>(value).ok();
+                read.map(|read| Update::Peeked(Peek::new(&terminal, &read.text)))
+                    .into_iter()
+                    .collect()
+            }
+            Pending::CloseCheck { terminal, others } => {
                 self.set_terminals(value);
-                vec![Update::Terminals, Update::CloseChecked(terminal)]
+                let checked = if others {
+                    Update::OthersChecked(terminal)
+                } else {
+                    Update::CloseChecked(terminal)
+                };
+                vec![Update::Terminals, checked]
             }
             Pending::UsageRefresh => {
                 self.usage.answered(serde_json::from_value(value).ok());
@@ -632,26 +643,7 @@ impl EnvConn {
                 self.worktrees.retain(|w| w.id.as_str() != id);
                 vec![Update::Projects]
             }
-            EventBody::Status { terminal, status } => {
-                let view = self.skipped.row("status", status);
-                if view
-                    .as_ref()
-                    .is_some_and(|view| self.said_before(terminal.as_str(), view))
-                {
-                    return Vec::new();
-                }
-                match (self.terminals.iter_mut().find(|t| t.id == terminal), view) {
-                    (Some(info), Some(view)) => match self.pace.offer(terminal.as_str(), now, view) {
-                        Offer::Apply(view) => {
-                            info.status = Some(view);
-                            vec![Update::Terminals]
-                        }
-                        Offer::Hold { due_ms } => vec![Update::StatusDue(due_ms)],
-                        Offer::Held => Vec::new(),
-                    },
-                    _ => Vec::new(),
-                }
-            }
+            EventBody::Status { terminal, status } => self.status_told(&terminal, status, now),
             EventBody::Core(core) => {
                 let before = self.state.clone();
                 let marked = self.apply_core(&core, true);
@@ -673,6 +665,7 @@ impl EnvConn {
             EventBody::Attention(attention) => vec![Update::Attention(attention)],
             EventBody::CommandEnded(ended) => vec![Update::CommandEnded(ended)],
             EventBody::Clipboard(write) => vec![Update::Clipboard(write.text)],
+            EventBody::Activity { terminal } => vec![Update::Output(terminal.as_str().to_owned())],
             EventBody::CoreStopped { removed } => self.stopped_elsewhere(removed),
             EventBody::OpDone(done) => self.on_op_done(done),
             EventBody::Errors(changed) => {

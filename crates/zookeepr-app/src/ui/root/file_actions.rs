@@ -374,12 +374,17 @@ impl RootView {
     }
 
     pub(super) fn open_file_menu(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.files.menu = Some(path.clone());
-        self.look_for_editor(cx);
-        let items = self.menu_items(MENU, cx);
+        let items = self.file_menu_items(&path, cx);
         // Opening it forgets the file of the one before.
         self.open_palette(Palette::open(Mode::Commands, items), window, cx);
         self.files.menu = Some(path);
+    }
+
+    /// What can be done with the file `path`.
+    pub(super) fn file_menu_items(&mut self, path: &str, cx: &mut Context<Self>) -> Vec<PaletteItem> {
+        self.files.menu = Some(path.to_owned());
+        self.look_for_editor(cx);
+        self.menu_items(MENU, cx)
     }
 
     /// The rows of the actions `ids` that run now, each switch named by what it will do.

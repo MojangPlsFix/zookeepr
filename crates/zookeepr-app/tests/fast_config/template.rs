@@ -89,6 +89,12 @@ fn template_has_every_section_header_and_comments_the_settings() {
         // A list has no header without an entry: an example stands for it.
         let header = match s {
             Section::Programs => "# [[programs]]".to_owned(),
+            Section::Variables => "# [variables]".to_owned(),
+            Section::ProjectVariables | Section::WorktreeVariables => {
+                let begin = format!("# [{}.\"", s.name());
+                assert!(TEMPLATE.lines().any(|l| l.starts_with(&begin)), "{begin}");
+                continue;
+            }
             _ => format!("[{}]", s.name()),
         };
         assert!(TEMPLATE.lines().any(|l| l == header), "missing [{}]", s.name());
@@ -150,7 +156,7 @@ fn section_names_are_exactly_the_top_level_keys() {
     names.sort();
     keys.sort();
     assert_eq!(names, keys);
-    assert_eq!(Section::ALL.len(), 15);
+    assert_eq!(Section::ALL.len(), 18);
 }
 
 #[test]

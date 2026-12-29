@@ -1222,6 +1222,13 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 - **Source:** D21; Agent decisions (2026-12-20) "status of an agent that is gone"; Agent decisions (2026-12-21) "retest 5"
 - **Milestone:** M3
 
+#### AC-SHELL-27 · Tab completes the zookeepr command
+- **Statement:** In our terminals `Tab` behind `zookeepr` completes its commands, options and fixed values in bash, zsh (with and without `compinit`), fish and PowerShell; where a name or a path of the user's is wanted the shell offers files. The integration script registers it and asks `zookeepr core complete` (hidden, reaches no core), which walks the grammar itself. What the user has set for `zookeepr` himself in bash and zsh stays, none of his files is written, and without shell integration there is no completion.
+- **Verify:** integration; unit
+- **Test:** `crates/zookeepr/tests/shell_integration.rs::bash_completes_the_command_line`; `crates/zookeepr/tests/shell_integration.rs::zsh_completes_the_command_line`; `crates/zookeepr/tests/shell_integration.rs::zsh_completes_without_its_completion_system`; `crates/zookeepr/tests/shell_integration.rs::fish_completes_the_command_line`; `crates/zookeepr/tests/shell_integration.rs::pwsh_completes_the_command_line`; `crates/zookeepr/src/cli/complete.rs`
+- **Source:** DECISIONS "`Tab` completes zookeepr's commands (user, 2026-12-29)"
+- **Milestone:** M5
+
 ---
 
 ## Coverage

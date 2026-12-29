@@ -1,6 +1,7 @@
 //! The buttons of the app (`metrics.button`, DECISIONS "One look for one thing"): [`button`], a word in a frame, [`word`],
-//! a word in a line of text, and [`glyph`], a sign alone. Every dialog, page, card and bar draws its buttons here (`ci/look-policy.py`), so
-//! they look and answer the pointer alike: the fill comes under the pointer, never goes.
+//! a word in a line of text, and [`glyph`], a sign alone. Every dialog, page, card and bar draws its buttons here
+//! (`ci/test-policy.py`, rule `one-look`), so they look and answer the pointer alike: the fill comes under the pointer,
+//! never goes.
 
 use gpui::{
     Div, InteractiveElement as _, ParentElement as _, Role, SharedString, Stateful, StatefulInteractiveElement as _,
@@ -84,6 +85,7 @@ pub fn glyph(id: impl Into<SharedString>, name: &'static str, sign: Icon) -> Sta
         .id(id.into())
         .role(Role::Button)
         .aria_label(name)
+        .relative()
         .size(px(GLYPH_SIZE))
         .flex_none()
         .flex()

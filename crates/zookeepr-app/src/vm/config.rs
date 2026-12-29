@@ -21,6 +21,7 @@ use zookeepr_proto::msg::{
     AgentSettings, AutoBool, ClaudeUsage, ProviderUsage, ResumeSettings, Scrollback, Settings, UpdateBeforeResume,
     UsageSwitches,
 };
+use zookeepr_proto::variables::{Named, Variables};
 
 mod check;
 mod edit;
@@ -29,6 +30,7 @@ mod load;
 mod notice;
 pub(crate) mod programs;
 pub mod servers;
+pub mod variables;
 
 pub use check::{Checked, Problem, Unparsable, check, keys_path};
 pub use edit::{Edit, EditError, Key, change};
@@ -467,6 +469,10 @@ pub struct Config {
     pub servers: BTreeMap<String, servers::Entry>,
     /// The user's own programs, in file order.
     pub programs: Vec<Program>,
+    /// The user's variables for new terminals; none is ever printed.
+    pub variables: Named,
+    pub project_variables: BTreeMap<String, Named>,
+    pub worktree_variables: BTreeMap<String, Named>,
     pub files: Files,
     pub resume: Resume,
     pub agents: Agents,
@@ -488,6 +494,9 @@ pub enum Section {
     Environments,
     Servers,
     Programs,
+    Variables,
+    ProjectVariables,
+    WorktreeVariables,
     Files,
     Resume,
     Agents,
@@ -500,7 +509,7 @@ pub enum Section {
 
 impl Section {
     /// Every section in file order.
-    pub const ALL: [Section; 15] = [
+    pub const ALL: [Section; 18] = [
         Section::App,
         Section::Terminal,
         Section::Shell,
@@ -508,6 +517,9 @@ impl Section {
         Section::Environments,
         Section::Servers,
         Section::Programs,
+        Section::Variables,
+        Section::ProjectVariables,
+        Section::WorktreeVariables,
         Section::Files,
         Section::Resume,
         Section::Agents,
@@ -528,6 +540,9 @@ impl Section {
             Section::Environments => "environments",
             Section::Servers => "servers",
             Section::Programs => "programs",
+            Section::Variables => "variables",
+            Section::ProjectVariables => "project_variables",
+            Section::WorktreeVariables => "worktree_variables",
             Section::Files => "files",
             Section::Resume => "resume",
             Section::Agents => "agents",
@@ -603,6 +618,8 @@ impl Config {
         };
         let usage = &self.usage;
         Settings {
+            // Those of one environment: `AppConfig::settings_for`.
+            variables: Variables::default(),
             shell,
             shell_integration: self.shell_integration.enabled,
             scrollback: Scrollback {
@@ -659,6 +676,9 @@ impl Config {
                 Section::Environments => self.environments != new.environments,
                 Section::Servers => self.servers != new.servers,
                 Section::Programs => self.programs != new.programs,
+                Section::Variables => self.variables != new.variables,
+                Section::ProjectVariables => self.project_variables != new.project_variables,
+                Section::WorktreeVariables => self.worktree_variables != new.worktree_variables,
                 Section::Files => self.files != new.files,
                 Section::Resume => self.resume != new.resume,
                 Section::Agents => self.agents != new.agents,

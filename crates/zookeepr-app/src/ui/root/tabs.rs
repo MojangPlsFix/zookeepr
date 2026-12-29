@@ -5,7 +5,7 @@ use gpui::{AppContext as _, Context, Focusable as _, Window};
 use zookeepr_proto::msg::TerminalInfo;
 
 use super::programs;
-use super::status::{tab_close_status, tab_harness, tab_msg, tab_status};
+use super::status::{tab_close_status, tab_command, tab_harness, tab_msg, tab_status};
 use super::{RootEvent, RootView, native_host};
 use crate::conn::env::Place;
 use crate::ui::close_confirm::{ConfirmEvent, ConfirmView};
@@ -24,7 +24,7 @@ use crate::vm::setup::Plan;
 use crate::vm::tabs::{self as tabs_vm, Harness, Move, PendingTab, StripInput, TabInput};
 
 impl RootView {
-    /// The current worktree's tabs (every tab while there is no project).
+    /// The current worktree's tabs, the pinned ones first (every tab while there is no project).
     fn visible_terminals(&self, cx: &gpui::App) -> Vec<TerminalInfo> {
         let Some(s) = self.session.as_ref() else {
             return Vec::new();
@@ -34,10 +34,10 @@ impl RootView {
         if tree.count().is_none() {
             return terminals.clone();
         }
-        tree.tabs_of_selected(terminals, |t| tab_worktree(&t.worktree, &t.cwd))
-            .into_iter()
-            .cloned()
-            .collect()
+        let tabs = tree.tabs_of_selected(terminals, |t| tab_worktree(&t.worktree, &t.cwd));
+        let mut tabs: Vec<TerminalInfo> = tabs.into_iter().cloned().collect();
+        tabs.sort_by_key(|tab| !tab.pinned);
+        tabs
     }
 
     /// Rebuilds the strip; keeps the visible tab when it is still listed, else shows its neighbour when it closed,
@@ -61,13 +61,15 @@ impl RootView {
         let pending = &s.pending;
         s.mirrors
             .retain(|id| pending.contains(id) || ids.iter().any(|t| t == id));
-        // The selected environment's pending tabs follow its tabs, where their terminals will appear.
-        let pending: Vec<String> = s.pending.of_env(s.selected).map(|p| p.key.clone()).collect();
+        // The selected environment's pending tabs stand where their terminals will appear.
+        let pending = s.pending.of_env(s.selected);
+        let pending: Vec<(String, Option<String>)> = pending.map(|p| (p.key.clone(), p.beside.clone())).collect();
         let keep = s
             .active
             .as_deref()
             .filter(|a| {
-                pending.iter().any(|p| p == a) || (!first_worktree && terminals.iter().any(|t| t.id.as_str() == *a))
+                pending.iter().any(|(key, _)| key == a)
+                    || (!first_worktree && terminals.iter().any(|t| t.id.as_str() == *a))
             })
             .map(str::to_owned);
         // A closed visible tab gives way to its neighbour; the first worktree's strip was a different list (every
@@ -100,7 +102,12 @@ impl RootView {
         });
         let last_used = self.ui.new_tab_kind();
         let page = self.files_page_shown();
+        let now = self.now_ms(cx);
         let Some(s) = self.session.as_mut() else { return };
+        s.unseen.show(active.as_deref().filter(|_| !page), now);
+        let envs = &s.envs;
+        let listed = |id: &str| envs.iter().any(|e| e.terminals.iter().any(|t| t.id.as_str() == id));
+        s.unseen.retain(listed);
         let mut input = StripInput::new(titlebar::chrome(window, cx));
         input.chooser = tabs_vm::chooser_entries(s.env().harnesses());
         input.last_used = last_used;
@@ -114,8 +121,14 @@ impl RootView {
                 user_title: None,
                 status: tab_status(s.env(), t),
                 msg: tab_msg(t),
+                command: tab_command(s.env(), t),
+                fresh: tab_harness(t) == Harness::Shell && s.unseen.is_marked(t.id.as_str()),
+                pinned: t.pinned,
             })
-            .chain(pending.into_iter().map(|key| TabInput {
+            .collect();
+        for (key, beside) in pending {
+            let at = beside.and_then(|of| input.tabs.iter().position(|t| t.id == of));
+            let tab = TabInput {
                 id: key,
                 harness: Harness::Shell,
                 name: Harness::Shell.name().to_owned(),
@@ -123,9 +136,13 @@ impl RootView {
                 user_title: None,
                 status: None,
                 msg: None,
-            }))
-            .collect();
-        input.active = active.filter(|_| !page);
+                command: None,
+                fresh: false,
+                pinned: false,
+            };
+            input.tabs.insert(at.map_or(input.tabs.len(), |at| at + 1), tab);
+        }
+        input.active = active;
         input.worktree_label = label;
         input.panel_toggle = toggle;
         input.add = add;
@@ -265,6 +282,9 @@ impl RootView {
     /// `tab.close`, `×`: a running tab's foreground program is read first (`terminal.list`), then
     /// [`Self::decide_close`] runs on the answer; an exited one is decided at once.
     pub(super) fn close_tab(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if id == tabs_vm::PAGE {
+            return self.close_files_page(window, cx);
+        }
         let Some(s) = self.session.as_mut() else { return };
         let Some(running) = s
             .env()
@@ -292,7 +312,7 @@ impl RootView {
                 let Some(env) = self.session.as_ref().map(|s| s.env().spec.id.clone()) else {
                     return;
                 };
-                self.perform(action, &env, cx);
+                self.perform(action, &env, window, cx);
             }
             TabClose::Confirm(dialog) => self.open_dialog(dialog, window, cx),
         }
@@ -312,32 +332,46 @@ impl RootView {
         decide: impl FnOnce(&TabFacts<'_>) -> R,
         cx: &gpui::App,
     ) -> Option<R> {
-        let worktree = self
-            .projects
-            .read(cx)
-            .tree()
-            .selected()
-            .map(|w| w.display_name().to_owned());
+        let one = std::slice::from_ref(&id);
+        self.with_tab_facts(one, |facts| facts.first().map(decide), cx)
+            .flatten()
+    }
+
+    /// `decide` on what the selected environment knows about closing the tabs `ids` it lists.
+    pub(super) fn with_tab_facts<R>(
+        &self,
+        ids: &[impl AsRef<str>],
+        decide: impl FnOnce(&[TabFacts<'_>]) -> R,
+        cx: &gpui::App,
+    ) -> Option<R> {
+        let tree = self.projects.read(cx).tree();
         let s = self.session.as_ref()?;
-        let info = s.env().terminals.iter().find(|t| t.id.as_str() == id)?;
-        let worktree = worktree.unwrap_or_else(|| s.env().spec.name.clone());
-        Some(decide(&TabFacts {
-            id,
+        let worktree = tree.selected().map_or(s.env().spec.name.as_str(), |w| w.display_name());
+        let terminals = ids
+            .iter()
+            .filter_map(|id| s.env().terminals.iter().find(|t| t.id.as_str() == id.as_ref()));
+        let facts = terminals.map(|info| TabFacts {
+            id: info.id.as_str(),
             harness: tab_harness(info),
             status: tab_close_status(info),
             running: info.running,
             foreground_child: running_program(info, tab_harness(info)),
-            worktree: &worktree,
-        }))
+            worktree,
+        });
+        Some(decide(&facts.collect::<Vec<_>>()))
     }
 
     /// A decided (or confirmed) destructive action on environment `env`'s core.
-    fn perform(&mut self, action: Action, env: &str, cx: &mut Context<Self>) {
+    pub(super) fn perform(&mut self, action: Action, env: &str, window: &mut Window, cx: &mut Context<Self>) {
         if matches!(
             action,
             Action::RemoveWorktree(_) | Action::RemoveProject { .. } | Action::HideWorktree(_)
         ) {
             self.send_removal(action, env, cx);
+            return;
+        }
+        if let Action::CloseOthers(all) = &action {
+            self.close_all_but(all, window, cx);
             return;
         }
         let Some(s) = self.session.as_mut() else { return };
@@ -376,6 +410,7 @@ impl RootView {
             Action::RemoveWorktree(_)
             | Action::RemoveProject { .. }
             | Action::HideWorktree(_)
+            | Action::CloseOthers(_)
             | Action::RemoveServer { .. }
             | Action::RemoveDistro { .. }
             | Action::SetUp { .. }
@@ -414,7 +449,7 @@ impl RootView {
                 Some(Action::RemoveServer { key, uninstall }) => this.remove_server(&key, uninstall, window, cx),
                 Some(Action::RemoveDistro { id }) => this.remove_distro(&id, Some(window), cx),
                 Some(Action::SetUp { id, yes, from }) => this.set_up_answered(&id, yes, from, window, cx),
-                Some(action) => this.perform(action, &env, cx),
+                Some(action) => this.perform(action, &env, window, cx),
                 None => {}
             }
             cx.notify();
@@ -460,34 +495,6 @@ impl RootView {
         cx.notify();
     }
 
-    /// `tab.next` / `tab.prev`, wrapping.
-    pub(super) fn cycle_tab(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let ids = self.tab_ids(cx);
-        let Some(s) = self.session.as_ref() else { return };
-        // The tab of the files is the last one.
-        let count = ids.len() + usize::from(self.files.hub.read(cx).files().page().is_some());
-        if count == 0 {
-            return;
-        }
-        let active = s.active.as_ref().and_then(|a| ids.iter().position(|i| i == a));
-        let at = if self.files_page_shown() {
-            ids.len()
-        } else {
-            active.unwrap_or(0)
-        };
-        let next = if forward {
-            (at + 1) % count
-        } else {
-            (at + count - 1) % count
-        };
-        let Some(id) = ids.get(next) else {
-            self.show_files_page(true, window, cx);
-            return;
-        };
-        self.select_tab(Some(id.clone()), window, cx);
-        self.refresh_tabs(window, cx);
-    }
-
     pub(super) fn tabs_event(&mut self, event: TabsEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             TabsEvent::Activate(id) => {
@@ -495,9 +502,20 @@ impl RootView {
                 self.refresh_tabs(window, cx);
             }
             TabsEvent::Close(id) => self.close_tab(&id, window, cx),
+            TabsEvent::Menu(id) if id == tabs_vm::PAGE => self.open_page_menu(window, cx),
             TabsEvent::Menu(id) => {
                 if let Some(env) = self.selected_env().map(str::to_owned) {
                     self.open_tab_menu(&env, &id, window, cx);
+                }
+            }
+            TabsEvent::Peek(id) => {
+                if let Some(s) = self.session.as_mut() {
+                    s.envs[s.selected].peek(&id);
+                }
+            }
+            TabsEvent::Unpin(id) => {
+                if let Some(s) = self.session.as_mut() {
+                    s.envs[s.selected].pin(&id, false);
                 }
             }
             // The user's own programs make a menu of a shell alone.

@@ -1,22 +1,46 @@
 //! The menu of a tab, opened on it in the strip or on its row in the panel, and the pin that puts it into the panel's
 //! Pinned section (AC-PANEL-59, AC-TABS-34). The palette lists the same actions for the tab in front.
 
-use gpui::{Context, Window};
+use gpui::{ClipboardItem, Context, Window};
+use zookeepr_proto::msg::TerminalInfo;
 
 use super::agents::AGENT_MARK_UNREAD;
 use super::{RootView, TAB_CLOSE, TAB_RENAME};
 use crate::ui::actions;
-use crate::vm::palette::{Mode, Palette};
+use crate::vm::close::TabClose;
+use crate::vm::close_others::{self, close_others};
+use crate::vm::files::state::Page;
+use crate::vm::jump;
+use crate::vm::palette::{Mode, Palette, PaletteItem};
+use crate::vm::projects::tab_worktree;
 use crate::vm::resume::can_restart;
+use crate::vm::tab_move;
+use crate::vm::tabs::PAGE;
 
 /// `tab.pin`, named `Unpin tab` where it is pinned.
 pub(super) const TAB_PIN: &str = "tab.pin";
 
+/// The rest of the strip's tabs close, with one question for all that something runs in (`vm/close_others.rs`).
+pub(super) const TAB_CLOSE_OTHERS: &str = "tab.close_others";
+/// The folder the tab is in goes to the clipboard.
+pub(super) const TAB_COPY_PATH: &str = "tab.copy_path";
+/// Opens the list of the environment's other worktrees (`vm/tab_move.rs`).
+pub(super) const TAB_TO_WORKTREE: &str = "tab.to_worktree";
+
 /// `agent.restart`: the agent of the tab ends and comes back in its conversation.
 pub(super) const AGENT_RESTART: &str = "agent.restart";
 
-/// The menu's rows, in the registry's order.
-const MENU: [&str; 5] = [TAB_CLOSE, TAB_RENAME, TAB_PIN, AGENT_MARK_UNREAD, AGENT_RESTART];
+/// The menu's rows: what closes stands last, away from a right-click and `Enter`.
+const MENU: [&str; 8] = [
+    TAB_RENAME,
+    TAB_COPY_PATH,
+    TAB_TO_WORKTREE,
+    TAB_PIN,
+    AGENT_MARK_UNREAD,
+    AGENT_RESTART,
+    TAB_CLOSE_OTHERS,
+    TAB_CLOSE,
+];
 
 /// The tab `tab.pin` acts on.
 pub(super) struct PinTarget {
@@ -38,6 +62,23 @@ impl RootView {
             self.open_palette(Palette::open(Mode::Commands, items), window, cx);
             self.menu_tab = of;
         }
+    }
+
+    /// The menu of the page's tab: that of its file, as in the sidebar, and `Close tab`.
+    pub(super) fn open_page_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let file = match self.files.hub.read(cx).files().page() {
+            Some(Page::File(path)) => Some(path.clone()),
+            Some(Page::Changes) => None,
+            None => return,
+        };
+        let mut items = match &file {
+            Some(path) => self.file_menu_items(path, cx),
+            None => Vec::new(),
+        };
+        items.extend(actions::listed_items(&[TAB_CLOSE], &self.keymap, &|_| true));
+        self.open_palette(Palette::open(Mode::Commands, items), window, cx);
+        self.files.menu = file;
+        self.menu_tab = self.selected_env().map(|env| (env.to_owned(), PAGE.to_owned()));
     }
 
     /// The tab an action names: the one whose menu it was chosen in, else the one in front. Of the selected environment.
@@ -106,5 +147,127 @@ impl RootView {
         {
             s.envs[target.env].pin(&target.tab, !target.pinned);
         }
+    }
+
+    /// The terminal of [`Self::named_tab`]; a tab whose terminal does not exist yet has none.
+    fn named_terminal(&self) -> Option<&TerminalInfo> {
+        let tab = self.named_tab()?;
+        let terminals = &self.session.as_ref()?.env().terminals;
+        terminals.iter().find(|t| t.id.as_str() == tab)
+    }
+
+    /// Whether one of the actions of this file that name a tab can do something now.
+    pub(super) fn tab_handles(&self, id: &str, cx: &gpui::App) -> bool {
+        match id {
+            TAB_CLOSE_OTHERS => self.named_terminal().is_some_and(|t| {
+                let kept = t.id.as_str();
+                self.other_tabs(kept, cx).next().is_some()
+            }),
+            TAB_COPY_PATH => self.named_terminal().is_some(),
+            TAB_TO_WORKTREE => self
+                .named_terminal()
+                .is_some_and(|t| !self.other_worktrees(t, cx).is_empty()),
+            _ => false,
+        }
+    }
+
+    pub(super) fn run_tab(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self.named_terminal().cloned() else {
+            return;
+        };
+        match id {
+            TAB_CLOSE_OTHERS => {
+                if let Some(s) = self.session.as_mut() {
+                    s.envs[s.selected].check_close_others(tab.id.as_str());
+                }
+            }
+            TAB_COPY_PATH => cx.write_to_clipboard(ClipboardItem::new_string(tab.cwd)),
+            TAB_TO_WORKTREE => {
+                let items = self.other_worktrees(&tab, cx);
+                self.open_palette(Palette::open(Mode::Pick(tab_move::PICK), items), window, cx);
+            }
+            _ => {}
+        }
+    }
+
+    /// The terminals beside `kept` in the strip; not the pinned ones, which are to stay, nor those that only begin.
+    fn other_tabs(&self, kept: &str, cx: &gpui::App) -> impl Iterator<Item = String> {
+        let pending = self.session.as_ref().map(|s| &s.pending);
+        let tabs = self.strip_tabs(cx).into_iter();
+        let tabs = tabs.filter(|tab| tab.page.is_none() && !tab.pinned).map(|tab| tab.id);
+        tabs.filter(move |id| id != kept && !pending.is_some_and(|p| p.contains(id)))
+    }
+
+    /// The rows of the worktrees `tab` can move to, those of its project first; none where its core cannot move it.
+    fn other_worktrees(&self, tab: &TerminalInfo, cx: &gpui::App) -> Vec<PaletteItem> {
+        let Some(env) = self.session.as_ref().map(|s| s.env()).filter(|env| env.moves_tabs()) else {
+            return Vec::new();
+        };
+        let worktrees = tab_move::places(&env.listed_worktrees(), tab_worktree(&tab.worktree, &tab.cwd));
+        let rows = jump::worktree_items(env.projects(), &worktrees, self.projects.read(cx).status());
+        tab_move::items(tab.id.as_str(), rows)
+    }
+
+    /// A row of the list of worktrees was chosen; false for any other.
+    pub(super) fn tab_move_pick(&mut self, key: &str) -> bool {
+        let Some((tab, worktree)) = tab_move::of_row(key) else {
+            return false;
+        };
+        self.send_tab(tab, worktree);
+        true
+    }
+
+    /// Tab `tab` of the selected environment goes to `worktree`; the core's records show it there.
+    pub(super) fn send_tab(&mut self, tab: &str, worktree: &str) {
+        if let Some(s) = self.session.as_mut() {
+            s.envs[s.selected].move_to_worktree(tab, worktree);
+        }
+    }
+
+    /// The core said what runs in the tabs: those beside `kept` close, or one question about them opens.
+    pub(super) fn decide_close_others(&mut self, kept: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let ids: Vec<String> = self.other_tabs(kept, cx).collect();
+        let decided = self.with_tab_facts(&ids, |facts| close_others(kept, facts), cx);
+        match decided {
+            Some(TabClose::Now(action)) => {
+                let env = self.selected_env().map(str::to_owned).unwrap_or_default();
+                self.perform(action, &env, window, cx);
+            }
+            Some(TabClose::Confirm(dialog)) => self.open_dialog(dialog, window, cx),
+            None => {}
+        }
+    }
+
+    /// The tab that stays shows, then the others close.
+    pub(super) fn close_all_but(&mut self, all: &close_others::Others, window: &mut Window, cx: &mut Context<Self>) {
+        self.select_tab(Some(all.kept.clone()), window, cx);
+        if let Some(s) = self.session.as_mut() {
+            let conn = &mut s.envs[s.selected];
+            for (id, force) in &all.close {
+                if *force {
+                    conn.close_terminal(id);
+                } else {
+                    conn.try_close(id);
+                }
+            }
+        }
+        self.refresh_tabs(window, cx);
+    }
+
+    /// `tab.next` / `tab.prev` along the strip, wrapping; the tab of a file is one of them.
+    pub(super) fn cycle_tab(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let tabs = self.strip_tabs(cx);
+        if tabs.is_empty() {
+            return;
+        }
+        let at = tabs.iter().position(|tab| tab.active).unwrap_or(0);
+        let step = if forward { 1 } else { tabs.len() - 1 };
+        let next = &tabs[(at + step) % tabs.len()];
+        if next.page.is_some() {
+            self.show_files_page(true, window, cx);
+            return;
+        }
+        self.select_tab(Some(next.id.clone()), window, cx);
+        self.refresh_tabs(window, cx);
     }
 }

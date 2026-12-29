@@ -342,11 +342,16 @@ pub enum TerminalCmd {
     Pin { terminal: String },
     /// Take the pin of a tab away.
     Unpin { terminal: String },
-    /// Move a tab to another place among the tabs of its worktree.
+    /// Move a tab to another place among the tabs of its worktree, or to another worktree. What runs in it goes on, in the
+    /// folder it is in.
     Move {
         terminal: String,
         /// The place from the left, 0 first.
-        order: u32,
+        #[arg(required_unless_present = "worktree")]
+        order: Option<u32>,
+        /// The worktree it moves to, behind its tabs.
+        #[arg(long)]
+        worktree: Option<String>,
     },
     /// Close a terminal and end what runs in it. What was started there with setsid or tmux goes on, and with nohup
     /// where the program keeps to it (Node programs do not); on Windows nothing does.
@@ -836,7 +841,18 @@ fn terminal(cmd: TerminalCmd, cwd: &Path) -> Plan {
         TerminalCmd::Rename { terminal, name } => wire(TERMINAL_UPDATE, json!({"id": terminal, "title": name})),
         TerminalCmd::Pin { terminal } => wire(TERMINAL_UPDATE, json!({"id": terminal, "pinned": true})),
         TerminalCmd::Unpin { terminal } => wire(TERMINAL_UPDATE, json!({"id": terminal, "pinned": false})),
-        TerminalCmd::Move { terminal, order } => wire(TERMINAL_UPDATE, json!({"id": terminal, "order": order})),
+        TerminalCmd::Move {
+            terminal,
+            order,
+            worktree,
+        } => wire(
+            TERMINAL_UPDATE,
+            fields([
+                ("id", Some(json!(terminal))),
+                ("worktree", text(worktree)),
+                ("order", order.map(Value::from)),
+            ]),
+        ),
         TerminalCmd::Close { terminal, force } => wire("terminal.close", json!({"id": terminal, "force": force})),
         TerminalCmd::Closed => wire(TERMINAL_CLOSED, json!({})),
         TerminalCmd::Reopen { terminal, focus } => wire(

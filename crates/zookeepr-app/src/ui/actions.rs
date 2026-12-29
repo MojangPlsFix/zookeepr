@@ -79,11 +79,13 @@ const BEFORE: &[ActionDef] = &[
 
 const AFTER: &[ActionDef] = &[
     def("tab.close", "Close tab", Ctx::Terminal),
+    def("tab.close_others", "Close other tabs", Ctx::Terminal),
     def("tab.reopen", "Reopen last closed tab", Ctx::Global),
     def("tab.closed", "Reopen closed tab…", Ctx::Palette),
     def("tab.next", "Next tab", Ctx::Global),
     def("tab.prev", "Previous tab", Ctx::Global),
     def("tab.rename", "Rename tab…", Ctx::Palette),
+    def("tab.copy_path", "Copy path of tab", Ctx::Terminal),
     def("tab.pin", "Pin tab", Ctx::Terminal),
     def("tab.move_left", "Move tab left", Ctx::Terminal),
     def("tab.move_right", "Move tab right", Ctx::Terminal),
@@ -126,6 +128,8 @@ const AFTER: &[ActionDef] = &[
     def("project.move_down", "Move project down", Ctx::List),
     def("worktree.move_up", "Move worktree up", Ctx::List),
     def("worktree.move_down", "Move worktree down", Ctx::List),
+    // Behind those of the worktrees, which are what is searched for by that word.
+    def("tab.to_worktree", "Move tab to worktree…", Ctx::Palette),
     def("files.toggle", "Toggle files and changes", Ctx::Global),
     def("files.find", "Find a file", Ctx::Global),
     def("changes.show", "Show changes", Ctx::Global),
@@ -189,6 +193,7 @@ const AFTER: &[ActionDef] = &[
     def("distro.remove", "Remove WSL distro…", Ctx::Global),
     def("usage.refresh", "Reload usage", Ctx::Global),
     def("settings.open", "Open settings", Ctx::Global),
+    def("variables.open", "Edit variables…", Ctx::Palette),
     def("config.open", "Open config file", Ctx::Global),
     def("config.reload", "Reload config", Ctx::Global),
     def(crate::vm::update::CHECK, "Check for updates", Ctx::Global),

@@ -9,9 +9,8 @@
 //! drag, a move or a rename sends are decided here. Order and title changes leave through [`TabRequests`] as
 //! `terminal.update {id, order}` and `terminal.update {id, title}`; the daemon owns the order (PLAN §Tab strip).
 
-use unicode_segmentation::UnicodeSegmentation;
-use zookeepr_proto::text::hidden;
-
+use crate::icons::Icon;
+use crate::vm::command_sign::CommandSign;
 use crate::vm::rail::{Tone, Tooltip};
 
 // Metrics (`ui-spec [metrics.strip]`, `[metrics]`, `[limits]`; logical px at scale 1).
@@ -35,6 +34,8 @@ pub const COLLAPSED_LABEL_GAP: f32 = 4.0;
 pub const HARNESS_ICON: f32 = 14.0;
 /// Status glyph box (R10).
 pub const STATUS_GLYPH: f32 = 14.0;
+/// `metrics.strip.fresh_dot`: new output, in the middle of a tab's right padding.
+pub const FRESH_DOT: f32 = 5.0;
 /// Close `×`, `+` and caption glyphs (`metrics.icon_small`).
 pub const ICON_SMALL: f32 = 12.0;
 pub const HAIRLINE: f32 = 1.0;
@@ -114,6 +115,12 @@ pub struct TabInput {
     pub status: Option<TabStatus>,
     /// The agent's status message (`msg`), unsanitized; the glyph tooltip's second line (AC-STAT-16).
     pub msg: Option<String>,
+    /// How the shell's command goes, where no agent has a state.
+    pub command: Option<CommandSign>,
+    /// Something was printed since the user looked.
+    pub fresh: bool,
+    /// The user pinned it: it stands before the others and does not scroll away.
+    pub pinned: bool,
 }
 
 /// One new-tab chooser entry; `on_path = false` draws it `faint` (AC-TABS-21).
@@ -153,8 +160,9 @@ pub fn available(harness: Harness, harnesses: &[String]) -> bool {
 /// What the strip shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StripInput {
-    /// The current worktree's tabs in the daemon's order.
+    /// The current worktree's tabs in the daemon's order, the pinned ones first.
     pub tabs: Vec<TabInput>,
+    /// The terminal in front, also behind a page.
     pub active: Option<String>,
     pub chrome: Chrome,
     /// The worktree name shown before the tabs while the panel is collapsed (`tabs.worktree`, AC-TABS-17).
@@ -206,6 +214,10 @@ pub enum TabsEvent {
     Close(String),
     /// Right-click or the menu key: what can be done with the tab.
     Menu(String),
+    /// The pin of a pinned tab.
+    Unpin(String),
+    /// Its tooltip comes: the last lines of its terminal are wanted.
+    Peek(String),
     /// `+` or `tab.new` with a single chooser entry: create this kind at once.
     NewTab(Harness),
     /// `+` or `tab.new` with several entries: open the chooser in the palette.
@@ -245,19 +257,33 @@ pub fn follow_strip<T: Clone>(list: &mut [T], id: impl Fn(&T) -> &str, strip: &[
     true
 }
 
+#[path = "tabs/drag.rs"]
+mod drag;
 #[path = "tabs/edges.rs"]
 mod edges;
 #[path = "tabs/harness.rs"]
 mod harness;
 #[path = "tabs/layout.rs"]
 mod layout;
+#[path = "tabs/page.rs"]
+mod page;
+#[path = "tabs/peek.rs"]
+mod peek;
 #[path = "tabs/pending.rs"]
 mod pending;
+#[path = "tabs/title.rs"]
+mod title;
+use drag::Drag;
+pub use drag::DragEnd;
 pub use edges::{Edge, Edges, Lined, MORE_GAP, MORE_PADDING_X, More, more_label, more_text, more_width};
 pub(crate) use harness::agents;
 pub use harness::{ACTIONS, AGENTS, Harness, KEYS, TITLES, around};
-pub use layout::{Files, LayoutInput, StripButton, StripLayout, StripPage};
+pub use layout::{Files, LayoutInput, StripButton, StripLayout};
+pub use page::{PAGE, PageSpots, StripPage};
+pub use peek::{ASKED as PEEK_ASKED, Peek};
 pub use pending::{PENDING_PREFIX, PendingTab, PendingTabs};
+use title::{cut, full_title};
+pub use title::{place_line, sanitize_title, short_name};
 
 /// The new-tab chooser: entries and the preselected one (Enter creates it).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -307,67 +333,6 @@ pub enum Move {
     Right,
 }
 
-/// Spinner glyphs programs animate in their title: Braille dots, Claude Code's asterisks, circle quarters.
-fn is_spinner(c: char) -> bool {
-    matches!(c,
-        '\u{2800}'..='\u{28ff}'
-        | '\u{2722}'..='\u{2723}' | '\u{2731}' | '\u{2733}'..='\u{273e}'
-        | '\u{25d0}'..='\u{25d3}' | '\u{25f4}'..='\u{25f7}')
-}
-
-/// `raw` with controls, invisible marks and spinner glyphs removed, whitespace runs collapsed to one space,
-/// trimmed.
-fn clean(raw: &str) -> String {
-    let mut clean = String::with_capacity(raw.len());
-    let mut space = false;
-    for c in raw.chars() {
-        if c.is_whitespace() || c.is_control() {
-            space = !clean.is_empty();
-        } else if !is_spinner(c) && !hidden(c) && !(c == '\u{b7}' && clean.is_empty()) {
-            if space {
-                clean.push(' ');
-                space = false;
-            }
-            clean.push(c);
-        }
-    }
-    clean
-}
-
-/// Cuts a cleaned title to `max` grapheme clusters.
-fn cut(title: &mut String, max: usize) {
-    if let Some((at, _)) = title.grapheme_indices(true).nth(max) {
-        title.truncate(at);
-        title.truncate(title.trim_end().len());
-    }
-}
-
-/// A title as the strip shows it: cleaned, at most [`TITLE_MAX_CHARS`] grapheme clusters (AC-TABS-10).
-pub fn sanitize_title(raw: &str) -> String {
-    let mut title = clean(raw);
-    cut(&mut title, TITLE_MAX_CHARS);
-    title
-}
-
-/// `raw` cleaned as a title, at most `max` grapheme clusters, the last one `…` when it is cut.
-pub fn short_name(raw: &str, max: usize) -> String {
-    let mut name = clean(raw);
-    if name.graphemes(true).nth(max).is_some() {
-        cut(&mut name, max.saturating_sub(1));
-        name.push('…');
-    }
-    name
-}
-
-/// The tab tooltip's second line, `project › worktree`, and in brackets the `branch` the worktree's name does not say,
-/// each name cleaned as a title; `None` when one of the two names is empty.
-pub fn place_line(project: &str, worktree: &str, branch: Option<&str>) -> Option<String> {
-    let [project, worktree] = [project, worktree].map(clean);
-    let branch = branch.map(clean).filter(|branch| !branch.is_empty());
-    let branch = branch.map_or_else(String::new, |branch| format!(" ({branch})"));
-    (!project.is_empty() && !worktree.is_empty()).then(|| format!("{project} › {worktree}{branch}"))
-}
-
 /// The tab that takes the place of the closed active tab: the next one to its right that is still listed, else the
 /// nearest to its left. `None` when `active` was not in `before` or nothing it neighboured remains.
 pub fn neighbour_after_close<'a>(before: &[&str], active: &str, now: &'a [&str]) -> Option<&'a str> {
@@ -379,22 +344,9 @@ pub fn neighbour_after_close<'a>(before: &[&str], active: &str, now: &'a [&str])
         .or_else(|| before[..at].iter().rev().find_map(listed))
 }
 
-/// Title precedence: the user's name, else the cleaned OSC title, else the harness or shell name. Uncut up to the
-/// tooltip's [`TOOLTIP_TITLE_MAX_CHARS`].
-fn full_title(user: Option<&str>, osc: Option<&str>, name: &str) -> String {
-    let mut title = [user, osc]
-        .into_iter()
-        .flatten()
-        .map(clean)
-        .find(|t| !t.is_empty())
-        .unwrap_or_else(|| clean(name));
-    cut(&mut title, TOOLTIP_TITLE_MAX_CHARS);
-    title
-}
-
 /// A tab's width: padding · icon · gap · title · (gap · status) · (gap · close, on the active tab) · padding ·
 /// right hairline, rounded up to whole px and clamped to [`TAB_MIN_WIDTH`, `TAB_MAX_WIDTH`] (AC-TABS-02). A
-/// hovered tab shows its close slot inside this width, shortening the title rather than growing (AC-TABS-05).
+/// hovered tab shows its close button over the right padding: neither its width nor its title changes (AC-TABS-05).
 pub fn tab_width(title_width: f32, status: bool, active: bool) -> f32 {
     let status = if status { TAB_GAP + STATUS_GLYPH } else { 0.0 };
     let close = if active { TAB_GAP + ICON_SMALL } else { 0.0 };
@@ -458,8 +410,10 @@ impl Scroll {
         self.offset
     }
 
-    /// Fits the scroll to this frame and returns the offset. `pad` px at each end of the viewport may be covered.
-    pub fn fit(&mut self, viewport: f32, content: f32, pad: f32, active: Option<(&str, Span)>) -> f32 {
+    /// Fits the scroll to this frame and returns the offset. `pads` px at the left and the right end of the viewport may be
+    /// covered.
+    pub fn fit(&mut self, viewport: f32, content: f32, pads: [f32; 2], active: Option<(&str, Span)>) -> f32 {
+        let [left, right] = pads;
         self.viewport = viewport;
         self.content = content;
         match active {
@@ -467,7 +421,7 @@ impl Scroll {
                 let seen = matches!(&self.revealed, Some((rid, rspan, rview))
                     if rid == id && *rspan == span && *rview == viewport);
                 if !seen {
-                    self.offset = scroll_into_view(self.offset + pad, viewport - 2.0 * pad, span) - pad;
+                    self.offset = scroll_into_view(self.offset + left, viewport - left - right, span) - left;
                     self.revealed = Some((id.to_string(), span, viewport));
                 }
             }
@@ -509,42 +463,36 @@ pub struct Tab {
     pub full_title: String,
     pub status: Option<TabStatus>,
     pub msg: Option<String>,
+    pub command: Option<CommandSign>,
+    pub fresh: bool,
+    pub pinned: bool,
+    /// It shows a file or the changes, by this icon: none of a core's terminals.
+    pub page: Option<Icon>,
     pub active: bool,
 }
 
 impl Tab {
-    /// The `tabs.tab:<id>` element id.
+    /// The `tabs.tab:<id>` element id, `tabs.page` of the page's.
     pub fn element_id(&self) -> String {
-        format!("tabs.tab:{}", self.id)
+        match self.page {
+            Some(_) => "tabs.page".to_owned(),
+            None => format!("tabs.tab:{}", self.id),
+        }
     }
-}
 
-/// A tab being dragged: where it started, where the pointer holds it and the slot it would drop into.
-#[derive(Clone, Debug, PartialEq)]
-struct Drag {
-    from: usize,
-    /// Pointer x minus the tab's left edge when the drag began.
-    grab: f32,
-    to: usize,
-    /// The pointer is over the tab in its own slot.
-    on_itself: bool,
-}
-
-/// What a drag came to.
-#[derive(Clone, Debug, PartialEq)]
-pub enum DragEnd {
-    /// The tab went to another slot.
-    Moved,
-    /// The pointer never left the tab `id`, or came back to it.
-    OnItself(String),
-    /// Beside the tab, which stays in its slot.
-    Back,
+    pub fn icon(&self) -> Icon {
+        self.page.unwrap_or_else(|| self.harness.icon())
+    }
 }
 
 /// The strip's state: tabs in the daemon's order, measured title widths, hover and a drag in progress.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TabStrip {
+    /// With the page's, where there is one.
     tabs: Vec<Tab>,
+    /// The terminal in front.
+    front: Option<String>,
+    page: Option<StripPage>,
     /// Title widths in `tabs` order, from the last [`TabStrip::set_title_widths`].
     widths: Vec<f32>,
     chrome: Chrome,
@@ -568,18 +516,24 @@ impl TabStrip {
                 let mut title = full_title.clone();
                 cut(&mut title, TITLE_MAX_CHARS);
                 Tab {
-                    active: input.active.as_deref() == Some(t.id.as_str()),
                     title,
                     full_title,
                     id: t.id,
                     harness: t.harness,
+                    command: t.command.filter(|_| t.status.is_none()),
+                    fresh: t.fresh,
+                    pinned: t.pinned,
+                    page: None,
                     status: t.status,
                     msg: t.msg,
+                    active: false,
                 }
             })
             .collect();
-        TabStrip {
+        let mut strip = TabStrip {
             tabs,
+            front: input.active,
+            page: None,
             widths: Vec::new(),
             chrome: input.chrome,
             label: input.worktree_label,
@@ -590,18 +544,22 @@ impl TabStrip {
             place: input.place,
             hovered: None,
             drag: None,
-        }
+        };
+        strip.compose();
+        strip
     }
 
     /// Takes a new daemon snapshot; the pointer stays over whatever tab it hovers, a drag in progress ends. False for
     /// one that shows what the strip shows already: then nothing changes.
     pub fn set_input(&mut self, input: StripInput) -> bool {
-        let next = TabStrip {
+        let mut next = TabStrip {
             widths: self.widths.clone(),
             hovered: self.hovered.clone(),
             drag: self.drag.clone(),
+            page: self.page.clone(),
             ..TabStrip::new(input)
         };
+        next.compose();
         if next == *self {
             return false;
         }
@@ -615,10 +573,20 @@ impl TabStrip {
 
     /// What hovering `tab` says: its whole title, and on the second line where it is.
     pub fn tooltip(&self, tab: &Tab) -> Tooltip {
+        let place = self.place.clone();
+        let command = tab.command.map(CommandSign::words);
         Tooltip {
             title: tab.full_title.clone(),
-            note: self.place.clone(),
+            note: match (place, command) {
+                (Some(place), Some(command)) => Some(format!("{place} · {command}")),
+                (place, command) => place.or(command),
+            },
         }
+    }
+
+    /// Whether the tooltip of `tab` shows what its terminal says; the one in front does so itself.
+    pub fn peeks(&self, tab: &Tab) -> bool {
+        !tab.active && tab.page.is_none() && !tab.id.starts_with(PENDING_PREFIX)
     }
 
     /// Tabs in the daemon's order.
@@ -661,8 +629,8 @@ impl TabStrip {
         let tab = &self.tabs[i];
         tab_width(
             self.widths.get(i).copied().unwrap_or(0.0),
-            tab.status.is_some(),
-            tab.active,
+            tab.status.is_some() || tab.command.is_some(),
+            tab.active || tab.pinned,
         )
     }
 
@@ -692,6 +660,7 @@ impl TabStrip {
     /// The layout inputs of this frame; `label_width` is [`label_width`] of the measured label, if shown.
     pub fn layout_input(&self, label_width: Option<f32>) -> LayoutInput {
         let spans = self.spans();
+        let pinned = spans.iter().filter(|(i, _)| self.tabs[*i].pinned);
         LayoutInput {
             chrome: self.chrome,
             add: self.add,
@@ -699,6 +668,7 @@ impl TabStrip {
             zoom_width: None,
             files: Files::default(),
             content: spans.last().map_or(0.0, |(_, s)| s.right()),
+            pinned: pinned.map(|(_, span)| span.w).sum(),
             active: spans
                 .iter()
                 .find(|(i, _)| self.tabs[*i].active)
@@ -712,7 +682,7 @@ impl TabStrip {
                         status: self.tabs[tab].status,
                     })
                     .collect(),
-                width: 0.0,
+                ..Edges::default()
             },
         }
     }
@@ -749,105 +719,24 @@ impl TabStrip {
         }
     }
 
-    /// `×` shows on the active and the hovered tab (AC-TABS-05).
+    /// The dot of new output, unless the user looks at the tab or its close button has taken the room.
+    pub fn shows_fresh(&self, tab: &Tab) -> bool {
+        tab.fresh && !tab.active && (tab.pinned || !self.shows_close(tab))
+    }
+
+    /// Whether the width of `tab` has room for the button at its end ([`tab_width`]).
+    pub fn keeps_end(&self, tab: &Tab) -> bool {
+        tab.pinned || tab.active
+    }
+
+    /// `×` shows on the active and the hovered tab (AC-TABS-05); a pinned one has its pin there.
     pub fn shows_close(&self, tab: &Tab) -> bool {
-        tab.active || self.hovered.as_deref() == Some(tab.id.as_str())
-    }
-
-    /// Starts dragging tab `id`, held `grab` px right of its left edge.
-    pub fn begin_drag(&mut self, id: &str, grab: f32) {
-        if let Some(from) = self.index(id) {
-            self.drag = Some(Drag {
-                from,
-                grab,
-                to: from,
-                on_itself: true,
-            });
-        }
-    }
-
-    pub fn dragging(&self) -> bool {
-        self.drag.is_some()
-    }
-
-    /// Moves the drop slot to follow the pointer at content x `pointer`: the slot whose left edge is closest
-    /// to the dragged tab's left edge among the other tabs. True when the slot changed.
-    pub fn drag_to(&mut self, pointer: f32) -> bool {
-        let Some(drag) = &self.drag else {
-            return false;
-        };
-        let (from, left) = (drag.from, pointer - drag.grab);
-        let mut best = (0, left.abs());
-        let mut edge = 0.0;
-        for (slot, i) in (0..self.tabs.len()).filter(|i| *i != from).enumerate() {
-            edge += self.width(i);
-            let distance = (edge - left).abs();
-            if distance < best.1 {
-                best = (slot + 1, distance);
-            }
-        }
-        let start: f32 = (0..from).map(|i| self.width(i)).sum();
-        let on_itself = best.0 == from && (start..start + self.width(from)).contains(&pointer);
-        if let Some(drag) = &mut self.drag {
-            drag.on_itself = on_itself;
-        }
-        match &mut self.drag {
-            Some(drag) if drag.to != best.0 => {
-                drag.to = best.0;
-                true
-            }
-            _ => false,
-        }
-    }
-
-    /// Ends a drag: a tab dropped in a new slot moves there and its order is sent (AC-TABS-14).
-    pub fn end_drag(&mut self, requests: &mut dyn TabRequests) -> DragEnd {
-        match self.drag.take() {
-            Some(Drag { from, to, .. }) if from != to => {
-                self.move_tab(from, to, requests);
-                DragEnd::Moved
-            }
-            Some(Drag {
-                from, on_itself: true, ..
-            }) => self
-                .tabs
-                .get(from)
-                .map_or(DragEnd::Back, |tab| DragEnd::OnItself(tab.id.clone())),
-            _ => DragEnd::Back,
-        }
-    }
-
-    fn move_tab(&mut self, from: usize, to: usize, requests: &mut dyn TabRequests) {
-        let tab = self.tabs.remove(from);
-        requests.update_order(&tab.id, to);
-        self.tabs.insert(to, tab);
-        if self.widths.len() == self.tabs.len() {
-            let width = self.widths.remove(from);
-            self.widths.insert(to, width);
-        }
-    }
-
-    /// `tab.move_left` / `tab.move_right`: moves the active tab one place; nothing at either end (AC-TABS-24).
-    pub fn move_active(&mut self, direction: Move, requests: &mut dyn TabRequests) -> bool {
-        let Some(from) = self.tabs.iter().position(|t| t.active) else {
-            return false;
-        };
-        let to = match direction {
-            Move::Left => from.checked_sub(1),
-            Move::Right => Some(from + 1).filter(|to| *to < self.tabs.len()),
-        };
-        match to {
-            Some(to) => {
-                self.move_tab(from, to, requests);
-                true
-            }
-            None => false,
-        }
+        self.keeps_end(tab) || self.hovered.as_deref() == Some(tab.id.as_str())
     }
 
     /// `tab.rename`'s palette step for tab `id` (AC-TABS-23).
     pub fn rename_prompt(&self, id: &str) -> Option<RenamePrompt> {
-        let tab = self.tabs.get(self.index(id)?)?;
+        let tab = self.tabs.get(self.index(id)?).filter(|tab| tab.page.is_none())?;
         Some(RenamePrompt {
             id: tab.id.clone(),
             path: RENAME_TAB_PATH,

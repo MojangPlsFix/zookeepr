@@ -9,11 +9,14 @@ tab.new = terminal new
 tab.new_shell = terminal new
 tab.new_<agent> = agent spawn
 tab.close = terminal close
+tab.close_others = terminal close
 tab.reopen = terminal reopen
 tab.closed = terminal closed
 tab.next - the user's view: `terminal new --focus` and `agent spawn --focus` show a tab he asked for
 tab.prev - as tab.next
 tab.rename = terminal rename
+tab.copy_path - the user's clipboard; `terminal list` has every tab's folder
+tab.to_worktree = terminal move
 tab.pin = terminal pin
 tab.move_left = terminal move
 tab.move_right = terminal move
@@ -64,14 +67,14 @@ changes.stage = changes stage
 changes.unstage = changes unstage
 changes.stage_part = changes stage
 changes.unstage_part = changes unstage
-comment.add = changes note
-comment.next - the user's view; `changes notes` prints every comment
+comment.add = changes comment
+comment.next - the user's view; `changes comments` prints every comment
 comment.prev - the user's view
-comment.edit = changes note-edit
-comment.done = changes note-done
-comment.remove = changes note-remove
+comment.edit = changes comment-edit
+comment.done = changes comment-done
+comment.remove = changes comment-remove
 comments.send - the user's words go to an agent by his click alone (DECISIONS "Files and changes in a sidebar")
-changes.explain - the user asks an agent for it; an agent leaves notes by itself with `changes note`
+changes.explain - the user asks an agent for it; an agent leaves notes by itself with `changes comment`
 file.give = terminal send
 file.copy_path - the user's clipboard
 file.copy_relative_path - the user's clipboard
@@ -104,6 +107,7 @@ env.move_down = env move
 update.check = update check
 usage.refresh - the user's limits are his (DECISIONS "Scope review")
 settings.open = config list
+variables.open - they may be the user's passwords and keys
 config.open - the user's editor
 config.reload - the app follows the file by itself
 skills.open - opens a page; `agent update` and `skill install` do what stands on it

@@ -339,7 +339,12 @@ impl Terminals {
             )));
         }
         let inside = matches!(&origin, Origin::Resume { run, .. } if run.inside.is_some());
-        let mut launched = self.launch(program, &id, settings)?;
+        // One that comes back is where it is listed: its tab may have moved.
+        let folder = match &origin {
+            Origin::New { .. } => cwd.to_string_lossy().into_owned(),
+            Origin::Resume { rec, .. } => rec.worktree.as_str().to_owned(),
+        };
+        let mut launched = self.launch(program, &id, &folder, settings)?;
         if !inside {
             launched.plain_env = None;
         }

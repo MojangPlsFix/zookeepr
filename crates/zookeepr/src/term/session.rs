@@ -624,6 +624,7 @@ impl Session {
                 Change::Cwd(cwd) => VtEvent::Cwd(cwd),
                 Change::Clipboard(text) => VtEvent::Clipboard(text),
                 Change::Command(state) => VtEvent::Command(state),
+                Change::Activity => VtEvent::Activity,
             };
             self.reporter.emit(event);
         }

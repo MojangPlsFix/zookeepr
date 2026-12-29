@@ -125,6 +125,16 @@ color = "#c89aff"           # D27
 glyph = "eb37"              # codicon refresh, static (PLAN §Theme tokens "resuming uses a static ↻ glyph"); c3:210
 animated = false            # D27 working is the only animation
 
+[command]
+# The sign of a tab's command, user 2026-12-29 ("Runs, worked, failed": for every command, not only agents). One sign for one
+# meaning in the whole app: colours and glyphs are the agents' for the same words ([status.*]), but for what runs, whose
+# turning arc would never rest. What tells a command from an agent is the size (box, not status.glyph_box), that nothing
+# moves, and the mark of a shell before the title (AC-TABS-41).
+box = 10
+runs = "f04b"               # a filled triangle
+worked = "eab2"             # [status.done]
+failed = "ea87"             # [status.error]; a bare cross stands for closing in the strip
+
 # ---------------------------------------------------------------------------------------------------------------
 [swatches]
 # D31 [user]: 8 muted swatches + none + custom; tint only the project/group glyph icon. c3:11-17.
@@ -309,6 +319,7 @@ tab_padding_x = 12          # c3:96
 tab_gap = 8                 # c3:96
 tab_min_width = 88          # R7; PLAN §Tab strip; c3:96
 tab_max_width = 200         # R7; PLAN §Tab strip; c3:96
+fresh_dot = 5               # agent, 2026-12-29: new output, in the middle of the tab's right padding (AC-TABS-42)
 more_padding_x = 4          # agent, 2026-12-29: around the number of the tabs out of sight (AC-TABS-35)
 more_gap = 4                # between the sign of a state and that number, for which there is always room
 more_between_min = 44       # half a tab: what the two numbers leave between them, else there are none
@@ -791,6 +802,7 @@ chevron_left = "eab5"    # back to icons; c3:439
 close = "ea76"           # tab ×, toast ×; c3:393; f3:211
 add = "ea60"             # tab +, Create branch rows; c3:397; f3:281
 more = "ea7c"            # codicon ellipsis: R2's row action `⋯` on worktree rows (user, 2026-12-16)
+command_runs = "f04b"    # agent, 2026-12-29: fa play, a tab's command runs (AC-TABS-41)
 pinned = "eba0"          # agent, 2026-12-29: codicon pinned, at the end of a row of Pinned (AC-PANEL-59)
 minimize = "eaba"        # PLAN chrome-minimize; c3:399
 maximize = "eab9"        # chrome-maximize; c3:399
@@ -1082,11 +1094,19 @@ action_next_waiting = "Next agent that needs you"      # user 2026-12-29: agent.
 action_full_screen = ["Enter full screen", "Leave full screen"]  # user 2026-12-29: window.full_screen, F11 (AC-KEY-19)
 action_copy_path = "Copy path of worktree"     # user 2026-12-29: worktree.copy_path, no chord (AC-TREE-29)
 action_copy_branch = "Copy branch of worktree"  # user 2026-12-29: worktree.copy_branch, no chord (AC-TREE-29)
-tabs_more = ["{n} more tab to the {side}", "{n} more tabs to the {side}"]      # agent, 2026-12-29: tooltip and accessible name of the number at an edge of the strip; ` · Blocked: <title>` follows when one of them asks (AC-TABS-35)
+tabs_more = ["{n} more tab to the {side}", "{n} more tabs to the {side}"]      # agent, 2026-12-29: tooltip and accessible name of the number at an edge of the strip; ` · Waits for you: <title>` follows when one of them asks (AC-TABS-35)
+tabs_more_both = ["{n} more tab", "{n} more tabs"]   # user, 2026-12-29 (AC-TABS-43): with pinned tabs, where one number counts both sides
+tooltip_unpin_tab = "Unpin tab"                      # user, 2026-12-29 (AC-TABS-43): the pin of a pinned tab
+tab_new_output = "New output"                        # user, 2026-12-29 (AC-TABS-42): tooltip of the dot
+tab_command = ["Command runs", "Command worked", "Command failed, exit code {n}"]   # user, 2026-12-29 (AC-TABS-41): in the tab's tooltip and the sign's accessible name
+variables_placeholder = "Variables of new terminals and agents"   # user, 2026-12-29 (AC-PAL-29)
+variables_note = "For new terminals and agents. It is kept as plain text in config.toml on this computer."   # agent, 2026-12-29: under the field of the list and its steps
+palette_tab_to_worktree = "Move tab to worktree"     # user, 2026-12-29 (AC-TABS-40): the path of the step
+close_others_title = "Close the other tabs?"         # user, 2026-12-29 (AC-TABS-39)
 action_open_settings = "Open settings"         # agent, 2026-12-22: palette action settings.open (AC-CONFIG-07)
 settings_title = "Settings"                    # agent, 2026-12-22: heading of the settings page
 settings_search = "Search settings"            # user, 2026-12-23: the search field over the categories (AC-CONFIG-16)
-settings_actions = [["Version", "Check now"], ["Config file", "Open"], ["Servers", "Add"], ["Agents page", "Open"], ["Errors", "Show"], ["Logs folder", "Open"]]  # agent, 2026-12-23: rows of the settings page that run an action, with their button (AC-RAIL-15)
+settings_actions = [["Version", "Check now"], ["Config file", "Open"], ["Variables", "Edit"], ["Servers", "Add"], ["Agents page", "Open"], ["Errors", "Show"], ["Logs folder", "Open"]]  # agent, 2026-12-23: rows of the settings page that run an action, with their button (AC-RAIL-15)
 settings_servers = ["Connect", "Disconnect", "Edit", "Remove"]  # agent, 2026-12-24: the buttons on a server's row (AC-SSH-66)
 settings_groups = ["Tabs", "Worktrees", "Projects and groups", "Agents and attention", "Panel", "Files and changes", "Terminal", "Environments and servers", "App", "Your programs"]  # user (groups) and agent (names), 2026-12-27: the headings of the shortcuts (AC-CONFIG-20)
 settings_remove_shortcut = "Remove shortcut"   # agent, 2026-12-27: the tooltip of the cross beside a shortcut; its accessible name goes on with "of <action>" (AC-CONFIG-12)
@@ -1189,3 +1209,18 @@ forbidden_characters = ["!"]                   # R17 "No exclamation marks" (sta
 proper_nouns = ["zookeepr", "WSL", "Windows", "Linux", "Ubuntu", "Arch", "Claude", "Claude Code", "Codex", "Copilot", "Pi", "omp", "OpenCode",
                 "Sonnet", "Symbols Nerd Font", "Nerd Font", "PNG", "SVG", "ConPTY", "Start", "Explorer", "Enter",
                 "UI"]  # sentence-case check allow-list; "UI" (acronym) for copy.palette_ui_zoom_row, user zoom decision 2026-12-14
+
+# ---------------------------------------------------------------------------------------------------------------
+[words]
+# One word for one thing (user, 2026-12-30; DECISIONS "One look for one thing"): what the app does not say, as a pattern, and
+# what it says instead. `ci/test-policy.py` (rule `one-look`) reads it.
+avoid = [
+  ['\b[Bb]locked\b', "an agent waits for you"],
+  ['\b[Nn]eeds? (?:your )?(?:input|answer)\b', "an agent waits for you"],
+  ["\\b(?:[Cc]an|[Ww]on|[Dd]on|[Dd]oes|[Ii]s|[Aa]re|[Dd]id|[Hh]as|[Cc]ould|[Ww]ould|[Dd]oesn|[Ii]sn|[Aa]ren|[Dd]idn|[Hh]asn|[Cc]ouldn|[Ww]ouldn)'t\\b", "write it out: cannot, does not"],
+  ['[\d}] %', "a number and its % stand together"],
+  ['\b[KMG]iB\b', "KB, MB, GB"],
+  ['^Got it$', "Dismiss"],
+  ['^Refresh\b', "Reload"],
+  ['^Manage\b', "Open … page"],
+]

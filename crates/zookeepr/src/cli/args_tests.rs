@@ -365,6 +365,10 @@ fn terminal_verbs_map() {
         ("terminal.update", json!({"id":"t_1","order":3}))
     );
     assert_eq!(
+        wired(&["terminal", "move", "t_1", "--worktree", "fix"]),
+        ("terminal.update", json!({"id":"t_1","worktree":"fix"}))
+    );
+    assert_eq!(
         wired(&["terminal", "close", "t_1"]),
         ("terminal.close", json!({"id":"t_1","force":false}))
     );
@@ -509,6 +513,7 @@ fn usage_errors_are_rejected_by_the_grammar() {
         &["worktree", "move", "w_1", "--group", "g", "--order", "1"],
         &["project", "move", "app"],
         &["terminal", "move", "t_1", "left"],
+        &["terminal", "move", "t_1"],
         &["terminal", "rename", "t_1"],
         &["group", "rename", "g"],
         &["skill", "install", "--target", "codex"],

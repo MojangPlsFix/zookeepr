@@ -255,12 +255,18 @@ pub fn unsupported_note(why: &str) -> String {
 pub const TERMINAL_UPDATE: &str = "terminal.update";
 /// The `welcome.features` entry of a daemon that takes [`TerminalUpdate::pinned`]; an older one would leave it out in silence.
 pub const TERMINAL_PIN: &str = "terminal.pin";
+/// The `welcome.features` entry of a daemon that takes [`TerminalUpdate::worktree`].
+pub const TERMINAL_TO_WORKTREE: &str = "terminal.to_worktree";
 
-/// `terminal.update` params: `order` is the tab's new index among its worktree's tabs (clamped); `title` is the
-/// user's name for the tab, and an empty one clears it.
+/// `terminal.update` params: `order` is the tab's new index among its worktree's tabs (clamped), in the new one when
+/// `worktree` moves it too; `title` is the user's name for the tab, and an empty one clears it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TerminalUpdate {
     pub id: TerminalId,
+    /// The worktree the tab moves to, after its tabs: a selector, a bare name in the project of the tab. Its program and
+    /// the folder it is in stay as they are.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub order: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

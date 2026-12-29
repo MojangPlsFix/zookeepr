@@ -30,8 +30,11 @@ Rules (each violation prints `test-policy: <rule>: <message>`):
                    `contains`, a missing value passes
   agent-commands   every action of the app (`ACTIONS` in ui/actions.rs) has its line in ci/agent-commands.txt: the CLI
                    command an agent uses for it, which the guide names, or why there is none (AGENTS.md)
+  one-look         what the app says uses one word for one thing (`[words] avoid` in ui-spec.toml), and a colour as a
+                   number, the yellow of a waiting agent, the plug of a lost connection and a button's frame stand only
+                   in the files that own them (DECISIONS "One look for one thing")
   Exceptions sit on the line or the line above, with a reason: `// root-safe: <reason>`, `// sleep: <reason>`,
-  `// harness-name: <reason>`, `// not-a-skip: <reason>`, `// defaulted: <reason>`.
+  `// harness-name: <reason>`, `// not-a-skip: <reason>`, `// defaulted: <reason>`, `// one-look: <reason>`.
 The testkit boundary rule (`just boundary-check`), `just no-test-hooks` and the `just e2e-coverage`/`just ui-coverage`
 lints (ci/e2e-coverage.py, ci/ui-coverage.py) run next to this script in the job; the quarantine checks join in M2.B1.
 """
@@ -41,6 +44,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import tomllib
 from pathlib import Path
 
 import affected
@@ -448,6 +452,57 @@ def check_agent_commands(root: Path) -> list[str]:
                 "or say there why not")
     return problems
 
+# One look for one thing (DECISIONS "One look for one thing"). What the app says is checked against `[words]` of the
+# spec; a colour, a sign and a button's frame come from the one file that has them.
+LOOK_APP = "crates/zookeepr-app/src"
+LOOK_SPEC = "docs/ui/ui-spec.toml"
+LOOK_RULES = [
+    # (what, the pattern, the files that may, what to do instead)
+    ("a colour as a number", re.compile(r"\bColor::hex\(\s*0x|\brgb\(\s*0x"),
+     {"ui/theme.rs", "ui/files/look.rs", "ui/icon_picker.rs"}, "take it from `ui::theme` or, for code, `ui::files::look`"),
+    ("the yellow of an agent that waits", re.compile(r"\bBLOCKED\.color\b"),
+     {"ui/theme.rs", "ui/files/look.rs", "ui/status.rs", "ui/rail.rs", "ui/usage_popover.rs", "ui/tabs.rs",
+      "ui/projects/cells.rs"},
+     "yellow is an agent that waits and usage from 80 %; use `theme::FG` or, for what failed, `theme::ERROR`"),
+    ("the plug of a lost connection", re.compile(r"\bIcon::Disconnected\b"),
+     {"ui/root/bar.rs", "icons.rs"}, "give the bar a `vm::sign::Sign`"),
+]
+LOOK_BUTTON = re.compile(r"\.role\(Role::Button\)(?:(?!;)[\s\S])*?\.hairline_frame\(")
+
+
+def check_one_look(root: Path) -> list[str]:
+    app = root / LOOK_APP
+    words = tomllib.loads((root / LOOK_SPEC).read_text(encoding="utf-8")).get("words", {}).get("avoid", [])
+    if not words:
+        return [f"one-look: {LOOK_SPEC}: `[words] avoid` is empty or gone: update this rule with it"]
+    words = [(re.compile(pattern), say) for pattern, say in words]
+    problems = []
+    for path in sorted(app.rglob("*.rs")):
+        rel = path.relative_to(app).as_posix()
+        _, bare, tests = test_code(root, path)
+        source = path.read_text(encoding="utf-8")
+        lines = source.splitlines()
+        found = []
+        for what, pattern, may, instead in LOOK_RULES:
+            if rel not in may:
+                found += [(m.start(), f"{what}: {instead}") for m in pattern.finditer(bare)]
+        if rel != "ui/button.rs":
+            found += [(m.start(), "a button with a frame of its own: draw it with `ui::button::button`")
+                      for m in LOOK_BUTTON.finditer(bare)]
+        for m in RUST_NONCODE.finditer(source):
+            text = m.group().lstrip("r#").strip('"#')
+            # A comment or a character; a key, an id or a word of the protocol is not read by the user.
+            if m.group().startswith(("/", "'", "b")) or " " not in text and not text[:1].isupper():
+                continue
+            found += [(m.start(), f"{hit.group(0)!r} in {text[:60]!r}: {say} (`[words]` in {LOOK_SPEC})")
+                      for pattern, say in words if (hit := pattern.search(text))]
+        for at, why in found:
+            line = source.count("\n", 0, at)
+            if any(start <= at < end for start, end in tests) or exempt(lines, line, "one-look"):
+                continue
+            problems.append(f"one-look: {LOOK_APP}/{rel}:{line + 1}: {why}")
+    return problems
+
 
 def cargo_metadata(root: Path) -> dict:
     r = subprocess.run(
@@ -693,6 +748,30 @@ def selftest() -> int:
         want = [f"crates/s/tests/defaulted.rs:{n}" for n in (3, 7, 10, 13)]
         if where != want:
             failures.append(f"defaulted-assert flagged {where}, expected {want}")
+
+        app = root / LOOK_APP
+        (app / "ui/root").mkdir(parents=True)
+        (root / "docs/ui").mkdir(parents=True)
+        (root / LOOK_SPEC).write_text("[words]\navoid = [['\\bblocked\\b', \"say that it waits for you\"]]\n")
+        (app / "ui/theme.rs").write_text("const BG: Color = Color::hex(0x000000);\nlet a = BLOCKED.color;\n")
+        (app / "ui/root/bar.rs").write_text("icon(Icon::Disconnected);\n")
+        (app / "ui/page.rs").write_text(
+            'let a = Color::hex(0xffffff);\n'
+            'let b = theme::BLOCKED.color;\n'
+            'let c = icon(Icon::Disconnected);\n'
+            'let d = div()\n    .role(Role::Button)\n    .hairline_frame(line, window);\n'
+            'let e = "The agent is blocked";\n'
+            'let f = "blocked"; // "a blocked one"\n'
+            '// one-look: what ssh itself calls it\nlet g = "A blocked port";\n'
+            'let h = div().role(Role::Button);\nlet i = div().hairline_frame(line, window);\n'
+            '#[cfg(test)]\nmod tests {\n    const J: &str = "a blocked one";\n}\n')
+        where = sorted(int(re.search(r"page\.rs:(\d+):", p).group(1)) if "page.rs" in p else p
+                       for p in check_one_look(root))
+        if where != [1, 2, 3, 5, 7]:
+            failures.append(f"one-look flagged {where}, expected lines 1, 2, 3, 5 and 7 of page.rs")
+        (root / LOOK_SPEC).write_text("")
+        if not check_one_look(root):
+            failures.append("one-look passed without its word list")
     for f in failures:
         print(f"test-policy: selftest: {f}", file=sys.stderr)
     if failures:
@@ -714,6 +793,7 @@ def main() -> int:
     problems += check_harness_names(ROOT, test_sources(ROOT))
     problems += check_silent_skip(ROOT, test_sources(ROOT))
     problems += check_defaulted_assert(ROOT, test_sources(ROOT))
+    problems += check_one_look(ROOT)
     for p in problems:
         print(f"test-policy: {p}", file=sys.stderr)
     if problems:

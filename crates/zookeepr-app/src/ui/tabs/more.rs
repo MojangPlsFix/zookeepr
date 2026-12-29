@@ -7,7 +7,7 @@ use gpui::{
     Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 
-use super::{Tabs, strip_ring, text_width, tooltip, ui_id};
+use super::{Tabs, below, strip_ring, text_width, tooltip, ui_id};
 use crate::ui::theme::Hairlines as _;
 use crate::{
     ui::{fonts::ui_font, status, theme},
@@ -70,10 +70,10 @@ impl Tabs {
             .font(ui_font(400))
             .text_size(px(title_size))
             .text_color(theme::MUTED)
-            .hover(|s| s.text_color(theme::FG_STRONG))
+            .hover(|s| s.bg(theme::FILL_HOVER).text_color(theme::FG_STRONG))
             .child(number)
             .hairlines(theme::Sides { bottom: true, ..sides }, theme::LINE, window)
-            .tooltip(move |_, cx| tooltip(&tip, cx));
+            .tooltip(move |window, cx| below(tooltip(&tip, cx), window, cx));
         let (offset, id) = (more.offset, tab.id.clone());
         let at = Edge::BOTH.iter().position(|of| *of == edge)?;
         Some(Self::button(

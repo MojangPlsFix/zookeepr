@@ -148,6 +148,16 @@ impl Walk<'_> {
                 (Value::Table(slot), DeValue::Table(file)) if key == Section::Environments.name() => {
                     self.environments(file, slot, old.and_then(Value::as_table));
                 }
+                (Value::Table(slot), DeValue::Table(file)) if key == Section::Variables.name() => {
+                    self.variables(file, &key, slot);
+                }
+                (Value::Table(slot), DeValue::Table(file))
+                    if [Section::ProjectVariables, Section::WorktreeVariables]
+                        .map(Section::name)
+                        .contains(&&*key) =>
+                {
+                    self.places(file, &key, slot);
+                }
                 (Value::Table(slot), DeValue::Table(file)) => {
                     let empty = toml::Table::new();
                     self.section(file, &key, slot, old.and_then(Value::as_table).unwrap_or(&empty));

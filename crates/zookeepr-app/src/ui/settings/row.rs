@@ -83,6 +83,7 @@ impl SettingsView {
                 .when(chosen, |d| d.bg(theme::FILL_SELECTED))
                 .child(label),
             Look::Field { .. } | Look::Action => base
+                // one-look: the value of a setting, which a press turns into the field it looks like
                 .role(Role::Button)
                 .min_w(px(FIELD_WIDTH))
                 .font(tabular_font(400))
@@ -97,6 +98,7 @@ impl SettingsView {
                 ),
             // While it waits for the keys it is a field like the others.
             Look::Unset if recording => base
+                // one-look: as the fields
                 .role(Role::Button)
                 .child(label)
                 .hairline_frame(theme::FG_STRONG, window),
