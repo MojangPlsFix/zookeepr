@@ -2716,6 +2716,10 @@ app needs of the core, research/refactor-2026-12.md W3.)
 - **[user]** (2026-12-27) "it should at least hint better what to click? also the tabs should be able to move? Like a clickthrough.":
   **a guide that never locks anything.** One ring marks the next useful thing to press, the line above says it in words, and each point is
   a story of a few clicks that ends with `Next`. Nothing moves on by itself. After a detour the ring waits and then marks the way back.
+- **[user]** (2026-12-29) "for all of our changes now keep our website and the interactive demo in mind": **the window on the page shows the app as it
+  is**, and `ci/test-policy.py` (rule `site-demo`) compares its words, colours, lengths and signs with the spec by name. Where things stand and how they behave it does not see: that is
+  looked at against the renders. What the page cannot do has no row in its menus (another program, groups, taking a project off the list); search and settings are dimmed. `Copy path` says
+  `Copied` and leaves the visitor's clipboard alone. The seventh point, `Make it yours`, is alpha 8's: the menu of a tab and the Edit window (agent).
 - **[user]** (2026-12-27) The header has the name and `Star on GitHub`, no chapters: the page is too short for them. No count of stars, no request.
 - (agent, 2026-12-27) **An agent can install zookeepr**: one sentence to copy, and the README tells the agent what to run and to ask first.
 - **Invented accounts are `you@example.com`** (agent, 2026-12-27): the address under a real mail provider could be somebody's. AC-COPY-07 allows
