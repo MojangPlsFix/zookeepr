@@ -8,8 +8,8 @@
 //!   least [`FIELD_INTERVAL`] apart and the last one always carries the final value.
 //! - A clipboard write after a quiet spell goes at once; further ones at most every [`FIELD_INTERVAL`], the latest
 //!   winning. The same text is sent again: the clipboard may hold something else by now.
-//! - `activity` is a pulse on the leading edge: the first output after [`ACTIVITY_INTERVAL`] of no pulse emits
-//!   one, the rest are dropped (the client already knows there is unseen output).
+//! - `activity` is a pulse on the leading edge: the first output after [`ACTIVITY_INTERVAL`] of no pulse emits one. What
+//!   comes before the interval is over is told by one more at its end, so the last word of a program is never missed.
 
 use std::time::{Duration, Instant};
 
@@ -86,19 +86,43 @@ impl<T: PartialEq + Clone> Default for Field<T> {
 #[derive(Debug, Default)]
 pub struct Pulse {
     last: Option<Instant>,
+    /// Output came since the last pulse: the next one goes out then.
+    due: Option<Instant>,
+}
+
+/// What an output chunk does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Beat {
+    Now,
+    /// The first within the interval: the caller flushes at that time.
+    Due(Instant),
+    Held,
 }
 
 impl Pulse {
-    /// Output at `now`: whether it emits a pulse.
-    pub fn hit(&mut self, now: Instant) -> bool {
-        if self
-            .last
-            .is_some_and(|last| now.saturating_duration_since(last) < ACTIVITY_INTERVAL)
-        {
-            return false;
+    /// Output at `now`.
+    pub fn hit(&mut self, now: Instant) -> Beat {
+        if self.due.take_if(|due| *due <= now).is_none() && self.due.is_some() {
+            return Beat::Held;
         }
-        self.last = Some(now);
-        true
+        match self.last.map(|last| last + ACTIVITY_INTERVAL).filter(|due| *due > now) {
+            Some(due) => {
+                self.due = Some(due);
+                Beat::Due(due)
+            }
+            None => {
+                self.last = Some(now);
+                Beat::Now
+            }
+        }
+    }
+
+    fn flush(&mut self, now: Instant) -> bool {
+        let beats = self.due.take_if(|due| *due <= now).is_some();
+        if beats {
+            self.last = Some(now);
+        }
+        beats
     }
 }
 
@@ -153,6 +177,7 @@ pub enum Change {
     Cwd(String),
     Clipboard(String),
     Command(CommandState),
+    Activity,
 }
 
 /// Everything rate-limited about one terminal.
@@ -191,8 +216,8 @@ impl Coalescer {
         self.copies.set(text, now)
     }
 
-    /// An output chunk: whether it emits an `activity` pulse.
-    pub fn output(&mut self, now: Instant) -> bool {
+    /// An output chunk: what becomes of its `activity` pulse.
+    pub fn output(&mut self, now: Instant) -> Beat {
         self.activity.hit(now)
     }
 
@@ -202,7 +227,8 @@ impl Coalescer {
         let cwd = self.cwd.flush(now).map(Change::Cwd);
         let copy = self.copies.flush(now).map(Change::Clipboard);
         let command = self.command.flush(now).map(Change::Command);
-        title.into_iter().chain(cwd).chain(copy).chain(command)
+        let activity = self.activity.flush(now).then_some(Change::Activity);
+        title.into_iter().chain(cwd).chain(copy).chain(command).chain(activity)
     }
 
     /// The earliest end of an open window, if any.
@@ -213,6 +239,7 @@ impl Coalescer {
             self.cwd.deadline(),
             copy,
             self.command.deadline(),
+            self.activity.due,
         ]
         .into_iter()
         .flatten()
@@ -315,16 +342,23 @@ mod tests {
     }
 
     #[test]
-    fn pulse_at_most_once_a_second() {
+    fn pulse_at_most_once_a_second_and_never_misses_the_last_output() {
         let t0 = Instant::now();
         let mut pulse = Pulse::default();
-        assert!(pulse.hit(t0));
-        let hits = (1..1000u64).filter(|&ms| pulse.hit(at(t0, ms))).count();
-        assert_eq!(hits, 0, "1,000 chunks within 1 s: one pulse");
-        assert!(pulse.hit(at(t0, 1000)), "a second later: the next pulse");
-        assert!(!pulse.hit(at(t0, 1999)));
-        assert!(pulse.hit(at(t0, 2000)));
-        assert!(!pulse.hit(t0), "a clock going backwards emits nothing");
+        assert_eq!(pulse.hit(t0), Beat::Now);
+        assert_eq!(pulse.hit(at(t0, 1)), Beat::Due(at(t0, 1000)));
+        assert!((2..1000u64).all(|ms| pulse.hit(at(t0, ms)) == Beat::Held));
+        assert!(!pulse.flush(at(t0, 999)));
+        assert!(pulse.flush(at(t0, 1000)));
+        assert!(!pulse.flush(at(t0, 2500)), "told once, and nothing while it is quiet");
+        assert_eq!(pulse.hit(at(t0, 1999)), Beat::Due(at(t0, 2000)));
+        assert!(pulse.flush(at(t0, 2000)));
+        assert_eq!(pulse.hit(at(t0, 3000)), Beat::Now);
+        assert_eq!(
+            pulse.hit(t0),
+            Beat::Due(at(t0, 4000)),
+            "a clock going backwards emits nothing"
+        );
     }
 
     #[test]
@@ -347,8 +381,10 @@ mod tests {
             c.flush(at(t0, 700)).collect::<Vec<_>>(),
             [Change::Title("u".into()), Change::Cwd("/b".into())]
         );
-        assert!(c.output(t0));
-        assert!(!c.output(at(t0, 999)));
+        assert_eq!(c.output(t0), Beat::Now);
+        assert_eq!(c.output(at(t0, 999)), Beat::Due(at(t0, 1000)));
+        assert_eq!(c.deadline(), Some(at(t0, 1000)));
+        assert_eq!(c.flush(at(t0, 1000)).collect::<Vec<_>>(), [Change::Activity]);
     }
 
     #[test]
