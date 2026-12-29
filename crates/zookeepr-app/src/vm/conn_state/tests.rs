@@ -180,7 +180,7 @@ fn degraded_and_refused_banners() {
     c.welcomed(true);
     let banner = c.banner(0, "Ubuntu").expect("degraded banner");
     assert_eq!(banner.key(), "degraded");
-    assert_eq!(banner.text(), "Terminals in Ubuntu won't survive closing WSL windows");
+    assert_eq!(banner.text(), "Terminals in Ubuntu end when its WSL windows close.");
     assert!(banner.actions().is_empty());
     c.set_degraded(false);
     assert_eq!(c.banner(0, "Ubuntu"), None);
@@ -192,7 +192,7 @@ fn degraded_and_refused_banners() {
     assert_eq!(c.phase(), Phase::Refused { live_terminals: 4 });
     let banner = c.banner(0, "Ubuntu").expect("update banner");
     assert_eq!(banner.key(), "update");
-    assert_eq!(banner.text(), "Core update pending");
+    assert_eq!(banner.text(), "Core update pending.");
     assert_eq!(
         banner.actions(),
         vec!["Restart core (4 terminals keep running)".to_owned()]
@@ -347,14 +347,25 @@ fn note_per_degraded_marker_and_warnings() {
 #[test]
 fn banner_keys_texts_and_actions() {
     assert_eq!(Banner::Disconnected.key(), "disconnected");
-    assert_eq!(Banner::Disconnected.text(), "Core disconnected, reconnecting");
+    assert_eq!(Banner::Disconnected.text(), "Core disconnected, reconnecting…");
     assert!(Banner::Disconnected.actions().is_empty());
     assert_eq!(Banner::NotRunning.key(), "reconnect_failed");
-    assert_eq!(Banner::NotRunning.text(), "Core not running");
+    assert_eq!(Banner::NotRunning.text(), "Core not running.");
     assert_eq!(
         Banner::NotRunning.actions(),
         vec!["Restart core".to_owned(), "Open logs folder".to_owned()]
     );
+}
+
+/// AC-STATE-38: the plug is a lost connection alone; work that goes on and what only informs do not look like one.
+#[test]
+fn a_banner_has_the_sign_of_what_it_says() {
+    for lost in [Banner::Disconnected, Banner::NotRunning] {
+        assert_eq!(lost.sign(), Some(Sign::Lost), "{lost:?}");
+    }
+    assert_eq!(Banner::SafeMode.sign(), Some(Sign::Failed));
+    let degraded = Banner::Degraded { text: "Ubuntu".into() };
+    assert_eq!(degraded.sign(), None);
 }
 
 /// AC-PROTO-38: two connections A and B.
@@ -463,7 +474,7 @@ fn safe_mode_banner_with_resume_all() {
     assert_eq!(banner, Banner::SafeMode);
     assert_eq!(
         (banner.key(), banner.text().as_str()),
-        ("safe_mode", "Core crashed repeatedly")
+        ("safe_mode", "Core crashed repeatedly.")
     );
     assert_eq!(banner.actions(), ["Resume all"]);
     assert_eq!(

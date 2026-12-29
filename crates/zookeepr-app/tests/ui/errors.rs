@@ -111,7 +111,7 @@ fn ac_err_05_a_refused_action_says_so_in_the_window() {
             let mut app = app("refused", 1 << 48, Reply::Err(refused));
             let notice = |a: &mut App| a.read(|r, _| r.notice().map(|n| n.text.clone()));
             app.wait("the notice", |a| {
-                notice(a).as_deref() == Some("Could not change the tab: disk full")
+                notice(a).as_deref() == Some("Could not change the tab: disk full.")
             });
             assert!(app.driver.capture().has_id("term.notice"));
         },

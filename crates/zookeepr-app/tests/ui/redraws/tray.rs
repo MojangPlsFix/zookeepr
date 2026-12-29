@@ -97,7 +97,7 @@ fn ac_tray_31_the_tray_hears_only_of_what_it_shows() {
 
                 d.deliver(usage(41.6));
                 assert_eq!(told.take(), 1);
-                assert!(texts(&mut d, &root).contains(&"Claude 42 %".to_owned()));
+                assert!(texts(&mut d, &root).contains(&"Claude 42%".to_owned()));
                 d.deliver(usage(42.2));
                 assert_eq!(told.take(), 0, "the same whole percent");
                 d.deliver(usage(43.0));

@@ -16,7 +16,7 @@
 //!   a locked worktree and every other refusal leave the worktree and say why in the notice.
 //! - While a create or remove runs, the notice shows its progress; the result replaces it: a directory git left
 //!   behind (`leftover_path`, with the file manager action), unpushed commits and a branch `-d` kept.
-//! - "Open in Explorer" / "Open folder": the label per [`HostOs`]; what runs is `reveal_plan.rs`'s.
+//! - "Show folder in Explorer" / "Show folder in file manager": the label per [`HostOs`]; what runs is `reveal_plan.rs`'s.
 
 use zookeepr_proto::error::ErrorCode;
 use zookeepr_proto::worktree::{BranchKept, WorktreeRemoved};
@@ -47,8 +47,8 @@ pub const ACTION_REMOVE_PROJECT: &str = "Remove project";
 /// `copy.notice_dismiss`.
 pub const DISMISS: &str = "Dismiss";
 /// `copy.reveal_windows` / `copy.reveal_linux`: the file manager action.
-pub const REVEAL_WINDOWS: &str = "Open in Explorer";
-pub const REVEAL_LINUX: &str = "Open folder";
+pub const REVEAL_WINDOWS: &str = "Show folder in Explorer";
+pub const REVEAL_LINUX: &str = "Show folder in file manager";
 
 /// `worktree.remove {id, force, stop_busy, delete_branch}`; `name` is the worktree's display name for the copy.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -146,7 +146,7 @@ fn stop_dialog(name: &str, tabs: &[RunningTab<'_>], stops: &str, confirm: &str, 
         Some(s) if counts_blocked(s) => Some((
             0,
             TITLE_BLOCKED,
-            format!("{} is waiting for input in {name}.", t.harness.name()),
+            format!("{} waits for you in {name}.", t.harness.name()),
         )),
         Some(TabStatus::Working) => Some((
             1,
@@ -256,6 +256,11 @@ pub fn spawn_failed(agent: bool, message: &str) -> Notice {
     Notice::new(NoticeKind::Error, format!("Could not {what}: {message}"))
 }
 
+/// `copy.notice_delete_failed`: a worktree whose folder the core did not delete.
+pub fn delete_failed(name: &str, message: &str) -> Notice {
+    Notice::new(NoticeKind::Error, format!("Could not delete {name}: {message}"))
+}
+
 /// `copy.notice_remove_failed`: a project or worktree the core did not remove.
 pub fn remove_failed(name: &str, message: &str) -> Notice {
     Notice::new(NoticeKind::Error, format!("Could not remove {name}: {message}"))
@@ -288,7 +293,7 @@ pub fn on_remove_error(request: &RemoveWorktree, code: ErrorCode, message: &str)
         }),
         ErrorCode::IsMainWorktree => notice(format!("{name} is the main checkout and stays.")),
         ErrorCode::LockedWorktree => notice(format!("{name} is locked and stays.")),
-        _ => Refusal::Notice(remove_failed(name, message)),
+        _ => Refusal::Notice(delete_failed(name, message)),
     }
 }
 
@@ -513,10 +518,10 @@ mod tests {
         );
         assert_eq!(d.action, Action::HideWorktree(hide(true)));
         let d = delete_step(&request(false, true), &[shell, working, blocked]).expect("asks");
-        assert_eq!(d.title, "Close a blocked agent?");
+        assert_eq!(d.title, "Close an agent that waits for you?");
         assert_eq!(
             d.body,
-            "Codex is waiting for input in Login rework. Deleting the worktree stops it."
+            "Codex waits for you in Login rework. Deleting the worktree stops it."
         );
         assert_eq!(d.confirm, "Delete worktree");
         let confirmed = RemoveWorktree {
@@ -532,7 +537,7 @@ mod tests {
         // An unseen error is blocked, as the core's guard sees it.
         let error = tab(Harness::Codex, Some(TabStatus::Error), None);
         let d = delete_step(&request(false, false), &[shell, working, error]).expect("asks");
-        assert_eq!(d.title, "Close a blocked agent?");
+        assert_eq!(d.title, "Close an agent that waits for you?");
         let d = hide_step(&hide(false), &[error]).expect("asks");
         assert_eq!(d.action, Action::HideWorktree(hide(true)));
         let d = delete_step(&request(false, false), &[shell]).expect("a program in front asks too");
@@ -564,7 +569,7 @@ mod tests {
         );
         assert_eq!(
             on_hide_error("x", ErrorCode::WorktreeNotFound, "gone").text,
-            "Could not remove x: gone"
+            "Could not remove x: gone."
         );
     }
 
@@ -618,7 +623,7 @@ mod tests {
         };
         assert_eq!(
             notice(ErrorCode::DirtyWorktree, "it is dirty"),
-            "Could not remove Login rework: it is dirty"
+            "Could not delete Login rework: it is dirty."
         );
         assert_eq!(
             notice(ErrorCode::IsMainWorktree, "x"),
@@ -630,7 +635,7 @@ mod tests {
         );
         assert_eq!(
             notice(ErrorCode::Timeout, "the terminals did not exit"),
-            "Could not remove Login rework: the terminals did not exit"
+            "Could not delete Login rework: the terminals did not exit."
         );
     }
 
@@ -702,16 +707,15 @@ mod tests {
         assert_eq!(removing("Login rework").text, "Deleting Login rework…");
         assert_eq!(removing("x").kind, NoticeKind::Progress);
         let failed = create_failed("login-fix", "path exists");
-        assert_eq!(failed.text, "Could not create login-fix: path exists");
+        assert_eq!(failed.text, "Could not create login-fix: path exists.");
         assert_eq!(failed.kind, NoticeKind::Error);
         assert_eq!(remove_failed("zookeepr", "busy").kind, NoticeKind::Error);
         let spawn = spawn_failed(true, "harness_not_found");
-        assert_eq!(spawn.text, "Could not start the agent: harness_not_found");
+        assert_eq!(spawn.text, "Could not start the agent: harness_not_found.");
         assert_eq!(spawn.kind, NoticeKind::Error);
-        assert_eq!(spawn.text, "Could not start the agent: harness_not_found");
         assert_eq!(
             spawn_failed(false, "no pty").text,
-            "Could not open the terminal: no pty"
+            "Could not open the terminal: no pty."
         );
     }
 
@@ -723,8 +727,8 @@ mod tests {
             reveal: Some("/x".into()),
             ..Notice::new(NoticeKind::Info, String::new())
         };
-        assert_eq!(leftover.actions(HostOs::Windows), ["Open in Explorer", "Dismiss"]);
-        assert_eq!(leftover.actions(HostOs::Linux), ["Open folder", "Dismiss"]);
+        assert_eq!(leftover.actions(HostOs::Windows), [REVEAL_WINDOWS, "Dismiss"]);
+        assert_eq!(leftover.actions(HostOs::Linux), [REVEAL_LINUX, "Dismiss"]);
     }
 
     #[test]

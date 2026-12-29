@@ -461,7 +461,7 @@ fn ac_state_08_disconnected_dims_gates_and_titles() {
             assert!(t.lost.has_id(banner), "the reconnect banner");
             assert_eq!(t.app.read(|r, cx| r.title(cx)), Some(copy("window_title_reconnecting")));
             let dump = t.app.driver.text_dump();
-            assert!(dump.has("Core disconnected, reconnecting"), "{:?}", dump.strings());
+            assert!(dump.has("Core disconnected, reconnecting…"), "{:?}", dump.strings());
             assert_eq!(
                 t.lost
                     .icons_in(Icon::Disconnected.path(), t.lost.bounds_of(banner))

@@ -7,7 +7,10 @@ use gpui::{
 };
 
 use super::{BODY_SIZE, CELL_HEIGHT, COLUMN_GAP, CONTENT_WIDTH, FILL_INSET, PADDING, SIDE_WIDTH, SettingsView};
+use crate::icons::Icon;
+use crate::ui::icons::icon;
 use crate::ui::palette::NO_MATCHES;
+use crate::ui::panel_search::{GAP, ICON_BOX};
 use crate::ui::scrollbar::scrollbar;
 use crate::ui::tabs::keep_focus;
 use crate::ui::theme::Hairlines as _;
@@ -75,6 +78,8 @@ impl SettingsView {
             .px(px(COLUMN_GAP))
             .flex()
             .items_center()
+            .gap(px(GAP))
+            .child(icon(Icon::Search, ICON_BOX, theme::MUTED))
             .child(div().flex_1().min_w_0().child(self.search.clone()))
             .hairlines(
                 theme::Sides::BOTTOM,

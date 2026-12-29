@@ -168,11 +168,11 @@ fn a_row_says_why_it_offers_no_update() {
     };
     assert_eq!(
         of_older(true, &["fix login", "api"]),
-        "Runs in “fix login” and “api”. Click “Restart core” above the terminal, then update here with them open."
+        "Runs in “fix login” and “api”. Click Restart core above the terminal, then update here with them open."
     );
     assert_eq!(
         of_older(true, &["api"]),
-        "Runs in “api”. Click “Restart core” above the terminal, then update here with it open."
+        "Runs in “api”. Click Restart core above the terminal, then update here with it open."
     );
     assert_eq!(of_older(false, &["api"]), "Runs in “api”. Quit it there to update.");
     assert_eq!(

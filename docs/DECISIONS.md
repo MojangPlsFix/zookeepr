@@ -3835,3 +3835,22 @@ should stay so"). What is not marked is by the agent.
   is the user's to set, not an agent's: a file on another computer would be fetched with his sign-in.
 - **The number on the taskbar's button** **[user]** is that of the window's title: the agents that need him. It is black on a disc in the colour of the tray icon's dot, since the rail's plain number would be lost on an icon, and goes when
   nobody waits. Windows, and on Linux the taskbars that take it from the icon of the installed app (KDE's, Ubuntu's dock); GNOME's own dash shows none. The tray icon stays as it is. No flash, as before (D30).
+
+## One look for one thing (user, 2026-12-30)
+
+The user wants zookeepr to look and behave the same everywhere: one meaning for a colour, one look for a thing, one word for it. An audit found 64 places that did not; he left the choices below to the agent.
+
+- **An agent that needs an answer "waits for you"**, in the dialog, the notification, the tray, the tooltips, the palette and the help of the command. `blocked` stays the name of the state in the protocol and
+  in what the CLI prints, since programs read it. `Next agent that needs you` keeps its words: it goes to finished ones too.
+- **Yellow means an agent that waits**, and besides only the usage from 80 % and the letter `M` of a changed file, as in git. A setup that is out of date and an agent that is too old are told in the text's own colour. Red is what
+  failed, what deletes, a wrong value and what a change took away; green what is done or new; blue what works.
+- **A bar's sign says what it is about** (AC-STATE-38). Before, everything had the red plug: a server being set up looked like one that is lost.
+- **One button** (`ui/button.rs`, `metrics.button`): a frame, the main one in weight 500, `Cancel` as bright as the others, and lighter under the pointer. A sign alone takes a click on 24 px, however small it is drawn.
+- **`…` stands on what asks for more and on work that goes on.** `42%` has no space. Every bar and notice ends in a full stop.
+- **`Remove group` acts at once and offers `Undo`**, like the other removals from a list. It asks nothing, since its worktrees stay.
+- **Names stand without quotes**, save titles and names that programs and agents give, so that nobody takes their words for zookeepr's.
+- **What removes something is last in every menu**, and a fresh menu never has it chosen.
+- **The letter of a changed file is left of its name** in Files as in Changes.
+- **`zookeepr changes comment`** is the command for what the window calls a comment; `note` and its kin still work.
+- **`Copied`** answers everything the user copies (AC-COPY-15).
+- Left for a task of its own: the UI zoom does not reach dialogs, the palette and the settings.

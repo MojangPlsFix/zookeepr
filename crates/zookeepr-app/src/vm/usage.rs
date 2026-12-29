@@ -253,7 +253,7 @@ pub fn tightest_line(readings: &[Reading], remaining: bool) -> Option<String> {
         })
         .map(|(provider, window)| {
             let value = shown_percent(percent(window), remaining);
-            format!("{} {value} %", provider_name(provider))
+            format!("{} {value}%", provider_name(provider))
         })
         .collect();
     (!values.is_empty()).then(|| values.join(" · "))

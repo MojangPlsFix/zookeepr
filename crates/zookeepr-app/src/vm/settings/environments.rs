@@ -21,7 +21,7 @@ pub const PC: [[&str; 3]; 2] = [
     [
         "Reach this PC from another one",
         "Opens this PC to SSH sign-ins, so that zookeepr on your other computers can connect to it.",
-        "Set up",
+        "Open this PC",
     ],
     [
         "Reach another Windows PC from here",
@@ -149,7 +149,7 @@ impl Builder<'_> {
                 vec![cell(ServerAct::Disconnect, DISCONNECT, true)],
             ),
             EnvState::Starting => (
-                server_state::progress(name, server.installing),
+                server_state::connecting(name, server.installing),
                 vec![cell(ServerAct::Disconnect, CANCEL, true)],
             ),
             EnvState::Stopped | EnvState::Away => match banner {

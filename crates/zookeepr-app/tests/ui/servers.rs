@@ -133,7 +133,7 @@ fn a_server_is_added_with_one_field() {
             assert!(app.read(|root, cx| root.dialog(cx).is_none()));
             app.deliver(1, Item::Installing(40));
             app.picture("setting-up");
-            assert_eq!(app.told(), Some((false, "Setting up web-2, 40 %…".into())));
+            assert_eq!(app.told(), Some((false, "Setting up web-2, 40%…".into())));
         },
     );
 }
@@ -248,6 +248,10 @@ fn a_server_is_set_up_only_with_a_yes() {
             app.asking("ssh:build");
             app.deliver(1, Item::New);
             assert!(asks(&mut app));
+            assert!(
+                !app.d.layout().has_id("server"),
+                "in the place of its dialog, not over it"
+            );
             app.d.keys("escape");
             assert_eq!((app.told(), app.rail().len()), (None, 1));
             assert_eq!(app.file.text(), "# mine\n");

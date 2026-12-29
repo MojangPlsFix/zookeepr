@@ -36,9 +36,9 @@ pub const SAVE: &str = "Save";
 pub const CREATE_GROUP: &str = "Create group";
 /// Accepted defaults (DECISIONS 2026-12-16, delegated UX copy): the empty-name line (AC-MODAL-24), the reserved group
 /// name, an invalid hex.
-pub const EMPTY_NAME: &str = "Name can't be empty";
-pub const RESERVED_GROUP: &str = "None is reserved for no group";
-pub const BAD_HEX: &str = "Use six hex digits, like #7fb4ca";
+pub const EMPTY_NAME: &str = "Type a name.";
+pub const RESERVED_GROUP: &str = "None is reserved for no group.";
+pub const BAD_HEX: &str = "Use six hex digits, like #7fb4ca.";
 /// Accepted default (DECISIONS 2026-12-16): the chooser returned a file that is no PNG or SVG (GPUI 0.3's chooser
 /// cannot filter, AC-MODAL-16).
 pub const NOT_IMAGE: &str = "Choose a PNG or SVG file";
@@ -82,7 +82,7 @@ pub enum Kind {
 pub enum Info {
     /// A project's root, `~`-shortened, in mono.
     Path(String),
-    /// A worktree's branch, after `icons.branch_info`.
+    /// A worktree's branch, after `icons.branch`.
     Branch(String),
     /// What an environment is, whatever it is called.
     Text(String),
@@ -851,7 +851,7 @@ impl Edit {
             return Outcome::Stay;
         }
         if group && self.taken.contains(&name) {
-            self.error = Some(format!("{name} already exists"));
+            self.error = Some(format!("{name} already exists."));
             return Outcome::Stay;
         }
         let renamed = name != self.initial_name;

@@ -17,7 +17,7 @@ fn starts_with_verb(label: &str) -> bool {
         .any(|v| label == *v || label.strip_prefix(v).is_some_and(|rest| rest.starts_with(' ')))
 }
 
-/// The `[copy]` row templates of the `<Setting>: <value>` shape (`Zoom: {percent} %`), as (prefix, suffix)
+/// The `[copy]` row templates of the `<Setting>: <value>` shape (`Zoom: {percent}%`), as (prefix, suffix)
 /// around their one placeholder.
 fn choice_templates() -> Vec<(String, String)> {
     let copy = Spec::get().raw["copy"].as_table().expect("[copy]");

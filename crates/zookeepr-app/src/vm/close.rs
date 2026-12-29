@@ -35,7 +35,7 @@ pub const ACTION_CLOSE_TAB: &str = "Close tab";
 /// `copy.confirm_title_running`: a shell with a foreground child.
 pub const TITLE_RUNNING: &str = "Close a running program?";
 /// `copy.confirm_title_blocked`: an agent waiting for the user.
-pub const TITLE_BLOCKED: &str = "Close a blocked agent?";
+pub const TITLE_BLOCKED: &str = "Close an agent that waits for you?";
 /// `Cancel`, left of the action in every dialog.
 pub const CANCEL: &str = "Cancel";
 /// The restart action of an exited tab.
@@ -267,7 +267,7 @@ fn ask_working(tab: &TabFacts<'_>) -> Dialog {
 
 fn ask_blocked(tab: &TabFacts<'_>) -> Dialog {
     let body = format!(
-        "{} is waiting for input in {}. Closing the tab stops it.",
+        "{} waits for you in {}. Closing the tab stops it.",
         tab.harness.name(),
         tab.worktree
     );
@@ -319,8 +319,8 @@ pub fn restart_refused(tab: &TabFacts<'_>, why: &str) -> Dialog {
             format!("{name} is still working in {}. {back}", tab.worktree),
         ),
         Some(status) if counts_blocked(status) => (
-            "Restart a blocked agent?",
-            format!("{name} is waiting for input in {}. {back}", tab.worktree),
+            "Restart an agent that waits for you?",
+            format!("{name} waits for you in {}. {back}", tab.worktree),
         ),
         _ => ("Restart the agent?", format!("{why}. {back}")),
     };
@@ -522,7 +522,7 @@ pub fn on_exit(code: Option<i32>) -> ExitOutcome {
         return ExitOutcome::CloseTab;
     }
     ExitOutcome::Keep(ExitedBanner {
-        text: code.map_or_else(|| "Exited".to_string(), |c| format!("Exited with code {c}")),
+        text: code.map_or_else(|| "Exited.".to_string(), |c| format!("Exited with code {c}.")),
         actions: [ACTION_RESTART, ACTION_CLOSE_TAB],
     })
 }

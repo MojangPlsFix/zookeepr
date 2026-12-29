@@ -220,7 +220,7 @@ pub fn refused(url: &str, server: &str) -> Option<String> {
     } else {
         return None;
     };
-    Some(format!("This {what} is on {server}, not on this PC."))
+    Some(format!("This {what} is on {server}, not on this computer."))
 }
 
 /// Whether the host of `url` is, for whoever reads it, the own machine: `localhost`, `127.0.0.1`, `[::1]`, and the
@@ -489,7 +489,7 @@ mod tests {
                 let why = refused(&url, "Build box");
                 assert_eq!(
                     why.as_deref(),
-                    Some("This address is on Build box, not on this PC."),
+                    Some("This address is on Build box, not on this computer."),
                     "{url}"
                 );
             }
@@ -519,7 +519,7 @@ mod tests {
         assert_eq!(osc8("file://box/srv/a%20b"), Some(true));
         assert_eq!(
             refused("FILE://box/srv/a", "Build box").as_deref(),
-            Some("This file is on Build box, not on this PC.")
+            Some("This file is on Build box, not on this computer.")
         );
         let long = |len: usize| format!("file:///{}", "a".repeat(len - 8));
         assert!(is_link(&long(MAX_LEN), true) && !is_link(&long(MAX_LEN + 1), true));

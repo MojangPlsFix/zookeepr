@@ -161,7 +161,7 @@ fn a_first_start_shows_this_computer_and_adds_what_is_chosen() {
             app.asking("wsl:Arch");
             app.deliver(1, Item::Installing(0));
             app.picture("setting-up");
-            assert!(app.d.text_dump().has("Setting up Arch"));
+            assert!(app.d.text_dump().has("Setting up Arch…"));
             assert_eq!(app.entered(), ["wsl:Arch"]);
             assert_eq!(
                 app.rail(),

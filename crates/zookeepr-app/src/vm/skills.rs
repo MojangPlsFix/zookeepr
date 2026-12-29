@@ -35,7 +35,7 @@ pub const TITLE: &str = "Agents";
 /// `copy.skills_about`: the line under it.
 pub const ABOUT: &str = "Set up, agents come back after a restart and can use zookeepr commands.";
 /// `copy.skills_hooks_off`, under the head of an environment.
-pub const HOOKS_OFF: &str = "harness_hooks = false in config.toml: agents you type yourself don't come back.";
+pub const HOOKS_OFF: &str = "harness_hooks = false in config.toml: agents you type yourself do not come back.";
 /// `copy.skills_older_core`, under the head of an environment.
 pub const OLDER_CORE: &str = "An older zookeepr core runs here: until it restarts, only the skill is shown.";
 /// `copy.skills_none`: an environment without a harness.
@@ -45,7 +45,7 @@ pub const NONE: &str = "No agents found here.";
 pub fn status_label(state: SetupState) -> &'static str {
     match state {
         SetupState::NotInstalled => "Not set up",
-        SetupState::Installed => "Set up",
+        SetupState::Installed => "Ready",
         SetupState::UpdateAvailable => "Setup outdated",
         SetupState::Modified => "Edited by you",
         SetupState::Failed => "Setup failed",

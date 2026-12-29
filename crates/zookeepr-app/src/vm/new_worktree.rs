@@ -109,10 +109,11 @@ const DAY_MS: u64 = 24 * HOUR_MS;
 const WEEK_MS: u64 = 7 * DAY_MS;
 const YEAR_MS: u64 = 365 * DAY_MS;
 
-/// A tip's age as the rows show it (`4m`, `2h`, `5d`, `1w`, `2y`); a tip in the future reads `0m`.
+/// A tip's age as the rows show it (`now`, `4m`, `2h`, `5d`, `1w`, `2y`).
 pub fn age(now_ms: u64, then_ms: u64) -> String {
     let ago = now_ms.saturating_sub(then_ms);
     match ago {
+        _ if ago < MINUTE_MS => "now".to_owned(),
         _ if ago < HOUR_MS => format!("{}m", ago / MINUTE_MS),
         _ if ago < DAY_MS => format!("{}h", ago / HOUR_MS),
         _ if ago < WEEK_MS => format!("{}d", ago / DAY_MS),
@@ -763,8 +764,8 @@ mod tests {
     #[test]
     fn ages_and_end_text() {
         let now = 100 * YEAR_MS;
-        assert_eq!(age(now, now), "0m");
-        assert_eq!(age(now, now + 5), "0m", "a future tip");
+        assert_eq!(age(now, now), "now");
+        assert_eq!(age(now, now + 5), "now", "a future tip");
         assert_eq!(age(now, now - 59 * MINUTE_MS), "59m");
         assert_eq!(age(now, now - HOUR_MS), "1h");
         assert_eq!(age(now, now - 23 * HOUR_MS), "23h");

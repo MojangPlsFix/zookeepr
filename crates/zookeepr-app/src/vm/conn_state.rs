@@ -32,6 +32,7 @@ use zookeepr_proto::handshake::PTY_HOLDER;
 use crate::vm::env_chooser;
 use crate::vm::server::End;
 use crate::vm::server_state::ServerBanner;
+use crate::vm::sign::Sign;
 
 /// Nominal waits before the next attempt, by the number of failures in a row (the last repeats).
 pub const BACKOFF_MS: [u64; 6] = [0, 1_000, 2_000, 5_000, 10_000, 30_000];
@@ -57,8 +58,8 @@ pub const WINDOW_TITLE: &str = "zookeepr";
 pub const WINDOW_TITLE_ATTENTION: &str = "({n}) zookeepr";
 /// `copy.window_title_reconnecting`.
 pub const WINDOW_TITLE_RECONNECTING: &str = "zookeepr — reconnecting";
-pub const DISCONNECTED_TEXT: &str = "Core disconnected, reconnecting";
-pub const NOT_RUNNING_TEXT: &str = "Core not running";
+pub const DISCONNECTED_TEXT: &str = "Core disconnected, reconnecting…";
+pub const NOT_RUNNING_TEXT: &str = "Core not running.";
 pub const RESTART_CORE: &str = "Restart core";
 
 /// Why nothing is added or cloned where no connection is live (a stopped distro, a lost core).
@@ -75,14 +76,14 @@ pub const TAKEN_TEXT: [&str; 2] = [
 ];
 pub const SHOW_HERE: &str = "Show it here";
 /// The safe-mode banner (PLAN §States, D41): the core did not resume anything after crashing repeatedly.
-pub const SAFE_MODE_TEXT: &str = "Core crashed repeatedly";
+pub const SAFE_MODE_TEXT: &str = "Core crashed repeatedly.";
 /// Its action: `core.resume_all`.
 pub const RESUME_ALL: &str = "Resume all";
 pub const OPEN_LOGS: &str = "Open logs folder";
 /// `copy.update_restarting_title`.
 pub const UPDATE_RESTARTING_TEXT: &str = "Restarting the core…";
 /// `copy.update_pending_title`.
-pub const UPDATE_PENDING_TEXT: &str = "Core update pending";
+pub const UPDATE_PENDING_TEXT: &str = "Core update pending.";
 /// `welcome.warnings` / `core` event code: the core runs inside an outer kill-on-close launcher job (D10, S5 P4).
 pub const OUTER_KILL_JOB: &str = "outer_kill_job";
 /// `copy.outer_kill_job`: the degraded banner and tooltip line of an [`OUTER_KILL_JOB`] core.
@@ -204,12 +205,25 @@ impl Banner {
         }
     }
 
+    /// What is lost has the plug and what goes on the arc of work; what is only told, a stopped distro among it, has none.
+    pub fn sign(&self) -> Option<Sign> {
+        match self {
+            Banner::Disconnected | Banner::NotRunning | Banner::Stopped => Some(Sign::Lost),
+            Banner::DistroStarting { .. } | Banner::Restarting => Some(Sign::Works),
+            Banner::SafeMode => Some(Sign::Failed),
+            Banner::DistroStopped { .. } | Banner::Taken { .. } | Banner::Degraded { .. } | Banner::Update { .. } => {
+                None
+            }
+            Banner::Server(banner) => banner.sign,
+        }
+    }
+
     pub fn text(&self) -> String {
         match self {
             Banner::Disconnected => DISCONNECTED_TEXT.to_owned(),
             Banner::NotRunning => NOT_RUNNING_TEXT.to_owned(),
             Banner::Stopped => STOPPED_TEXT.to_owned(),
-            Banner::DistroStopped { name } => env_chooser::stopped_text(name),
+            Banner::DistroStopped { name } => format!("{}.", env_chooser::stopped_text(name)),
             Banner::DistroStarting { name, setting_up } => env_chooser::starting_text(name, *setting_up),
             Banner::Taken { computer } => TAKEN_TEXT[usize::from(!computer)].to_owned(),
             Banner::Degraded { text } => text.clone(),
@@ -245,7 +259,7 @@ impl Banner {
 
 /// The degraded-persistence line, shared by the banner and the environment tooltip (AC-STATE-11).
 pub fn degraded_text(env: &str) -> String {
-    format!("Terminals in {env} won't survive closing WSL windows")
+    format!("Terminals in {env} end when its WSL windows close.")
 }
 
 /// The title of a connected window: `(N) zookeepr` with N blocked agents, `zookeepr` for none (AC-TRAY-23).

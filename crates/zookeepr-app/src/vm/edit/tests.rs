@@ -294,7 +294,7 @@ fn ac_modal_22_groups_refuse_duplicates_and_the_reserved_name() {
     let mut edit = Edit::new_group(&p, curated(), SWATCHES);
     edit.set_name("Experiments");
     assert_eq!(edit.handle(Enter), Outcome::Stay);
-    assert_eq!(edit.error(), Some("Experiments already exists"));
+    assert_eq!(edit.error(), Some("Experiments already exists."));
     edit.set_name("NONE");
     assert_eq!(edit.handle(Enter), Outcome::Stay);
     assert_eq!(edit.error(), Some(RESERVED_GROUP));
@@ -321,7 +321,7 @@ fn ac_modal_22_groups_refuse_duplicates_and_the_reserved_name() {
     assert_eq!(edit.handle(Enter), Outcome::Close, "its own name is no duplicate");
     edit.set_name("Later");
     assert_eq!(edit.handle(Enter), Outcome::Stay);
-    assert_eq!(edit.error(), Some("Later already exists"));
+    assert_eq!(edit.error(), Some("Later already exists."));
     edit.set_name("Spikes");
     let (method, params) = saved(edit.handle(Enter));
     assert_eq!(method, "group.rename");

@@ -54,7 +54,7 @@ const PROVIDER_ICON: f32 = 14.0;
 const TOOL: f32 = 24.0;
 const TOOL_ICON: f32 = 16.0;
 /// `copy.tooltip_refresh`.
-pub const TOOLTIP_REFRESH: &str = "Refresh";
+pub const TOOLTIP_REFRESH: &str = "Reload usage";
 
 /// What the popover asks the root to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

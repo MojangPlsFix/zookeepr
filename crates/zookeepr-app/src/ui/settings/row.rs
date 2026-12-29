@@ -8,6 +8,9 @@ impl SettingsView {
     /// The field of `cell` while its value is typed.
     fn input(&self, cell: &Cell, window: &Window) -> Option<AnyElement> {
         let edit = self.editing.as_ref().filter(|edit| edit.stop == cell.id)?;
+        // What was typed was refused, which its row says too.
+        let refused = self.refused.is_some();
+        let line = if refused { theme::ERROR.color } else { theme::FG_STRONG };
         let field = div()
             .relative()
             .w(px(EDIT_WIDTH))
@@ -19,7 +22,7 @@ impl SettingsView {
             .overflow_hidden()
             .rounded(px(theme::RADIUS_MAX))
             .child(edit.input.clone())
-            .hairline_frame(theme::FG_STRONG, window);
+            .hairline_frame(line, window);
         Some(ui_focus_id(field, cell.id.clone(), true).into_any_element())
     }
 
@@ -36,7 +39,7 @@ impl SettingsView {
             (cell.label.clone(), cell.name.clone())
         };
         let ink = match cell.look {
-            _ if !live => theme::FAINT,
+            _ if !live => theme::MUTED,
             _ if recording => theme::FG_STRONG,
             Look::Word { chosen: true } => theme::FG_STRONG,
             Look::Switch(true) | Look::Field { set: true } | Look::Action => theme::FG,
@@ -168,7 +171,7 @@ impl SettingsView {
                 // The default stays on one line with its name.
                 small(about.replace("Default: ", "Default:\u{a0}"), theme::MUTED)
             }))
-            .children(wrong.map(|why| ui_id(small(why, theme::BLOCKED.color), format!("settings.error:{}", row.id))));
+            .children(wrong.map(|why| ui_id(small(why, theme::ERROR.color), format!("settings.error:{}", row.id))));
         // The cross shows while the pointer is on the row or the focus in it; it can always be found by its name.
         let group = SharedString::from(format!("settings.row:{}", row.id));
         let cells = || row.cells.iter().chain(&row.reset);

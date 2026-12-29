@@ -441,10 +441,10 @@ impl Opened {
             .unwrap_or(false)
     }
 
-    /// FIXTURES §7.12: `action palette.open`, `type "manage agents"`, `keys "enter"` from `term` focus.
+    /// FIXTURES §7.12: `action palette.open`, `type "open agents page"`, `keys "enter"` from `term` focus.
     pub fn open_page(&mut self) {
         self.driver.keys("ctrl-shift-p");
-        self.driver.type_text("manage agents");
+        self.driver.type_text("open agents page");
         self.driver.keys("enter");
     }
 

@@ -71,7 +71,7 @@ fn the_line_comes_after_half_a_second_and_says_which_file() {
     };
     assert_eq!(
         s.line("t1", "Box", 1500),
-        line("Sending b.png to Box, 2 of 3", Some(43))
+        line("Sending b.png to Box, 2 of 3…", Some(43))
     );
     assert_eq!(s.line("t2", "Box", 1500), line("d waits to be sent to Box", None));
     assert_eq!(s.line("t3", "Box", 1500), None);

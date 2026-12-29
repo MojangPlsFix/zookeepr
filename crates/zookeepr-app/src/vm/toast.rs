@@ -164,7 +164,7 @@ mod tests {
             kind: Kind::Blocked,
             env: "wsl:Ubuntu".into(),
             terminal: Some("t1".into()),
-            title: "ui-mockups needs input".into(),
+            title: "ui-mockups waits for you".into(),
             body: "Allow <edit> to \"docs/PLAN.md\" & 'more'?".into(),
             attribution: attribution.map(str::to_owned),
             route,
@@ -178,7 +178,7 @@ mod tests {
         let logo = "file:///C:/zk/zookeepr-toast.png";
         assert_eq!(
             toast_xml(&toast(Route::AumidIconUri, attribution), logo),
-            "<toast><visual><binding template=\"ToastGeneric\"><text>ui-mockups needs input</text>\
+            "<toast><visual><binding template=\"ToastGeneric\"><text>ui-mockups waits for you</text>\
              <text>Allow &lt;edit&gt; to &quot;docs/PLAN.md&quot; &amp; &apos;more&apos;?</text>\
              <text placement=\"attribution\">Claude Code · zookeepr · WSL · Ubuntu</text></binding></visual></toast>"
         );

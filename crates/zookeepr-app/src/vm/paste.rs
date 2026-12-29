@@ -221,12 +221,12 @@ pub enum Refusal {
 impl std::fmt::Display for Refusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Refusal::Control => f.write_str("Can't paste a path that holds a control character."),
+            Refusal::Control => f.write_str("Cannot paste a path that holds a control character."),
             Refusal::OtherDistro { distro, target } => {
-                write!(f, "Can't paste a file from {distro} into a terminal in {target}.")
+                write!(f, "Cannot paste a file from {distro} into a terminal in {target}.")
             }
-            Refusal::Unreachable { path, target } => write!(f, "Can't paste {path}: {target} can't reach it."),
-            Refusal::Cmd { path } => write!(f, "Can't paste {path} into cmd: it would change its % ! ^ or \"."),
+            Refusal::Unreachable { path, target } => write!(f, "Cannot paste {path}: {target} cannot reach it."),
+            Refusal::Cmd { path } => write!(f, "Cannot paste {path} into cmd: it would change its % ! ^ or \"."),
         }
     }
 }
@@ -372,9 +372,9 @@ pub enum ImageError {
 impl std::fmt::Display for ImageError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            ImageError::Unsupported => f.write_str("Can't paste this kind of image."),
-            ImageError::Decode(err) => write!(f, "Can't read the image on the clipboard: {err}"),
-            ImageError::TooLarge(max) => write!(f, "Can't paste the image: it is larger than {} MiB.", max >> 20),
+            ImageError::Unsupported => f.write_str("Cannot paste this kind of image."),
+            ImageError::Decode(err) => write!(f, "Cannot read the image on the clipboard: {err}"),
+            ImageError::TooLarge(max) => write!(f, "Cannot paste the image: it is larger than {} MB.", max >> 20),
         }
     }
 }

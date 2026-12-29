@@ -144,7 +144,7 @@ fn blocked_raises_toast_when_not_watched() {
         )
         .expect("a toast");
     assert_eq!(toast.kind, Kind::Blocked);
-    assert_eq!(toast.title, "ui-mockups needs input");
+    assert_eq!(toast.title, "ui-mockups waits for you");
     assert_eq!(
         (toast.env.as_str(), toast.terminal.as_deref()),
         (UBUNTU, Some("t_updateuiplan"))
@@ -510,7 +510,7 @@ fn toast_text_sanitised() {
     let mut n = notifier();
     let blocked = n.on_attention(UBUNTU, &attention("t_1", AttentionReason::Blocked), facts(Some(&s), 0));
     let blocked = blocked.expect("a toast");
-    assert_eq!(blocked.title, "ui -mockups needs input");
+    assert_eq!(blocked.title, "ui -mockups waits for you");
     assert_eq!(blocked.body, "Fix tests");
     assert_eq!(blocked.attribution.as_deref(), Some("Codex · zookeepr · WSL  · Ubuntu"));
     let n2 = n.on_notify(
@@ -580,7 +580,7 @@ fn attention_before_the_tab_is_listed_waits_for_it() {
     assert!(n.has_deferred());
     let toasts = n.retry_deferred(|_, _| facts(Some(&all[2]), 10_999));
     assert_eq!(toasts.len(), 1);
-    assert_eq!(toasts[0].title, "Login rework needs input");
+    assert_eq!(toasts[0].title, "Login rework waits for you");
     assert!(!n.has_deferred());
     // Too late: dropped.
     assert_eq!(n.on_attention(UBUNTU, &blocked, facts(None, 20_000)), None);
@@ -718,12 +718,12 @@ fn ac_tray_17_payloads_follow_the_copy_templates() {
         .collect();
     let want = [
         (
-            "ui-mockups needs input",
+            "ui-mockups waits for you",
             "Allow edit to docs/PLAN.md?",
             "Claude Code · zookeepr · WSL · Ubuntu",
         ),
         (
-            "ui-mockups needs input",
+            "ui-mockups waits for you",
             "Allow edit to docs/PLAN.md?",
             "Claude Code · zookeepr · WSL · Ubuntu",
         ),
@@ -738,7 +738,7 @@ fn ac_tray_17_payloads_follow_the_copy_templates() {
             "Codex · zookeepr · WSL · Ubuntu",
         ),
         (
-            "herdr-app needs input",
+            "herdr-app waits for you",
             "Write the plan to PLAN.md?",
             "omp · herdr-app · WSL · Ubuntu",
         ),

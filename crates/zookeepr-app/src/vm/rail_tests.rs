@@ -282,14 +282,14 @@ fn ac_rail_13_tooltips() {
     input.distros[1].state = EnvState::Starting;
     input.notes.insert(
         "wsl:Ubuntu".into(),
-        "Terminals in Ubuntu won't survive closing WSL windows".into(),
+        "Terminals in Ubuntu end when its WSL windows close.".into(),
     );
     let model = RailModel::build(&input);
     assert_eq!(model.envs[2].tooltip.title, "WSL · Arch (starting)");
     assert_eq!(model.envs[2].tooltip.note, None);
     assert_eq!(
         model.envs[1].tooltip.note.as_deref(),
-        Some("Terminals in Ubuntu won't survive closing WSL windows")
+        Some("Terminals in Ubuntu end when its WSL windows close.")
     );
 }
 

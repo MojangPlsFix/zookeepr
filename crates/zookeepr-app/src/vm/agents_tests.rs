@@ -247,7 +247,6 @@ fn harness_and_status_of_a_session() {
     // An empty message is none.
     assert_eq!(sessions(&[arch().lists()])[0].msg, None);
     assert_eq!(by("t_plan").agent_tooltip(), "Claude Code · ui-mockups");
-    assert_eq!(by("t_plan").attention_tooltip(), "Open ui-mockups · Claude Code");
 }
 
 /// AC-AGENT-48 (panel): a shell tab whose agent is gone keeps a status record the daemon emptied (no word, `app`

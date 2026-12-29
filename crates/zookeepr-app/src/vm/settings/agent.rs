@@ -181,13 +181,13 @@ impl Named {
                 };
                 Some((
                     ErrorCode::NeedsUser,
-                    format!("“{title}” is the user's to change: it {why}"),
+                    format!("{title} is the user's to change: it {why}"),
                     format!("he changes it in zookeepr's settings under {section}, or in config.toml"),
                 ))
             }
             Right::Command(command) => Some((
                 ErrorCode::BadRequest,
-                format!("“{title}” has a command of its own"),
+                format!("{title} has a command of its own"),
                 command.to_owned(),
             )),
         }
@@ -245,7 +245,7 @@ impl Settings<'_> {
                 json!(self.shortcuts.now(action)),
                 json!(chords(&Keymap::defaults(), action)),
                 json!("a shortcut such as Ctrl+Shift+Y, or none"),
-                format!("The shortcut of “{}”.", plain_title(title)),
+                format!("The shortcut of {}.", plain_title(title)),
             ),
         };
         let instead = named.refusal().map(|(_, why, hint)| format!("{why}; {hint}"));
@@ -337,11 +337,11 @@ pub fn changed(who: &str, path: &str, (old, new): (&str, &str), shortcuts: &Shor
 }
 
 fn setting_changed(who: &str, title: &str, old: &str, new: &str) -> String {
-    format!("{who} changed the setting “{title}” from {old} to {new}.")
+    format!("{who} changed the setting {title} from {old} to {new}.")
 }
 
 fn shortcut_changed(who: &str, title: &str, old: &str, new: &str) -> String {
-    format!("{who} changed the shortcut of “{title}” from {old} to {new}.")
+    format!("{who} changed the shortcut of {title} from {old} to {new}.")
 }
 
 #[cfg(test)]

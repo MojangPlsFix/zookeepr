@@ -547,8 +547,8 @@ fn ac_config_13_the_controls_have_roles_and_names(cx: &mut gpui::TestAppContext)
             "Notifications",
             &[
                 ("A long command ended", "Switch"),
-                ("When an agent asks: Owl", "Button"),
-                ("Volume of the sounds: 100 %", "Button"),
+                ("When an agent waits for you: Owl", "Button"),
+                ("Volume of the sounds: 100%", "Button"),
             ],
         ),
         ("Terminal", &[("Font size: 13 px", "Button")]),

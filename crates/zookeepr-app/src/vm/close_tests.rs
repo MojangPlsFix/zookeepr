@@ -69,10 +69,10 @@ fn working_and_blocked_agents_ask_with_the_mockup_copy() {
     );
     assert_eq!(d.confirm, "Close tab");
     let d = confirm(tab_close(&facts(Harness::Claude, Some(TabStatus::Blocked), None)));
-    assert_eq!(d.title, "Close a blocked agent?");
+    assert_eq!(d.title, "Close an agent that waits for you?");
     assert_eq!(
         d.body,
-        "Claude Code is waiting for input in Login rework. Closing the tab stops it."
+        "Claude Code waits for you in Login rework. Closing the tab stops it."
     );
     for status in [
         None,
@@ -129,13 +129,13 @@ fn a_refused_restart_says_why_it_asks() {
         ),
         (
             Some(TabStatus::Blocked),
-            "Restart a blocked agent?",
-            "is waiting for input in",
+            "Restart an agent that waits for you?",
+            "waits for you in",
         ),
         (
             Some(TabStatus::Error),
-            "Restart a blocked agent?",
-            "is waiting for input in",
+            "Restart an agent that waits for you?",
+            "waits for you in",
         ),
         (
             Some(TabStatus::Idle),
@@ -294,9 +294,9 @@ fn dialog_key_from_chord_is_exact() {
 fn exit_zero_closes_other_exits_stay() {
     assert_eq!(on_exit(Some(0)), ExitOutcome::CloseTab);
     for (code, text) in [
-        (Some(1), "Exited with code 1"),
-        (Some(-1), "Exited with code -1"),
-        (None, "Exited"),
+        (Some(1), "Exited with code 1."),
+        (Some(-1), "Exited with code -1."),
+        (None, "Exited."),
     ] {
         assert_eq!(
             on_exit(code),
@@ -486,7 +486,7 @@ fn a_job_behind_an_agent_asks() {
     assert_eq!(behind(Some(TabStatus::Idle)), "Close a running program?");
     assert_eq!(behind(None), "Close a running program?");
     assert_eq!(behind(Some(TabStatus::Working)), "Close a working agent?");
-    assert_eq!(behind(Some(TabStatus::Blocked)), "Close a blocked agent?");
+    assert_eq!(behind(Some(TabStatus::Blocked)), "Close an agent that waits for you?");
     // A program in a shell that reports a status is one all the same.
     let shell = tab_close(&facts(Harness::Shell, Some(TabStatus::Working), Some("npm")));
     assert_eq!(confirm(shell).title, "Close a running program?");

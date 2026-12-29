@@ -108,7 +108,7 @@ fn a_stopped_environment_has_its_line_and_is_not_read() {
     let mut starting = rail();
     starting[2].state = EnvState::Starting;
     let page = Page::open(&starting);
-    assert_eq!(body(&page, "wsl:Arch"), &Body::Starting("Starting Arch".into()));
+    assert_eq!(body(&page, "wsl:Arch"), &Body::Starting("Starting Arch…".into()));
     assert_eq!(page.connected(), ["native", "wsl:Ubuntu"]);
     assert!(page.stops().is_empty());
 }
@@ -476,7 +476,7 @@ fn sync_reads_a_newly_connected_environment() {
     let mut envs = rail();
     envs[2].state = EnvState::Starting;
     assert!(page.sync(&envs).is_empty());
-    assert_eq!(body(&page, "wsl:Arch"), &Body::Starting("Starting Arch".into()));
+    assert_eq!(body(&page, "wsl:Arch"), &Body::Starting("Starting Arch…".into()));
     // Its core welcomed: the section waits for its status, which is the one read.
     envs[2].state = EnvState::Connected;
     assert_eq!(page.sync(&envs), ["wsl:Arch"]);
@@ -793,7 +793,7 @@ fn an_environment_that_is_not_connected_is_asked_for_by_its_name() {
         line("wsl:Arch", "WSL · Work", stopped),
         "Start Work to set up its agents"
     );
-    assert_eq!(line("wsl:Arch", "WSL · Work", starting), "Starting Work");
+    assert_eq!(line("wsl:Arch", "WSL · Work", starting), "Starting Work…");
     for state in [stopped, EnvState::Away] {
         assert_eq!(line("ssh:b", "SSH · Bee", state), "Connect to Bee to set up its agents");
     }

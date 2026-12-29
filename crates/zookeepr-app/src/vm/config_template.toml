@@ -21,7 +21,7 @@
 # Scrollback kept per terminal, enforced in the daemon.
 #scrollback_lines = 10000
 #scrollback_max_bytes = 8388608
-# Programs may put text on the clipboard (OSC 52), at most 1 MiB; they can never read it. A program can so replace
+# Programs may put text on the clipboard (OSC 52), at most 1 MB; they can never read it. A program can so replace
 # what you copied.
 #clipboard_write = true
 # Text is copied as soon as the mouse has selected it.
@@ -89,7 +89,7 @@
 [notify]
 # Operating system toasts for agents that need attention, and for the rest below.
 #os_toasts = true
-# Which of them: an agent asks, is done, hit an error; a command you started ran longer than 30 s and ended.
+# Which of them: an agent waits for you, is done, hit an error; a command you started ran longer than 30 s and ended.
 #asks = true
 #done = true
 #failed = true

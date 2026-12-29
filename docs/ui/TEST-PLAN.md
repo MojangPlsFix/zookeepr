@@ -553,7 +553,7 @@ Setup for all of them:
 
 **MAN-TOAST-WIN (installed build: `install.ps1` created the Start-menu shortcut with the AUMID)**
 1. Run fixture `s-notify` and close the window to the tray.
-2. Run `zookeepr-app --fixture-emit s-notify:blocked`. Expect within 2 s: a toast whose header shows the Huddle icon and "zookeepr", the title "ui-mockups needs input", the body "Allow edit to docs/PLAN.md?" and the attribution "Claude Code · zookeepr · WSL · Ubuntu". This is the same content as `f3-tray-toast`. Record which icon route the app logged (`aumid_icon_uri` when the registry `IconUri` was verified, else `app_logo_override`; AC-TRAY-19) and that the header icon is Huddle either way.
+2. Run `zookeepr-app --fixture-emit s-notify:blocked`. Expect within 2 s: a toast whose header shows the Huddle icon and "zookeepr", the title "ui-mockups waits for you", the body "Allow edit to docs/PLAN.md?" and the attribution "Claude Code · zookeepr · WSL · Ubuntu". This is the same content as `f3-tray-toast`. Record which icon route the app logged (`aumid_icon_uri` when the registry `IconUri` was verified, else `app_logo_override`; AC-TRAY-19) and that the header icon is Huddle either way.
 3. Run step 2's emit command twice within 3 s. Expect: exactly one toast.
 4. Click the toast. Expect: the window opens on WSL · Ubuntu › zookeepr › ui-mockups with the "Update UI plan" tab active.
 5. Set `notify.os_toasts = false`, Reload config, and repeat step 2. Expect: no toast.

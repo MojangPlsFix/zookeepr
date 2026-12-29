@@ -83,7 +83,7 @@ fn an_agent_changes_looks_and_amounts_alone() {
         let refused = |path| may_change(path, s.shortcuts).unwrap_err();
         let shell = refused("shell.unix");
         assert_eq!(shell.code, ErrorCode::NeedsUser);
-        assert!(shell.message.contains("“Shell on Linux” is the user's"), "{shell:?}");
+        assert!(shell.message.contains("Shell on Linux is the user's"), "{shell:?}");
         assert!(shell.hint.unwrap().contains("under Terminal"));
         let hidden = refused("environments.hidden");
         assert_eq!(hidden.code, ErrorCode::BadRequest);
@@ -212,11 +212,11 @@ fn the_user_reads_what_was_changed_and_what_it_was() {
         let told = |path, new| changed("W", path, (&words(path), new), s.shortcuts);
         assert_eq!(
             told("terminal.font_size", "15 px"),
-            "W changed the setting “Font size” from 13 px to 15 px."
+            "W changed the setting Font size from 13 px to 15 px."
         );
         assert_eq!(
             told("keys.tab.new", "none"),
-            "W changed the shortcut of “New tab” from Ctrl+Shift+T to none."
+            "W changed the shortcut of New tab from Ctrl+Shift+T to none."
         );
     });
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/ui/ui-spec.toml");

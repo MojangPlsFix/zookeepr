@@ -441,11 +441,17 @@ impl Opened {
 }
 
 fn metric(name: &str) -> f32 {
-    let dialog = Spec::get().raw["metrics"]["dialog"]
-        .as_table()
-        .expect("[metrics.dialog]");
-    dialog[name]
+    metric_of("dialog", name)
+}
+
+fn button_metric(name: &str) -> f32 {
+    metric_of("button", name)
+}
+
+fn metric_of(table: &str, name: &str) -> f32 {
+    let value = &Spec::get().raw["metrics"][table][name];
+    value
         .as_float()
-        .or_else(|| dialog[name].as_integer().map(|i| i as f64))
+        .or_else(|| value.as_integer().map(|i| i as f64))
         .expect(name) as f32
 }

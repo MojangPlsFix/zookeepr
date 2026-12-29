@@ -128,7 +128,7 @@ fn ac_tray_15_18_21_tray_only_toast_and_click_open_the_exact_tab() {
     let toast = &state["toasts"][0];
     assert_eq!(toast["kind"], "blocked", "{toast}");
     assert_eq!(toast["terminal"], blocked.as_str(), "{toast}");
-    assert_eq!(toast["title"], "claude-b needs input", "{toast}");
+    assert_eq!(toast["title"], "claude-b waits for you", "{toast}");
     assert_eq!(toast["body"], MSG, "{toast}");
     let attribution = toast["attribution"].as_str().expect("attribution");
     assert!(attribution.starts_with("Claude Code · "), "{toast}");
@@ -137,7 +137,7 @@ fn ac_tray_15_18_21_tray_only_toast_and_click_open_the_exact_tab() {
         assert_eq!(toast["route"], "fdo_app_icon", "{toast}");
         let call = wait_for("one Notify", PATIENCE, || host.0.notify_calls().into_iter().next());
         assert_eq!(call.app_name, "zookeepr");
-        assert_eq!(call.summary, "claude-b needs input");
+        assert_eq!(call.summary, "claude-b waits for you");
         assert_eq!(call.body, format!("{MSG}\n{attribution}"));
         assert!(call.actions.iter().any(|a| a == "default"), "{call:?}");
         let icon = call.app_icon.strip_prefix("file://").expect("a file URI app_icon");
@@ -321,7 +321,7 @@ fn ac_tray_30_a_row_opens_its_tab_and_settings_open_from_the_tray() {
     report(&inst, &blocked, &ctl, "blocked");
     let state = app.wait(json!({"path": "$.tray.attention", "eq": true}));
     assert_eq!(
-        state["tray"]["tooltip"], "zookeepr · 1 blocked · 1 working",
+        state["tray"]["tooltip"], "zookeepr · 1 waits for you · 1 working",
         "{state:#}"
     );
     let row = state["tray_menu"][0].as_str().expect("a row").to_owned();
@@ -334,13 +334,13 @@ fn ac_tray_30_a_row_opens_its_tab_and_settings_open_from_the_tray() {
         "1 working",
         "-",
         "Open zookeepr",
-        "Settings",
+        "Open settings",
         "-",
         "Quit zookeepr (stops terminals)",
     ];
     assert_eq!(rest, want, "{state:#}");
 
-    click_row(&mut app, &host, "Settings");
+    click_row(&mut app, &host, "Open settings");
     app.wait(json!({"path": "$.window_open", "eq": true}));
     settings_page(&mut app, true);
     app.window_close();
@@ -350,7 +350,7 @@ fn ac_tray_30_a_row_opens_its_tab_and_settings_open_from_the_tray() {
     app.wait(json!({"path": "$.window_open", "eq": true}));
     app.wait(json!({"path": "$.active_tab", "eq": blocked}));
     // Reading it does not answer it: the row stays, and leads back from another place.
-    click_row(&mut app, &host, "Settings");
+    click_row(&mut app, &host, "Open settings");
     settings_page(&mut app, true);
     click_row(&mut app, &host, &row);
     settings_page(&mut app, false);

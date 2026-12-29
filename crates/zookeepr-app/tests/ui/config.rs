@@ -7,7 +7,7 @@ use crate::harness::{Scenario, case, config::MemConfig, render::Driver};
 use crate::state_banner::assert_banner_layout;
 
 const BANNER: &str = "term.banner:config";
-const TEXT: &str = "config.toml, line 2: font_size must be a number, not \"big\". Using 13. +1 more";
+const TEXT: &str = "config.toml, line 2: font_size must be a number, not \"big\". Using 13. And 1 more.";
 
 /// The scene's `config.toml`.
 pub(crate) fn file(d: &mut Driver) -> MemConfig {
@@ -44,10 +44,10 @@ fn ac_config_01_the_banner_names_the_problem_until_it_is_fixed_or_dismissed() {
                 &dump,
                 "config",
                 TEXT,
-                &["Open config".to_owned(), "Dismiss".to_owned()],
+                &["Open config file".to_owned(), "Dismiss".to_owned()],
             );
 
-            d.click("term.banner.action:Open config");
+            d.click("term.banner.action:Open config file");
             assert!(banner(&mut d).is_some(), "opening the file does not hide its problem");
             d.click("term.banner.action:Dismiss");
             assert_eq!(banner(&mut d), None);

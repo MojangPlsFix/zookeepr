@@ -361,21 +361,16 @@ fn ac_modal_12_buttons_right_aligned_with_borders() {
                 modal.right() - 1.0 - metric("modal", "padding"),
                 "right-aligned",
             );
-            near(
-                &shot,
-                save.x - cancel.right(),
-                metric("modal", "buttons_gap"),
-                "buttons_gap",
-            );
+            near(&shot, save.x - cancel.right(), metric("button", "gap"), "buttons_gap");
             near(&shot, cancel.y, save.y, "one row");
             near(
                 &shot,
                 cancel.y - colours.bottom(),
-                metric("modal", "buttons_margin_top"),
+                metric("button", "margin_top"),
                 "buttons_margin_top",
             );
-            shot.assert_height("modal.btn:cancel", metric("modal", "button_height"));
-            shot.assert_height("modal.btn:primary", metric("modal", "button_height"));
+            shot.assert_height("modal.btn:cancel", metric("button", "height"));
+            shot.assert_height("modal.btn:primary", metric("button", "height"));
             let dump = app.driver.text_dump();
             let (cancel_text, save_text) = (copy("modal_cancel"), copy("modal_save"));
             assert_eq!(
@@ -398,7 +393,7 @@ fn ac_modal_12_buttons_right_aligned_with_borders() {
                     &cancel_text,
                     role("button", "weight") as u16,
                     role("button", "size"),
-                    color("muted"),
+                    color("fg"),
                 );
                 assert_text_ink(
                     &shot,

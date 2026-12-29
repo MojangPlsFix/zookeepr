@@ -31,7 +31,7 @@ fn what_cannot_be_sent_is_refused_with_its_reason() {
     assert_eq!(why(&[small; 33]).as_deref(), Some("at most 32 files go at once"));
     assert_eq!(
         why(&[small, Kind::File(max + 1)]).as_deref(),
-        Some("f1 is larger than 1 GiB")
+        Some("f1 is larger than 1 GB")
     );
     assert_eq!(
         why(&[small, Kind::Folder]).as_deref(),
@@ -40,7 +40,7 @@ fn what_cannot_be_sent_is_refused_with_its_reason() {
     assert_eq!(why(&[Kind::Other]).as_deref(), Some("f0 is not a file"));
     assert_eq!(
         why(&[Kind::File(max), small]).as_deref(),
-        Some("together they are larger than 1 GiB")
+        Some("together they are larger than 1 GB")
     );
     assert_eq!(MAX_BYTES * 4, zookeepr_proto::terminal::PUT_FILES_MAX);
 }
@@ -80,7 +80,7 @@ fn what_gives_an_upload_up_is_no_part() {
     assert_eq!(base64::decode(&part.data), None);
     assert_eq!((part.total, part.name), (None, None));
     let picture = crate::vm::paste::ImageError::TooLarge(MAX_PICTURE).to_string();
-    assert_eq!(picture, "Can't paste the image: it is larger than 64 MiB.");
+    assert_eq!(picture, "Cannot paste the image: it is larger than 64 MB.");
 }
 
 /// How long parts of `pace` keep a connection of `rate` bytes a second and `way` ms there and back, and their sizes.

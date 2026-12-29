@@ -35,7 +35,7 @@ Other ways to install, and what your system needs: [Install](#install).
 <table>
 <tr><td width="52%">
 
-**It tells you which agent needs you.** A blocked agent goes to the top of the panel with its question, a finished one stays until you look, and the rail counts them. Agents you are not looking at notify you when they block, fail or finish.
+**It tells you which agent needs you.** One that waits for you goes to the top of the panel with its question, a finished one stays until you look, and the rail counts them. Agents you are not looking at notify you when they wait for you, fail or finish.
 
 </td><td><img src="docs/assets/attention.png" width="200" alt="The Attention section"> <img src="docs/assets/agents-list.png" width="200" alt="The Agents list with every status"></td></tr>
 <tr><td>
@@ -261,7 +261,7 @@ A server works like a WSL distro: it has its own projects, terminals, agents and
 
 **From two computers.** Both show the same projects and terminals, and both get the notifications. A terminal is open on one of them at a time: open it on the other and the first one says so, with **Show it here**. Quitting on one changes nothing for the other. `zookeepr core stop --force` in a terminal of the server stops them for both; each then shows that and offers **Start again**.
 
-**Files.** Paste a picture or drop files into a terminal there: zookeepr sends them and types their path. Up to 32 files and 1 GiB go at once, but no folders. If it takes a moment, a line over the terminal shows how far it is, with **Cancel**; you can go on typing meanwhile. The files are deleted when you close the terminal.
+**Files.** Paste a picture or drop files into a terminal there: zookeepr sends them and types their path. Up to 32 files and 1 GB go at once, but no folders. If it takes a moment, a line over the terminal shows how far it is, with **Cancel**; you can go on typing meanwhile. The files are deleted when you close the terminal.
 
 **Limits:**
 
@@ -282,7 +282,7 @@ Only `Ctrl+Shift+<key>`, `Ctrl+Tab` / `Ctrl+Shift+Tab` and the zoom keys are tak
 | `Ctrl+Shift+P` | Command palette: every action, with its key |
 | `Ctrl+Shift+T` | New tab (a chooser; Enter repeats the last kind) |
 | `Ctrl+Shift+1` … `5` | New shell / Claude Code / Codex / omp / Pi tab in the current worktree (only programs found on `PATH`); OpenCode has no key of its own until you give `tab.new_opencode` one |
-| `Ctrl+Shift+W` | Close tab (asks first if its agent is working or blocked) |
+| `Ctrl+Shift+W` | Close tab (asks first if its agent works or waits for you) |
 | `Ctrl+Shift+R` | Open the tab again that you closed last |
 | `Ctrl+Tab`, `Ctrl+Shift+Tab` | Next, previous tab (left to right, like a browser) |
 | `Ctrl+Shift+]`, `Ctrl+Shift+[` | Next, previous worktree |
@@ -301,11 +301,11 @@ Only `Ctrl+Shift+<key>`, `Ctrl+Tab` / `Ctrl+Shift+Tab` and the zoom keys are tak
 | `Ctrl+=` / `Ctrl++`, `Ctrl+-`, `Ctrl+0` | Zoom the terminal text in, out, back to 100 % (`Ctrl`+wheel too) |
 | `F11` | Full screen, and back |
 
-Without a mouse: in a list, arrows move, Enter opens, Esc leaves, `[`/`]` switch environment, Delete removes, `Ctrl+Shift+↑`/`↓` reorder. The palette also holds actions without a key: `Add project…`, `Rename tab…`, `Mark everything as read`, `Copy path of worktree`, `Previous prompt`, `Next prompt`, `Open config`, `Reload config`, `Manage agents`, `Set up all agents`, `Open logs folder`.
+Without a mouse: in a list, arrows move, Enter opens, Esc leaves, `[`/`]` switch environment, Delete removes, `Ctrl+Shift+↑`/`↓` reorder. The palette also holds actions without a key: `Add project…`, `Rename tab…`, `Mark everything as read`, `Copy path of worktree`, `Previous prompt`, `Next prompt`, `Open config file`, `Reload config`, `Open agents page`, `Set up all agents`, `Open logs folder`.
 
 ### Changing keys with `[keys]`
 
-Some programs use the same chords. Pi on Linux uses `Ctrl+Shift+P` and `Ctrl+Shift+O`, which are zookeepr's palette and search; programs that use `Ctrl+-`, `Ctrl+0` or `Ctrl+=` collide with zoom, and programs that read `Ctrl+V` (Vim's block selection, a literal-next key) get a paste. With an image on the clipboard, a paste saves it next to the terminal and pastes its path, which Claude Code, Codex, omp, Pi and OpenCode attach; with nothing pasteable, `Ctrl+V` reaches the program as `^V`. Rebind the zookeepr side in `config.toml` (palette › `Open config`; `Reload config` or refocusing the window applies it). The file has a `[keys]` table already: put your lines into that one, a second one is an error:
+Some programs use the same chords. Pi on Linux uses `Ctrl+Shift+P` and `Ctrl+Shift+O`, which are zookeepr's palette and search; programs that use `Ctrl+-`, `Ctrl+0` or `Ctrl+=` collide with zoom, and programs that read `Ctrl+V` (Vim's block selection, a literal-next key) get a paste. With an image on the clipboard, a paste saves it next to the terminal and pastes its path, which Claude Code, Codex, omp, Pi and OpenCode attach; with nothing pasteable, `Ctrl+V` reaches the program as `^V`. Rebind the zookeepr side in `config.toml` (palette › `Open config file`; `Reload config` or refocusing the window applies it). The file has a `[keys]` table already: put your lines into that one, a second one is an error:
 
 ```toml
 [keys]
@@ -360,10 +360,10 @@ The tray menu also names the agents that need you, longest waiting first; a clic
 
 ## Auto-resume
 
-Terminals keep running when the core restarts, is upgraded or crashes: a small PTY holder process runs every terminal's program (a planned restart keeps the exact screen; after a crash the screen is rebuilt from the last 1 MiB of output). After a reboot, a holder that died, **Quit zookeepr** or `zookeepr core stop`, the next start brings back what was running:
+Terminals keep running when the core restarts, is upgraded or crashes: a small PTY holder process runs every terminal's program (a planned restart keeps the exact screen; after a crash the screen is rebuilt from the last 1 MB of output). After a reboot, a holder that died, **Quit zookeepr** or `zookeepr core stop`, the next start brings back what was running:
 
 - **Shells** start again in the directory they were last in.
-- **Agents** start again with the agent's own resume command and the session it had (`claude --resume`, `codex resume`, `omp --resume`, `pi --session`, `opencode --session`, in the worktree). Shells start first, then agents two at a time, most recently active first. Agents you started by hand in a tab come back too, once they are set up: zookeepr asks "Set up your agents?" at the first start and adds a small session hook to each agent's own config (Claude Code and Codex `SessionStart` hooks, an omp and Pi extension, an OpenCode plugin) and the skill below. **Manage agents** in the palette shows it per environment and removes it again; `harness_hooks = false` under `[resume]` allows no hooks at all. The resume command always comes from zookeepr's built-in table, never from a terminal or a repository.
+- **Agents** start again with the agent's own resume command and the session it had (`claude --resume`, `codex resume`, `omp --resume`, `pi --session`, `opencode --session`, in the worktree). Shells start first, then agents two at a time, most recently active first. Agents you started by hand in a tab come back too, once they are set up: zookeepr asks "Set up your agents?" at the first start and adds a small session hook to each agent's own config (Claude Code and Codex `SessionStart` hooks, an omp and Pi extension, an OpenCode plugin) and the skill below. **Open agents page** in the palette shows it per environment and removes it again; `harness_hooks = false` under `[resume]` allows no hooks at all. The resume command always comes from zookeepr's built-in table, never from a terminal or a repository.
 - **Other commands** come back as a fresh shell that says the command ended; they are not run again.
 - Programs that exited, agents you ended, tabs you closed and everything stopped by `zookeepr core stop --no-resume` or an uninstall do not resume.
 
@@ -384,11 +384,11 @@ After a reboot, zookeepr resumes your agents when you open it; on Windows it als
 
 ## Agents
 
-`zookeepr` is on `PATH` inside every terminal that zookeepr opens and, as a rule, in all your others. Try `zookeepr status`, `zookeepr terminal list`, `zookeepr agent spawn --help`, and `zookeepr skill`, which prints a guide an agent can read. Nothing is written into your agents' folders until you agree: **Manage agents** or **Set up all agents** in the palette, or `zookeepr skill install` for the skill alone.
+`zookeepr` is on `PATH` inside every terminal that zookeepr opens and, as a rule, in all your others. Try `zookeepr status`, `zookeepr terminal list`, `zookeepr agent spawn --help`, and `zookeepr skill`, which prints a guide an agent can read. Nothing is written into your agents' folders until you agree: **Open agents page** or **Set up all agents** in the palette, or `zookeepr skill install` for the skill alone.
 
 **Settings › Agents** shows which agents have a newer version and updates them with their own updaters. One with open sessions is updated once they are idle, and they come back in the same tabs.
 
-Notifications (Windows toasts, `org.freedesktop.Notifications` on Linux) appear when an agent that you are not looking at is blocked, fails or finishes; clicking one opens its tab. So does the end of a command you typed that ran longer than 30 seconds. Choose which of them come, and a sound for each, under **Notifications** on the settings page, or turn all off with `os_toasts = false` under `[notify]`.
+Notifications (Windows toasts, `org.freedesktop.Notifications` on Linux) appear when an agent that you are not looking at waits for you, fails or finishes; clicking one opens its tab. So does the end of a command you typed that ran longer than 30 seconds. Choose which of them come, and a sound for each, under **Notifications** on the settings page, or turn all off with `os_toasts = false` under `[notify]`.
 
 ### Pictures in the terminal
 
@@ -401,7 +401,7 @@ Four things to know:
 - **tmux inside zookeepr** keeps pictures to itself: a program there leaves an empty place. For omp, put `set -g allow-passthrough on` in `~/.tmux.conf`. To get text instead, set `PI_FORCE_IMAGE_PROTOCOL=none` for omp or `PI_IMAGE_PROTOCOL=none` for Pi before you start it in tmux.
 - **Another editor or terminal started from zookeepr** (`code .`): omp in it leaves empty places too, because it was told that its terminal shows pictures. Start it from elsewhere, or with `env -u PI_FORCE_IMAGE_PROTOCOL code .`.
 - **`ssh` typed into a terminal:** omp and Pi on the other side do not know that zookeepr shows pictures and write text. Add the server to zookeepr instead, or set `PI_FORCE_IMAGE_PROTOCOL=kitty` and `PI_KITTY_PLACEHOLDERS=1` (omp) or `PI_IMAGE_PROTOCOL=kitty` (Pi) there.
-- **Limits:** a picture has up to 32 MiB and 40 million pixels, and a terminal keeps 32 MiB of them; older ones go first and leave their place empty. Of an animation you see the first picture. Pictures a program names by a file are refused; it then sends them itself.
+- **Limits:** a picture has up to 32 MB and 40 million pixels, and a terminal keeps 32 MB of them; older ones go first and leave their place empty. Of an animation you see the first picture. Pictures a program names by a file are refused; it then sends them itself.
 
 ## Files and settings
 

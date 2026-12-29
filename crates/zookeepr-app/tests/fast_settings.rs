@@ -364,11 +364,11 @@ fn values_read_as_words_and_a_change_offers_the_default_back() {
         ("notify.sound_asks", &["Owl"]),
         ("notify.sound_done", &["None"]),
         ("notify.sound_failed", &["ding.wav"]),
-        ("notify.sound_volume", &["100 %"]),
+        ("notify.sound_volume", &["100%"]),
         ("terminal.font_size", &["15 px"]),
         ("terminal.line_height", &["1.25"]),
         ("terminal.scrollback_lines", &["10000"]),
-        ("terminal.scrollback_max_bytes", &["1.5 MiB"]),
+        ("terminal.scrollback_max_bytes", &["1.5 MB"]),
         ("shell.windows", &["Automatic", "Path"]),
         ("shell.unix", &["Automatic", "/nix/st…h-4.0/bin/fish"]),
         ("agents.codex_no_daemon", &["Automatic", "On", "Off"]),
@@ -384,7 +384,7 @@ fn values_read_as_words_and_a_change_offers_the_default_back() {
         ),
         (
             "terminal.scrollback_max_bytes",
-            "The most memory the kept lines of a terminal take. Default: 8 MiB. Applies to new terminals.",
+            "The most memory the kept lines of a terminal take. Default: 8 MB. Applies to new terminals.",
         ),
         (
             "usage.claude.poll",

@@ -446,6 +446,6 @@ fn new_worktree_lists_the_cores_branches() {
         .iter()
         .find(|i| i.id == "branch:feat/login-sso")
         .expect("local row");
-    assert_eq!(sso.end.as_deref(), Some("0m"), "a fresh tip, no counters");
+    assert_eq!(sso.end.as_deref(), Some("now"), "a fresh tip, no counters");
     assert!(p.headings(), "Local and Remote branches");
 }

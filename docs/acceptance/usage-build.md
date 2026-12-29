@@ -1140,7 +1140,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 - **Milestone:** M5
 
 #### AC-PKG-10 — Toasts use the Huddle mark
-- **Statement:** The toast identity follows D28a's conditional route, and the payload follows the UI template (`docs/ui/ui-spec.toml` `[copy]`: title `toast_title_blocked` = `{worktree} needs input`, attribution `toast_attribution` = `{harness} · {project} · {env}`).
+- **Statement:** The toast identity follows D28a's conditional route, and the payload follows the UI template (`docs/ui/ui-spec.toml` `[copy]`: title `toast_title_blocked` = `{worktree} waits for you`, attribution `toast_attribution` = `{harness} · {project} · {env}`).
   - **Windows route.** A verified registry AUMID `IconUri` (Huddle) is used first; the toast then carries no `appLogoOverride`. If `IconUri` cannot be verified, the toast carries `appLogoOverride` pointing at `icons\zookeepr-toast.png`. A unit test asserts the selected route for both injected registry states. On a clean Windows 11 VM after install, the toast shows the Huddle image and the app name "zookeepr" from the AUMID shortcut, and the Start-menu shortcut keeps the "On the terminal" icon.
   - **Linux route.** The `org.freedesktop.Notifications` `Notify` call carries the Huddle icon as `app_icon` (not `image-data`), with the template's title and attribution.
 - **Verify:** unit (Windows route selection, injected registry facts); manual (checklist: install → spawn a blocking agent → close window to tray → toast shows Huddle image and name "zookeepr"; status `human-pending` until recorded); integration (Linux: a D-Bus mock records `app_icon`, summary and body)

@@ -17,7 +17,7 @@ pub const STARTS: &str = "Starts {name}.";
 /// `copy.set_up_wanted`: before it, when a command wants the server.
 pub const WANTED: &str = "{who} wants to connect it.";
 /// `copy.set_up_running`: while it is put there.
-pub const SETTING_UP: &str = "Setting up {name}";
+pub const SETTING_UP: &str = "Setting up {name}…";
 
 /// Where the question comes from, which is where its answer goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,7 +74,7 @@ pub fn question(place: Place<'_>, from: From, who: Option<&str>) -> Dialog {
     }
 }
 
-/// `Setting up Arch`, as `Starting Arch`.
+/// `Setting up Arch…`, as `Starting Arch…`.
 pub fn setting_up(name: &str) -> String {
     SETTING_UP.replace("{name}", name)
 }

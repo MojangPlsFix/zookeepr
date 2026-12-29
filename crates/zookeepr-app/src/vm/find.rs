@@ -28,7 +28,7 @@ pub const IN_CHANGES: &str = "Find in the changes";
 pub const TOOLTIP_PREV: &str = "Previous match  Up, Shift+Enter";
 pub const TOOLTIP_NEXT: &str = "Next match  Down, Enter";
 /// `copy.find_no_text`: a picture or a PDF is on the page.
-pub const NO_TEXT: &str = "Find does not look into pictures and PDFs";
+pub const NO_TEXT: &str = "Find does not look into pictures and PDFs.";
 
 pub const fn placeholder(full_screen: bool) -> &'static str {
     if full_screen { PLACEHOLDER_SCREEN } else { PLACEHOLDER }

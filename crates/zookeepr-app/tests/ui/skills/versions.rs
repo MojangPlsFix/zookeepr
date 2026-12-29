@@ -163,7 +163,7 @@ fn ac_panel_55_a_row_says_why_it_was_not_updated() {
             assert_eq!(parts(&t.driver.capture()), [true, false, false]);
             // A core that cannot tell says nothing of sessions.
             t.versions("native", |versions| versions.older = Some(OlderCore { restart: true }));
-            let older = "Runs in “fix login” and “api”. Click “Restart core” above the terminal, then update here with them open.";
+            let older = "Runs in “fix login” and “api”. Click Restart core above the terminal, then update here with them open.";
             assert!(says(&mut t, older) && !says(&mut t, why));
             t.versions("native", |versions| versions.older = None);
             answer(&mut t, "native", json!([newer("claude", json!({}))]));

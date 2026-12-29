@@ -154,7 +154,7 @@ fn ac_state_15_start_fresh_spawns_the_agent_anew() {
             for key in ["the button", "Enter"] {
                 let (mut app, log) = open("s-resume-failed", "failed", &bytes, "t_00000001");
                 let dump = app.driver.text_dump();
-                assert!(dump.has("Could not resume"), "{:?}", dump.strings());
+                assert!(dump.has("Could not resume."), "{:?}", dump.strings());
                 let shot = app.driver.capture();
                 assert!(shot.has_id("term.banner:resume_failed"));
                 assert!(shot.has_id("term.banner.action:Start fresh") && shot.has_id("term.banner.action:Close tab"));
@@ -202,7 +202,7 @@ fn an_exited_agent_offers_resume_and_shell() {
             );
             let (mut app, log) = open("s-resume-failed", "exited", &bytes, "t_00000001");
             let dump = app.driver.text_dump();
-            assert!(dump.has("Exited with code 2"), "{:?}", dump.strings());
+            assert!(dump.has("Exited with code 2."), "{:?}", dump.strings());
             let shot = app.driver.capture();
             for action in ["Resume", "Shell", "Close tab"] {
                 assert!(shot.has_id(&format!("term.exited.action:{action}")), "{action}");

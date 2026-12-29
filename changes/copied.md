@@ -1,1 +1,1 @@
-New: A short "Copied" tells you that text of a terminal is on the clipboard.
+New: A short "Copied" tells you that what you copied is on the clipboard.

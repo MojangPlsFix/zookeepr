@@ -233,10 +233,10 @@ impl Facts<'_> {
 /// `copy.toast_title_blocked`, `toast_title_error`, `toast_title_done` with `{worktree}` = the session's label.
 fn title(reason: AttentionReason, label: &str) -> String {
     match reason {
-        AttentionReason::Blocked => format!("{label} needs input"),
+        AttentionReason::Blocked => format!("{label} waits for you"),
         AttentionReason::Error => format!("{label} hit an error"),
         AttentionReason::Done => format!("{label} is done"),
-        AttentionReason::Unknown => format!("{label} needs attention"),
+        AttentionReason::Unknown => format!("{label} needs you"),
     }
 }
 

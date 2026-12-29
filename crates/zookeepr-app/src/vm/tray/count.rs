@@ -124,8 +124,8 @@ pub fn badge(count: u32, side: usize) -> Option<Badge> {
 /// `copy.taskbar_waiting`: what a screen reader says for it.
 pub fn description(count: u32) -> String {
     match count {
-        1 => "1 agent needs you".to_owned(),
-        n => format!("{n} agents need you"),
+        1 => "1 agent waits for you".to_owned(),
+        n => format!("{n} agents wait for you"),
     }
 }
 
@@ -186,7 +186,7 @@ mod tests {
 
     #[test]
     fn it_says_how_many() {
-        assert_eq!(description(1), "1 agent needs you");
-        assert_eq!(description(12), "12 agents need you");
+        assert_eq!(description(1), "1 agent waits for you");
+        assert_eq!(description(12), "12 agents wait for you");
     }
 }

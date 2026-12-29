@@ -13,11 +13,12 @@ use super::env_chooser::{self, CONNECT, NOTICE_STARTING, NOTICE_STOPPED, Notice}
 use super::rail::EnvState;
 use super::server::{Destination, End, Server};
 use super::server_words;
+use super::sign::Sign;
 
 /// `copy.server_connecting`.
-const CONNECTING: &str = "Connecting to {name}";
+const CONNECTING: &str = "Connecting to {name}…";
 /// `copy.server_installing`: in the panel, which has the server's name above.
-const INSTALLING: &str = "Setting up, {percent} %";
+const INSTALLING: &str = "Setting up, {percent}%…";
 /// `copy.server_away`: no answer, no address, nobody listens; then a connection that ended.
 const AWAY: &str = "{name} does not answer. zookeepr keeps trying.";
 const NOT_FOUND: &str = "{name} was not found on the network. zookeepr keeps trying.";
@@ -77,6 +78,7 @@ pub enum Act {
 pub struct ServerBanner {
     /// The `ui_id` key: `term.banner:<key>`.
     pub key: &'static str,
+    pub sign: Option<Sign>,
     pub text: String,
     pub actions: Vec<(&'static str, Act)>,
 }
@@ -132,10 +134,17 @@ pub fn banner(link: &Link<'_>) -> Option<ServerBanner> {
     if link.asking || link.installing.is_some() {
         return Some(ServerBanner {
             key: "server_connecting",
+            sign: Some(Sign::Works),
             text: connecting(server.name(), link.installing),
             actions: vec![(CANCEL, Act::Disconnect)],
         });
     }
+    // The connection itself did not come about, or what was to be done over it.
+    let sign = match end {
+        End::NotSetUp => None,
+        End::Bundle(_) | End::Failed(_) | End::NotInstalled(_) | End::NewerCore => Some(Sign::Failed),
+        _ => Some(Sign::Lost),
+    };
     let own = |text| (named(text, server), CONNECT);
     let (key, (text, label)) = match end {
         End::Lost => ("server_lost", (named(LOST, server), TRY_NOW)),
@@ -154,6 +163,7 @@ pub fn banner(link: &Link<'_>) -> Option<ServerBanner> {
         End::ChangedHost(_) => {
             return Some(ServerBanner {
                 key: "server_changed",
+                sign: Some(Sign::Lost),
                 text: named(CHANGED, server),
                 actions: vec![(DETAILS, Act::Details), (TRY_AGAIN, Act::Connect)],
             });
@@ -161,6 +171,7 @@ pub fn banner(link: &Link<'_>) -> Option<ServerBanner> {
         End::Unsupported(_) => {
             return Some(ServerBanner {
                 key: "server_unsupported",
+                sign: Some(Sign::Failed),
                 text: server_words::failure(server, end),
                 actions: vec![(REMOVE, Act::Remove)],
             });
@@ -168,6 +179,7 @@ pub fn banner(link: &Link<'_>) -> Option<ServerBanner> {
         End::Same { id, .. } => {
             return Some(ServerBanner {
                 key: "server_same",
+                sign: None,
                 text: server_words::failure(server, end),
                 actions: vec![(SHOW, Act::Show(id.clone())), (REMOVE, Act::Remove)],
             });
@@ -185,6 +197,7 @@ pub fn banner(link: &Link<'_>) -> Option<ServerBanner> {
     };
     Some(ServerBanner {
         key,
+        sign,
         text,
         actions: vec![(label, Act::Connect)],
     })
@@ -194,6 +207,7 @@ pub fn banner(link: &Link<'_>) -> Option<ServerBanner> {
 pub fn gone_banner(server: &Server) -> ServerBanner {
     ServerBanner {
         key: "server_gone",
+        sign: None,
         text: server_words::failure(server, &End::Gone),
         actions: vec![(SET_UP, Act::Connect)],
     }
@@ -203,18 +217,14 @@ pub fn gone_banner(server: &Server) -> ServerBanner {
 pub fn stopped_banner(server: &Server) -> ServerBanner {
     ServerBanner {
         key: "server_stopped",
+        sign: Some(Sign::Lost),
         text: named(STOPPED, server),
         actions: vec![(START_AGAIN, Act::Connect)],
     }
 }
 
-/// [`connecting`] as a sentence of its own.
-pub fn progress(name: &str, installing: Option<u8>) -> String {
-    format!("{}…", connecting(name, installing).trim_end_matches('…'))
-}
-
 /// `copy.server_connecting`, or how much of the program is there.
-fn connecting(name: &str, installing: Option<u8>) -> String {
+pub fn connecting(name: &str, installing: Option<u8>) -> String {
     match installing {
         None => CONNECTING.replace("{name}", name),
         Some(_) => server_words::progress(name, installing),
@@ -256,6 +266,7 @@ pub fn logout_banner(server: &Server, offered: bool, linger: &Linger) -> ServerB
     };
     ServerBanner {
         key: "server_logout",
+        sign: (*linger == Linger::Asked).then_some(Sign::Works),
         text: named(&text, server),
         actions,
     }
@@ -401,10 +412,10 @@ mod tests {
         let shown = banner(&asking).expect("a banner");
         assert_eq!(
             (shown.text.as_str(), shown.actions.len()),
-            ("Connecting to Build box", 1)
+            ("Connecting to Build box…", 1)
         );
         asking.installing = Some(40);
-        assert!(banner(&asking).expect("a banner").text.contains("40 %"));
+        assert!(banner(&asking).expect("a banner").text.contains("40%"));
         // Before the first attempt ended the panel tells it, and a connected server has none.
         assert_eq!(banner(&link(&server, None, false)), None);
         asking.phase = Phase::Connected;
@@ -444,11 +455,11 @@ mod tests {
         }
         assert_eq!(
             action(EnvState::Starting, false),
-            Some(("Connecting to box".into(), None))
+            Some(("Connecting to box…".into(), None))
         );
         assert_eq!(action(EnvState::Connected, false), None);
         let installing = panel_notice("box", EnvState::Starting, Some(7), false).expect("a line");
-        assert_eq!(installing.text, "Setting up, 7 %");
+        assert_eq!(installing.text, "Setting up, 7%…");
     }
 
     /// AC-SSH-54: what becomes of the agents is told while nobody can see them.

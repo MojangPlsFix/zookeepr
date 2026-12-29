@@ -15,7 +15,7 @@ pub const MAX_FILES: usize = 32;
 /// ([`zookeepr_proto::terminal::PUT_FILES_MAX`]).
 pub const MAX_BYTES: u64 = 1 << 30;
 /// [`MAX_BYTES`] as the user reads it.
-const MAX_TEXT: &str = "1 GiB";
+const MAX_TEXT: &str = "1 GB";
 
 /// The most bytes of a clipboard picture, which is in memory as a whole.
 pub const MAX_PICTURE: usize = 64 << 20;
@@ -248,8 +248,8 @@ pub fn shown(name: &str) -> String {
 pub fn sending(names: &[String], at: usize, server: &str) -> String {
     let name = names.get(at).map(|name| shown(name)).unwrap_or_default();
     match names.len() {
-        0 | 1 => format!("Sending {name} to {server}"),
-        count => format!("Sending {name} to {server}, {} of {count}", at + 1),
+        0 | 1 => format!("Sending {name} to {server}…"),
+        count => format!("Sending {name} to {server}, {} of {count}…", at + 1),
     }
 }
 

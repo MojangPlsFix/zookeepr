@@ -42,24 +42,24 @@ impl Failed {
 
 /// `copy.notice_cloning`: how far `clone` is, with git's percentage of the step it is at.
 pub fn progress(clone: &CloneState) -> String {
-    let mut text = format!("Cloning {}…", clone.name);
+    let name = &clone.name;
     let step = match clone.step {
-        CloneStep::Connecting | CloneStep::Unknown => return text,
-        CloneStep::Receiving => "",
-        CloneStep::Unpacking => " unpacking",
-        CloneStep::Writing => " writing files",
+        CloneStep::Connecting | CloneStep::Unknown => None,
+        CloneStep::Receiving => Some(""),
+        CloneStep::Unpacking => Some(" unpacking"),
+        CloneStep::Writing => Some(" writing files"),
     };
-    if let Some(percent) = clone.percent {
-        text.push_str(&format!("{step} {percent}%"));
+    match step.zip(clone.percent) {
+        Some((step, percent)) => format!("Cloning {name},{step} {percent}%…"),
+        None => format!("Cloning {name}…"),
     }
-    text
 }
 
 /// `copy.palette_clone_restart` or `copy.palette_clone_update`: what helps where the core is from before clones; `restart`:
 /// a newer one is on offer.
 pub fn older_core(restart: bool) -> String {
     if restart {
-        format!("Click “{RESTART_CORE}” above the terminal, then add the address again.")
+        format!("Click {RESTART_CORE} above the terminal, then add the address again.")
     } else {
         "It is older than this window. Update zookeepr there, or clone in a terminal and add the folder.".to_owned()
     }
@@ -81,15 +81,15 @@ mod tests {
     fn the_notice_names_the_step_that_starts_at_zero_again() {
         assert_eq!(at("connecting", None), "Cloning zoo…");
         assert_eq!(at("receiving", None), "Cloning zoo…");
-        assert_eq!(at("receiving", Some(45)), "Cloning zoo… 45%");
-        assert_eq!(at("unpacking", Some(12)), "Cloning zoo… unpacking 12%");
-        assert_eq!(at("writing", Some(60)), "Cloning zoo… writing files 60%");
+        assert_eq!(at("receiving", Some(45)), "Cloning zoo, 45%…");
+        assert_eq!(at("unpacking", Some(12)), "Cloning zoo, unpacking 12%…");
+        assert_eq!(at("writing", Some(60)), "Cloning zoo, writing files 60%…");
         assert_eq!(at("a newer core's", Some(60)), "Cloning zoo…");
     }
 
     #[test]
     fn an_older_core_names_the_restart_only_where_it_is_on_offer() {
-        assert!(older_core(true).contains("“Restart core”"));
+        assert!(older_core(true).contains("Click Restart core"));
         assert!(!older_core(false).contains("Restart core"));
     }
 }

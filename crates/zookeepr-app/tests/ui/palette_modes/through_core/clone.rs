@@ -143,7 +143,7 @@ fn ac_state_30_an_address_asks_for_the_folder_and_opens_the_clone() {
     assert_eq!(palette_of(&mut app).expect("open").query(), "projects/");
     app.driver.keys("enter");
     app.wait("the clone's bar with git's percentage", |a| {
-        bar(a).is_some_and(|text| text.starts_with("Cloning zoo… ") && text.ends_with('%'))
+        bar(a).is_some_and(|text| text.starts_with("Cloning zoo, ") && text.ends_with("%…"))
     });
     assert!(palette_of(&mut app).is_none());
     app.new_tab_and_run("echo usable", "usable");

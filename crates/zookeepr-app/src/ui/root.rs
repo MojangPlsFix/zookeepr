@@ -36,17 +36,12 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::time::Instant;
 
-use gpui::{
-    AnyElement, AnyWindowHandle, Context, Entity, EventEmitter, FocusHandle, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div,
-    px,
-};
+use gpui::{AnyWindowHandle, Context, Entity, EventEmitter, FocusHandle, Subscription, Task, px};
 use serde_json::json;
 use zookeepr_proto::msg::TerminalInfo;
 
 use crate::conn::env::{EnvConn, Update};
 use crate::conn::{Inbox, Incoming, Wire};
-use crate::ui::theme::Hairlines as _;
 use crate::ui::window::dev_mark;
 use crate::ui::{
     close_confirm::ConfirmView,
@@ -55,8 +50,7 @@ use crate::ui::{
     rail::Rail,
     skills::SkillsView,
     tabs::{Tabs, TabsEvent},
-    test_ids::ui_id,
-    text_input, theme,
+    text_input,
     window::AppConfig,
 };
 use crate::vm::close::QuitStop;
@@ -76,6 +70,8 @@ mod app_asks;
 mod app_config;
 mod apply;
 mod ask;
+/// The bars above the terminal.
+mod bar;
 /// The cores' updates, batch by batch, and what of them is drawn.
 mod batch;
 /// Opening a closed tab again.
@@ -705,39 +701,4 @@ impl EventEmitter<RootEvent> for RootView {}
 /// A pixel metric as a whole number of px.
 fn to_u16(v: u32) -> u16 {
     u16::try_from(v).unwrap_or(u16::MAX)
-}
-
-/// A bar above the terminal (`metrics.strip.height`): the connection banner, the exited bar. Its children paint no
-/// fill, so its bottom hairline can come first.
-fn bar(window: &Window) -> gpui::Div {
-    div()
-        .relative()
-        .w_full()
-        .h(px(BANNER_HEIGHT))
-        .flex_none()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(8.0))
-        .px(px(TERM_PADDING_X))
-        .hairlines(theme::Sides::BOTTOM, theme::LINE, window)
-}
-
-/// One text action of a [`bar`], with element and `ui_id` `id`, run by `on_click`.
-fn bar_action(
-    id: String,
-    label: String,
-    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
-) -> AnyElement {
-    ui_id(
-        div()
-            .id(SharedString::from(id.clone()))
-            .flex_none()
-            .text_color(theme::FG)
-            .hover(|s| s.text_color(theme::FG_STRONG))
-            .child(label)
-            .on_click(on_click),
-        id,
-    )
-    .into_any_element()
 }

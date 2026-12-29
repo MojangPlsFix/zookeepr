@@ -124,6 +124,7 @@ fn a_servers_row_says_how_its_connection_goes() {
             installing,
             banner: banner.map(|(text, actions)| ServerBanner {
                 key: "server_any",
+                sign: None,
                 text: text.to_owned(),
                 actions: actions.to_vec(),
             }),
@@ -144,7 +145,7 @@ fn a_servers_row_says_how_its_connection_goes() {
     assert_eq!(
         told(&page(EnvState::Starting, Some(40), None)),
         (
-            "dev@a. Setting up Bee, 40 %…".to_owned(),
+            "dev@a. Setting up Bee, 40%…".to_owned(),
             None,
             buttons(&[("Cancel", "disconnect"), edit])
         )

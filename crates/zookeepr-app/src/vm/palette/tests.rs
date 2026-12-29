@@ -18,7 +18,7 @@ fn run(id: &'static str) -> Outcome {
 fn selection_enter_escape() {
     let mut p = Palette::open(
         Mode::Commands,
-        items(&["New worktree…", "Next worktree", "Open config"]),
+        items(&["New worktree…", "Next worktree", "Open config file"]),
     );
     assert_eq!(p.mode(), &Mode::Commands);
     assert_eq!(p.selected().map(|i| i.id.as_ref()), Some("New worktree…"));
@@ -34,7 +34,7 @@ fn selection_enter_escape() {
     assert_eq!(p.query(), "conf");
     assert_eq!(p.selected_index(), Some(0));
     assert_eq!(p.results().len(), 1);
-    assert_eq!(p.handle(PaletteKey::Enter), run("Open config"));
+    assert_eq!(p.handle(PaletteKey::Enter), run("Open config file"));
     // Same query keeps the selection.
     p.set_query("");
     p.handle(PaletteKey::Down);

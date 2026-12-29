@@ -56,7 +56,7 @@ fn ac_panel_34_opens_from_the_palette_and_escape_restores_focus() {
             assert!(t.page().is_none());
             assert!(t.terminal_focused());
             t.open_page();
-            assert!(t.page().is_some(), "Enter on `Manage agents` opens the page");
+            assert!(t.page().is_some(), "Enter on `Open agents page` opens the page");
             assert!(t.page_focused());
             // The modal of skills-page.html: 736 px wide, 160 px from the top, centred.
             let shot = t.driver.capture();

@@ -60,7 +60,7 @@ fn ac_panel_34_36_real_root_palette_and_status() {
         "s4-skills",
         "interact",
         || {
-            // The scenario's own steps opened the page: `palette.open`, `manage agents`, Enter.
+            // The scenario's own steps opened the page: `palette.open`, `open agents page`, Enter.
             let mut d = Scenario::new("s4-skills").open();
             let page = settled_page(&mut d);
             // A section per environment of the rail (FIXTURES §7.12), native first; its rows come from its real core.

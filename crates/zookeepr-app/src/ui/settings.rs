@@ -632,7 +632,7 @@ impl SettingsView {
         let why = self.page().broken.as_ref()?;
         let line = div()
             .line_height(px(LINE_HEIGHT))
-            .text_color(theme::BLOCKED.color)
+            .text_color(theme::ERROR.color)
             .child(format!("{why} Nothing can be changed here meanwhile."));
         Some(ui_id(line, "settings.broken").into_any_element())
     }

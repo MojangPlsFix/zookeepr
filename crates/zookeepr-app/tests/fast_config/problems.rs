@@ -245,7 +245,7 @@ fn the_notice_shows_the_first_problem_until_dismissed() {
     let both = [a, b];
     assert_eq!(
         text(&notice, &[both.as_slice(), std::slice::from_ref(&c)].concat()).as_deref(),
-        Some("config.toml, line 1: a. It is ignored. +2 more")
+        Some("config.toml, line 1: a. It is ignored. And 2 more.")
     );
     notice.dismiss(&both);
     assert_eq!(text(&notice, &both), None);

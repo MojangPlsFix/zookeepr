@@ -144,7 +144,7 @@ fn ac_a11y_08_controls_are_named_where_gpui_exposes_them(cx: &mut TestAppContext
     assert_eq!(role("zsh"), Some("Tab"));
     assert_eq!(role("New tab"), Some("Button"));
     assert_eq!(role("Minimize"), Some("Button"));
-    assert_eq!(role("Open config"), Some("ListBoxOption"));
+    assert_eq!(role("Open config file"), Some("ListBoxOption"));
     for field in ["Name", "Glyph name or codepoint", "Hex colour"] {
         assert_eq!(role(field), Some("TextInput"), "{field}");
     }
@@ -191,7 +191,7 @@ const POINTER_ONLY: &[Path] = &[
         id: "tabs.tab.close",
         scene: "c3-main",
         keys: ("ctrl-shift-w", "", ""),
-        effect: Effect::Shows("Close a blocked agent?"),
+        effect: Effect::Shows("Close an agent that waits for you?"),
     },
     // Running it would take the shared core's result away; `panel_signs.rs` runs it on its own.
     Path {
@@ -217,6 +217,19 @@ const POINTER_ONLY: &[Path] = &[
         scene: "c3-main",
         keys: ("ctrl-shift-e ctrl-shift-p", "new worktree", "enter"),
         effect: Effect::Shows("New worktree ›"),
+    },
+    // The menu key of the row itself.
+    Path {
+        id: "panel.agents.row.more",
+        scene: "c3-main",
+        keys: ("ctrl-shift-a shift-f10", "", ""),
+        effect: Effect::Shows("Rename tab…"),
+    },
+    Path {
+        id: "panel.attention.row.more",
+        scene: "c3-main",
+        keys: ("ctrl-shift-e shift-tab shift-f10", "", ""),
+        effect: Effect::Shows("Rename tab…"),
     },
     // `⋯` opens the palette on the row's actions; the palette lists them for the tree cursor.
     Path {
@@ -426,6 +439,8 @@ path_cases! {
     ac_a11y_06_path_header_add => "panel.tree.header.add",
     ac_a11y_06_path_header_filter => "panel.tree.header.filter",
     ac_a11y_06_path_row_add => "panel.tree.row.actions.add.hit",
+    ac_a11y_06_path_agents_row_more => "panel.agents.row.more",
+    ac_a11y_06_path_attention_row_more => "panel.attention.row.more",
     ac_a11y_06_path_row_more => "panel.tree.row.actions.more.hit",
     ac_a11y_06_path_palette_row => "palette.row",
     ac_a11y_06_path_palette_scrim => "palette.scrim",
@@ -482,7 +497,10 @@ fn ac_tabs_35_the_number_names_what_is_out_of_sight(cx: &mut TestAppContext) {
         panic!("one edge has tabs beyond it")
     };
     let label = node.label.as_deref().unwrap_or_default();
-    assert!(label.ends_with(" more tabs to the right · Blocked: zsh"), "{label}");
+    assert!(
+        label.ends_with(" more tabs to the right · Waits for you: zsh"),
+        "{label}"
+    );
     assert_eq!(node.role, "Button");
 }
 

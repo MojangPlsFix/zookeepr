@@ -387,6 +387,14 @@ fn the_keyboard_reaches_every_part() {
     );
     assert_eq!(walk(&gone, AskKey::Next), [Stop::Cancel, Stop::Copy]);
 
+    // The arrows go between the two buttons, as in every question; in the field they are its own.
+    let to = |sheet: &Sheet, focus, key| sheet.key(focus, key, false).0;
+    assert_eq!(to(&password, Stop::Cancel, AskKey::Right), Stop::Confirm);
+    assert_eq!(to(&password, Stop::Confirm, AskKey::Right), Stop::Confirm);
+    assert_eq!(to(&password, Stop::Confirm, AskKey::Left), Stop::Cancel);
+    assert_eq!(to(&gone, Stop::Cancel, AskKey::Right), Stop::Cancel);
+    assert!(!Sheet::takes(Stop::Field, AskKey::Left) && Sheet::takes(Stop::Cancel, AskKey::Left));
+
     for (focus, key, empty, want) in [
         (Stop::Field, AskKey::Enter, false, (Stop::Field, Outcome::Confirm)),
         (Stop::Field, AskKey::Enter, true, (Stop::Field, Outcome::Stay)),

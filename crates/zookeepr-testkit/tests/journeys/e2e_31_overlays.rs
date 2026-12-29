@@ -328,7 +328,7 @@ zk_journey! {
             let state = ask(&mut app, &delete, "action", &copy("confirm_title_blocked"));
             assert_eq!(
                 state["dialog"]["body"],
-                "Claude Code is waiting for input in wt-blocked. Deleting the worktree stops it.",
+                "Claude Code waits for you in wt-blocked. Deleting the worktree stops it.",
                 "{state:#}"
             );
             app.click_shown("dialog.btn:action");

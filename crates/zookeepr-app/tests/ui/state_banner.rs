@@ -179,7 +179,7 @@ fn ac_state_11_degraded_banner_colours_only_its_glyph() {
             let mut app = banner_app("s-degraded", &degraded_welcome(), "degraded");
             let dump = app.driver.text_dump();
             assert!(
-                dump.has("Terminals in Ubuntu won't survive closing WSL windows"),
+                dump.has("Terminals in Ubuntu end when its WSL windows close."),
                 "{:?}",
                 dump.strings()
             );
@@ -187,15 +187,7 @@ fn ac_state_11_degraded_banner_colours_only_its_glyph() {
             let banner = shot.bounds_of("term.banner:degraded");
             app.kill_bridge_trees();
             if shot.backend.has_pixels() {
-                let hue = hued(&shot, banner);
-                assert!(!hue.is_empty(), "the glyph is coloured");
-                let limit = shot.device_point((banner.x + GLYPH_SPAN, banner.y)).0;
-                let stray: Vec<_> = hue.iter().filter(|(x, _)| *x > limit).collect();
-                assert!(
-                    stray.is_empty(),
-                    "only the leading glyph is hued: {:?}",
-                    &stray[..stray.len().min(5)]
-                );
+                assert!(hued(&shot, banner).is_empty(), "it warns of nothing that asks for him");
             }
         },
     );
@@ -278,7 +270,7 @@ fn ac_state_20_banners_span_the_work_column() {
                 a.banner().is_some_and(|b| b.key() == "disconnected") && a.read(|r, _| r.bridge_pids().is_empty())
             });
             let (dump, shot) = (lost.driver.text_dump(), lost.driver.capture());
-            assert_banner_layout(&shot, &dump, "disconnected", "Core disconnected, reconnecting", &[]);
+            assert_banner_layout(&shot, &dump, "disconnected", "Core disconnected, reconnecting…", &[]);
         },
     );
 }
@@ -294,7 +286,7 @@ fn ac_state_20_the_degraded_banner_spans_the_work_column() {
             let mut app = banner_app("s-degraded", &degraded_welcome(), "degraded");
             let (dump, shot) = (app.driver.text_dump(), app.driver.capture());
             app.kill_bridge_trees();
-            let text = "Terminals in Ubuntu won't survive closing WSL windows";
+            let text = "Terminals in Ubuntu end when its WSL windows close.";
             assert_banner_layout(&shot, &dump, "degraded", text, &[]);
         },
     );
@@ -333,7 +325,7 @@ fn ac_state_22_safe_mode_banner_follows_the_banner_layout() {
                 &shot,
                 &dump,
                 "safe_mode",
-                "Core crashed repeatedly",
+                "Core crashed repeatedly.",
                 &["Resume all".to_owned()],
             );
         },
@@ -358,7 +350,7 @@ fn ac_state_14_resume_all_sends_core_resume_all() {
                 "safe_mode",
             );
             let banner = app.banner().expect("the banner");
-            assert_eq!(banner.text(), "Core crashed repeatedly");
+            assert_eq!(banner.text(), "Core crashed repeatedly.");
             assert_eq!(banner.actions(), ["Resume all"]);
             app.driver.capture();
             let sent = |text: &str| std::fs::read(&log).is_ok_and(|b| String::from_utf8_lossy(&b).contains(text));

@@ -126,7 +126,7 @@ pub const SECTIONS: [Section; 8] = [
             ),
             entry(
                 "notify.asks",
-                "An agent asks",
+                "An agent waits for you",
                 "It has a question or needs your permission.",
             ),
             entry("notify.done", "An agent is done", "It finished what you asked for."),
@@ -141,7 +141,11 @@ pub const SECTIONS: [Section; 8] = [
                 "Sounds",
                 "Plays a sound with each notification. Not during a full-screen game, a presentation or do not disturb.",
             ),
-            entry("notify.sound_asks", "When an agent asks", "Choose one to hear it."),
+            entry(
+                "notify.sound_asks",
+                "When an agent waits for you",
+                "Choose one to hear it.",
+            ),
             entry(
                 "notify.sound_done",
                 "When something is done",
@@ -152,7 +156,7 @@ pub const SECTIONS: [Section; 8] = [
                 "When something failed",
                 "For agents and commands.",
             ),
-            entry("notify.sound_volume", "Volume of the sounds", "From 0 to 100 %."),
+            entry("notify.sound_volume", "Volume of the sounds", "From 0 to 100%."),
         ],
     },
     Section {

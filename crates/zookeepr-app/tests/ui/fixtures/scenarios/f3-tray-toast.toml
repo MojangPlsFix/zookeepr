@@ -22,7 +22,7 @@ fields = { status = "working", since = "2026-12-13T14:31:00+00:00", msg = "Readi
 t_ms = 1000
 core = "wsl:Ubuntu"
 event = { kind = "status", terminal = "t_update_ui_plan", status = "blocked", msg = "Allow edit to docs/PLAN.md?" }
-expect = { toast = "#1", app_name = "zookeepr", title = "ui-mockups needs input", body = "Allow edit to docs/PLAN.md?", attribution = "Claude Code · zookeepr · WSL · Ubuntu", click = { env = "wsl:Ubuntu", worktree = "w_ui_mockups", tab = "t_update_ui_plan" } }
+expect = { toast = "#1", app_name = "zookeepr", title = "ui-mockups waits for you", body = "Allow edit to docs/PLAN.md?", attribution = "Claude Code · zookeepr · WSL · Ubuntu", click = { env = "wsl:Ubuntu", worktree = "w_ui_mockups", tab = "t_update_ui_plan" } }
 
 [[route]]
 os = "windows"

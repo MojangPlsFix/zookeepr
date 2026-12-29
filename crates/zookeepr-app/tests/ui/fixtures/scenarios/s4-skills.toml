@@ -39,7 +39,7 @@ status = "modified"
 action = "palette.open"
 
 [[step]]
-type = "manage agents"
+type = "open agents page"
 
 [[step]]
 keys = "enter"

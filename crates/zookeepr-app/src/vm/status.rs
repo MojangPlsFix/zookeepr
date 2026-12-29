@@ -213,7 +213,7 @@ impl TreeStatus {
 pub const fn name(status: TabStatus) -> &'static str {
     match status {
         TabStatus::Working => "Working",
-        TabStatus::Blocked => "Blocked",
+        TabStatus::Blocked => "Waits for you",
         TabStatus::Done => "Done",
         TabStatus::Idle => "Idle",
         TabStatus::Error => "Error",
@@ -447,7 +447,7 @@ mod tests {
         let tip = t.tooltip("w_a").expect("tooltip");
         assert_eq!(
             (tip.title.as_str(), tip.note.as_deref()),
-            ("Blocked", Some("Allow edit?"))
+            ("Waits for you", Some("Allow edit?"))
         );
         assert_eq!(t.tooltip("w_b").map(|t| t.note), Some(None));
         assert_eq!(t.tooltip("w_d"), None);
@@ -506,8 +506,8 @@ mod tests {
             .iter()
             .filter_map(toml::Value::as_str)
             .collect();
-        let ours: Vec<String> = ROLLUP_PRIORITY.iter().map(|s| name(*s).to_lowercase()).collect();
-        assert_eq!(ours, order);
+        let ours = ROLLUP_PRIORITY.map(|s| format!("{s:?}").to_lowercase());
+        assert_eq!(ours[..], order[..]);
         let motion = &spec["motion"];
         let int = |k: &str| motion[k].as_integer().expect(k);
         assert_eq!(SPINNER_PERIOD_MS, int("spinner_period_ms") as u64);
@@ -523,7 +523,7 @@ mod tests {
     #[test]
     fn ac_stat_16_tooltip_names_the_state_then_the_message() {
         let t = tooltip(TabStatus::Blocked, Some("Allow edit to docs/PLAN.md?"));
-        assert_eq!(t.title, "Blocked");
+        assert_eq!(t.title, "Waits for you");
         assert_eq!(t.note.as_deref(), Some("Allow edit to docs/PLAN.md?"));
         assert_eq!(tooltip(TabStatus::Working, None).note, None);
         assert_eq!(
@@ -541,7 +541,7 @@ mod tests {
         ]
         .map(name)
         .to_vec();
-        assert_eq!(names, ["Working", "Blocked", "Done", "Idle", "Error", "Resuming"]);
+        assert_eq!(names, ["Working", "Waits for you", "Done", "Idle", "Error", "Resuming"]);
     }
 
     #[test]

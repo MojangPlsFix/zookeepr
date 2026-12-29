@@ -108,7 +108,7 @@ fn ac_config_23_a_sound_is_heard_as_it_is_chosen() {
             d.keys("enter ctrl-a");
             d.type_text("40");
             d.keys("enter");
-            assert_eq!(label(&mut d, VOLUME), "40 %");
+            assert_eq!(label(&mut d, VOLUME), "40%");
             assert_eq!(heard(&sounds), [("zookeepers-keys", 40, true)]);
         },
     );

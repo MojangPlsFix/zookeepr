@@ -55,7 +55,7 @@ impl Moment {
     /// `copy.settings_sound_step`: the placeholder of the step that chooses it.
     pub const fn step(self) -> &'static str {
         match self {
-            Moment::Asks => "Sound when an agent asks",
+            Moment::Asks => "Sound when an agent waits for you",
             Moment::Done => "Sound when something is done",
             Moment::Failed => "Sound when something failed",
         }

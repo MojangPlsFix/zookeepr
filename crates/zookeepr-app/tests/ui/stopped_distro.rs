@@ -338,7 +338,7 @@ fn a_started_distro_says_that_it_starts() {
             for _ in 0..2 {
                 let shot = app.d.capture();
                 assert!(shot.has_id("term.banner:distro_starting") && shot.has_id("panel.notice:starting"));
-                assert!(app.d.text_dump().has("Starting Ubuntu"));
+                assert!(app.d.text_dump().has("Starting Ubuntu…"));
                 assert!(app.buttons().is_empty());
                 app.d.advance(FALLBACK);
             }

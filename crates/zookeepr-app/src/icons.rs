@@ -140,7 +140,6 @@ agents! { icons
     /// Usage refresh and the resuming status glyph.
     Refresh = "refresh", '\u{eb37}';
     Branch = "branch", '\u{f418}';
-    BranchInfo = "branch_info", '\u{ec6f}';
     Image = "image", '\u{eaea}';
     /// Colour None.
     NoneColor = "none", '\u{eabd}';

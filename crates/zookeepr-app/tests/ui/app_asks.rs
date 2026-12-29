@@ -655,7 +655,7 @@ fn an_agent_changes_the_users_settings() {
     assert_eq!(row["value"], 16);
     assert_eq!(agent.file.text(), text.replace("= 14", "= 16"));
     assert!(on_page(&mut agent, "terminal.font_size").0.starts_with("16"));
-    let said = "The terminal “planner” changed the setting “Font size” from 14 px to 16 px.";
+    let said = "The terminal “planner” changed the setting Font size from 14 px to 16 px.";
     assert_eq!(agent.notice().as_deref(), Some(said));
     agent.ok("config set terminal.font_size 16");
     assert_eq!(agent.app.read(|r, _| r.notices_behind()), 0, "nothing changed");

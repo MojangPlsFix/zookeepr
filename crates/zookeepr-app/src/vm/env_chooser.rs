@@ -150,7 +150,7 @@ pub fn starting_text(name: &str, setting_up: bool) -> String {
     if setting_up {
         super::set_up::setting_up(name)
     } else {
-        format!("Starting {name}")
+        format!("Starting {name}…")
     }
 }
 
@@ -418,7 +418,7 @@ mod tests {
             notice("wsl:Arch", "Arch", EnvState::Starting),
             Some(Notice {
                 kind: "starting",
-                text: "Starting Arch".into(),
+                text: "Starting Arch…".into(),
                 action: None
             })
         );
@@ -444,7 +444,7 @@ mod tests {
         );
         assert_eq!(
             told(EnvState::Starting),
-            Some(("starting", "Connecting to Build box".into(), None))
+            Some(("starting", "Connecting to Build box…".into(), None))
         );
         assert_eq!(told(EnvState::Away), told(EnvState::Stopped));
     }

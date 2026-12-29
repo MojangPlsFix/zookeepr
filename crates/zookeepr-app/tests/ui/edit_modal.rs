@@ -109,9 +109,9 @@ fn ac_modal_01_04_edit_project_layout_and_focus() {
             }
             shot.assert_width("modal.color:clay", metric("modal", "swatch_cell"));
             let (cancel, save) = (shot.bounds_of("modal.btn:cancel"), shot.bounds_of("modal.btn:primary"));
-            assert_eq!(save.x - cancel.right(), metric("modal", "buttons_gap"));
+            assert_eq!(save.x - cancel.right(), metric("button", "gap"));
             assert_eq!(save.right(), modal.right() - 1.0 - metric("modal", "padding"));
-            assert_eq!(save.h, metric("modal", "button_height"));
+            assert_eq!(save.h, metric("button", "height"));
             // AC-MODAL-29: a click on the scrim (over the panel) cancels; nothing is sent.
             app.driver.click("panel.tree.header");
             assert!(edit(&app).is_none());
@@ -211,7 +211,7 @@ fn ac_modal_22_23_24_validation_shows_one_line_and_sends_nothing() {
             let shot = app.driver.capture();
             assert_eq!(
                 edit(&app).and_then(|e| e.error().map(str::to_owned)).as_deref(),
-                Some("Experiments already exists")
+                Some("Experiments already exists.")
             );
             shot.assert_vertical_order(&["modal.name", "modal.error"]);
             let grown = shot.bounds_of("modal").h - before.h;
@@ -396,7 +396,7 @@ fn ac_modal_22_c3_rename_scenario_shows_the_error() {
         || {
             let e = scenario_modal("c3-rename");
             assert_eq!(e.title(), "New group in zookeepr");
-            assert_eq!(e.error(), Some("Experiments already exists"));
+            assert_eq!(e.error(), Some("Experiments already exists."));
         },
     );
 }

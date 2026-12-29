@@ -461,8 +461,8 @@ fn ac_stat_16_the_glyph_tooltip_names_the_state_and_the_message() {
             let lines = text.strings();
             let at = lines
                 .iter()
-                .position(|l| l == "Blocked")
-                .unwrap_or_else(|| panic!("no `Blocked` line: {lines:?}"));
+                .position(|l| l == "Waits for you")
+                .unwrap_or_else(|| panic!("no `Waits for you` line: {lines:?}"));
             // The message follows the state, unless the Attention row shaped the same line earlier in the frame
             // (GPUI shapes an identical line once per frame, however often it is drawn).
             let msg = "Allow edit to docs/PLAN.md?";

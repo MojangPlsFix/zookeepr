@@ -237,7 +237,7 @@ impl Focusable for PaletteView {
 }
 
 /// `text` in runs of its faces, each with its share of the match `highlights` (R4: `fg_strong` at 600).
-/// `shrink`: the runs give way with an ellipsis when the line is too narrow (a second line's path).
+/// The runs give way with an ellipsis where the line is too narrow.
 fn spans(
     text: &str,
     mono: &[Span],
@@ -245,7 +245,6 @@ fn spans(
     highlights: &[Span],
     plain: Color,
     size: f32,
-    shrink: bool,
 ) -> impl Iterator<Item = gpui::AnyElement> {
     let highlight = HighlightStyle {
         color: Some(theme::FG_STRONG.into()),
@@ -269,12 +268,10 @@ fn spans(
                 .text_size(px(size))
                 .line_height(px(LINE))
                 .text_color(color)
+                .min_w_0()
+                .overflow_hidden()
+                .text_ellipsis()
                 .child(styled);
-            let run = if shrink {
-                run.min_w_0().overflow_hidden().text_ellipsis()
-            } else {
-                run.flex_none()
-            };
             Some(run.into_any_element())
         })
 }
@@ -303,14 +300,13 @@ fn status_slot(key: &str, status: Option<TabStatus>, size: f32, cx: &mut Context
 fn row(item: &PaletteItem, ranked: &Ranked, selected: bool, cx: &mut Context<PaletteView>) -> impl IntoElement {
     let key = item.id.as_ref();
     let title_color = if selected { theme::FG_STRONG } else { theme::FG };
-    let title = div().flex().flex_none().items_center().children(spans(
+    let title = div().flex().min_w_0().items_center().children(spans(
         &item.title,
         &item.mono,
         &item.muted,
         &ranked.ranges,
         title_color,
         ROW_SIZE,
-        false,
     ));
     let mut first = div()
         .flex()
@@ -320,14 +316,13 @@ fn row(item: &PaletteItem, ranked: &Ranked, selected: bool, cx: &mut Context<Pal
         .child(ui_id(title, format!("palette.row.title:{key}")));
     if let Some(detail) = &item.detail {
         let all = [0..detail.len()];
-        first = first.child(div().flex().flex_none().items_center().children(spans(
+        first = first.child(div().flex().min_w_0().items_center().children(spans(
             detail,
             &all,
             &[],
             &ranked.detail,
             theme::MUTED,
             SMALL_SIZE,
-            false,
         )));
     }
     let mut text = div()
@@ -345,7 +340,6 @@ fn row(item: &PaletteItem, ranked: &Ranked, selected: bool, cx: &mut Context<Pal
             &ranked.second,
             theme::MUTED,
             SMALL_SIZE,
-            true,
         )));
     }
     let height = if item.second.is_some() {
@@ -544,6 +538,7 @@ impl Render for PaletteView {
             .flex_col()
             .max_h_full()
             .w(px(WIDTH))
+            .max_w(window.viewport_size().width)
             .bg(theme::BG)
             .rounded(px(theme::RADIUS_MAX))
             .font(ui_font(400))

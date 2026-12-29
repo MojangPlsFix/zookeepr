@@ -325,7 +325,7 @@ fn ac_a11y_07_glyphs_differ_without_colour_and_hover_to_their_names() {
             // The current worktree's strip holds an agent tab for five of them.
             let base = "base-c3~s-all-statuses";
             let tabs = [
-                ("t_update_ui_plan", "Blocked"),
+                ("t_update_ui_plan", "Waits for you"),
                 ("t_s_working", "Working"),
                 ("t_s_done", "Done"),
                 ("t_s_idle", "Idle"),

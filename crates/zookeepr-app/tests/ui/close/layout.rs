@@ -35,22 +35,22 @@ fn ac_modal_26_27_28_dialog_layout_paint_and_focus() {
             let pad = metric("padding") + 1.0;
             assert_eq!(shot.bounds_of("dialog.title").x, dialog.x + pad);
             assert_eq!(shot.bounds_of("dialog.title").y, dialog.y + pad);
-            shot.assert_height("dialog.btn:cancel", metric("button_height"));
-            shot.assert_height("dialog.btn:action", metric("button_height"));
-            // Right-aligned `Cancel` then the action, `buttons_gap` apart.
+            shot.assert_height("dialog.btn:cancel", button_metric("height"));
+            shot.assert_height("dialog.btn:action", button_metric("height"));
+            // Right-aligned `Cancel` then the action, `metrics.button.gap` apart.
             let cancel = shot.bounds_of("dialog.btn:cancel");
             let action = shot.bounds_of("dialog.btn:action");
             assert!(
                 (action.right() + pad - dialog.right()).abs() < 1.0,
                 "{action:?} {dialog:?}"
             );
-            assert!((action.x - cancel.right() - metric("buttons_gap")).abs() < 1.0);
+            assert!((action.x - cancel.right() - button_metric("gap")).abs() < 1.0);
             assert!(cancel.x < action.x);
-            // The body sits `body_margin_top` under the title (both 20 px lines); buttons `buttons_margin_top` under the body.
+            // The body sits `body_margin_top` under the title (both 20 px lines); buttons `metrics.button.margin_top` under the body.
             let title = shot.bounds_of("dialog.title");
             let body = shot.bounds_of("dialog.body");
             assert!((body.y - title.bottom() - metric("body_margin_top")).abs() < 1.0);
-            assert!((cancel.y - body.bottom() - metric("buttons_margin_top")).abs() < 1.0);
+            assert!((cancel.y - body.bottom() - button_metric("margin_top")).abs() < 1.0);
             if shot.backend.has_pixels() {
                 // AC-TOK-03 / AC-TOK-08 / AC-MODAL-28: bg interior, line_strong edge, fg_strong border on Cancel.
                 shot.probe_px((dialog.x + 8.0, dialog.y + 8.0), spec.color("bg"));

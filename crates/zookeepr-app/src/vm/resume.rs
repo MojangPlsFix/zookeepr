@@ -18,7 +18,7 @@ use crate::vm::tabs::Harness;
 /// `stopped{reason}` of a terminal whose resume retries ran out (`zookeepr::core::startup::RESUME_FAILED`).
 pub const RESUME_FAILED: &str = "resume_failed";
 /// `copy`: the resume-failed line.
-pub const FAILED_TEXT: &str = "Could not resume";
+pub const FAILED_TEXT: &str = "Could not resume.";
 /// Its action, and the one Enter runs.
 pub const ACTION_START_FRESH: &str = "Start fresh";
 /// The exited agent's action: `terminal.resume`.
@@ -26,9 +26,9 @@ pub const ACTION_RESUME: &str = "Resume";
 /// The exited agent's other action: a shell in its worktree, replacing the tab.
 pub const ACTION_SHELL: &str = "Shell";
 /// The line of a `lost` or `stopped` terminal.
-pub const STOPPED_TEXT: &str = "Not running";
+pub const STOPPED_TEXT: &str = "Not running.";
 /// `copy.harness_unsupported`: the line of an agent whose harness its core does not support.
-pub const UNSUPPORTED_TEXT: &str = "zookeepr no longer supports {name}";
+pub const UNSUPPORTED_TEXT: &str = "zookeepr no longer supports {name}.";
 /// Appended to a resuming terminal's title (`claude (resuming)`).
 const RESUMING_SUFFIX: &str = " (resuming)";
 
@@ -193,7 +193,7 @@ mod tests {
     fn ac_state_15_a_failed_resume_offers_start_fresh() {
         let bar = bar(&agent(stopped(RESUME_FAILED), None)).expect("a bar");
         assert_eq!(bar.kind, BarKind::Banner("resume_failed"));
-        assert_eq!(bar.text, "Could not resume");
+        assert_eq!(bar.text, "Could not resume.");
         assert_eq!(bar.actions, ["Start fresh", "Close tab"]);
         let shell = TerminalInfo {
             state: stopped(RESUME_FAILED),
@@ -222,7 +222,7 @@ mod tests {
     fn an_exited_agent_offers_resume_and_shell() {
         let bar = bar(&agent(Some(TermState::Exited { code: Some(2) }), Some(2))).expect("a bar");
         assert_eq!(bar.kind, BarKind::Exited);
-        assert_eq!(bar.text, "Exited with code 2");
+        assert_eq!(bar.text, "Exited with code 2.");
         assert_eq!(bar.actions, ["Resume", "Shell", "Close tab"]);
         let live = agent(None, Some(1));
         assert_eq!(
@@ -232,7 +232,7 @@ mod tests {
         assert_eq!(super::bar(&agent(None, Some(0))), None);
         assert_eq!(
             super::bar(&agent(None, None)).map(|b| b.text),
-            Some("Exited".to_owned())
+            Some("Exited.".to_owned())
         );
     }
 
@@ -241,7 +241,7 @@ mod tests {
     fn a_lost_terminal_can_be_resumed() {
         for state in [Some(TermState::Lost), stopped("safe_mode")] {
             let bar = bar(&agent(state.clone(), None)).expect("a bar");
-            assert_eq!((bar.kind, bar.text.as_str()), (BarKind::Exited, "Not running"));
+            assert_eq!((bar.kind, bar.text.as_str()), (BarKind::Exited, "Not running."));
             assert_eq!(bar.actions, ["Resume", "Shell", "Close tab"]);
             let shell = TerminalInfo {
                 state,
@@ -265,7 +265,7 @@ mod tests {
             };
             let bar = bar(&tab).expect("a bar");
             assert_eq!(bar.kind, BarKind::Exited);
-            assert_eq!(bar.text, format!("zookeepr no longer supports {name}"));
+            assert_eq!(bar.text, format!("zookeepr no longer supports {name}."));
             assert_eq!(bar.actions, ["Shell", "Close tab"]);
         }
     }
@@ -278,7 +278,7 @@ mod tests {
             ..info(TerminalKind::Shell, None)
         };
         let bar = bar(&shell).expect("a bar");
-        assert_eq!((bar.kind, bar.text.as_str()), (BarKind::Exited, "Exited with code 3"));
+        assert_eq!((bar.kind, bar.text.as_str()), (BarKind::Exited, "Exited with code 3."));
         assert_eq!(bar.actions, ["Restart", "Close tab"]);
         let command = TerminalInfo {
             exit_code: Some(1),

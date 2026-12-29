@@ -105,7 +105,7 @@ fn ac_tabs_29_the_shortcut_starts_an_own_program_and_a_missing_one_says_so() {
             app.wait("why it did not start", |a| a.read(|r, _| r.notice().is_some()));
             assert_eq!(
                 app.read(|r, _| r.notice().map(|n| n.text.clone())).as_deref(),
-                Some("Could not open the terminal: zk-no-such-program: command not found")
+                Some("Could not open the terminal: zk-no-such-program: command not found.")
             );
             assert_eq!(tabs(&mut app), before);
             assert_eq!(app.read(|r, _| r.active_tab().map(str::to_owned)), active);

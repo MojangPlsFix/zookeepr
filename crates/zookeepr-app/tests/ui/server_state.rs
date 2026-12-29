@@ -275,7 +275,10 @@ fn a_core_from_outside_is_told_and_moved_only_by_a_click() {
             let (key, text, actions) = app.banner().expect("a banner");
             assert_eq!(
                 (key.as_str(), actions),
-                ("network_login", vec!["Restart it here".to_owned(), "Got it".to_owned()])
+                (
+                    "network_login",
+                    vec!["Restart it here".to_owned(), "Dismiss".to_owned()]
+                )
             );
             assert!(text.contains("started here over the network"), "{text}");
             app.picture("network-login");
@@ -296,14 +299,14 @@ fn a_core_from_outside_is_told_and_moved_only_by_a_click() {
             app.picture("network-restart");
             app.d.click("dialog.btn:cancel");
             assert!(app.banner().is_some(), "nothing happened");
-            app.d.click("term.banner.action:Got it");
+            app.d.click("term.banner.action:Dismiss");
             assert_eq!(app.banner(), None);
 
             app.d.click("rail.env:ssh:build");
             app.deliver(1, welcome(2));
             let (_, text, actions) = app.banner().expect("a banner");
             assert!(text.contains("on Build box was started"), "{text}");
-            assert_eq!(actions, ["Got it"]);
+            assert_eq!(actions, ["Dismiss"]);
             app.picture("network-login-server");
         },
     );

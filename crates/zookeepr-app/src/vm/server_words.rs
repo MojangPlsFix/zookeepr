@@ -8,7 +8,7 @@ use super::server::{End, Server};
 
 /// `copy.server_*`.
 pub const CHECKING: &str = "Checking {name}…";
-pub const INSTALLING: &str = "Setting up {name}, {percent} %…";
+pub const INSTALLING: &str = "Setting up {name}, {percent}%…";
 pub const STARTING: &str = "Starting zookeepr on {name}…";
 pub const ROOT: &str = "Connected. You sign in as root: agents there can change everything on this server.";
 /// To a server that runs Windows ([`super::ssh_deploy::Answer::Administrator`]).
@@ -129,11 +129,11 @@ mod tests {
     #[test]
     fn progress_names_the_step() {
         assert_eq!(progress("box", None), "Checking box…");
-        assert_eq!(progress("box", Some(0)), "Setting up box, 0 %…");
-        assert_eq!(progress("box", Some(99)), "Setting up box, 99 %…");
+        assert_eq!(progress("box", Some(0)), "Setting up box, 0%…");
+        assert_eq!(progress("box", Some(99)), "Setting up box, 99%…");
         assert_eq!(progress("box", Some(100)), "Starting zookeepr on box…");
         // A name is text, not a template.
-        assert_eq!(progress("{percent}", Some(7)), "Setting up {percent}, 7 %…");
+        assert_eq!(progress("{percent}", Some(7)), "Setting up {percent}, 7%…");
     }
 
     #[test]

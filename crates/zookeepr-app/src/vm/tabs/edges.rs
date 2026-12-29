@@ -273,7 +273,7 @@ mod tests {
         let [left, _] = at(&one, 80.0);
         assert_eq!(
             more_label(&left.expect("one"), "Update UI plan"),
-            "1 more tab to the left · Blocked: Update UI plan"
+            "1 more tab to the left · Waits for you: Update UI plan"
         );
         assert_eq!((more_text(12), more_width(16.2)), ("+12".to_owned(), 43.0));
     }

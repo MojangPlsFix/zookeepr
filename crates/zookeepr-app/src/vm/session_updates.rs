@@ -172,7 +172,7 @@ pub fn stands_in_the_way(at: &[RunningIn]) -> String {
 pub fn runs_in(at: &[RunningIn], restart: bool) -> String {
     let (names, it) = (titles(at.iter()), if at.len() == 1 { "it" } else { "them" });
     if restart {
-        format!("Runs in {names}. Click “{RESTART_CORE}” above the terminal, then update here with {it} open.")
+        format!("Runs in {names}. Click {RESTART_CORE} above the terminal, then update here with {it} open.")
     } else {
         format!("Runs in {names}. Quit {it} there to update.")
     }

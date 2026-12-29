@@ -270,7 +270,7 @@ fn the_put_path_pastes_for_the_reader() {
 fn refusals_read_as_notices() {
     assert_eq!(
         Refusal::Control.to_string(),
-        "Can't paste a path that holds a control character."
+        "Cannot paste a path that holds a control character."
     );
     let other = Refusal::OtherDistro {
         distro: "Debian".into(),
@@ -278,26 +278,26 @@ fn refusals_read_as_notices() {
     };
     assert_eq!(
         other.to_string(),
-        "Can't paste a file from Debian into a terminal in Ubuntu."
+        "Cannot paste a file from Debian into a terminal in Ubuntu."
     );
     let far = Refusal::Unreachable {
         path: r"\\nas\x".into(),
         target: "Ubuntu".into(),
     };
-    assert_eq!(far.to_string(), r"Can't paste \\nas\x: Ubuntu can't reach it.");
+    assert_eq!(far.to_string(), r"Cannot paste \\nas\x: Ubuntu cannot reach it.");
     let cmd = Refusal::Cmd { path: r"C:\%x%".into() };
     assert_eq!(
         cmd.to_string(),
-        r#"Can't paste C:\%x% into cmd: it would change its % ! ^ or "."#
+        r#"Cannot paste C:\%x% into cmd: it would change its % ! ^ or "."#
     );
     assert_eq!(
         ImageError::TooLarge(8 << 20).to_string(),
-        "Can't paste the image: it is larger than 8 MiB."
+        "Cannot paste the image: it is larger than 8 MB."
     );
-    assert_eq!(ImageError::Unsupported.to_string(), "Can't paste this kind of image.");
+    assert_eq!(ImageError::Unsupported.to_string(), "Cannot paste this kind of image.");
     assert_eq!(
         ImageError::Decode("bad".into()).to_string(),
-        "Can't read the image on the clipboard: bad"
+        "Cannot read the image on the clipboard: bad"
     );
 }
 

@@ -194,7 +194,7 @@ mod tests {
             kind: Kind::Blocked,
             env: "native".into(),
             terminal: Some("t_1".into()),
-            title: "ui-mockups needs input".into(),
+            title: "ui-mockups waits for you".into(),
             body: "Allow edit to docs/PLAN.md?".into(),
             attribution: Some("Claude Code · zookeepr · Linux".into()),
             route: Route::FdoAppIcon,
@@ -204,7 +204,7 @@ mod tests {
         let call = wait_for("one Notify call", PATIENCE, || bus.notify_calls().into_iter().next());
         assert_eq!(call.app_name, "zookeepr");
         assert_eq!(call.app_icon, icon);
-        assert_eq!(call.summary, "ui-mockups needs input");
+        assert_eq!(call.summary, "ui-mockups waits for you");
         assert_eq!(call.body, "Allow edit to docs/PLAN.md?\nClaude Code · zookeepr · Linux");
         assert_eq!(call.actions, ["default", "Open"]);
         assert!(!call.suppress_sound, "the desktop's own sound");

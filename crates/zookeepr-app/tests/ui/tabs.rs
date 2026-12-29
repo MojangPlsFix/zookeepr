@@ -838,7 +838,7 @@ fn ac_tabs_28_hover_shows_the_whole_title_and_the_place() {
             assert!(surface.w <= TOOLTIP_MAX_WIDTH, "wrapped: {}", surface.w);
             // The glyph and the close button say their own and nothing of the tab's.
             for (id, own) in [
-                ("tabs.tab.glyph:t_update_ui_plan", "Blocked"),
+                ("tabs.tab.glyph:t_update_ui_plan", "Waits for you"),
                 ("tabs.tab.close:t_update_ui_plan", TOOLTIP_CLOSE_TAB),
             ] {
                 let (_, text) = tooltip_of(d, id);

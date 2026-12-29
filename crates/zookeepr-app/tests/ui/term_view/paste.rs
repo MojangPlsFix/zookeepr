@@ -148,7 +148,7 @@ fn ac_term_10_dropped_files_paste_their_paths_in_the_distro() {
             assert_eq!(
                 t.take_events(),
                 [TerminalEvent::Refused(
-                    "Can't paste a file from Debian into a terminal in Ubuntu.".into()
+                    "Cannot paste a file from Debian into a terminal in Ubuntu.".into()
                 )]
             );
             // A native PowerShell terminal's shell quotes its own way, images and `$( )` included.
@@ -163,7 +163,7 @@ fn ac_term_10_dropped_files_paste_their_paths_in_the_distro() {
             assert_eq!(
                 t.take_events(),
                 [TerminalEvent::Refused(
-                    r#"Can't paste C:\%PATH%.txt into cmd: it would change its % ! ^ or "."#.into()
+                    r#"Cannot paste C:\%PATH%.txt into cmd: it would change its % ! ^ or "."#.into()
                 )]
             );
         },

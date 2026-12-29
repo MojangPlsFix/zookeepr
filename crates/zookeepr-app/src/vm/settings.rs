@@ -325,9 +325,9 @@ fn word_label(word: Word) -> String {
 fn unit(path: &str) -> &'static str {
     match path {
         "terminal.font_size" => " px",
-        "terminal.scrollback_max_bytes" => " MiB",
+        "terminal.scrollback_max_bytes" => " MB",
         "terminal.closed_tab_days" => " days",
-        sounds::VOLUME => " %",
+        sounds::VOLUME => "%",
         _ => "",
     }
 }
@@ -335,7 +335,7 @@ fn unit(path: &str) -> &'static str {
 /// A number of the key at `path` as its field shows it, without its unit.
 fn shown_number(path: &str, value: &Value) -> String {
     match value {
-        Value::Integer(n) if unit(path) == " MiB" => number(*n as f64 / MIB),
+        Value::Integer(n) if unit(path) == " MB" => number(*n as f64 / MIB),
         Value::Integer(n) => n.to_string(),
         Value::Float(n) => number(*n),
         other => other.to_string(),
@@ -374,7 +374,7 @@ pub fn typed(path: &str, text: &str) -> Result<Value, String> {
     // A decimal comma is a decimal point.
     let decimal = text.replace(',', ".").parse::<f64>().ok().filter(|n| n.is_finite());
     match kind {
-        Some(Kind::Whole { max, .. }) if unit(path) == " MiB" => {
+        Some(Kind::Whole { max, .. }) if unit(path) == " MB" => {
             let (min, max, error) = range(0.0, max as f64 / MIB);
             let n = decimal.filter(|n| (min..=max).contains(n)).ok_or(error)?;
             Ok(Value::Integer((n * MIB).round() as i64))
