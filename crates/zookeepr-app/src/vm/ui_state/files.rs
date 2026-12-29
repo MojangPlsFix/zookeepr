@@ -6,9 +6,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::vm::files::bar;
 use crate::vm::files::recent::Recent;
-use crate::vm::files::state::seen::Kept;
+use crate::vm::files::state::kept::Kept;
 use crate::vm::files::state::{Page, Side, shown};
-use crate::vm::files::ticks::Ticks;
 use crate::vm::tabs::Spot;
 
 /// The sidebar "Files and changes".
@@ -24,9 +23,7 @@ pub struct FilesState {
     pub code: Vec<shown::Kind>,
     /// Per environment id and worktree id: the open folders.
     pub open: OfWorktrees<Vec<String>>,
-    /// The same: the changed files he ticked as seen, and the files he opened last.
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    pub ticks: OfWorktrees<Ticks>,
+    /// The same: the files he opened last.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub recent: OfWorktrees<Recent>,
     /// The same: the open tab of a file or the changes.
@@ -77,7 +74,6 @@ impl Default for FilesState {
             split: false,
             code: Vec::new(),
             open: BTreeMap::new(),
-            ticks: BTreeMap::new(),
             recent: BTreeMap::new(),
             tabs: BTreeMap::new(),
         }
@@ -94,19 +90,16 @@ impl FilesState {
     pub fn kept_in(&self, env: &str, worktree: &str) -> Kept {
         Kept {
             open: self.open_in(env, worktree),
-            ticks: of_worktree(&self.ticks, env, worktree).cloned().unwrap_or_default(),
             recent: of_worktree(&self.recent, env, worktree).cloned().unwrap_or_default(),
         }
     }
 
     /// `kept` is what is to be remembered now; true when something of it is new.
     pub fn record(&mut self, env: &str, worktree: &str, kept: Kept) -> bool {
-        let Kept { open, ticks, recent } = kept;
-        let (no_ticks, no_recent) = (ticks.is_empty(), recent.is_empty());
-        // Each of them, whatever the others say.
-        self.record_open(env, worktree, open)
-            | record(&mut self.ticks, env, worktree, ticks, no_ticks)
-            | record(&mut self.recent, env, worktree, recent, no_recent)
+        let Kept { open, recent } = kept;
+        let no_recent = recent.is_empty();
+        // Both, whatever the other says.
+        self.record_open(env, worktree, open) | record(&mut self.recent, env, worktree, recent, no_recent)
     }
 
     /// The open tab of `worktree`.
@@ -137,7 +130,6 @@ impl FilesState {
 
     pub(super) fn forget_env(&mut self, env: &str) {
         self.open.remove(env);
-        self.ticks.remove(env);
         self.recent.remove(env);
         self.tabs.remove(env);
     }
@@ -156,7 +148,6 @@ impl FilesState {
             }
         }
         keep(&mut self.open, env, &listed);
-        keep(&mut self.ticks, env, &listed);
         keep(&mut self.recent, env, &listed);
         keep(&mut self.tabs, env, &listed);
     }

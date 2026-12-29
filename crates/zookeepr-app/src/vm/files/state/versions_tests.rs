@@ -18,7 +18,6 @@ fn change(path: &str, kind: ChangeKind, lines: Option<u32>) -> Change {
         removed: lines,
         endings: None,
         only: None,
-        content: None,
     }
 }
 
@@ -60,7 +59,6 @@ fn compared(versions: bool, files: Vec<Change>) -> (Files, Vec<Ask>) {
                 more: false,
                 ended: false,
                 stamp: None,
-                content: None,
             };
             let doc = if binary {
                 Doc::compared(&diff, 3)

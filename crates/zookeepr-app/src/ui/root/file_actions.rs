@@ -24,7 +24,6 @@ const FIND: &str = "files.find";
 pub(super) const EDIT_COPY: &str = "edit.copy";
 const SHOW_CHANGES: &str = "changes.show";
 const BASE: &str = crate::ui::files::changes_rows::CHOOSE_BASE;
-const SEEN: &str = "change.seen";
 const FOLD: &str = "change.fold";
 const STAGE: &str = "changes.stage";
 const UNSTAGE: &str = "changes.unstage";
@@ -40,7 +39,6 @@ const GIVE: &str = "file.give";
 /// The menu of a file.
 const MENU: &[&str] = &[
     SHOW,
-    SEEN,
     FOLD,
     STAGE,
     UNSTAGE,
@@ -132,7 +130,7 @@ impl RootView {
         }
     }
 
-    /// The change that is ticked or folded: that of the open menu, else the one he reads, else the one the cursor of the
+    /// The change that is folded: that of the open menu, else the one he reads, else the one the cursor of the
     /// sidebar is on.
     fn change_target(&self, cx: &gpui::App) -> Option<ChangeId> {
         let files = self.files.hub.read(cx).files();
@@ -178,7 +176,6 @@ impl RootView {
                 let changes = self.files.shown && hub.files().page() == Some(&Page::Changes);
                 changes && !hub.files().changes.chosen(id == STAGE_PART, false).is_empty()
             }
-            SEEN => hub.files().can_tick() && self.change_target(cx).is_some(),
             // What folds is on the page.
             FOLD => self.files.shown && hub.files().page() == Some(&Page::Changes) && self.change_target(cx).is_some(),
             STAGE => target().is_some_and(|path| self.in_group(&path, ChangeGroup::Unstaged, cx)),
@@ -241,13 +238,10 @@ impl RootView {
                 self.ui.files.code = self.files.hub.update(cx, Hub::turn_look);
                 self.changed(cx);
             }
-            SEEN | FOLD => {
+            FOLD => {
                 if let Some(of) = self.change_target(cx) {
                     self.files.hub.update(cx, |hub, cx| {
-                        hub.act(cx, |files, now| match id {
-                            SEEN => files.turn_tick(&of, now),
-                            _ => files.turn_fold(&of),
-                        });
+                        hub.act(cx, |files, _| files.turn_fold(&of));
                     });
                 }
             }
@@ -398,7 +392,6 @@ impl RootView {
         let files = self.files.hub.read(cx).files();
         let of = self.change_target(cx);
         crate::ui::actions::name_switches(items, &|id| match id {
-            SEEN => of.as_ref().is_some_and(|of| files.changes.is_seen(of)),
             FOLD => of.as_ref().is_some_and(|of| files.changes.is_folded(of)),
             super::SIDEBAR_TOGGLE => self.panel_shown(),
             super::FULL_SCREEN => self.full_screen,

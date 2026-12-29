@@ -9,7 +9,6 @@ use super::super::hub::HubEvent;
 use super::super::list::FilesList;
 use super::super::look;
 use super::super::rows::{Tool, counts, name, plain, tool};
-use super::super::tick;
 use super::{FilesPage, LOOK, LOOK_KEY, NEXT, PREV, SEND, SPACING, SPLIT, TITLE_WEIGHT};
 use crate::icons::Icon;
 use crate::ui::button::{Kind, MORE, button};
@@ -122,9 +121,7 @@ impl FilesPage {
             Page::Changes => {
                 let count = files.list.count();
                 let more = files.list.more();
-                let told = if let Some(progress) = tick::progress(files).filter(|_| !more) {
-                    format!("{progress} seen")
-                } else if more {
+                let told = if more {
                     format!("{count}+ files")
                 } else if count == 1 {
                     "1 file".to_owned()
