@@ -164,6 +164,11 @@ impl Pty {
         Ok(rustix::termios::tcsetwinsize(&self.shared.master, winsize(size))?)
     }
 
+    /// A Unix terminal has no screen of its own.
+    pub fn clear(&self) -> bool {
+        true
+    }
+
     /// The foreground process group's leader, read below `proc` (Linux: `/proc` outside tests). Only ever called on
     /// demand.
     pub fn foreground(&self, proc: &Path, _seen: &Processes) -> io::Result<Foreground> {

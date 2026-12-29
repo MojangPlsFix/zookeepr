@@ -629,6 +629,8 @@ fn serve() -> i32 {
         zookeepr_proto::closed::TERMINAL_CLOSED,
         zookeepr_proto::since::WHEEL,
         zookeepr_proto::terminal::TERMINAL_LINE_EMPTY,
+        zookeepr_proto::terminal::TERMINAL_CLEAR,
+        zookeepr_proto::terminal::TERMINAL_LOCATE,
         zookeepr_proto::terminal::TERMINAL_PIN,
         zookeepr_proto::update::AGENT_UPDATE,
         zookeepr_proto::update::AGENT_SESSION_UPDATE,

@@ -22,6 +22,7 @@
 //!
 //! Nothing here touches the disk: screens and scrollback live in memory only (D23).
 
+mod clear;
 mod input;
 mod reporter;
 

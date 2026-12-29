@@ -405,3 +405,47 @@ fn alternate_screen_switch_replaces_the_rows() {
     assert_eq!(text(&back.rows[0]), "main");
     assert_eq!(back.rows[0].cells, main.rows[0].cells);
 }
+
+/// AC-TERM-31: the row under the viewport is read as a frame would show it, and the frames after it miss nothing.
+#[test]
+fn the_row_below_the_viewport_leaves_the_frames_as_they_were() {
+    use zookeepr_vt::text::Scroll;
+    let mut t = term(12, 4);
+    let mut rs = RenderState::new().unwrap();
+    assert!(rs.row_below(&mut t, None).unwrap().is_none(), "before a frame");
+    for line in 0..10 {
+        t.write(format!("\x1b[3{}mline {line}\r\n", line % 7).as_bytes());
+    }
+    render(&mut rs, &mut t);
+    assert!(
+        rs.row_below(&mut t, None).unwrap().is_none(),
+        "nothing is below the output"
+    );
+    t.scroll_viewport(Scroll::Row(2)).unwrap();
+    let frame = render(&mut rs, &mut t);
+    let below = rs.row_below(&mut t, None).unwrap().expect("a row");
+    assert_eq!(
+        (text(&frame.rows[3]).as_str(), text(&below).as_str()),
+        ("line 5", "line 6")
+    );
+    assert_eq!(below.cells[0].fg, Colors::ZOOKEEPR_OLED.ansi[6]);
+    assert_eq!(t.scrollbar().unwrap().offset, 2);
+    let again = rs.row_below(&mut t, Some(&below)).unwrap().expect("a row");
+    assert!(same_cells(&below, &again) && !again.dirty);
+    // Nothing happened, and then a row in sight changes.
+    assert_eq!(render(&mut rs, &mut t).dirty, Dirty::Clean);
+    t.scroll_viewport(Scroll::Row(6)).unwrap();
+    render(&mut rs, &mut t);
+    rs.row_below(&mut t, None).unwrap().expect("a row");
+    t.write(b"\x1b[1;1Hnew");
+    let frame = render(&mut rs, &mut t);
+    let changed: Vec<&str> = (frame.rows.iter().filter(|row| row.dirty))
+        .map(|row| row.cells[0].text.as_str())
+        .collect();
+    assert_eq!(changed, ["n"], "line 7 is the first of the screen");
+    // A row that is new there is another one.
+    t.write(b"\x1b[4;1Hend");
+    render(&mut rs, &mut t);
+    let after = rs.row_below(&mut t, Some(&below)).unwrap().expect("a row");
+    assert_eq!(text(&after), "end");
+}

@@ -115,6 +115,40 @@ pub const TERMINAL_SEND_KEY: &str = "terminal.send_key";
 /// the messages that wait for his line go in.
 pub const TERMINAL_LINE_EMPTY: &str = "terminal.line_empty";
 
+/// `terminal.clear` `{id}` → `{}`, from an app alone: the history of the terminal and what stands above its prompt go; the
+/// program runs on. Nothing changes under a full-screen program, and one that draws its own screen on the main one (an
+/// agent) keeps that.
+pub const TERMINAL_CLEAR: &str = "terminal.clear";
+
+/// `terminal.locate` [`TerminalLocate`] → [`Located`]: which file of the terminal's worktree a text it shows names, seen from
+/// the folder its program is in, then from the root of the worktree.
+pub const TERMINAL_LOCATE: &str = "terminal.locate";
+
+/// `terminal.locate` params: the texts that come into question, the most likely first; what is over the first
+/// [`LOCATE_MAX`] is not looked at.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TerminalLocate {
+    pub id: TerminalId,
+    pub names: Vec<String>,
+}
+
+pub const LOCATE_MAX: usize = 16;
+
+/// The first of the names that a file has; empty when none has one, or none in the worktree.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Located {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<LocatedFile>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocatedFile {
+    /// Its place among the names.
+    pub name: usize,
+    /// From the root of the worktree, as `files.*` takes it.
+    pub path: String,
+}
+
 /// `terminal.wait` [`TerminalWait`] → [`TerminalWaited`]: answered when the command running there ends, or a
 /// text appears.
 pub const TERMINAL_WAIT: &str = "terminal.wait";

@@ -38,7 +38,7 @@ use zookeepr_proto::msg::{
     APP_ACTIVATE, APP_VIEW, Activate, AppView, BadMessage, CORE_RESUME_ALL, CORE_SETTINGS, ClientMsg, DISPLAY_SET,
     Display, EVENTS_SUBSCRIBE, OP_RESULT, OpResultParams, Reply, Request, Response, STATUS, Settings, StatusCaller,
     StatusResult, TERMINAL_ATTACH, TERMINAL_CLOSE, TERMINAL_KILL, TERMINAL_LIST, TERMINAL_NEW, TERMINAL_READ,
-    TERMINAL_RESUME, decode_client_msg,
+    TERMINAL_RESUME,
 };
 use zookeepr_proto::notes;
 use zookeepr_proto::notify::{NOTIFY, Notify};
@@ -46,8 +46,8 @@ use zookeepr_proto::picture::TERMINAL_PICTURE;
 use zookeepr_proto::setup::{SETUP_ANSWER, SETUP_INSTALL, SETUP_REMOVE, SETUP_STATUS};
 use zookeepr_proto::skill::{SKILL_INSTALL, SKILL_REMOVE, SKILL_STATUS};
 use zookeepr_proto::terminal::{
-    TERMINAL_DETACHED, TERMINAL_LINE_EMPTY, TERMINAL_PUT_FILE, TERMINAL_PUT_PART, TERMINAL_SEND, TERMINAL_SEND_KEY,
-    TERMINAL_UPDATE, TERMINAL_WAIT, TerminalNewAt, TerminalScope,
+    TERMINAL_CLEAR, TERMINAL_DETACHED, TERMINAL_LINE_EMPTY, TERMINAL_LOCATE, TERMINAL_PUT_FILE, TERMINAL_PUT_PART,
+    TERMINAL_SEND, TERMINAL_SEND_KEY, TERMINAL_UPDATE, TERMINAL_WAIT, TerminalNewAt, TerminalScope,
 };
 use zookeepr_proto::update::{AGENT_SESSION_UPDATE, AGENT_UPDATE, AGENT_VERSIONS, SessionUpdateOp, VersionsParams};
 use zookeepr_proto::usage::{USAGE_CLAUDE_STATUSLINE, USAGE_REFRESH, USAGE_SHOW};
@@ -72,6 +72,7 @@ pub const TEST_CLOCK: &str = "test.clock";
 
 mod admission;
 mod ask;
+mod decode;
 mod errors;
 mod files;
 mod known;
@@ -85,6 +86,7 @@ mod usage;
 mod workspace;
 pub use admission::Admission;
 pub use ask::AskOp;
+pub use decode::{MAX_JSON_DEPTH, decode, within_depth};
 pub use errors::ErrorsOp;
 pub use files::{FilesOp, NoteOp};
 pub use long::LongOp;
@@ -94,50 +96,6 @@ pub use stop::StopKind;
 pub use term_op::TermOp;
 pub use usage::UsageOp;
 pub use workspace::ProjectOp;
-
-/// Deepest JSON nesting a client message may have. Decoding recurses per level, and client threads run on
-/// 128 KiB stacks (PLAN §Threading model); protocol messages nest only a few levels.
-pub const MAX_JSON_DEPTH: usize = 32;
-
-/// Whether `json` nests at most `max` arrays/objects deep. A linear scan that skips string contents (`"` and
-/// `\` never occur inside a multi-byte UTF-8 sequence); malformed input is left to the decoder.
-pub fn within_depth(json: &[u8], max: usize) -> bool {
-    let (mut depth, mut in_string, mut escaped) = (0usize, false, false);
-    for &byte in json {
-        if in_string {
-            match byte {
-                _ if escaped => escaped = false,
-                b'\\' => escaped = true,
-                b'"' => in_string = false,
-                _ => {}
-            }
-            continue;
-        }
-        match byte {
-            b'"' => in_string = true,
-            b'[' | b'{' => {
-                depth += 1;
-                if depth > max {
-                    return false;
-                }
-            }
-            b']' | b'}' => depth = depth.saturating_sub(1),
-            _ => {}
-        }
-    }
-    true
-}
-
-/// Decodes a client `MSG` payload, refusing nesting deeper than [`MAX_JSON_DEPTH`] before any recursion.
-pub fn decode(payload: &[u8]) -> Result<ClientMsg, BadMessage> {
-    if !within_depth(payload, MAX_JSON_DEPTH) {
-        return Err(BadMessage {
-            id: None,
-            error: ErrorBody::bad_request(format!("message nests deeper than {MAX_JSON_DEPTH} levels")),
-        });
-    }
-    decode_client_msg(payload)
-}
 
 /// A method the daemon handles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -168,6 +126,8 @@ pub enum Method {
     TerminalSend,
     TerminalSendKey,
     TerminalLineEmpty,
+    TerminalClear,
+    TerminalLocate,
     TerminalWait,
     TerminalPutFile,
     TerminalPutPart,
@@ -225,7 +185,7 @@ pub enum Method {
 }
 
 /// The handler table: wire name → method. `test.clock` joins it in `test-hooks` builds only ([`Method::route`]).
-pub const METHODS: [(&str, Method); 93] = [
+pub const METHODS: [(&str, Method); 95] = [
     (CORE_STATUS, Method::CoreStatus),
     (CORE_STOP, Method::CoreStop),
     (CORE_RESTART, Method::CoreRestart),
@@ -250,6 +210,8 @@ pub const METHODS: [(&str, Method); 93] = [
     (TERMINAL_SEND, Method::TerminalSend),
     (TERMINAL_SEND_KEY, Method::TerminalSendKey),
     (TERMINAL_LINE_EMPTY, Method::TerminalLineEmpty),
+    (TERMINAL_CLEAR, Method::TerminalClear),
+    (TERMINAL_LOCATE, Method::TerminalLocate),
     (TERMINAL_WAIT, Method::TerminalWait),
     (TERMINAL_PUT_FILE, Method::TerminalPutFile),
     (TERMINAL_PUT_PART, Method::TerminalPutPart),
@@ -677,6 +639,14 @@ fn on_request(conn: &mut Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
             Err(ErrorBody::bad_request("only the user can say that his line is empty")),
         ),
         Method::TerminalLineEmpty => terminal(req, TermOp::LineEmpty),
+        Method::TerminalClear if conn.role() != Some(Role::App) => send(
+            req.id,
+            Err(ErrorBody::bad_request(
+                "only the user deletes what a terminal shows; `clear` in its shell does the same",
+            )),
+        ),
+        Method::TerminalClear => terminal(req, TermOp::Clear),
+        Method::TerminalLocate => terminal(req, TermOp::Locate),
         Method::TerminalWait => terminal(req, TermOp::Wait),
         Method::TerminalPutFile => terminal(req, TermOp::PutFile),
         Method::TerminalPutPart => terminal(req, TermOp::PutPart),

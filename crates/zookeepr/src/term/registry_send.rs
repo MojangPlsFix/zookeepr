@@ -285,6 +285,14 @@ impl Terminals {
         Ok(())
     }
 
+    /// `terminal.clear`: the history of terminal `id` and what stands above its prompt go. An agent keeps its screen, which
+    /// it counts the rows of.
+    pub fn clear(&self, id: &TerminalId) -> Result<(), ErrorBody> {
+        let entry = self.running_entry(id)?;
+        let (_, reads) = shown_agent(&entry);
+        entry.session.clear(matches!(reads, Reads::Agent(_)))
+    }
+
     /// What became of the message sent into terminal `id` last ([`Message`]).
     pub fn message(&self, id: &TerminalId) -> Option<Message> {
         self.running_entry(id).ok()?.session.signals().lock().message
