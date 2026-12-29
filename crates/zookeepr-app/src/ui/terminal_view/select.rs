@@ -72,6 +72,12 @@ impl TerminalView {
         }
     }
 
+    /// What is selected is about to go.
+    pub fn deselect(&mut self, cx: &mut Context<Self>) {
+        report(self.term.clear_selection());
+        cx.notify();
+    }
+
     /// The mouse has selected something: copied at once with `[terminal] copy_on_select`.
     pub(super) fn selected(&mut self, cx: &mut Context<Self>) {
         let wanted = |config: &AppConfig| config.config().terminal.copy_on_select;

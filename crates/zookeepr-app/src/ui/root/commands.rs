@@ -148,7 +148,7 @@ impl RootView {
             AGENTS_INSTALL_ALL => self.run_setup(Plan::All, cx),
             USAGE_REFRESH => self.reload_usage(),
             CORE_STOP => self.quit(cx),
-            TERMINAL_CLEAR => self.clear_terminal(),
+            TERMINAL_CLEAR => self.clear_terminal(cx),
             TAB_NEW => {
                 if let Some(s) = &self.session {
                     s.tabs.update(cx, |tabs, cx| tabs.new_tab(cx));

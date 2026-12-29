@@ -62,8 +62,11 @@ impl RootView {
     }
 
     /// The core takes the history away and what stands above the prompt; every window that shows the terminal follows.
-    pub(super) fn clear_terminal(&mut self) {
+    pub(super) fn clear_terminal(&mut self, cx: &mut Context<Self>) {
         let id = self.clear_target().map(str::to_owned);
+        if let Some(view) = id.as_deref().and_then(|id| self.terminal_view(id)) {
+            view.update(cx, |view, cx| view.deselect(cx));
+        }
         if let Some((id, s)) = id.zip(self.session.as_mut()) {
             let at = s.selected;
             s.envs[at].clear(&id);

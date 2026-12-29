@@ -94,6 +94,11 @@ fn a_terminal_in_the_hands_of_the_user() {
     // The history and the output go, the shell and its folder stay.
     app.driver.keys("ctrl-shift-l");
     app.wait("a clear screen", |a| a.screen().is_some_and(|s| !s.contains("notes")));
+    let selected = app.read(|r, cx| {
+        let view = r.active_tab().and_then(|id| r.terminal_view(id));
+        view.expect("a terminal").read(cx).selection_text().expect("selection")
+    });
+    assert_eq!(selected, None, "what was selected is gone");
     app.driver.type_text("echo notes.txt:150").keys("enter");
 
     // Ctrl+click opens the page of the file at the line.
