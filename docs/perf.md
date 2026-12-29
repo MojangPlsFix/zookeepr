@@ -251,8 +251,19 @@ with it open than with a file of one line, 3 of them only after scrolling throug
 | Markdown: `docs/DECISIONS.md`, scrolled by the wheel (1280 × 800) | 3.0 / 3.8 / 6.5 | 1.4 | 2,043 |
 | Markdown: the same, a whole view further every frame | 3.8 / 5.1 / 7.3 | 2.8 | 1,971 |
 
-**PDF** (2026-12-28, the same box, release build with the engine built for size), drawn in its own process, 893 px wide. Frame times of the page
-are not measured yet: `just ui-frames` has the rows.
+With the smaller text of 2026-12-29 more of it is in sight: 3.6 / 5.3 / 7.3 by the wheel and 5.0 / 6.8 / 7.8 a view further, beside 5.4 / 6.6 / 7.8 of the
+terminal in the same run.
+
+**Diagrams** (2026-12-29, the same box, release build with the engine built for size), from the start of their process to the last pixel, at their own size, the
+median of 9. They are drawn one at a time off the UI thread, those in sight alone.
+
+| Diagram | Size | Time |
+|---|---|---|
+| The smallest of our own ten: a flowchart of `docs/PLAN.md` | 1,154 × 274 | 18 ms |
+| The middle one: a state diagram of `docs/research/core-daemon.md` | 898 × 1,141 | 47 ms |
+| The largest: the flowchart of `docs/ROADMAP.md` | 4,689 × 914 | 98 ms |
+
+**PDF** (2026-12-28, the same box, release build with the engine built for size), drawn in its own process, 893 px wide.
 
 | File | Opened in | A page, median / max |
 |---|---|---|
@@ -261,6 +272,9 @@ are not measured yet: `just ui-frames` has the rows.
 
 Private memory of the app: 83 MB with a file of one line, 151 with the 500 pages, 181 after going through 240 of them; the process 5 MB. With the scan
 243 and 58 MB. When the page is left the process is gone.
+
+Frames of the 500 pages (2026-12-29, `just ui-frames`): 7.1 / 13.1 / 15.3 ms (p50 / p95 / max) scrolled by the wheel, 12.6 / 16.3 / 18.1 a whole view further
+every frame, of which 7.5 (p95) are update and draw.
 
 On llvmpipe every row stays far inside 33 ms (30 fps): the raster is 75–90 % of a frame and grows little with 13 × the
 glyph sprites (gate grid against the chrome).
