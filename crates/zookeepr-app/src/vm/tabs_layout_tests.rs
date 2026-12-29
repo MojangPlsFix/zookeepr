@@ -188,10 +188,10 @@ fn ac_tabs_27_caption_buttons_stay_inside_a_narrow_strip() {
     assert_eq!((l.viewport.w, l.drag.w), (80.0, 54.0), "a short one needs none of it");
     let l = layout(Chrome::Windows, None, 2000.0, work_min);
     assert_eq!(l.caption.map(|c| c[2].right()), Some(work_min));
-    // The collapsed label shrinks so one tab keeps its minimum width.
+    // The collapsed label shrinks so the tab in front keeps its sign, its name and its cross.
     let l = layout(Chrome::Windows, Some(150.0), 2000.0, work_min + 100.0);
-    assert_eq!(l.label.map(|s| s.w), Some(100.0));
-    assert_eq!(l.viewport.w, TAB_MIN_WIDTH);
+    assert_eq!(l.label.map(|s| s.w), Some(73.0));
+    assert_eq!(l.viewport.w, FRONT_MIN_WIDTH);
     let l = layout(Chrome::Windows, Some(150.0), 50.0, work_min + 100.0);
     assert_eq!(l.label.map(|s| s.w), Some(138.0), "a narrower tab leaves more");
     assert_eq!(l.caption.map(|c| c[2].right()), Some(work_min + 100.0));
@@ -221,13 +221,13 @@ fn ac_tabs_27_caption_buttons_stay_inside_a_narrow_strip() {
         .layout(width, &mut Scroll::default())
     };
     let l = both(40.0, work_min + 100.0);
-    assert_eq!((l.label.map(|s| s.w), l.zoom.map(|z| z.w)), (Some(40.0), Some(46.0)));
-    assert_eq!(l.viewport.w, 266.0 - 40.0 - 32.0 - 46.0 - 46.0);
-    let l = both(80.0, work_min + 100.0);
-    assert_eq!((l.label.map(|s| s.w), l.zoom.map(|z| z.w)), (Some(80.0), Some(20.0)));
+    assert_eq!((l.label.map(|s| s.w), l.zoom.map(|z| z.w)), (Some(40.0), Some(33.0)));
+    assert_eq!(l.viewport.w, FRONT_MIN_WIDTH);
+    let l = both(60.0, work_min + 100.0);
+    assert_eq!((l.label.map(|s| s.w), l.zoom.map(|z| z.w)), (Some(60.0), Some(13.0)));
     let l = both(150.0, work_min + 100.0);
-    assert_eq!((l.label.map(|s| s.w), l.zoom.map(|z| z.w)), (Some(100.0), Some(0.0)));
-    assert_eq!((l.viewport.w, l.drag.w), (TAB_MIN_WIDTH, MIN_DRAG_GAP));
+    assert_eq!((l.label.map(|s| s.w), l.zoom.map(|z| z.w)), (Some(73.0), Some(0.0)));
+    assert_eq!((l.viewport.w, l.drag.w), (FRONT_MIN_WIDTH, MIN_DRAG_GAP));
     assert_eq!(l.caption.map(|c| c[2].right()), Some(work_min + 100.0));
     // Collapsed for want of room, the label has no show-panel tool.
     assert!(TabStrip::new(c3()).panel_toggle());
@@ -278,12 +278,8 @@ fn ac_tabs_45_the_arrows_stand_before_everything() {
     }
     // In a narrow strip the zoom label goes, then the panel's label; the arrows and one tab stay.
     let l = strip(NAV_WIDTH, 390.0, 0.0, Some(80.0));
-    assert_eq!((l.label.map(|s| s.w), l.zoom.map(|z| z.w)), (Some(22.0), Some(0.0)));
-    assert_eq!(
-        (l.viewport.x, l.viewport.w),
-        (NAV_WIDTH + 22.0, 93.0),
-        "5 px of the drag gap"
-    );
+    assert_eq!((l.label.map(|s| s.w), l.zoom.map(|z| z.w)), (Some(0.0), Some(0.0)));
+    assert_eq!((l.viewport.x, l.viewport.w), (NAV_WIDTH, FRONT_MIN_WIDTH));
 }
 
 #[test]

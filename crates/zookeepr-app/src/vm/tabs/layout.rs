@@ -146,20 +146,19 @@ impl LayoutInput {
         let caption_x = (width - caption_width).max(0.0);
         // Where everything but the caption buttons ends.
         let end = (width - caption_width.max(self.files.sidebar)).max(0.0);
-        // The collapsed-panel label, then the zoom label, take what is left once the drag gap, `+` and one tab at its
-        // minimum width have theirs (AC-TABS-27): in a narrow strip the zoom label gives way first, then the label.
-        let one_tab = self.content.min(TAB_MIN_WIDTH);
+        // The collapsed-panel label, then the zoom label, take what is left once the drag gap, `+` and the tab in front, with
+        // the number beside it, have theirs (AC-TABS-27): in a narrow strip the zoom label gives way first, then the label.
+        let front = self.content.min(FRONT_MIN_WIDTH + self.edges.width);
         // The arrows are always there, at the same place.
         let nav = self.nav;
-        // The drag gap gives some of its own before the tab in front is shorter than its sign, a bit of its name and its cross.
-        let front = self.content.min(FRONT_MIN_WIDTH + self.edges.width);
+        // Then the drag gap gives some of its own.
         let (most_drag, min_drag) = if self.chrome.caption_buttons() {
             let left = end - nav - add_width - front;
             (MIN_DRAG_GAP, left.clamp(NARROW_DRAG_GAP, MIN_DRAG_GAP))
         } else {
             (0.0, 0.0)
         };
-        let least = nav + add_width + most_drag + one_tab;
+        let least = nav + add_width + most_drag + front;
         let others = self.label_width.unwrap_or(0.0) + self.zoom_width.unwrap_or(0.0);
         let button = self.files.button.and_then(|(full, icon)| {
             let spare = end - least - others;
