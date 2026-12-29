@@ -41,8 +41,11 @@ fn wait_for_reader() {
     let stdout = std::io::stdout();
     let is_pipe = rustix::fs::fstat(&stdout)
         .is_ok_and(|stat| rustix::fs::FileType::from_raw_mode(stat.st_mode) == rustix::fs::FileType::Fifo);
+    if !is_pipe {
+        return;
+    }
     // No event is asked for: the end of the reader is always told.
-    while is_pipe {
+    loop {
         match poll(&mut [PollFd::new(&stdout, PollFlags::empty())], None) {
             Ok(_) => std::process::exit(0),
             Err(rustix::io::Errno::INTR) => {}
