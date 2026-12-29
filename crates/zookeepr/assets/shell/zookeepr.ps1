@@ -55,4 +55,14 @@ if (-not $global:__zk_integrated) {
             $line
         }
     }
+    # Tab behind zookeepr: the words come from the program itself; where it has none PowerShell offers files.
+    Register-ArgumentCompleter -Native -CommandName 'zookeepr', 'zookeepr.exe' -ScriptBlock {
+        param($word, $ast, $at)
+        $words = @($ast.CommandElements | Where-Object { $_.Extent.EndOffset -lt $at } | Select-Object -Skip 1 | ForEach-Object { "$_" })
+        & zookeepr core complete "=$word" @words 2>$null | ForEach-Object {
+            $name, $about = $_ -split "`t", 2
+            if (-not $about) { $about = $name }
+            [Management.Automation.CompletionResult]::new($name, $name, 'ParameterValue', $about)
+        }
+    }
 }

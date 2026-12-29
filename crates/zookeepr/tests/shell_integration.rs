@@ -501,3 +501,60 @@ fn unsupported_shell_plain_login() {
     assert_eq!(count(&out, "\x1b]133;"), 0);
     rig.exit();
 }
+
+/// AC-SHELL-27: `Tab` behind `zookeepr` completes its commands, and a file where a path of the user's is wanted; what the user
+/// has set for it himself stays.
+fn completes(shell: Shell, rc: &[(&str, &str)]) {
+    let set_up = |temp: &Temp| {
+        let cli = temp.bin_dir().join("zookeepr");
+        fs::write(
+            cli,
+            format!("#!/bin/sh\nexec '{}' \"$@\"\n", env!("CARGO_BIN_EXE_zookeepr")),
+        )
+        .unwrap();
+        temp.write_home("folder-of-mine/x", "");
+        for (name, text) in rc {
+            temp.write_home(name, text);
+        }
+    };
+    let Some((mut rig, _)) = start(shell, set_up) else {
+        return shell.missing();
+    };
+    rig.first_prompt();
+    let mut tab = |typed: &str, want: &str| {
+        let from = rig.cursor;
+        rig.input.send(format!("{typed}\t").into_bytes()).unwrap();
+        rig.step_from(from, want, |bytes| visible(bytes).contains(want));
+        // Ctrl+U: away with the line.
+        rig.input.send(vec![0x15]).unwrap();
+    };
+    tab("zookeepr worktr", "worktree");
+    tab("zookeepr terminal ren", "rename");
+    tab("zookeepr terminal move x --workt", "--worktree");
+    tab("zookeepr project add fold", "folder-of-mine");
+}
+
+#[test]
+fn bash_completes_the_command_line() {
+    completes(Shell::Bash, &[]);
+}
+
+#[test]
+fn zsh_completes_the_command_line() {
+    completes(Shell::Zsh, &[(".zshrc", "autoload -Uz compinit; compinit -u\n")]);
+}
+
+#[test]
+fn zsh_completes_without_its_completion_system() {
+    completes(Shell::Zsh, &[(".zshrc", "\n")]);
+}
+
+#[test]
+fn fish_completes_the_command_line() {
+    completes(Shell::Fish, &[]);
+}
+
+#[test]
+fn pwsh_completes_the_command_line() {
+    completes(Shell::Pwsh, &[]);
+}

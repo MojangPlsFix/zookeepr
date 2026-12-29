@@ -56,6 +56,10 @@ fn hidden(args: &[OsString]) -> Option<fn(&[OsString]) -> ExitCode> {
         Some([core, keepalive]) if core == "core" && keepalive == "keepalive" && args.len() == 3 => {
             |_| exit(zookeepr::ipc::keepalive::run())
         }
+        // What the shell integration asks on `Tab`: hidden, reaches no core.
+        Some([core, complete]) if core == "core" && complete == zookeepr::cli::complete::VERB => {
+            |args| exit(zookeepr::cli::complete::run(&args[3..]))
+        }
         // Between a launcher and the daemon on Windows: not part of the public grammar.
         Some([core, detach]) if core == "core" && detach == zookeepr::ipc::launch::detach::win::DETACH => {
             |args| exit(zookeepr::ipc::launch::run_detach(&args[3..]))
