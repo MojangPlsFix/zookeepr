@@ -32,7 +32,8 @@ Rules (each violation prints `test-policy: <rule>: <message>`):
                    command an agent uses for it, which the guide names, or why there is none (AGENTS.md)
   one-look         what the app says uses one word for one thing (`[words] avoid` in ui-spec.toml), and a colour as a
                    number, the yellow of a waiting agent, the plug of a lost connection and a button's frame stand only
-                   in the files that own them (DECISIONS "One look for one thing")
+                   in the files that own them (DECISIONS "One look for one thing"). The set of signs is closed:
+                   the app draws those of `[signs]` in the spec, and no dot of its own
   Exceptions sit on the line or the line above, with a reason: `// root-safe: <reason>`, `// sleep: <reason>`,
   `// harness-name: <reason>`, `// not-a-skip: <reason>`, `// defaulted: <reason>`, `// one-look: <reason>`.
 The testkit boundary rule (`just boundary-check`), `just no-test-hooks` and the `just e2e-coverage`/`just ui-coverage`
@@ -466,17 +467,30 @@ LOOK_RULES = [
      "yellow is an agent that waits and usage from 80 %; use `theme::FG` or, for what failed, `theme::ERROR`"),
     ("the plug of a lost connection", re.compile(r"\bIcon::Disconnected\b"),
      {"ui/root/bar.rs", "icons.rs"}, "give the bar a `vm::sign::Sign`"),
+    ("a dot of its own", re.compile(r"\.rounded_full\(\)"),
+     {"ui/files/rows.rs", "ui/icon_picker.rs", "ui/rail.rs"},
+     "the set of signs is closed: draw one the app has, or show the user a picture and wait for his yes"),
 ]
+LOOK_ICONS = f"{LOOK_APP}/icons.rs"
+LOOK_ICON = re.compile(r'^\s+\w+ = "([a-z_]+)"', re.MULTILINE)
 LOOK_BUTTON = re.compile(r"\.role\(Role::Button\)(?:(?!;)[\s\S])*?\.hairline_frame\(")
 
 
 def check_one_look(root: Path) -> list[str]:
     app = root / LOOK_APP
-    words = tomllib.loads((root / LOOK_SPEC).read_text(encoding="utf-8")).get("words", {}).get("avoid", [])
+    spec = tomllib.loads((root / LOOK_SPEC).read_text(encoding="utf-8"))
+    words = spec.get("words", {}).get("avoid", [])
     if not words:
         return [f"one-look: {LOOK_SPEC}: `[words] avoid` is empty or gone: update this rule with it"]
     words = [(re.compile(pattern), say) for pattern, say in words]
-    problems = []
+    signs = set(spec.get("signs", {}).get("drawn", []))
+    icons = set(LOOK_ICON.findall((root / LOOK_ICONS).read_text(encoding="utf-8")))
+    if not icons:
+        return [f"one-look: no sign found in {LOOK_ICONS}: the rule has to follow the table"]
+    problems = [f"one-look: {LOOK_ICONS}: the sign `{sign}` is new: show the user a picture, and with his yes put it into "
+                f"`[signs]` of {LOOK_SPEC}" for sign in sorted(icons - signs)]
+    problems += [f"one-look: {LOOK_SPEC}: `[signs]` names `{sign}`, which is gone: delete it"
+                 for sign in sorted(signs - icons)]
     for path in sorted(app.rglob("*.rs")):
         rel = path.relative_to(app).as_posix()
         _, bare, tests = test_code(root, path)
@@ -752,7 +766,8 @@ def selftest() -> int:
         app = root / LOOK_APP
         (app / "ui/root").mkdir(parents=True)
         (root / "docs/ui").mkdir(parents=True)
-        (root / LOOK_SPEC).write_text("[words]\navoid = [['\\bblocked\\b', \"say that it waits for you\"]]\n")
+        (root / LOOK_SPEC).write_text("[words]\navoid = [['\\bblocked\\b', \"say that it waits for you\"]]\n[signs]\ndrawn = [\"check\"]\n")
+        (app / "icons.rs").write_text('icons! {\n    Check = "check";\n    Play = "play";\n}\n')
         (app / "ui/theme.rs").write_text("const BG: Color = Color::hex(0x000000);\nlet a = BLOCKED.color;\n")
         (app / "ui/root/bar.rs").write_text("icon(Icon::Disconnected);\n")
         (app / "ui/page.rs").write_text(
@@ -764,11 +779,12 @@ def selftest() -> int:
             'let f = "blocked"; // "a blocked one"\n'
             '// one-look: what ssh itself calls it\nlet g = "A blocked port";\n'
             'let h = div().role(Role::Button);\nlet i = div().hairline_frame(line, window);\n'
+            'fn sign() {}\nlet j = div().rounded_full();\n'
             '#[cfg(test)]\nmod tests {\n    const J: &str = "a blocked one";\n}\n')
-        where = sorted(int(re.search(r"page\.rs:(\d+):", p).group(1)) if "page.rs" in p else p
-                       for p in check_one_look(root))
-        if where != [1, 2, 3, 5, 7]:
-            failures.append(f"one-look flagged {where}, expected lines 1, 2, 3, 5 and 7 of page.rs")
+        found = check_one_look(root)
+        where = sorted(int(at.group(1)) for p in found if (at := re.search(r"page\.rs:(\d+):", p)))
+        if where != [1, 2, 3, 5, 7, 14] or len(found) != 7 or "`play` is new" not in found[0]:
+            failures.append(f"one-look found {found}, expected the sign `play` and lines 1, 2, 3, 5, 7 and 14 of page.rs")
         (root / LOOK_SPEC).write_text("")
         if not check_one_look(root):
             failures.append("one-look passed without its word list")
