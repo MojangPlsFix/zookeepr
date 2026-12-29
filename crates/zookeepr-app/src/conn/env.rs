@@ -156,6 +156,10 @@ enum Pending {
     Close {
         terminal: String,
     },
+    /// An unforced `agent.restart` of `terminal`, whose guard ends in [`Update::RestartRefused`].
+    AgentRestart {
+        terminal: String,
+    },
     /// `terminal.list` read before quitting, for the programs that run.
     QuitCheck,
     /// `terminal.detached`, asked right before that.
@@ -312,6 +316,8 @@ pub enum Update {
     CloseChecked(String),
     /// The core kept the tab: its agent is busy, so closing it takes a confirmation.
     CloseRefused(String),
+    /// The core left the agent of this tab running, for this reason: restarting it takes a confirmation.
+    RestartRefused(String, String),
     /// `worktree.create` ended: `worktree` was created (or, `created:false`, an existing checkout was reused).
     WorktreeCreated {
         worktree: Worktree,

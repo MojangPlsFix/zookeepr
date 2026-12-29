@@ -3710,3 +3710,16 @@ every registered distro stood in the rail, and one that ran when the app started
 - **Going back loses nothing.** Neither the tab's record nor the choice in `setup.json` is changed: the state `harness_unsupported` is told, never stored. The release before resumes the tab and puts the hook back.
 - A shortcut the user gave a retired agent's quick launch is then an unknown action in `config.toml`, which is told as any other and not changed.
 
+
+## Notices, sounds and a restart of an agent (user, 2026-12-29)
+
+Part of the small things the user picked from a page with pictures: `A sound` ("Off until you turn it on"; "make it configurbale which sound. also let's plan some sounds that I can choose from"),
+`Choose which`, `Command ended`, `Number on the taskbar`, `Restart, same chat` ("After an update or new skills"; "like we said not too much for now. most of this stuff is done by the harness and that
+should stay so"). What is not marked is by the agent.
+
+- **Restart agent** **[user]** is one entry in the menu of an agent's tab and in the palette, and `zookeepr agent restart`. The agent ends and comes back in the same tab with the conversation it showed, as an
+  update brings the open ones back; the place, the name and the pin stay. It is offered only where a conversation is known.
+- **It asks if the agent works or waits** **[user]**, and if something runs in the background of the shell it was typed into, which would end too. The core decides that, since it knows last.
+- **An agent tab keeps the options it was started with**, by the rules of an agent typed by hand (2026-12-27), and so on every resume, not only here: until now a tab that `agent spawn` started with
+  `--model` or a restriction of its tools came back without them. Where a restriction cannot be repeated whole, a restart is refused instead of giving the agent more access; what comes back after a restart
+  of the PC does so without the options, as before.

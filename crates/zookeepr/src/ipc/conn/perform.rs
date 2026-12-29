@@ -394,6 +394,10 @@ fn terminal(
         TermOp::Resume(params) => offload((id, request), queue, shared, work, move |shared| {
             result(request, shared.resumer.resume_one(shared, &params.id))
         }),
+        // Off the reader: it waits for the program's end, then as a resume.
+        TermOp::Restart(params) => offload((id, request), queue, shared, work, move |shared| {
+            result(request, shared.resumer.restart(shared, &params))
+        }),
         TermOp::Closed => reply(queue, result(request, shared.resumer.closed(shared))),
         // Off the reader: a resume may wait for the login shell's PATH.
         TermOp::Reopen(params) => offload((id, request), queue, shared, work, move |shared| {

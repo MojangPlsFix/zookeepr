@@ -1,6 +1,6 @@
 //! A request the core refused or could not do: what the log says, and what the user reads where the action started.
 
-use zookeepr_proto::agent::{AGENT_MARK_UNREAD, AGENT_SPAWN};
+use zookeepr_proto::agent::{AGENT_MARK_UNREAD, AGENT_RESTART, AGENT_SPAWN};
 use zookeepr_proto::clone::{CANCELLED, PROJECT_CLONE, PROJECT_CLONE_CANCEL, PROJECT_CLONE_PLAN};
 use zookeepr_proto::closed::TERMINAL_CLOSED;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
@@ -43,6 +43,7 @@ fn action(method: &str) -> Option<&'static str> {
         CORE_LINGER => "keep the programs running",
         USAGE_REFRESH => "reload the usage",
         AGENT_MARK_UNREAD => "mark the agent as unread",
+        AGENT_RESTART => "restart the agent",
         TERMINAL_LINE_EMPTY => "send the message",
         PROJECT_UPDATE => "move the project",
         PROJECT_CLONE_CANCEL => "cancel the clone",
@@ -87,6 +88,7 @@ fn method(pending: &Pending) -> &'static str {
         Pending::Branches { .. } => WORKTREE_BRANCHES,
         Pending::FsComplete { .. } => FS_COMPLETE,
         Pending::Close { .. } => TERMINAL_CLOSE,
+        Pending::AgentRestart { .. } => AGENT_RESTART,
         Pending::ClosedTabs => TERMINAL_CLOSED,
         Pending::Stop | Pending::RestartHere => CORE_STOP,
         Pending::WorktreeCreate { .. } => WORKTREE_CREATE,

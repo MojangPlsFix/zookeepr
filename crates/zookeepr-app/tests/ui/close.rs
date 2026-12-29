@@ -234,6 +234,7 @@ impl Host {
             | Action::StayOpen
             | Action::Paste { .. }
             | Action::Agents(_)
+            | Action::RestartAgent { .. }
             | Action::UpdateFirst { .. } => {}
         }
     }

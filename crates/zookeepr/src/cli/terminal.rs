@@ -12,7 +12,7 @@ use super::args::Call;
 pub const CURRENT: &str = "current";
 
 /// Methods whose `id` param is a `<terminal>` selector.
-const TARGETED: [&str; 9] = [
+const TARGETED: [&str; 10] = [
     "terminal.send",
     "terminal.send_key",
     "terminal.wait",
@@ -22,6 +22,7 @@ const TARGETED: [&str; 9] = [
     "terminal.update",
     "agent.send",
     "agent.output",
+    "agent.restart",
 ];
 
 /// Methods whose `ids` param is a list of `<terminal>` selectors.

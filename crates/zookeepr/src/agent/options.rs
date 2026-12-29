@@ -171,6 +171,19 @@ pub fn arguments(harness: Harness, cmdline: &[String]) -> Option<&[String]> {
     (packaged || harness.is_program(name)).then_some(&rest[at + 1..])
 }
 
+/// What a resume of the agent tab started with the recorded `argv` repeats of it ([`keep`]): the shell in front of the
+/// harness and the statusline zookeepr adds itself are none of its options.
+pub fn launched(harness: Harness, argv: &[String], is_dir: &dyn Fn(&str) -> bool) -> Vec<String> {
+    let Some(args) = (0..argv.len()).find_map(|at| arguments(harness, &argv[at..])) else {
+        return Vec::new();
+    };
+    let ours = args.iter().position(|arg| crate::usage::inject::ours(arg));
+    match ours.filter(|&at| at > 0) {
+        Some(at) => keep(harness, &[&args[..at - 1], &args[at + 1..]].concat(), is_dir),
+        None => keep(harness, args, is_dir),
+    }
+}
+
 /// Whether `value` reads like a key, a token or a password.
 fn looks_secret(value: &str) -> bool {
     let lower = value.to_ascii_lowercase();

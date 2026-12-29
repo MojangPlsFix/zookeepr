@@ -8,6 +8,7 @@ use super::focus::Focus;
 use super::{RootView, Update};
 use crate::ui::pictures::Ask;
 use crate::ui::window::AppConfig;
+use crate::vm::close::restart_refused;
 use crate::vm::trust::is_server;
 
 impl RootView {
@@ -114,6 +115,7 @@ impl RootView {
             | Update::Closed { .. }
             | Update::CloseChecked(_)
             | Update::CloseRefused(_)
+            | Update::RestartRefused(..)
             | Update::Refused(_)
             | Update::ClosedTabs(_)
             | Update::FilePut { .. }) => {
@@ -335,6 +337,11 @@ impl RootView {
             Update::CloseRefused(id) => {
                 if selected {
                     self.ask_refused_close(&id, window, cx);
+                }
+            }
+            Update::RestartRefused(id, why) => {
+                if selected && let Some(dialog) = self.judge_close(&id, |tab| restart_refused(tab, &why), cx) {
+                    self.open_dialog(dialog, window, cx);
                 }
             }
             Update::Refused(notice) => {

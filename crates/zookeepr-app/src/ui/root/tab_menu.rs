@@ -7,12 +7,16 @@ use super::agents::AGENT_MARK_UNREAD;
 use super::{RootView, TAB_CLOSE, TAB_RENAME};
 use crate::ui::actions;
 use crate::vm::palette::{Mode, Palette};
+use crate::vm::resume::can_restart;
 
 /// `tab.pin`, named `Unpin tab` where it is pinned.
 pub(super) const TAB_PIN: &str = "tab.pin";
 
+/// `agent.restart`: the agent of the tab ends and comes back in its conversation.
+pub(super) const AGENT_RESTART: &str = "agent.restart";
+
 /// The menu's rows, in the registry's order.
-const MENU: [&str; 4] = [TAB_CLOSE, TAB_RENAME, TAB_PIN, AGENT_MARK_UNREAD];
+const MENU: [&str; 5] = [TAB_CLOSE, TAB_RENAME, TAB_PIN, AGENT_MARK_UNREAD, AGENT_RESTART];
 
 /// The tab `tab.pin` acts on.
 pub(super) struct PinTarget {
@@ -74,6 +78,25 @@ impl RootView {
             tab: found.tab.clone(),
             pinned: found.pinned,
         })
+    }
+
+    /// The tab whose agent `agent.restart` restarts: [`Self::named_tab`], where its agent has a conversation to come back to.
+    pub(super) fn restart_target(&self) -> Option<&str> {
+        let tab = self.named_tab()?;
+        let env = self.session.as_ref()?.env();
+        let info = env.terminals.iter().find(|t| t.id.as_str() == tab)?;
+        (env.restarts_agents() && can_restart(info)).then_some(tab)
+    }
+
+    /// Asks the core for it; it refuses one that works, waits or has company in its shell, and the user is asked.
+    pub(super) fn restart_agent(&mut self) {
+        let Some(tab) = self.restart_target().map(str::to_owned) else {
+            return;
+        };
+        if let Some(s) = self.session.as_mut() {
+            let env = s.selected;
+            s.envs[env].restart_agent(&tab, false);
+        }
     }
 
     /// Pins the tab, or takes its pin away.

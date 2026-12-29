@@ -111,6 +111,48 @@ fn a_refused_close_asks_and_its_confirm_forces() {
     }
 }
 
+/// AC-RESUME-47
+#[test]
+fn a_refused_restart_says_why_it_asks() {
+    let asked = |status| {
+        restart_refused(
+            &facts(Harness::Claude, status, None),
+            "npm runs in the background of its shell",
+        )
+    };
+    let restart = Action::RestartAgent { id: "t_1".into() };
+    for (status, title, says) in [
+        (
+            Some(TabStatus::Working),
+            "Restart a working agent?",
+            "is still working in",
+        ),
+        (
+            Some(TabStatus::Blocked),
+            "Restart a blocked agent?",
+            "is waiting for input in",
+        ),
+        (
+            Some(TabStatus::Error),
+            "Restart a blocked agent?",
+            "is waiting for input in",
+        ),
+        (
+            Some(TabStatus::Idle),
+            "Restart the agent?",
+            "npm runs in the background of its shell. ",
+        ),
+    ] {
+        let d = asked(status);
+        assert_eq!((d.title.as_str(), &d.action), (title, &restart), "{status:?}");
+        assert!(
+            d.body.contains(says) && d.body.ends_with("comes back in the same conversation."),
+            "{}",
+            d.body
+        );
+    }
+}
+
 #[test]
 fn dialog_focus_and_keys() {
     let mut s = DialogState::default();

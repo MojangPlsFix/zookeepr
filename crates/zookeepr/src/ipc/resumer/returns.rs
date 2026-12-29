@@ -9,7 +9,7 @@ use zookeepr_proto::model::{TermState, TerminalRec};
 use super::Real;
 use crate::agent::harness::Harness;
 use crate::ipc::server::Shared;
-use crate::resume::plan::{Reported, Respawn, World};
+use crate::resume::plan::{Gate, Reported, Respawn, World};
 use crate::resume::returns::{self, Back};
 
 /// Whether the session file of `id`, started in `cwd`, is there; `None` when zookeepr cannot tell.
@@ -71,8 +71,13 @@ impl World for Running<'_> {
     }
 }
 
-/// The terminals of `running` whose agent, ended now, comes back, and what as.
+/// The terminals of `running` whose agent, ended now, comes back under the gate in force, and what as.
 pub(crate) fn returning(shared: &Shared, running: &[TerminalRec]) -> Vec<(TerminalId, Harness, Back)> {
+    under(shared, running, shared.resumer.gate(shared))
+}
+
+/// [`returning`] under `gate`.
+pub(super) fn under(shared: &Shared, running: &[TerminalRec], gate: Gate) -> Vec<(TerminalId, Harness, Back)> {
     let on_disk = |harness, cwd: &str, id: &str| on_disk(shared, harness, cwd, id);
     let settings = shared.prefs_now().0;
     let inside = |argv: &[String], cwd: &str| shared.terminals.runs_inside(argv, cwd, &settings);
@@ -89,17 +94,16 @@ pub(crate) fn returning(shared: &Shared, running: &[TerminalRec]) -> Vec<(Termin
         } => inside(argv, cwd),
         _ => true,
     };
-    let gate = shared.resumer.gate(shared);
     returns::returning(running, gate, &Running(Real::of(shared)), &on_disk, &starts)
 }
 
-/// Whether terminal `id`'s agent of `harness`, ended now, comes back with its session or has none yet, going by the records
+/// Whether terminal `id`'s agent of `harness`, ended now, comes back under `gate` with its session or has none yet, going by the records
 /// as they are: asked under the terminal's lock, right before its end ([`crate::term::registry::Terminals::suspend`]). The
 /// ones that ended before it count, so of two shells with one session only one ends.
-pub(super) fn returns_now(shared: &Shared, id: &TerminalId, harness: Harness) -> bool {
+pub(super) fn returns_now(shared: &Shared, id: &TerminalId, harness: Harness, gate: Gate) -> bool {
     let mut records = shared.terminals.records();
     records.retain(|rec| matches!(rec.state, TermState::Running | TermState::Pending));
-    let mut back = returning(shared, &records).into_iter();
+    let mut back = under(shared, &records, gate).into_iter();
     back.any(|(other, of, _)| other == *id && of == harness)
 }
 

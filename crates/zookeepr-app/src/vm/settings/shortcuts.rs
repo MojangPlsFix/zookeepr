@@ -64,6 +64,7 @@ pub const GROUPS: [(&str, &[&str]); 9] = [
         &[
             "agent.next_blocked",
             "agent.mark_unread",
+            "agent.restart",
             "skills.open",
             "agents.install_all",
             "usage.refresh",

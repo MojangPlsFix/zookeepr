@@ -71,6 +71,11 @@ pub fn is_agent(t: &TerminalInfo) -> bool {
     t.harness.is_some() && t.kind != TerminalKind::Shell
 }
 
+/// Whether the agent that runs in `t`, typed by hand too, has a conversation it would come back to.
+pub fn can_restart(t: &TerminalInfo) -> bool {
+    t.running && t.harness.is_some() && (t.sessions > 0 || t.resumable)
+}
+
 /// The bar of the visible tab `t`; `None` while it runs, while it resumes, and after exit 0 (which closes the tab).
 pub fn bar(t: &TerminalInfo) -> Option<Bar> {
     if t.running || resuming(t.state.as_ref()) {
@@ -283,6 +288,26 @@ mod tests {
             super::bar(&command).map(|b| b.actions),
             Some(vec!["Restart", "Close tab"])
         );
+    }
+
+    #[test]
+    fn only_a_running_agent_with_a_conversation_can_be_restarted() {
+        let runs = |kind, harness, sessions, resumable| TerminalInfo {
+            running: true,
+            sessions,
+            resumable,
+            ..info(kind, harness)
+        };
+        assert!(can_restart(&runs(TerminalKind::Command, Some("claude"), 1, false)));
+        assert!(can_restart(&runs(TerminalKind::Shell, Some("claude"), 2, false)));
+        assert!(can_restart(&runs(TerminalKind::Command, Some("codex"), 0, true)));
+        assert!(!can_restart(&runs(TerminalKind::Command, Some("codex"), 0, false)));
+        assert!(!can_restart(&runs(TerminalKind::Shell, None, 0, true)), "a program");
+        let ended = TerminalInfo {
+            running: false,
+            ..runs(TerminalKind::Command, Some("claude"), 1, false)
+        };
+        assert!(!can_restart(&ended));
     }
 
     /// An agent is a terminal with a harness that is not a shell.

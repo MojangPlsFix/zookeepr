@@ -306,7 +306,12 @@ impl RootView {
     }
 
     /// `decide` on what the selected environment knows about closing tab `id`; `None` when it lists no such tab.
-    fn judge_close<R>(&self, id: &str, decide: impl FnOnce(&TabFacts<'_>) -> R, cx: &gpui::App) -> Option<R> {
+    pub(super) fn judge_close<R>(
+        &self,
+        id: &str,
+        decide: impl FnOnce(&TabFacts<'_>) -> R,
+        cx: &gpui::App,
+    ) -> Option<R> {
         let worktree = self
             .projects
             .read(cx)
@@ -344,6 +349,11 @@ impl RootView {
                     } else {
                         conn.try_close(&id);
                     }
+                }
+            }
+            Action::RestartAgent { id } => {
+                if let Some(conn) = s.envs.iter_mut().find(|e| e.spec.id == env) {
+                    conn.restart_agent(&id, true);
                 }
             }
             Action::Quit => self.stop_and_exit(cx),

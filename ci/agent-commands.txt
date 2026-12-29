@@ -32,6 +32,7 @@ group.rename = group rename
 group.remove = group remove
 session.goto - an agent finds a session with `agent list`, `terminal list` and `worktree list`
 agent.next_blocked = agent list
+agent.restart = agent restart
 agent.mark_unread - what the user has read is his
 panel.search - the user's view
 sidebar.focus - the user's view

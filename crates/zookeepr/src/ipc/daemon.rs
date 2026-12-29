@@ -620,6 +620,7 @@ fn serve() -> i32 {
         zookeepr_proto::mgmt::CORE_STOP_RESUME,
         zookeepr_proto::msg::TERMINAL_JOBS,
         zookeepr_proto::agent::AGENT_MARK_UNREAD,
+        zookeepr_proto::agent::AGENT_RESTART,
         zookeepr_proto::errors::ERRORS_LIST,
         // All of `files.*` and `changes.*`.
         zookeepr_proto::files::FILES_LIST,

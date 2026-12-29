@@ -76,3 +76,45 @@ fn ac_tabs_34_a_tab_is_pinned_from_its_menu_and_named_there() {
         a.read(|r, cx| r.tab_ids(cx)) == [second.as_str()]
     });
 }
+
+/// AC-RESUME-47: `Restart agent` stands in the menu of an agent's tab alone; one that works is asked about first, and comes
+/// back in the same tab.
+#[test]
+fn ac_resume_47_an_agent_is_restarted_from_its_tabs_menu() {
+    let mut home = Home::new();
+    home.fake_claude_launch("emit 7501 state=working app=claude-code\nprint up\nwait ctl\n");
+    let mut app = App::open(&home);
+    app.connected(&mut home);
+    let project = home.add_project();
+    let cwd = project.to_str().expect("UTF-8");
+    let shell = app.cli(&home, &["terminal", "new", "--focus", "--cwd", cwd]);
+    let shell = shell["id"].as_str().expect("its id").to_owned();
+    let spawned = app.cli(&home, &["agent", "spawn", "claude", "--focus", "--cwd", cwd]);
+    let tab = spawned["terminal"]["id"].as_str().expect("its id").to_owned();
+    let state = |a: &mut App| {
+        let state = |t: &zookeepr_proto::msg::TerminalInfo| (t.running, t.status.as_ref().and_then(|s| s.state));
+        a.read(|r, _| r.terminals().iter().find(|t| t.id.as_str() == tab).map(state))
+    };
+    app.wait("the working agent", |a| {
+        state(a) == Some((true, Some(zookeepr_proto::model::Shown::Working)))
+    });
+    let restart = ("agent.restart".to_owned(), "Restart agent".to_owned());
+    app.driver.right_click(&format!("tabs.tab:{shell}"));
+    assert!(!menu(&mut app).contains(&restart), "a shell");
+    app.driver.keys("escape");
+
+    app.driver.right_click(&format!("tabs.tab:{tab}"));
+    assert!(menu(&mut app).contains(&restart));
+    choose(&mut app, "agent.restart");
+    app.wait("the question", |a| has(a, "dialog"));
+    let asked = app.read(|r, cx| r.dialog(cx).cloned()).expect("asked");
+    assert_eq!(asked.title, "Restart a working agent?");
+    assert!(
+        asked.body.starts_with("Claude Code is still working in "),
+        "{}",
+        asked.body
+    );
+    app.driver.click("dialog.btn:action");
+    app.wait("the agent back", |a| a.screen().is_some_and(|s| s.contains("resumed")));
+    assert_eq!(app.read(|r, cx| r.tab_ids(cx)), [shell, tab]);
+}

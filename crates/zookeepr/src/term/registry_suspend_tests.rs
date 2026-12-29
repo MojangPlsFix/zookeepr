@@ -7,6 +7,7 @@ use zookeepr_proto::agent::SessionReport;
 use zookeepr_proto::model::Word;
 
 use super::*;
+use crate::term::control::Ends;
 
 const U: &str = "0b5e2c1a-3f4d-4e6b-8a7c-9d0e1f2a3b4c";
 
@@ -56,7 +57,9 @@ fn only_an_agent_that_returns_and_has_rested_is_ended() {
     let wall = |ms| f.events.wall.store(ms, Ordering::Release);
     let refused = |rested: bool, returns: bool| {
         let queued = std::cell::Cell::new(false);
-        let result = f.terms.suspend(&id, 5_000, || returns, || queued.set(true));
+        let result = f
+            .terms
+            .suspend(&id, Ends::Rested(5_000), || returns, || queued.set(true));
         assert_eq!((queued.get(), f.recs()[0].state.clone()), (false, TermState::Running));
         assert!(f.terms.is_live(&id), "rested {rested}, returns {returns}");
         result.expect_err("refused").code
@@ -78,7 +81,9 @@ fn only_an_agent_that_returns_and_has_rested_is_ended() {
         *seen.borrow_mut() = f.recs()[0].typed_agent.clone();
         true
     };
-    f.terms.suspend(&id, 5_000, returns, || {}).expect("ended");
+    f.terms
+        .suspend(&id, Ends::Rested(5_000), returns, || {})
+        .expect("ended");
     let rec = f.recs().remove(0);
     assert_eq!((rec.state, rec.typed_agent), (TermState::Pending, seen.into_inner()));
 }

@@ -18,8 +18,8 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use zookeepr_proto::agent::{
-    AGENT_LIST, AGENT_MARK_UNREAD, AGENT_OUTPUT, AGENT_REPORT_SESSION, AGENT_SEND, AGENT_SPAWN, AGENT_WAIT, AgentList,
-    AgentSpawn, AgentWait, SessionReport,
+    AGENT_LIST, AGENT_MARK_UNREAD, AGENT_OUTPUT, AGENT_REPORT_SESSION, AGENT_RESTART, AGENT_SEND, AGENT_SPAWN,
+    AGENT_WAIT, AgentList, AgentSpawn, AgentWait, SessionReport,
 };
 use zookeepr_proto::app_ask::{APP_ANSWER, APP_ASK};
 use zookeepr_proto::clone::{PROJECT_CLONE, PROJECT_CLONE_CANCEL, PROJECT_CLONE_PLAN};
@@ -200,6 +200,7 @@ pub enum Method {
     SetupAnswer,
     AgentSpawn,
     AgentMarkUnread,
+    AgentRestart,
     AgentList,
     AgentSend,
     AgentOutput,
@@ -225,7 +226,7 @@ pub enum Method {
 }
 
 /// The handler table: wire name → method. `test.clock` joins it in `test-hooks` builds only ([`Method::route`]).
-pub const METHODS: [(&str, Method); 93] = [
+pub const METHODS: [(&str, Method); 94] = [
     (CORE_STATUS, Method::CoreStatus),
     (CORE_STOP, Method::CoreStop),
     (CORE_RESTART, Method::CoreRestart),
@@ -282,6 +283,7 @@ pub const METHODS: [(&str, Method); 93] = [
     (SETUP_ANSWER, Method::SetupAnswer),
     (AGENT_SPAWN, Method::AgentSpawn),
     (AGENT_MARK_UNREAD, Method::AgentMarkUnread),
+    (AGENT_RESTART, Method::AgentRestart),
     (AGENT_LIST, Method::AgentList),
     (AGENT_SEND, Method::AgentSend),
     (AGENT_OUTPUT, Method::AgentOutput),
@@ -701,6 +703,7 @@ fn on_request(conn: &mut Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
         },
         Method::AgentSend => terminal(req, |p| TermOp::AgentSend(p, caller(conn).terminal)),
         Method::AgentMarkUnread => terminal(req, TermOp::MarkUnread),
+        Method::AgentRestart => terminal(req, TermOp::Restart),
         Method::AgentOutput => terminal(req, TermOp::AgentOutput),
         Method::AgentWait => match req.params::<AgentWait>().and_then(known::agent_wait) {
             Ok(params) => Action::Terminal {
@@ -725,7 +728,6 @@ fn on_request(conn: &mut Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
         Method::TerminalAttach => terminal(req, TermOp::Attach),
         Method::TerminalUpdate => terminal(req, TermOp::Update),
         Method::TerminalResume => terminal(req, TermOp::Resume),
-        // No params; unknown ones are ignored (additive protocol).
         Method::CoreResumeAll => Action::Terminal {
             id: req.id,
             op: TermOp::ResumeAll,

@@ -2,7 +2,7 @@
 //! `op.done` of long operations, and the event stream folded into the cached terminals, projects and worktrees.
 
 use serde_json::{Value, json};
-use zookeepr_proto::agent::AgentSpawned;
+use zookeepr_proto::agent::{AGENT_RESTART, AgentSpawned};
 use zookeepr_proto::closed::TERMINAL_CLOSED;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::errors::ErrorsList;
@@ -227,6 +227,9 @@ impl EnvConn {
                     Pending::Close { terminal } if err.code == ErrorCode::Busy && err.hint.is_some() => {
                         vec![Update::CloseRefused(terminal)]
                     }
+                    Pending::AgentRestart { terminal } if err.code == ErrorCode::Busy && err.hint.is_some() => {
+                        vec![Update::RestartRefused(terminal, err.message)]
+                    }
                     Pending::ProjectAdd { path, folder: false }
                         if err.code == ErrorCode::NotARepo && err.detail.is_none() && self.send_add(&path, true) =>
                     {
@@ -310,6 +313,7 @@ impl EnvConn {
                     // The project list waited for this one: the tree shows the projects without their worktrees.
                     Pending::WorktreeList { project: None } => vec![Update::Projects],
                     Pending::Close { .. } => refused(TERMINAL_CLOSE, &err),
+                    Pending::AgentRestart { .. } => refused(AGENT_RESTART, &err),
                     Pending::ClosedTabs => refused(TERMINAL_CLOSED, &err),
                     Pending::ResumeAll => refused(CORE_RESUME_ALL, &err),
                     Pending::Linger => self.lingers(Err(&err)),
@@ -523,7 +527,9 @@ impl EnvConn {
                 let errors = serde_json::from_value::<ErrorsList>(value).unwrap_or_default().errors;
                 vec![Update::Errors(errors)]
             }
-            Pending::ProjectRemove { .. } | Pending::Close { .. } | Pending::Fire(_) => Vec::new(),
+            Pending::ProjectRemove { .. } | Pending::Close { .. } | Pending::AgentRestart { .. } | Pending::Fire(_) => {
+                Vec::new()
+            }
         }
     }
 

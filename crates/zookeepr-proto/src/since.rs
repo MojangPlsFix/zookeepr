@@ -3,6 +3,7 @@
 //! or frame kind of the app's gets its line here; `zookeepr/tests/going_back.rs` holds the lines against the released
 //! core.
 
+use crate::agent::AGENT_RESTART;
 use crate::clone::{PROJECT_CLONE, PROJECT_CLONE_CANCEL, PROJECT_CLONE_PLAN};
 use crate::closed::{TERMINAL_CLOSED, TERMINAL_REOPEN};
 use crate::files::{
@@ -39,6 +40,7 @@ pub const METHODS: &[(&str, &str)] = &[
     (TERMINAL_CLOSED, TERMINAL_CLOSED),
     (TERMINAL_REOPEN, TERMINAL_CLOSED),
     (TERMINAL_LINE_EMPTY, TERMINAL_LINE_EMPTY),
+    (AGENT_RESTART, AGENT_RESTART),
     (PROJECT_CLONE, PROJECT_CLONE),
     (PROJECT_CLONE_PLAN, PROJECT_CLONE),
     (PROJECT_CLONE_CANCEL, PROJECT_CLONE),

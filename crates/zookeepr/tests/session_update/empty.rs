@@ -258,7 +258,8 @@ fn a_tab_that_may_have_been_used_is_never_ended() {
     unsure(&mut app, prompted);
 }
 
-/// A tab that shows another session than the one it was started with gets that one back (AC-RESUME-40).
+/// A tab that shows another session than the one it was started with gets that one back (AC-RESUME-40), with its options
+/// (AC-RESUME-47).
 #[test]
 fn a_tab_that_was_cleared_comes_back_with_what_it_shows() {
     let inst = claude("version 2.1.360\n", |builder| builder);
@@ -274,6 +275,6 @@ fn a_tab_that_was_cleared_comes_back_with_what_it_shows() {
     let back = wait_for("the session back", PATIENCE, || {
         launches(&inst, &tab.terminal).get(1).cloned()
     });
-    assert_eq!(launch_argv(&back), ["--resume", shown]);
+    assert_eq!(launch_argv(&back), ["--resume", shown, "--model", "opus"]);
     assert_eq!(updaters(&inst).len(), 1);
 }

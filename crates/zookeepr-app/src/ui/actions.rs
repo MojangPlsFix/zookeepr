@@ -111,6 +111,7 @@ const AFTER: &[ActionDef] = &[
     def("session.goto", "Search everything…", Ctx::Palette),
     def("agent.next_blocked", "Next blocked agent", Ctx::Global),
     def("agent.mark_unread", "Mark as unread", Ctx::List),
+    def("agent.restart", "Restart agent", Ctx::Terminal),
     def("panel.search", "Filter projects", Ctx::Global),
     def("sidebar.focus", "Focus projects", Ctx::Global),
     def("agents.focus", "Focus agents", Ctx::Global),
@@ -329,6 +330,7 @@ mod tests {
             ("Remove group", "group.remove"),
             ("Reload usage", "usage.refresh"),
             ("Mark as unread", "agent.mark_unread"),
+            ("Restart agent", "agent.restart"),
             ("Quit zookeepr (stops terminals)", "core.stop"),
         ] {
             assert_eq!(ACTIONS.iter().find(|a| a.title == title).map(|a| a.id), Some(method));
