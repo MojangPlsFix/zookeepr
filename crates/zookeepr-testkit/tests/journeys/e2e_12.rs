@@ -110,7 +110,7 @@ zk_journey! {
 
         j.step("Install writes an agent's skill and session hook, and only its own", &["AC-SKILL-13", "AC-SKILL-22"], || {
             act(&mut app, "claude");
-            assert_eq!(row(&mut app, "claude", "Set up")["action"], "Remove");
+            assert_eq!(row(&mut app, "claude", "Ready")["action"], "Remove");
             assert!(stub(&inst, "claude").is_file() && names_hook(&settings));
             assert!(!stub(&inst, "agents").exists() && !codex_hook.exists());
             let text = std::fs::read_to_string(stub(&inst, "claude")).must("SKILL.md");
@@ -124,7 +124,7 @@ zk_journey! {
             reopen(&mut app);
             assert_eq!(row(&mut app, "claude", "Setup outdated")["action"], "Update setup");
             act(&mut app, "claude");
-            row(&mut app, "claude", "Set up");
+            row(&mut app, "claude", "Ready");
         });
 
         j.step("Set up all, then Remove: the shared skill goes with the last agent that uses it", &[
@@ -132,7 +132,7 @@ zk_journey! {
         ], || {
             app.click("skills.install_all");
             for harness in ["codex", "pi"] {
-                row(&mut app, harness, "Set up");
+                row(&mut app, harness, "Ready");
             }
             act(&mut app, "codex");
             row(&mut app, "codex", "Not set up");
@@ -180,7 +180,7 @@ zk_journey! {
             std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o500)).must("chmod 500");
             app.click("skills.install_all");
             let failed = row(&mut app, "claude", "Setup failed");
-            row(&mut app, "codex", "Set up");
+            row(&mut app, "codex", "Ready");
             std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).must("chmod 700");
             assert!(failed["note"].as_str().is_some_and(|note| !note.is_empty()), "{failed}");
             assert!(stub(&inst, "agents").exists(), "the agents root is still written");

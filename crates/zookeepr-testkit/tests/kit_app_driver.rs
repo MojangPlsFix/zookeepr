@@ -370,7 +370,7 @@ fn real_tray_on_the_fake_session_bus() {
         labels,
         [
             Some("Open zookeepr".to_owned()),
-            Some("Settings".to_owned()),
+            Some("Open settings".to_owned()),
             None,
             Some("Quit zookeepr (stops terminals)".to_owned())
         ]

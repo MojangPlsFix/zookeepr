@@ -706,7 +706,7 @@ Each is a base scenario plus a delta. Counts, ids and values are those of the sc
 | AC-A11Y-10 | At each `a11y.scales` value the layout scales proportionally, no chrome text is clipped, and the cell grid and hairlines stay crisp. | `s-scale-125`, `s-scale-150`, `s-scale-200` | layout | D30a, M5.U2 | M5 |
 | AC-A11Y-11 | Manual screen-reader pass (Narrator, Orca): focus a tab, a tree row, the palette and the confirmation dialog, and confirm each is announced by name and role, or record the GPUI limitation in the M0.S7 verdict. | `c3-main`, `f3-confirm` | manual | D30a, M0.S7, M5.U3 | M5 |
 | AC-A11Y-12 | What takes a click takes it on `metrics.button.glyph` px in one direction at least and never on less than 16 in the other, however small its sign is drawn. | `c3-main`, `s-changes`, `s-comments`, `s4-skills`, `s-settings`, `s-tab-edges` | layout: `crates/zookeepr-app/tests/ui/one_look.rs` | DECISIONS "One look for one thing" (user, 2026-12-30) | M5 |
-| AC-A11Y-13 | A button that is a sign alone has a tooltip that says what it does. The caption buttons have none (AC-TABS-07); an icon or a colour to choose is its own word. | as AC-A11Y-12 | interact: `crates/zookeepr-app/tests/ui/one_look.rs` | as AC-A11Y-12 | M5 |
+| AC-A11Y-13 | A button that is a sign alone has a tooltip that says what it does. The caption buttons have none (AC-TABS-07); an icon or a colour to choose is its own word. | `c3-main`, `s-changes`, `s-comments`, `s4-skills`, `s-settings`, `s-tab-edges` | interact: `crates/zookeepr-app/tests/ui/one_look.rs` | as AC-A11Y-12 | M5 |
 
 ### STATE · Empty, stopped, disconnected and banner states
 
