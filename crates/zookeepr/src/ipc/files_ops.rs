@@ -114,7 +114,6 @@ pub(crate) fn perform(shared: &Shared, client: ClientId, op: FilesOp, caller: &C
                 &at.need_view(&run)?,
                 &params.against,
                 params.ignore_spacing,
-                &params.contents,
             )?)
         }
         FilesOp::Diff(params) => {

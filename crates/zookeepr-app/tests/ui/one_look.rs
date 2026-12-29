@@ -22,6 +22,8 @@ fn walk(name: &str, scene: &str, hover: &[String]) {
             .as_integer()
             .expect("metrics.button.glyph") as f32;
         let mut d = Scenario::new(scene).backend(Backend::NoGpu).open();
+        // Off the row the scene clicked last, whose buttons would go with the first look elsewhere.
+        crate::splitter::move_to(&mut d, (1.0, 1.0), false);
         let (mut bad, mut seen) = (Vec::new(), std::collections::HashSet::new());
         for row in std::iter::once(None).chain(hover.iter().map(Some)) {
             if let Some(row) = row {
@@ -80,7 +82,8 @@ fn ac_a11y_12_13_the_rows_of_the_panel() {
 
 #[test]
 fn ac_a11y_12_13_the_changes() {
-    walk("ac_a11y_12_13_the_changes", "s-changes", &[]);
+    let hover = ["changes.row:staged/src/cart/promo.ts".to_owned()];
+    walk("ac_a11y_12_13_the_changes", "s-changes", &hover);
 }
 
 #[test]

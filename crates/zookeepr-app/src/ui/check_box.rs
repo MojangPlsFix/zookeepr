@@ -1,4 +1,4 @@
-//! The square of a checkbox, in a dialog and before a changed file (`metrics.dialog.option_box`).
+//! The square of a checkbox (`metrics.dialog.option_box`).
 
 use gpui::{Div, ParentElement as _, Styled as _, Window, div, px};
 
