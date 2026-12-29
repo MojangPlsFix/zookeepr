@@ -144,7 +144,9 @@ fn ac_modal_45_a_tab_and_a_worktree_get_an_icon_by_keyboard() {
             app.driver.keys("tab");
             assert_eq!(stop(app), Some(Stop::Icons));
             app.driver.keys(keys);
-            app.driver.keys("tab tab enter");
+            app.driver.keys("tab tab tab");
+            assert_eq!(stop(app), Some(Stop::Primary));
+            app.driver.keys("enter");
             assert_eq!(stop(app), None, "saved with the button");
             app.wait(what, |_| {
                 let rows = home.cli(&[list, "list"], &[]);

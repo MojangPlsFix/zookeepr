@@ -209,7 +209,11 @@ fn ac_modal_11_tab_walks_the_stops_and_arrows_move_only_focus() {
 
     let mut edit = Edit::worktree(&worktree(json!({})), OWN, SWATCHES);
     keys(&mut edit, &[Next]);
-    assert_eq!(edit.focus(), Stop::Cancel, "a worktree has no icon or colour rows");
+    assert_eq!(edit.focus(), Stop::Icons, "a worktree has the rows of a project");
+
+    let mut edit = Edit::worktree(&worktree(json!({})), OWN, SWATCHES).without_style();
+    keys(&mut edit, &[Next]);
+    assert_eq!(edit.focus(), Stop::Cancel, "no icon or colour rows with an older core");
     keys(&mut edit, &[Next, Next]);
     assert_eq!(edit.focus(), Stop::Name);
     assert_eq!(edit.handle(Space), Outcome::Stay, "Space types in the name");
