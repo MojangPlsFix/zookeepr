@@ -10,6 +10,5 @@ pub mod look;
 pub mod page;
 mod pictures;
 mod rows;
-mod tick;
 
 pub use rows::{DraggedFile, Ghost, ahead_behind, counts, plain};

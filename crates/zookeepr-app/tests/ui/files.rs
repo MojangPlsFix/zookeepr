@@ -16,6 +16,7 @@ use crate::splitter;
 mod asks;
 mod boxes;
 mod diagrams;
+mod folds;
 mod front;
 mod hands;
 mod kept;
@@ -30,7 +31,6 @@ mod sought;
 mod start;
 mod tabled;
 mod talk;
-mod ticks;
 mod tray;
 
 const BASE: &str = "s-files";
@@ -138,11 +138,6 @@ fn ac_files_57_golden_s_changes_pictures() {
 #[test]
 fn ac_files_93_golden_s_changes_find() {
     golden("ac_files_93_golden_s_changes_find", "AC-FILES-93", "s-changes-find");
-}
-
-#[test]
-fn ac_files_94_golden_s_changes_seen() {
-    golden("ac_files_94_golden_s_changes_seen", "AC-FILES-94", "s-changes-seen");
 }
 
 #[test]

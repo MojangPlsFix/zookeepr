@@ -9,7 +9,7 @@ use gpui::{
 };
 use zookeepr_proto::files::ChangeId;
 
-use super::super::{look, tick};
+use super::super::look;
 use super::{FOLD_KEY, FilesPage, Measure, ui_key};
 use crate::icons::Icon;
 use crate::ui::files::code;
@@ -58,17 +58,13 @@ impl FilesPage {
         self.hub.read(cx).files().changes.blocks[at].id().cloned()
     }
 
-    /// The keys that fold the file he reads and tick it; false for any other.
+    /// The key that folds the file he reads; false for any other.
     pub(super) fn file_key(&self, key: &str, cx: &mut Context<Self>) -> bool {
-        let Some(at) = self.file_read(cx).filter(|_| matches!(key, FOLD_KEY | tick::KEY)) else {
+        let Some(at) = self.file_read(cx).filter(|_| key == FOLD_KEY) else {
             return false;
         };
-        self.hub.update(cx, |hub, cx| {
-            hub.act(cx, |files, now| match key {
-                FOLD_KEY => files.changes.turn_fold(at),
-                _ => files.tick_and_go_on(at, now),
-            });
-        });
+        self.hub
+            .update(cx, |hub, cx| hub.act(cx, |files, _| files.changes.turn_fold(at)));
         true
     }
 

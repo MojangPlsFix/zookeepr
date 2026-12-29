@@ -17,7 +17,7 @@ use ChangeGroup::{Staged, Unstaged};
 
 #[track_caller]
 fn listed(repo: &Repo) -> Vec<Change> {
-    changes::list(&repo.view(), &Against::Commit, false, &[]).unwrap().files
+    changes::list(&repo.view(), &Against::Commit, false).unwrap().files
 }
 
 #[track_caller]

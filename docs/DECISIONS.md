@@ -3826,11 +3826,8 @@ Seven of the 44 he picked in a page of pictures. The words after each name are t
 - **Fold single files** **[user]**: "Huge files fold by themselves". A press on the header or `F`; from 2,000 changed lines on, and by name what a tool writes (lock files, `.min.js`, source maps, code from
   `protoc` and the like), with the reason in the header. No setting and no `.gitattributes`: a wrong guess costs one press. A folded file is not asked of the core. Its row in the list, a comment in it, a search
   that finds something in it and the box he writes in open it; one in conflict and one with comments that wait never fold by themselves.
-- **Tick files one has seen** **[user]**: "So you know what is left". A box before the name in the list and in the header, the one a dialog's checkbox has, `X` on both, `2 / 3` over the list and in the page's bar once one is ticked. On the page the key goes on to
-  the next file that is not ticked, so that he reads through with one key; a ticked file is folded and `Next change` passes it.
-- **A tick stands for a content**, the ids git gives both sides, so that it is lost by an edit of as many lines too, and *not* by staging, by a restart or by looking at another comparison; when the file is again what he saw,
-  it is back. The core tells the ids of ticked files with the list (`changes.list` `contents`, one `git hash-object` for all of them, nothing while there is no tick) and with every diff (`content`), so
-  a tick is of the diff he had before him, not of what an agent wrote a moment later. The last 500 of each worktree are in `ui.json` (version 8). A core before alpha 8 has no boxes.
+- **No ticks for files one has seen** **[user]**: he had picked them, saw them in the changes and said "let's scrap that just add fold" (2026-12-29). The boxes, the count, the key and what the core told for them are
+  gone. `ui.json` is version 10: versions 8 and 9 had them, only builds between two releases wrote those, and what they kept of the ticks is dropped.
 - **Drag a file from the list into the terminal** **[user]**: "Its path is typed for you". The whole path, quoted as a dropped file's is, never Enter. The list and the terminal are on one machine, so nothing is translated or sent, in a
   distro and on a server too. From the tree, the search, the files opened last and the changes; a folder as well. While a file's page covers the terminal there is nothing to drop it on.
 - "basially not too much programm interaction. Since for example I can open vs code easily in the terminal anyway" **[user]**: nothing here opens another program.

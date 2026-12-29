@@ -116,7 +116,6 @@ Each is a base scenario plus a delta. Counts, ids and values are those of the sc
 | `s-files-narrow` | `s-files` | M5 | The changes at 860×700: the sidebar gave way. |
 | `s-file-last` | `s-files` | M5 | The empty field `Find a file`, the files opened last over the tree. |
 | `s-changes-find` | `s-changes` | M5 | The find line over the changes, one step into its matches. |
-| `s-changes-seen` | `s-files` | M5 | Two changed files ticked, one folded by hand. |
 | `s-comments` | `c3-main` | M5 | The changes of `s-files` with comments, his and an agent's, one of them outdated. |
 | `s-comments-box` | `s-comments` | M5 | The same while he writes one on a change. |
 | `s-comments-send` | `s-comments` | M5 | The choice of the agent they go to. |
@@ -880,13 +879,13 @@ Each is a base scenario plus a delta. Counts, ids and values are those of the sc
 | AC-FILES-85 | The find line begins with the text that is selected, on the page and in the terminal, unless that goes over lines or he is in the line already. | `s-changes-find` | interact, unit | DECISIONS "Small things for the files (user, 2026-12-29)" | M5 |
 | AC-FILES-86 | In the empty field `Find a file` up to five files opened last stand under `copy.files_last_opened` over the tree, with how long ago (`now`, `5m`), without the one on the page. `Up`, `Down` and `Enter` choose, `Down` from the last one goes into the tree. Typed, a file opened before comes first among those that fit as well. They are remembered for each worktree over a restart; one that is gone is not offered. | `s-file-last` | interact, unit | DECISIONS "Small things for the files (user, 2026-12-29)" | M5 |
 | AC-FILES-87 | `main.rs:42` and `main.rs:42:7` find `main.rs`, whose row ends in `line 42` and which opens as code at that line. | `s-file-last` | interact, unit | DECISIONS "Small things for the files (user, 2026-12-29)" | M5 |
-| AC-FILES-88 | A press on a changed file's header, its chevron, `F` on the page and `Fold file` or `Unfold file` in its menu and the palette fold it to its header and open it. Its row in the list, a comment gone to and a match in it open it. What is folded stays so while the list comes anew. The file in which he writes a comment does not fold. | `s-changes-seen` | interact, unit | DECISIONS "Small things for the files (user, 2026-12-29)" | M5 |
-| AC-FILES-89 | A file with 2,000 changed lines or more and one a tool writes (by its name) are folded by themselves, with `copy.change_folded` in the header, and their diff is not asked for until they are opened; not one in conflict, nor one with comments that wait. | `s-changes-seen` | interact, unit | DECISIONS "Small things for the files (user, 2026-12-29)" | M5 |
-| AC-FILES-90 | Before each changed file, in the list and in its header, is a box (`copy.tooltip_seen`). Ticked by a press, `X` or the menu, the file is folded and its name muted, `Next change` passes it, and `2 / 3` stands over the list and in the page's bar. `X` on the page goes on to the next file without a tick. A file staged in part counts with both parts. | `s-changes-seen` | interact, unit | DECISIONS "Small things for the files (user, 2026-12-29)" | M5 |
-| AC-FILES-91 | A tick is gone once the file is edited, also by as many lines, and stays when it is staged, after a restart and in a comparison he comes back to. It is of the diff he had before him. Without a core that tells contents there are no boxes. | `s-changes-seen` | interact, unit | DECISIONS "Small things for the files (user, 2026-12-29)" | M5 |
+| AC-FILES-88 | A press on a changed file's header, its chevron, `F` on the page and `Fold file` or `Unfold file` in its menu and the palette fold it to its header and open it. Its row in the list, a comment gone to and a match in it open it. What is folded stays so while the list comes anew. The file in which he writes a comment does not fold. | `s-changes` | interact, unit | DECISIONS "Small things for the files (user, 2026-12-29)" | M5 |
+| AC-FILES-89 | A file with 2,000 changed lines or more and one a tool writes (by its name) are folded by themselves, with `copy.change_folded` in the header, and their diff is not asked for until they are opened; not one in conflict, nor one with comments that wait. | `s-changes` | interact, unit | DECISIONS "Small things for the files (user, 2026-12-29)" | M5 |
+| AC-FILES-90 | Withdrawn (user, 2026-12-29): the box before a changed file that ticked it as seen. | — | — | — | — |
+| AC-FILES-91 | Withdrawn (user, 2026-12-29): how long such a tick stayed. | — | — | — | — |
 | AC-FILES-92 | A file or a folder dragged from the sidebar (tree, search, files opened last, changes) onto the terminal is typed there as its whole path, quoted as a dropped file's is (AC-TERM-10), without Enter, and the terminal gets the keyboard. Its name follows the pointer. Let go anywhere else, nothing happens, and a drag opens no file. | `s-files` | interact | DECISIONS "Small things for the files (user, 2026-12-29)" | M5 |
 | AC-FILES-93 | Golden: s-changes-find matches its approved baseline. | `s-changes-find` | golden | AC-FILES-84 | M5 |
-| AC-FILES-94 | Golden: s-changes-seen matches its approved baseline. | `s-changes-seen` | golden | AC-FILES-88, 90 | M5 |
+| AC-FILES-94 | Withdrawn (user, 2026-12-29): the golden of `s-changes-seen`. | — | — | — | — |
 | AC-FILES-95 | Golden: s-file-last matches its approved baseline. | `s-file-last` | golden | AC-FILES-86 | M5 |
 
 ### PERF · UI idle and animation cost
@@ -1172,7 +1171,7 @@ Orchestrator (2026-12-15), applying the scope review: AC-TREE-18 amended in plac
 ### Status class
 
 - **Can be `human-pending`** (manual primary or secondary; needs a recorded MAN-* result before the milestone's release gate): AC-TERM-11 (MAN-IME), AC-TRAY-20 (MAN-TRAY-WIN, MAN-TRAY-LINUX, MAN-TOAST-WIN, MAN-TOAST-LINUX), AC-A11Y-11 (MAN-SR).
-- **Can be `advisory`** (golden; advisory until the baseline is approved, then `pass`/`fail`): AC-TYPE-13, AC-PANEL-30, AC-PANEL-31, AC-PANEL-40, AC-PANEL-41, AC-CONFIG-06, AC-CONFIG-14, AC-TREE-23, AC-TABS-19, AC-TABS-30, AC-TABS-36, AC-TABS-37, AC-FILES-14–18, AC-FILES-25–27, AC-FILES-30–32, AC-FILES-52–54, AC-FILES-57, AC-FILES-61, AC-FILES-64, AC-FILES-75, AC-FILES-77, AC-FILES-83, AC-FILES-93–95, AC-USAGE-13, AC-PAL-22, AC-PAL-23, AC-WT-11, AC-WT-13, AC-MODAL-32–37, AC-MODAL-39, AC-PANEL-57, AC-PANEL-60, AC-TRAY-12, AC-STATE-04, AC-COPY-11. AC-PANEL-40 and AC-PANEL-41 also stay advisory until `docs/mockups/skills-page.html` is final.
+- **Can be `advisory`** (golden; advisory until the baseline is approved, then `pass`/`fail`): AC-TYPE-13, AC-PANEL-30, AC-PANEL-31, AC-PANEL-40, AC-PANEL-41, AC-CONFIG-06, AC-CONFIG-14, AC-TREE-23, AC-TABS-19, AC-TABS-30, AC-TABS-36, AC-TABS-37, AC-FILES-14–18, AC-FILES-25–27, AC-FILES-30–32, AC-FILES-52–54, AC-FILES-57, AC-FILES-61, AC-FILES-64, AC-FILES-75, AC-FILES-77, AC-FILES-83, AC-FILES-93, AC-FILES-95, AC-USAGE-13, AC-PAL-22, AC-PAL-23, AC-WT-11, AC-WT-13, AC-MODAL-32–37, AC-MODAL-39, AC-PANEL-57, AC-PANEL-60, AC-TRAY-12, AC-STATE-04, AC-COPY-11. AC-PANEL-40 and AC-PANEL-41 also stay advisory until `docs/mockups/skills-page.html` is final.
 - `bench` parts (AC-FILES-13, AC-FILES-51, AC-FILES-72, AC-TOK-16, AC-TRAY-01 secondary; AC-PERF-05–07, 09, 10) are `pass`/`fail` from the release `just perf` record (`docs/perf.md`); without a record for the build under test they count as `fail` at the release gate.
 - Every other criterion is `pass`/`fail`.
 
@@ -1225,6 +1224,8 @@ Notices, sounds and the taskbar (user, 2026-12-29), no ID renumbered. New, appen
 The hands on the terminal (user, 2026-12-29), no ID renumbered. New, appended: AC-TERM-27 to AC-TERM-38, and AC-VT-35 in `docs/acceptance/terminal-wsl.md`. Amended in place: AC-COPY-03, AC-TERM-04, AC-TERM-10.
 
 Small things for the files (user, 2026-12-29), no ID renumbered. New, appended: AC-FILES-84 to 95. Amended in place: AC-TERM-17.
+
+No ticks on changed files (user, 2026-12-29), no ID renumbered. Withdrawn: AC-FILES-90, AC-FILES-91, AC-FILES-94.
 
 The question before a first setup (user, 2026-12-29), no ID renumbered. Amended in place: AC-RAIL-29 (the step has no text, the choice is asked about), AC-CONFIG-22. With AC-SSH-104, AC-SSH-40, AC-SSH-83, AC-SSH-101 and AC-CLI-66 in `docs/acceptance/`.
 
