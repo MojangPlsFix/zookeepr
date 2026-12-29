@@ -305,11 +305,6 @@ fn worktree_alias_keeps_its_path() {
     );
     let w = ok(&home, "worktree.rename", json!({"id": before["id"], "name": ""}));
     assert_eq!(w["name"], "app");
-    let p = json!({"id": before["id"], "name": "X", "icon": "md-owl"});
-    assert!(
-        ok(&home, "worktree.rename", p).get("icon").is_none(),
-        "worktrees take no icon"
-    );
 }
 
 #[test]

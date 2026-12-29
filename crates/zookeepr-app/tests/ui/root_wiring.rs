@@ -64,18 +64,8 @@ fn tabs(app: &mut App) -> Vec<String> {
     app.read(|r, cx| r.tab_ids(cx))
 }
 
-/// The open text step's field text.
-fn prompt_text(app: &mut App) -> Option<String> {
-    app.read(|r, cx| {
-        r.palette()
-            .map(|p| p.read(cx).palette())
-            .filter(|p| p.mode().path().is_some())
-            .map(|p| p.query().to_owned())
-    })
-}
-
-/// AC-TABS-23 through the root: `tab.rename` opens the text step over the visible tab's title, selected; typing
-/// replaces it and Enter sends the title the daemon then lists; an empty name keeps the step open.
+/// AC-TABS-23 through the root: `tab.rename` opens the Edit modal over the visible tab's title, selected; typing
+/// replaces it and Enter sends the title the daemon then lists; an empty name brings the program's title back.
 #[test]
 fn ac_tabs_23_rename_through_the_root() {
     let mut home = Home::new();
@@ -91,43 +81,34 @@ fn ac_tabs_23_rename_through_the_root() {
         "the strip draws a title: {title:?}"
     );
     let root = app.root.clone();
+    let edited = |a: &mut App| {
+        a.read(|r, cx| {
+            r.edit_modal().map(|m| {
+                let edit = m.read(cx).edit();
+                (edit.title().to_owned(), edit.initial_name().to_owned())
+            })
+        })
+    };
     assert!(run(&mut app.driver, &root, "tab.rename"));
-    assert_eq!(prompt_text(&mut app), title, "the current title is the query");
-    assert!(app.driver.capture().has_id("palette.query.path"));
-    app.driver.type_text("build");
-    assert_eq!(
-        prompt_text(&mut app).as_deref(),
-        Some("build"),
-        "the query was selected"
-    );
-    app.driver.keys("enter");
-    assert_eq!(prompt_text(&mut app), None, "Enter closes the step");
+    let opened = edited(&mut app).expect("the modal");
+    assert_eq!(opened, ("Edit tab".to_owned(), title.unwrap_or_default()));
+    app.driver.type_text("build").keys("enter");
+    assert_eq!(edited(&mut app), None, "Enter saves and closes");
     app.wait("the daemon's renamed tab", |a| {
         info(a, &id).is_some_and(|t| t.title == "build")
     });
     assert_eq!(app.read(|r, cx| r.tab_ids(cx)), std::slice::from_ref(&id));
 
     assert!(run(&mut app.driver, &root, "tab.rename"));
-    assert_eq!(
-        prompt_text(&mut app).as_deref(),
-        Some("build"),
-        "the step reopens over the new title"
-    );
-    app.driver.keys("backspace");
-    assert_eq!(
-        prompt_text(&mut app).as_deref(),
-        Some(""),
-        "the selected title is deleted"
-    );
-    app.driver.keys("enter");
-    assert_eq!(
-        prompt_text(&mut app).as_deref(),
-        Some(""),
-        "an empty name sends nothing"
-    );
-    app.driver.keys("escape");
-    assert_eq!(prompt_text(&mut app), None);
+    app.driver.type_text("x").keys("escape");
+    assert_eq!(edited(&mut app), None);
     assert_eq!(info(&mut app, &id).map(|t| t.title).as_deref(), Some("build"));
+
+    assert!(run(&mut app.driver, &root, "tab.rename"));
+    app.driver.keys("backspace").keys("enter");
+    app.wait("the program's own title", |a| {
+        info(a, &id).is_some_and(|t| t.title != "build" && !t.title.is_empty())
+    });
 }
 
 /// Quick launch (AC-TABS-25, user decision 2026-12-14) against a real core: `Ctrl+Shift+1` opens a shell tab with

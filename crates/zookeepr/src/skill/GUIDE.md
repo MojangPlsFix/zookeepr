@@ -54,13 +54,14 @@ More commands:
     zookeepr terminal send-key t_… ctrl+c [esc up enter …] [--force]     press keys: interrupt, answer a menu, quit
     zookeepr terminal wait t_… [--for TEXT] [--timeout S]     until the running command ends, or TEXT appears
     zookeepr terminal read t_… [--lines N]       (60 lines by default, 2000 at most)
-    zookeepr terminal rename t_… NAME  |  terminal move t_… [PLACE] [--worktree W]      "" brings the program's title back; 0 is the first tab
+    zookeepr terminal rename t_… [NAME] [--icon I] [--color C]      "" brings the program's title back
+    zookeepr terminal move t_… [PLACE] [--worktree W]     0 is the first tab
     zookeepr terminal pin t_…  |  terminal unpin t_…     on top of the app's panel; the user's choice, so only when he asks
     zookeepr terminal close t_… [--force]        ends what runs in it and removes the tab
     zookeepr terminal closed             closed tabs that can be opened again, the last first (the last 20, 7 days)
     zookeepr terminal reopen [t_…] [--focus]     open one: an agent with its conversation, a shell in its folder
     zookeepr worktree create NAME [--branch B | --existing B] [--from REF]
-    zookeepr worktree rename W NAME  |  worktree move W --group G | --order PLACE
+    zookeepr worktree rename W [NAME] [--icon I] [--color C]  |  worktree move W --group G | --order PLACE
     zookeepr worktree remove W [--force] [--delete-branch]
     zookeepr group create|rename|remove ...      folders that group worktrees in the app
     zookeepr files list [DIR]  |  files find TEXT     one folder of your worktree, or its files by a part of their name
@@ -77,7 +78,9 @@ More commands:
                                           those lines are gone). The user's are what he wants from you
     zookeepr changes comment-done ID      mark a comment of the user's done once you have dealt with it
     zookeepr changes comment-edit ID TEXT  |  changes comment-remove ID      your own comments only
-    zookeepr project add PATH [--name N] [--folder]  |  project rename P NAME
+    zookeepr project add PATH [--name N] [--folder]  |  project rename P [NAME] [--icon I] [--color C]
+                                          An icon is a glyph (md-rocket), a .png or .svg; a color is teal or #rrggbb; `none`
+                                          clears. They are how the user finds his things: only when he asks
     zookeepr project clone ADDRESS [PATH]    clone a Git repository and add it; waits until it is done. Without a PATH into the
                                           current folder, as git does. `project clone-cancel OP` stops one (`status` lists it)
     zookeepr project move P PLACE  |  project remove P [--force]

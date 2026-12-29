@@ -3,7 +3,7 @@
 //!
 //! Paints [`Edit`] over the scrim: `metrics.modal.width` wide at `metrics.modal.top` (higher in a window too short
 //! for it, so its buttons stay inside), centred, `padding` inside a `line_strong` edge; the title
-//! (`type.roles.dialog_title`), the name field (the tinted icon for projects and groups, then a [`TextInput`]) with
+//! (`type.roles.dialog_title`), the name field (the tinted icon, then a [`TextInput`]) with
 //! its error line directly under it (no space reserved, AC-MODAL-23), the info line, the Icon and Colour rows
 //! (`ui/icon_picker.rs`), and right-aligned Cancel and the primary button. Keys come from the root dispatcher
 //! ([`EditModal::handle_key`]); every decision is `vm/edit.rs`. The modal tells its host to close, send or open the
@@ -29,7 +29,7 @@ use crate::ui::{
     text_input::{TextInput, TextInputEvent, TextInputStyle},
     theme::{self, Color},
 };
-use crate::vm::edit::{Edit, GLYPHS, Hsv, IconPick, Info, Kind, ModalKey, Outcome, Request, Stop};
+use crate::vm::edit::{Edit, GLYPHS, Hsv, IconPick, Info, Kind, ModalKey, Outcome, Own, Request, Stop};
 use crate::vm::env_look::EnvEdit;
 use crate::vm::keymap::{Chord, Key};
 use crate::vm::server_dialog::{ADDRESS, ADDRESS_PLACEHOLDER};
@@ -178,7 +178,7 @@ impl EditModal {
         &self.edit
     }
 
-    /// Puts the current name in the field, selected for a worktree (AC-MODAL-20), and the colour in the hex field.
+    /// Puts the current name in the field, selected for a worktree or tab (AC-MODAL-20), and the colour in the hex field.
     pub fn prefill(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(address) = self.edit.address().map(str::to_owned) {
             self.address
@@ -330,7 +330,7 @@ impl EditModal {
         } else {
             theme::LINE
         };
-        let icon = self.edit.styled().then(|| {
+        let icon = self.edit.shows_icon().then(|| {
             ui_id(
                 div()
                     .min_w(px(ICON_BOX))
@@ -341,7 +341,8 @@ impl EditModal {
                     .justify_center()
                     .child(match (self.edit.icon(), self.edit.own_icon()) {
                         (IconPick::Folder, Some(own)) => {
-                            env_icon(own, self.edit.tint().map_or(theme::MUTED, Color::hex), window)
+                            let ink = self.edit.tint().map_or(theme::MUTED, Color::hex);
+                            own_icon(own, ICON_BOX, ink, window)
                         }
                         (icon, _) => icon_element(icon, self.edit.tint()),
                     }),
@@ -406,8 +407,9 @@ impl EditModal {
         )
     }
 
+    /// Where what stands under the name begins: under it.
     fn indent(&self) -> f32 {
-        if self.edit.styled() { STYLED_INDENT } else { 0.0 }
+        if self.edit.shows_icon() { STYLED_INDENT } else { 0.0 }
     }
 
     fn error_line(&self) -> Option<impl IntoElement> {
@@ -439,7 +441,12 @@ impl EditModal {
         let row = div()
             .h(px(INFO_HEIGHT))
             .mt(px(INFO_MARGIN_TOP))
-            .pl(px(self.indent()))
+            // The branch's glyph stands where the icon does.
+            .pl(px(if matches!(info, Info::Branch(_)) {
+                0.0
+            } else {
+                self.indent()
+            }))
             .flex()
             .items_center()
             .gap(px(FIELD_GAP))
@@ -480,6 +487,15 @@ impl Focusable for EditModal {
             Stop::Hex => self.hex.focus_handle(cx),
             Stop::Icons | Stop::Colors | Stop::Cancel | Stop::Primary => self.focus.clone(),
         }
+    }
+}
+
+/// How a thing looks without an icon of the user's, `size` px; an environment's icon has a size of its own.
+pub(super) fn own_icon(own: Own, size: f32, ink: Color, window: &Window) -> AnyElement {
+    match own {
+        Own::Env(icon) => env_icon(icon, ink, window),
+        Own::Program(icon) => icons::icon(icon, size, ink).into_any_element(),
+        Own::Nothing => icons::icon(Icon::NoneColor, size, ink).into_any_element(),
     }
 }
 

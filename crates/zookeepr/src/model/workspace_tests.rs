@@ -59,6 +59,8 @@ fn term(id: u32, worktree: &str) -> TerminalRec {
         unread_hold: false,
         typed_agent: None,
         pinned: false,
+        pinned_here: false,
+        style: Default::default(),
     }
 }
 

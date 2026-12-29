@@ -247,6 +247,7 @@ fn git_project_carries_its_default_branch() {
 fn worktree_matches_the_cli_shape() {
     let wt = Worktree {
         hidden: false,
+        style: Default::default(),
         id: WorktreeId::from_u32(1),
         project: ProjectId::from_u32(2),
         env: EnvId::Native,

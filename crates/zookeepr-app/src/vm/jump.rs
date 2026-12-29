@@ -219,6 +219,7 @@ mod tests {
     fn worktree(id: &str, project: &str, name: &str, branch: Option<&str>, main: bool) -> Worktree {
         Worktree {
             hidden: false,
+            style: Default::default(),
             id: id.parse().expect("worktree id"),
             project: project.parse().expect("project id"),
             env: EnvId::Wsl("Ubuntu".into()),
@@ -271,7 +272,7 @@ mod tests {
         );
         // The tree's roll-up glyph leads the row; a worktree without an agent keeps the slot empty (D27).
         assert_eq!(
-            (login.group, login.lead),
+            (login.group, login.lead.clone()),
             (Group::Worktrees, Lead::Status(TabStatus::Working))
         );
         assert_eq!(items[1].lead, Lead::Blank);

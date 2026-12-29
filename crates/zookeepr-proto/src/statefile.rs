@@ -57,7 +57,7 @@ state_files! {
     /// `ui.json`: the app's view state.
     Ui = 9,
     /// `envs/<env>.json`: the app's last snapshot of an environment.
-    EnvSnapshot = 1,
+    EnvSnapshot = 2,
     /// `errors.json` (core) and `app-errors.json` (app): the errors kept for the user and agents.
     Errors = 1,
     /// `notes.json`: the notes on the changes of the environment's worktrees (core).
@@ -66,6 +66,8 @@ state_files! {
     Tabs = 1,
     /// `clones.json`: the clones that run (core).
     Clones = 1,
+    /// `marks.json`: the icons and colours of worktrees and tabs, and which tabs are pinned (core).
+    Marks = 1,
 }
 
 /// One rung of the ladder: turns a document at version `from` into one at `from + 1`.

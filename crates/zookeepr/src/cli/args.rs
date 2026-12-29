@@ -202,8 +202,14 @@ pub enum WorktreeCmd {
         #[arg(long)]
         focus: bool,
     },
-    /// Rename a worktree in the list; its branch and folder keep their names.
-    Rename { worktree: String, name: String },
+    /// Change a worktree's name in the list, its icon or colour; its branch and folder keep theirs.
+    #[command(group(ArgGroup::new("change").args(["name", "icon", "color"]).required(true).multiple(true)))]
+    Rename {
+        worktree: String,
+        name: Option<String>,
+        #[command(flatten)]
+        style: Style,
+    },
     /// Move a worktree to a group, or give it another place in its project.
     #[command(group(ArgGroup::new("to").args(["group", "order"]).required(true)))]
     Move {
@@ -336,8 +342,14 @@ pub enum TerminalCmd {
         #[arg(long, value_parser = clap::value_parser!(u32).range(1..=i64::from(MAX_LINES)))]
         lines: Option<u32>,
     },
-    /// Name a tab; an empty name brings the program's title back.
-    Rename { terminal: String, name: String },
+    /// Change a tab's name, its icon or colour; an empty name brings the program's title back.
+    #[command(group(ArgGroup::new("change").args(["name", "icon", "color"]).required(true).multiple(true)))]
+    Rename {
+        terminal: String,
+        name: Option<String>,
+        #[command(flatten)]
+        style: Style,
+    },
     /// Pin a tab: it stands on top of the app's list of agents, whatever runs in it.
     Pin { terminal: String },
     /// Take the pin of a tab away.
@@ -604,7 +616,7 @@ pub fn plan(noun: Noun, cwd: &Path) -> Plan {
     match noun {
         Noun::Status => wire("status", json!({})),
         Noun::Project(cmd) => project(cmd, cwd),
-        Noun::Worktree(cmd) => worktree(cmd),
+        Noun::Worktree(cmd) => worktree(cmd, cwd),
         Noun::Group(cmd) => group(cmd, cwd),
         Noun::Terminal(cmd) => terminal(cmd, cwd),
         Noun::Agent(cmd) => agent(cmd, cwd),
@@ -675,19 +687,30 @@ fn project(cmd: ProjectCmd, cwd: &Path) -> Plan {
         ProjectCmd::List => wire(PROJECT_LIST, json!({})),
         ProjectCmd::Remove { project, force } => wire(PROJECT_REMOVE, to_value(&ProjectRemove { id: project, force })),
         ProjectCmd::Move { project, order } => wire(PROJECT_UPDATE, json!({"id": project, "order": order})),
-        ProjectCmd::Rename { project, name, style } => wire(
-            "project.rename",
-            fields([
-                ("id", Some(Value::String(project))),
-                ("name", text(name)),
-                ("icon", icon(style.icon, cwd)),
-                ("color", text(style.color)),
-            ]),
-        ),
+        ProjectCmd::Rename { project, name, style } => rename("project.rename", project, ("name", name), style, cwd),
     }
 }
 
-fn worktree(cmd: WorktreeCmd) -> Plan {
+/// A new name, as the method calls it, icon and colour for `id`.
+fn rename(
+    method: &'static str,
+    id: String,
+    (key, name): (&'static str, Option<String>),
+    style: Style,
+    cwd: &Path,
+) -> Plan {
+    wire(
+        method,
+        fields([
+            ("id", Some(Value::String(id))),
+            (key, text(name)),
+            ("icon", icon(style.icon, cwd)),
+            ("color", text(style.color)),
+        ]),
+    )
+}
+
+fn worktree(cmd: WorktreeCmd, cwd: &Path) -> Plan {
     match cmd {
         WorktreeCmd::List { project, refresh } => wire(
             "worktree.list",
@@ -716,7 +739,9 @@ fn worktree(cmd: WorktreeCmd) -> Plan {
                 ("focus", Some(Value::Bool(focus))),
             ]),
         ),
-        WorktreeCmd::Rename { worktree, name } => wire("worktree.rename", json!({"id": worktree, "name": name})),
+        WorktreeCmd::Rename { worktree, name, style } => {
+            rename("worktree.rename", worktree, ("name", name), style, cwd)
+        }
         WorktreeCmd::Move {
             worktree,
             group: Some(group),
@@ -838,7 +863,7 @@ fn terminal(cmd: TerminalCmd, cwd: &Path) -> Plan {
             ]),
         ),
         TerminalCmd::Read { terminal, lines } => read("terminal.read", terminal, lines),
-        TerminalCmd::Rename { terminal, name } => wire(TERMINAL_UPDATE, json!({"id": terminal, "title": name})),
+        TerminalCmd::Rename { terminal, name, style } => rename(TERMINAL_UPDATE, terminal, ("title", name), style, cwd),
         TerminalCmd::Pin { terminal } => wire(TERMINAL_UPDATE, json!({"id": terminal, "pinned": true})),
         TerminalCmd::Unpin { terminal } => wire(TERMINAL_UPDATE, json!({"id": terminal, "pinned": false})),
         TerminalCmd::Move {

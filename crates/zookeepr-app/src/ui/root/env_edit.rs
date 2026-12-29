@@ -94,7 +94,7 @@ impl RootView {
             &look,
             server.as_ref().map(|server| server.destination.as_str()),
             info,
-            &theme::ENV_ICONS,
+            &theme::ICONS_WITH_DEFAULT,
             &theme::SWATCHES,
         );
         self.show_edit(edit, window, cx);

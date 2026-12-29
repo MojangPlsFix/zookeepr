@@ -28,7 +28,7 @@
 //! tests) the defaults apply and only the given environments exist.
 //!
 //! Tabs (M1.U13, M1.U14): the selected project's tabs are those started in its worktree, wherever they `cd`
-//! since; `tab.rename` opens a palette text step, `tab.move_left`/`tab.move_right` move the visible tab, and a tab
+//! since; `tab.rename` opens the Edit modal, `tab.move_left`/`tab.move_right` move the visible tab, and a tab
 //! whose program exited non-zero keeps its screen under an `Exited with code N` bar with Restart and Close tab.
 
 use std::cell::{Cell, RefCell};
@@ -154,6 +154,7 @@ mod view;
 mod zoom;
 
 pub use distros::follow_distros;
+pub use editing::Editable;
 pub use sounds::Sounds;
 pub use taskbar::Taskbar;
 pub use toasts::Toasts;
@@ -299,7 +300,7 @@ mod mirrors;
 
 use mirrors::Mirrors;
 
-/// `terminal.update {id, order|title}` from the tab strip, on the selected environment's current link.
+/// `terminal.update {id, order}` from the tab strip, on the selected environment's current link.
 struct TabUpdates {
     wire: Rc<RefCell<Option<Wire>>>,
     next: Rc<Cell<u64>>,
@@ -318,10 +319,6 @@ impl TabUpdates {
 impl TabRequests for TabUpdates {
     fn update_order(&mut self, id: &str, order: usize) {
         self.send(json!({ "id": id, "order": order }));
-    }
-
-    fn update_title(&mut self, id: &str, title: &str) {
-        self.send(json!({ "id": id, "title": title }));
     }
 }
 

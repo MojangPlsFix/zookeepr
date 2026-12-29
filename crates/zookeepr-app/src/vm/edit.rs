@@ -1,37 +1,40 @@
-//! The Edit modal (M2.U5; D31, R6, `layout-c3.html` c3-edit-*, c3-rename): edit a project or group (name, icon,
-//! colour), rename a worktree, or create a group, then send P8's `project.rename`, `group.rename`,
-//! `worktree.rename` or `group.create`.
+//! The Edit modal (M2.U5; D31, R6, `layout-c3.html` c3-edit-*, c3-rename): edit the name, icon and colour of a project,
+//! group, worktree or tab, or create a group, then send P8's `project.rename`, `group.rename`, `worktree.rename`,
+//! `terminal.update` or `group.create`.
 //!
 //! [`Edit`] holds what the modal shows and decides every key: the focus stop (name → icon grid → colour row →
 //! [hex] → Cancel → primary, wrapping; AC-MODAL-11), the grid and colour cursors (arrows move, Enter or Space picks),
 //! the Custom icon view (full-set glyph search, [`search`]), the custom colour picker ([`Hsv`], linked to the hex
 //! field) and validation on save (AC-MODAL-22, AC-MODAL-24). The view feeds it the three text fields' contents and
 //! performs the [`Outcome`]. A glyph icon is sent as its `U+XXXX` codepoint, so the tree draws exactly the chosen
-//! glyph whatever its name; the curated folder means "no icon" (R8's default).
+//! glyph whatever its name; the curated folder means "no icon" (R8's default), and where a thing has another look by itself
+//! ([`Own`]), a first cell of its own does.
 
 use std::ops::Range;
 
 use serde::Serialize;
 use serde_json::Value;
-use zookeepr_proto::model::{Choice, EnvPath, Icon, NONE, ProjectView, Worktree};
-use zookeepr_proto::workspace::{
-    GROUP_CREATE, GROUP_RENAME, GroupCreate, GroupRename, PROJECT_RENAME, ProjectRename, WORKTREE_RENAME,
-    WorktreeRename,
-};
+use zookeepr_proto::model::{Icon, ProjectView, Worktree};
+use zookeepr_proto::msg::TerminalInfo;
 
 use crate::vm::env_look::{EnvEdit, Look};
 use crate::vm::rail::EnvIcon;
+use crate::vm::tabs::sanitize_title;
 use crate::vm::tree::{IconDraw, icon_draw, tint};
 
+mod colour;
 mod glyphs;
+mod save;
 
+pub use colour::{Hsv, hex, parse_hex};
 pub use glyphs::{GLYPHS, GlyphTable, Hit, glyph_named, search};
 
 /// `copy.*` of the modal.
 pub const EDIT_PROJECT: &str = "Edit project";
 pub const EDIT_GROUP: &str = "Edit group";
 pub const EDIT_ENVIRONMENT: &str = "Edit environment";
-pub const RENAME_WORKTREE: &str = "Rename worktree";
+pub const EDIT_WORKTREE: &str = "Edit worktree";
+pub const EDIT_TAB: &str = "Edit tab";
 pub const SAVE: &str = "Save";
 pub const CREATE_GROUP: &str = "Create group";
 /// Accepted defaults (DECISIONS 2026-12-16, delegated UX copy): the empty-name line (AC-MODAL-24), the reserved group
@@ -66,6 +69,11 @@ pub enum Kind {
         id: String,
         dir: String,
     },
+    /// `icon` is its program's.
+    Tab {
+        id: String,
+        icon: crate::icons::Icon,
+    },
     NewGroup {
         project: String,
     },
@@ -77,10 +85,20 @@ pub enum Kind {
     },
 }
 
+/// How a thing that is no folder looks without an icon of the user's: the first cell of its grid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Own {
+    Env(EnvIcon),
+    /// A tab's program or agent.
+    Program(crate::icons::Icon),
+    /// A worktree has no icon then.
+    Nothing,
+}
+
 /// The line under the name (AC-MODAL-04, AC-MODAL-20).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Info {
-    /// A project's root, `~`-shortened, in mono.
+    /// A project's root or the folder a tab is in, `~`-shortened, in mono.
     Path(String),
     /// A worktree's branch, after `icons.branch`.
     Branch(String),
@@ -91,7 +109,7 @@ pub enum Info {
 /// The icon in effect.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum IconPick {
-    /// No icon: the default folder (R8), or an environment's own icon.
+    /// No icon: the default folder (R8), or what [`Edit::own_icon`] says.
     Folder,
     Glyph(char),
     /// A PNG or SVG file, drawn untinted.
@@ -163,72 +181,6 @@ pub enum Outcome {
     ChooseImage,
 }
 
-/// Hue (degrees, 0–360), saturation and value (0–1) of the custom colour picker.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Hsv {
-    pub h: f32,
-    pub s: f32,
-    pub v: f32,
-}
-
-impl Hsv {
-    pub fn from_rgb(rgb: u32) -> Hsv {
-        let [r, g, b] = [16, 8, 0].map(|shift| ((rgb >> shift) & 0xff) as f32 / 255.0);
-        let max = r.max(g).max(b);
-        let d = max - r.min(g).min(b);
-        let h = if d == 0.0 {
-            0.0
-        } else if max == r {
-            60.0 * ((g - b) / d).rem_euclid(6.0)
-        } else if max == g {
-            60.0 * ((b - r) / d + 2.0)
-        } else {
-            60.0 * ((r - g) / d + 4.0)
-        };
-        let s = if max == 0.0 { 0.0 } else { d / max };
-        Hsv { h, s, v: max }
-    }
-
-    pub fn to_rgb(self) -> u32 {
-        let c = self.v * self.s;
-        let x = c * (1.0 - ((self.h / 60.0).rem_euclid(2.0) - 1.0).abs());
-        let (r, g, b) = match (self.h.rem_euclid(360.0) / 60.0) as u32 {
-            0 => (c, x, 0.0),
-            1 => (x, c, 0.0),
-            2 => (0.0, c, x),
-            3 => (0.0, x, c),
-            4 => (x, 0.0, c),
-            _ => (c, 0.0, x),
-        };
-        let m = self.v - c;
-        let byte = |f: f32| ((f + m) * 255.0).round().clamp(0.0, 255.0) as u32;
-        byte(r) * 0x1_0000 + byte(g) * 0x100 + byte(b)
-    }
-
-    /// The SV ring's centre in the `SV_WIDTH`×`SV_HEIGHT` square.
-    pub fn ring(self) -> (f32, f32) {
-        (self.s * SV_WIDTH, (1.0 - self.v) * SV_HEIGHT)
-    }
-
-    /// The hue bar's centre on the strip, `SV_WIDTH` wide.
-    pub fn bar(self) -> f32 {
-        self.h / 360.0 * SV_WIDTH
-    }
-}
-
-/// `#rrggbb` (lower case).
-pub fn hex(rgb: u32) -> String {
-    format!("#{rgb:06x}")
-}
-
-/// `#rrggbb` or `rrggbb`, any case.
-pub fn parse_hex(text: &str) -> Option<u32> {
-    let digits = text.trim().strip_prefix('#').unwrap_or(text.trim());
-    (digits.len() == 6 && digits.bytes().all(|b| b.is_ascii_hexdigit()))
-        .then(|| u32::from_str_radix(digits, 16).ok())
-        .flatten()
-}
-
 /// The open modal.
 #[derive(Clone, Debug)]
 pub struct Edit {
@@ -253,6 +205,8 @@ pub struct Edit {
     grid: usize,
     /// The focused colour cell: 0 None, 1–8 the swatches, 9 Custom.
     swatch: usize,
+    /// Whether it has the Icon and Colour rows.
+    styled: bool,
     /// Whether an image of this computer can be the icon (`Choose image…`).
     images: bool,
     /// The Custom icon view: its hits and the selected row (`hits.len()` is Choose image…, with [`Edit::images`]).
@@ -265,7 +219,7 @@ pub struct Edit {
 }
 
 impl Edit {
-    #[allow(clippy::too_many_arguments, reason = "one constructor for the four kinds")]
+    #[allow(clippy::too_many_arguments, reason = "one constructor for every kind")]
     fn new(
         kind: Kind,
         title: String,
@@ -307,6 +261,7 @@ impl Edit {
             focus: Stop::Name,
             grid: 0,
             swatch: 0,
+            styled: true,
             images: true,
             glyphs: None,
             picker: None,
@@ -375,8 +330,18 @@ impl Edit {
         self.images
     }
 
-    /// Rename worktree: its shown name, selected (AC-MODAL-20); the branch on the info line.
-    pub fn worktree(worktree: &Worktree) -> Edit {
+    /// The name alone, for a core that keeps no icon and colour of it.
+    pub fn without_style(mut self) -> Edit {
+        self.styled = false;
+        self
+    }
+
+    /// Edit worktree: its shown name, selected (AC-MODAL-20), icon and colour; the branch on the info line.
+    pub fn worktree(
+        worktree: &Worktree,
+        curated: &'static [(&'static str, char)],
+        swatches: &'static [(&'static str, u32)],
+    ) -> Edit {
         let path = worktree.path.as_str().trim_end_matches(['/', '\\']);
         let dir = path.rsplit(['/', '\\']).next().unwrap_or(path).to_owned();
         let kind = Kind::Worktree {
@@ -385,8 +350,24 @@ impl Edit {
         };
         let head = worktree.branch.clone().or_else(|| worktree.detached.clone());
         let info = head.map(Info::Branch);
-        let name = worktree.display_name();
-        Edit::new(kind, RENAME_WORKTREE.into(), name, info, None, None, &[], &[])
+        let (name, style) = (worktree.display_name(), &worktree.style);
+        let (icon, color) = (style.icon.as_ref(), style.color.as_deref());
+        Edit::new(kind, EDIT_WORKTREE.into(), name, info, icon, color, curated, swatches)
+    }
+
+    /// Edit tab: its shown title, selected, icon and colour; `icon` is its program's, `folder` the one it is in, as shown.
+    pub fn terminal(
+        tab: &TerminalInfo,
+        icon: crate::icons::Icon,
+        folder: String,
+        curated: &'static [(&'static str, char)],
+        swatches: &'static [(&'static str, u32)],
+    ) -> Edit {
+        let id = tab.id.as_str().to_owned();
+        let (kind, info) = (Kind::Tab { id, icon }, Some(Info::Path(folder)));
+        let (title, style) = (sanitize_title(&tab.title), &tab.style);
+        let (icon, color) = (style.icon.as_ref(), style.color.as_deref());
+        Edit::new(kind, EDIT_TAB.into(), &title, info, icon, color, curated, swatches)
     }
 
     /// New group in `project` (`copy.modal_new_group`).
@@ -486,12 +467,19 @@ impl Edit {
         }
     }
 
-    /// The icon an environment has by itself.
-    pub fn own_icon(&self) -> Option<EnvIcon> {
+    /// What it has without an icon of the user's; `None` for the folder of a project or group.
+    pub fn own_icon(&self) -> Option<Own> {
         match self.kind {
-            Kind::Env { icon, .. } => Some(icon),
-            _ => None,
+            Kind::Env { icon, .. } => Some(Own::Env(icon)),
+            Kind::Tab { icon, .. } => Some(Own::Program(icon)),
+            Kind::Worktree { .. } => Some(Own::Nothing),
+            Kind::Project { .. } | Kind::Group { .. } | Kind::NewGroup { .. } => None,
         }
+    }
+
+    /// Whether an icon stands before the name: not where there is none to show.
+    pub fn shows_icon(&self) -> bool {
+        self.styled && !(self.icon == IconPick::Folder && self.own_icon() == Some(Own::Nothing))
     }
 
     /// The icons of the grid.
@@ -499,18 +487,18 @@ impl Edit {
         self.curated
     }
 
-    /// Whether the field opens with its text selected (Rename worktree, AC-MODAL-20).
+    /// Whether the field opens with its text selected (AC-MODAL-20, AC-TABS-23).
     pub fn selects_name(&self) -> bool {
-        matches!(self.kind, Kind::Worktree { .. })
+        matches!(self.kind, Kind::Worktree { .. } | Kind::Tab { .. })
     }
 
     pub fn info(&self) -> Option<&Info> {
         self.info.as_ref()
     }
 
-    /// Projects and groups have the icon and colour rows (D31).
+    /// Whether it has the icon and colour rows (D31).
     pub fn styled(&self) -> bool {
-        !matches!(self.kind, Kind::Worktree { .. })
+        self.styled
     }
 
     pub fn icon(&self) -> &IconPick {
@@ -825,126 +813,11 @@ impl Edit {
             self.focus = Stop::Hex;
         }
     }
-
-    /// Validates and builds the request (AC-MODAL-09, AC-MODAL-22, AC-MODAL-24); `Close` when nothing changed.
-    fn save(&mut self) -> Outcome {
-        if self.picker.is_some() && self.focus == Stop::Hex && parse_hex(&self.hex).is_none() {
-            self.hex_error = Some(BAD_HEX.to_owned());
-            return Outcome::Stay;
-        }
-        if let Kind::Env { id, own, .. } = &self.kind {
-            let change = self.env_edit(own);
-            return if change == EnvEdit::default() {
-                Outcome::Close
-            } else {
-                Outcome::SaveEnv(id.clone(), change)
-            };
-        }
-        let name = self.name.trim().to_owned();
-        if name.is_empty() {
-            self.error = Some(EMPTY_NAME.to_owned());
-            return Outcome::Stay;
-        }
-        let group = matches!(self.kind, Kind::Group { .. } | Kind::NewGroup { .. });
-        if group && name.eq_ignore_ascii_case(NONE) {
-            self.error = Some(RESERVED_GROUP.to_owned());
-            return Outcome::Stay;
-        }
-        if group && self.taken.contains(&name) {
-            self.error = Some(format!("{name} already exists."));
-            return Outcome::Stay;
-        }
-        let renamed = name != self.initial_name;
-        let icon = (self.icon != self.initial_icon).then(|| icon_param(&self.icon));
-        let color = (self.color != self.initial_color).then(|| self.color_param());
-        let changed = renamed || icon.is_some() || color.is_some();
-        // The folder's own name is no alias.
-        let alias = |own: &str| if name == own { String::new() } else { name.clone() };
-        // An edit sends its id plus what changed; a new group always goes out.
-        Outcome::Save(match &self.kind {
-            Kind::Project { id, name: own } if changed => {
-                let (id, name) = (id.clone(), renamed.then(|| alias(own)));
-                Request::new(PROJECT_RENAME, &ProjectRename { id, name, icon, color })
-            }
-            Kind::Group { project, name: own } if changed => {
-                let (project, group) = (project.clone(), own.clone());
-                let name = renamed.then(|| name.clone());
-                let rename = GroupRename {
-                    project,
-                    group,
-                    name,
-                    icon,
-                    color,
-                };
-                Request::new(GROUP_RENAME, &rename)
-            }
-            Kind::Worktree { id, dir } if renamed => {
-                let (id, name) = (id.clone(), alias(dir));
-                Request::new(WORKTREE_RENAME, &WorktreeRename { id, name })
-            }
-            Kind::NewGroup { project } => {
-                let (project, name) = (project.clone(), name.clone());
-                Request::new(
-                    GROUP_CREATE,
-                    &GroupCreate {
-                        project,
-                        name,
-                        icon,
-                        color,
-                    },
-                )
-            }
-            // An environment is saved above.
-            Kind::Project { .. } | Kind::Group { .. } | Kind::Worktree { .. } | Kind::Env { .. } => {
-                return Outcome::Close;
-            }
-        })
-    }
-
-    /// What changed. No name, or the environment's own one, is no name of the user's.
-    fn env_edit(&self, own: &str) -> EnvEdit {
-        let name = self.name.trim();
-        let clear = |text: String| {
-            if text == NONE { Choice::Clear } else { Choice::Set(text) }
-        };
-        EnvEdit {
-            name: (name != self.initial_name)
-                .then(|| Some(name.to_owned()).filter(|name| !name.is_empty() && name != own)),
-            icon: (self.icon != self.initial_icon).then(|| match &self.icon {
-                IconPick::Folder => Choice::Clear,
-                IconPick::Glyph(_) => Choice::Set(Icon::Nf(icon_param(&self.icon))),
-                IconPick::Image(path) => Choice::Set(Icon::Image(EnvPath(path.clone()))),
-            }),
-            color: (self.color != self.initial_color).then(|| clear(self.color_param())),
-            address: self
-                .address
-                .as_ref()
-                .filter(|(before, now)| before != now)
-                .map(|(_, now)| now.clone()),
-        }
-    }
-
-    fn color_param(&self) -> String {
-        match self.color {
-            ColorPick::None => NONE.to_owned(),
-            ColorPick::Swatch(at) => self.swatches.get(at).map_or(NONE, |(n, _)| n).to_owned(),
-            ColorPick::Custom(rgb) => hex(rgb),
-        }
-    }
 }
 
 /// Whether the curated cell `name` stands for no icon of the user's.
 pub fn no_icon(name: &str) -> bool {
     matches!(name, "folder" | "default")
-}
-
-/// The wire form of an icon choice: `none`, `U+XXXX` or the image path.
-fn icon_param(icon: &IconPick) -> String {
-    match icon {
-        IconPick::Folder => NONE.to_owned(),
-        IconPick::Glyph(c) => format!("U+{:04X}", u32::from(*c)),
-        IconPick::Image(path) => path.clone(),
-    }
 }
 
 /// The group names of `project` other than `own`.

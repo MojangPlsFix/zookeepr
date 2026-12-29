@@ -333,7 +333,7 @@ impl RootView {
         }
     }
 
-    /// The text a step submitted: `project.add {path}`, or the tab's new name (`terminal.update {id, title}`).
+    /// The text a step submitted: `project.add {path}`, or a variable's value.
     pub(super) fn submit_step(&mut self, step: &Mode, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         match (step, self.session.as_mut()) {
             (Mode::Text(Step::AddProject), Some(s)) => {
@@ -352,9 +352,6 @@ impl RootView {
                 }
             }
             (Mode::Text(Step::AddProject), None) => cx.emit(RootEvent::AddProject(text.to_owned())),
-            (Mode::Text(Step::RenameTab(id)), Some(s)) => {
-                s.tabs.update(cx, |tabs, cx| tabs.rename(id, text, cx));
-            }
             (Mode::Text(Step::Variable(target)), Some(_)) => self.set_variable(target, text, window, cx),
             _ => {}
         }

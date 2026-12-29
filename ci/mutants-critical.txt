@@ -77,3 +77,4 @@ crates/zookeepr-app/src/vm/trust.rs
 # Which distros zookeepr goes into: those the user added.
 crates/zookeepr-app/src/vm/distro_list.rs
 crates/zookeepr/src/model/tabs_file.rs
+crates/zookeepr/src/model/marks_file.rs

@@ -109,6 +109,8 @@ fn term(id: u32, root: &str) -> TerminalRec {
         unread_hold: false,
         typed_agent: None,
         pinned: false,
+        pinned_here: false,
+        style: Default::default(),
     }
 }
 
@@ -672,7 +674,8 @@ fn metadata_is_debounced_image_icons_must_exist_and_everything_survives_reopen()
             svc.move_worktree(main.as_str(), "Pets").unwrap().value.group.as_deref(),
             Some("Pets")
         );
-        svc.rename_worktree(main.as_str(), "Main").unwrap();
+        svc.rename_worktree(main.as_str(), Some("Main"), Choices::default())
+            .unwrap();
         svc.rename_group("notes", "Pets", Some("Zoo"), Choices::default())
             .unwrap();
         svc.create_group("notes", "Gone", Choices::default()).unwrap();

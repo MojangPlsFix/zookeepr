@@ -125,6 +125,7 @@ mod tests {
             kind: RowKind::Worktree(WorktreeRow {
                 lines: None,
                 name: name.to_owned(),
+                style: Default::default(),
                 branch: branch.map(str::to_owned),
                 counters: String::new(),
                 tooltip: String::new(),

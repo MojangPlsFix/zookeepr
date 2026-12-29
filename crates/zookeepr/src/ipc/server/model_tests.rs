@@ -83,6 +83,8 @@ pub(super) fn record(n: u32) -> TerminalRec {
         unread_hold: false,
         typed_agent: None,
         pinned: false,
+        pinned_here: false,
+        style: Default::default(),
     }
 }
 

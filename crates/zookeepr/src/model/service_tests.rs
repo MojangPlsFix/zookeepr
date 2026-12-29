@@ -112,6 +112,8 @@ fn rec(n: u32, state: TermState) -> TerminalRec {
         unread_hold: false,
         typed_agent: None,
         pinned: false,
+        pinned_here: false,
+        style: Default::default(),
     }
 }
 
@@ -595,4 +597,54 @@ fn what_is_known_of_the_users_lines_survives_the_next_start() {
             .collect();
         assert_eq!(kept, left);
     }
+}
+
+/// AC-PERSIST-39: the pins a development build kept in `workspace.json` and in the notes of closed tabs go to `marks.json`
+/// once, and neither file has the key again; one that is taken away stays away.
+#[test]
+fn pins_leave_the_files_the_release_before_reads() {
+    use serde_json::{Value, json};
+    let fs = Arc::new(MapFs::default());
+    let [file, tabs, marks] = ["workspace.json", "tabs.json", "marks.json"].map(|name| Path::new("/s").join(name));
+    let mut ws = Workspace::new(EnvId::Native, false);
+    ws.terminals = [1, 2].map(|n| rec(n, TermState::Lost)).to_vec();
+    ws.terminals[1].pinned_here = true;
+    let mut closed = rec(3, TermState::Lost);
+    closed.pinned_here = true;
+    let notes = json!({"version": 1, "closed": [{"closed_ms": 5, "terminal": closed}]});
+    fs.files().insert(file.clone(), to_bytes(&ws).unwrap());
+    fs.files().insert(tabs.clone(), to_bytes(&notes).unwrap());
+    let read = |path: &Path| serde_json::from_slice::<Value>(&fs.files()[path]).unwrap();
+    assert_eq!(read(&file)["terminals"][1]["pinned"], true, "as it was written");
+
+    let open = || {
+        let env = Env {
+            fs: fs.clone(),
+            clock: Arc::new(Zero),
+            pid: 1,
+        };
+        Service::open(env, file.clone(), EnvId::Native, false, || 1).unwrap().0
+    };
+    let pins = |ws: &Workspace| -> Vec<bool> {
+        let closed = ws.closed.iter().map(|note| note.terminal.pinned);
+        ws.terminals.iter().map(|rec| rec.pinned).chain(closed).collect()
+    };
+    fs.fail.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(
+        pins(open().workspace()),
+        [false, true, true],
+        "also where nothing can be written"
+    );
+    assert_eq!(read(&file)["terminals"][1]["pinned"], true, "and nothing is lost");
+    fs.fail.store(false, std::sync::atomic::Ordering::SeqCst);
+    let mut svc = open();
+    assert_eq!(pins(svc.workspace()), [false, true, true]);
+    for path in [&file, &tabs] {
+        assert!(!read(path).to_string().contains("pinned"), "{}", path.display());
+    }
+    assert_eq!(read(&marks)["terminals"].as_array().map(Vec::len), Some(2));
+    svc.update_terminal(&TermId::from_u32(2), |rec| rec.pinned = false)
+        .unwrap();
+    drop(svc);
+    assert_eq!(pins(open().workspace()), [false, false, true]);
 }

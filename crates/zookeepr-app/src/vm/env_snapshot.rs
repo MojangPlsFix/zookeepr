@@ -16,9 +16,11 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 use zookeepr_proto::ids::{ProjectId, WorktreeId};
 use zookeepr_proto::layout::{ENVS_DIR, env_snapshot_file};
-use zookeepr_proto::model::{EnvId, EnvPath, Group, Icon, Project, ProjectKind, ProjectView, Worktree, WorktreeMeta};
+use zookeepr_proto::model::{
+    EnvId, EnvPath, Group, Icon, Project, ProjectKind, ProjectView, Style, Worktree, WorktreeMeta,
+};
 use zookeepr_proto::msg::TerminalInfo;
-use zookeepr_proto::statefile::{Schema, StateFile};
+use zookeepr_proto::statefile::{Migration, Schema, StateFile};
 
 use crate::vm::saver::Saver;
 use crate::vm::ui_state::{Document, SAVE_DEBOUNCE_MS, Source, Stage, UiStore};
@@ -70,7 +72,11 @@ impl Default for EnvSnapshot {
 }
 
 impl Document for EnvSnapshot {
-    const SCHEMA: Schema = Schema::new(VERSION);
+    const SCHEMA: Schema = Schema {
+        current: VERSION,
+        // Version 1 had no icons and colours of worktrees and tabs.
+        ladder: &[Migration { from: 1, apply: Ok }],
+    };
 
     fn version_mut(&mut self) -> &mut u32 {
         &mut self.version
@@ -134,6 +140,8 @@ pub struct SnapWorktree {
     pub alias: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detached: Option<String>,
+    #[serde(flatten)]
+    pub style: Style,
 }
 
 /// The content for environment `key` from its connection's lists: `worktrees` in project order, then worktree
@@ -166,6 +174,7 @@ pub fn capture(key: &EnvKey, projects: &[ProjectView], worktrees: &[Worktree], t
                         group: w.group.clone(),
                         alias: w.alias.clone(),
                         detached: w.detached.clone(),
+                        style: w.style.clone(),
                     })
                     .collect(),
             }
@@ -214,6 +223,7 @@ pub fn tree(content: &Content, env: &EnvId) -> (Vec<ProjectView>, Vec<Worktree>)
         .map(|(i, p)| {
             worktrees.extend(p.worktrees.iter().enumerate().map(|(j, w)| Worktree {
                 hidden: false,
+                style: w.style.clone(),
                 id: w.id.clone(),
                 project: p.id.clone(),
                 env: env.clone(),
@@ -248,6 +258,7 @@ pub fn tree(content: &Content, env: &EnvId) -> (Vec<ProjectView>, Vec<Worktree>)
                         .iter()
                         .map(|w| WorktreeMeta {
                             hidden: false,
+                            style: w.style.clone(),
                             path: w.path.clone(),
                             alias: w.alias.clone(),
                             group: w.group.clone(),
@@ -331,10 +342,11 @@ fn steady_tab(a: &TerminalInfo, b: &TerminalInfo) -> bool {
         held: _,
         command: _,
         pinned,
+        style,
     } = a;
     (id, env, worktree, kind, harness) == (&b.id, &b.env, &b.worktree, &b.kind, &b.harness)
         && (running, exit_code, persistence, state) == (&b.running, &b.exit_code, &b.persistence, &b.state)
-        && *pinned == b.pinned
+        && (*pinned, style) == (b.pinned, &b.style)
         && (!worktree.is_empty() || *cwd == b.cwd)
 }
 

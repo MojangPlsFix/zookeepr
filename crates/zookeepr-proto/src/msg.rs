@@ -17,7 +17,7 @@ use crate::errors::ErrorsChanged;
 use crate::handshake::{Hello, Persistence, Refused, Welcome};
 use crate::ids::{OpId, ProjectId, TerminalId, WorktreeId};
 use crate::mgmt::CoreStatus;
-use crate::model::{StatusView, TermState};
+use crate::model::{StatusView, Style, TermState};
 use crate::notify::{Attention, ClipboardWrite, CommandEnded, Notify};
 pub use crate::settings::{
     AgentSettings, DEFAULT_MAX_PARALLEL_AGENTS, DEFAULT_SCROLLBACK_LINES, DEFAULT_SCROLLBACK_MAX_BYTES, ResumeSettings,
@@ -605,6 +605,8 @@ pub struct TerminalInfo {
     /// The user pinned it ([`crate::terminal::TERMINAL_PIN`]).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pinned: bool,
+    #[serde(flatten)]
+    pub style: Style,
 }
 
 /// The process names of clients of tmux and screen. Their server and what runs in it live outside the terminal.

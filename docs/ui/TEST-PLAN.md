@@ -612,7 +612,7 @@ Setup for all of them:
 | M1.U6–U9 sprites, grid, metrics, icon fit | `term.rs`, `type_.rs` | `s-font-fixture`, `c3-main` (screen), `s-scale-*` | Herdr-style cell probes. |
 | M1.U10 terminal view | `term.rs`, `key.rs` | `c3-main` | Keys reach FakeCore as bytes; global chords don't. |
 | M1.U11 IME | — | — | MAN-IME. |
-| M1.U13 tab strip | `tabs.rs` | `c3-main`, `s-hover-tab`, `s-tab-overflow`, `s-tab-edges`, `s-tab-edges-narrow`, `s-tab-pinned`, `s-tab-page`, `s-tab-long-title`, `s-no-tabs`, `s-rename-tab` | Overflow scrolls (AC-TABS-22) and counts what is out of sight (AC-TABS-35), Rename tab (AC-TABS-23), Move tab (AC-TABS-24). |
+| M1.U13 tab strip | `tabs.rs` | `c3-main`, `s-hover-tab`, `s-tab-overflow`, `s-tab-edges`, `s-tab-edges-narrow`, `s-tab-pinned`, `s-tab-page`, `s-tab-long-title`, `s-no-tabs`, `s-rename-tab` | Overflow scrolls (AC-TABS-22) and counts what is out of sight (AC-TABS-35), Edit tab (AC-TABS-23), Move tab (AC-TABS-24). |
 | M1.U14 close semantics | `tabs.rs`, `modal.rs`, `tray.rs` | `f3-confirm`, `s-confirm-shell-child`, `s-exited-tab`, `s-confirm-quit-stop-all` | |
 | M1.U15 connection states | `state.rs` | `s-disconnected`, `s-disconnected-30s`, `s-degraded` | |
 | M1.U16 rail | `rail.rs` | `c3-main`, `s-env-native`, `s-env-starting`, `s-hidden-distro` | Hidden distros (AC-RAIL-22). |
@@ -641,7 +641,7 @@ Setup for all of them:
 | M2.U2 palette modes | `pal.rs` | `f3-palette`, `s-go-to-project`, `s-new-worktree-from` | Add-project path completion (AC-STATE-24). |
 | M2.U3 flows | `wt.rs`, `modal.rs` | `f3-new-worktree`, `s-new-worktree-shell`, `f3-reuse`, `s-new-worktree-from`, `s-confirm-remove-worktree` | A create opens one shell tab; no program or prompt step (AC-WT-05, AC-WT-06). |
 | M2.U4 search | `panel.rs`, `pal.rs` | `c3-filter`, `s-filter-nomatch`, `s-filter-project`, `s-search-places` | |
-| M2.U5 edit modal | `modal.rs` | `c3-edit-project`, `c3-edit-custom-icon`, `c3-edit-custom-color`, `c3-edit-worktree`, `c3-rename`, `s-edit-group`, `s-edit-empty-name`, `s-glyph-codepoint`, `s-image-icon`, `s-choose-image`, `s-walk-modal` | |
+| M2.U5 edit modal | `modal.rs` | `c3-edit-project`, `c3-edit-custom-icon`, `c3-edit-custom-color`, `c3-edit-worktree`, `c3-rename`, `s-edit-tab`, `s-own-icons`, `s-edit-group`, `s-edit-empty-name`, `s-glyph-codepoint`, `s-image-icon`, `s-choose-image`, `s-walk-modal` | |
 | M3.U1 agents list | `panel.rs`, `agents.rs`, `tab_menu.rs`, `panel_pinned.rs`, `panel_signs.rs` | `c3-main`, `s-agents-overflow`, `s-pinned` | |
 | M3.U2 attention | `panel.rs` | `c3-main`, `s-attention-overflow`, `s-attention-empty`, `s-short-window` | |
 | M3.U3 badges | `rail.rs`, `tree.rs` | `c3-main`, `s-all-statuses` | |

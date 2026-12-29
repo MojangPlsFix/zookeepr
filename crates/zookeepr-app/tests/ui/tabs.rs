@@ -54,7 +54,6 @@ fn hex(name: &str) -> gpui::Rgba {
 #[derive(Clone, Debug, PartialEq)]
 enum Update {
     Order(String, usize),
-    Title(String, String),
 }
 
 #[derive(Clone, Default)]
@@ -63,10 +62,6 @@ struct FakeDaemon(Rc<RefCell<Vec<Update>>>);
 impl TabRequests for FakeDaemon {
     fn update_order(&mut self, id: &str, order: usize) {
         self.0.borrow_mut().push(Update::Order(id.into(), order));
-    }
-
-    fn update_title(&mut self, id: &str, title: &str) {
-        self.0.borrow_mut().push(Update::Title(id.into(), title.into()));
     }
 }
 
@@ -98,6 +93,7 @@ fn tab(id: &str, harness: Harness, name: &str) -> TabInput {
         command: None,
         fresh: false,
         pinned: false,
+        style: Default::default(),
     }
 }
 

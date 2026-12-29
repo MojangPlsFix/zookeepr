@@ -42,8 +42,8 @@ use crate::{
         metrics::ZoomStep,
         rail::Tone,
         tabs::{
-            ADD_BUTTON, CAPTION_NAMES, HEIGHT, Hit, ICON_SMALL, Move, Peek, RenamePrompt, Scroll, Span, StripInput,
-            StripLayout, TITLE_SIZE, TOOLTIP_NEW_TAB, TabRequests, TabStrip, label_width,
+            ADD_BUTTON, CAPTION_NAMES, HEIGHT, Hit, ICON_SMALL, Move, Peek, Scroll, Span, StripInput, StripLayout,
+            TITLE_SIZE, TOOLTIP_NEW_TAB, TabRequests, TabStrip, label_width,
         },
         zoom_indicator,
     },
@@ -302,20 +302,6 @@ impl Tabs {
         if let Some(event) = self.model.new_tab() {
             cx.emit(event);
         }
-    }
-
-    /// `tab.rename`'s palette step for `id`.
-    pub fn rename_prompt(&self, id: &str) -> Option<RenamePrompt> {
-        self.model.rename_prompt(id)
-    }
-
-    /// Enter in the rename step; true when a `terminal.update {id, title}` went out.
-    pub fn rename(&mut self, id: &str, name: &str, cx: &mut Context<Self>) -> bool {
-        let sent = self.model.rename(id, name, &mut *self.requests);
-        if sent {
-            cx.notify();
-        }
-        sent
     }
 
     /// `tab.move_left` / `tab.move_right`; true when a `terminal.update {id, order}` went out (then

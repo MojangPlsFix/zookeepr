@@ -15,7 +15,7 @@
 
 use std::cmp::Reverse;
 
-use zookeepr_proto::model::{ProjectView, StatusView, Worktree};
+use zookeepr_proto::model::{ProjectView, StatusView, Style, Worktree};
 use zookeepr_proto::msg::TerminalInfo;
 
 use crate::vm::attention::can_mark_unread;
@@ -70,6 +70,8 @@ pub struct Session {
     pub agent: bool,
     /// The user pinned its tab.
     pub pinned: bool,
+    /// The icon and colour the user gave its tab. The lists of agents show `harness` whatever he chose.
+    pub style: Style,
     pub status: Option<TabStatus>,
     /// Its latest finished turn was seen: `agent.mark_unread` applies ([`can_mark_unread`]).
     pub markable: bool,
@@ -201,6 +203,7 @@ fn session(env: &EnvLists<'_>, t: &TerminalInfo, place: Option<(&ProjectView, &W
         title: sanitize_title(&t.title),
         agent: harness.is_some() || view.is_some(),
         pinned: t.pinned,
+        style: t.style.clone(),
         harness: harness.unwrap_or(Harness::Shell),
         status: status::shown(view, resume::resuming(t.state.as_ref())),
         markable: view.is_some_and(can_mark_unread),

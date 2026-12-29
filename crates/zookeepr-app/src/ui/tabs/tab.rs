@@ -7,20 +7,18 @@ use gpui::{
 };
 
 use super::{
-    CLOSE_GROUP, DragGhost, DraggedTab, Tabs, below, glyph, keep_focus, peek_tooltip, signs, tab_tooltip, tone_color,
-    tooltip,
+    CLOSE_GROUP, DragGhost, DraggedTab, Tabs, below, keep_focus, peek_tooltip, signs, tab_tooltip, tone_color, tooltip,
 };
 use crate::icons::Icon;
 use crate::ui::theme::{self, Hairlines as _};
 use crate::ui::{
     fonts::ui_font,
     icons::icon_hovered,
+    own_icon::tab_icon,
     test_ids::{ui_focus_id, ui_id},
 };
 use crate::vm::metrics::ZoomStep;
-use crate::vm::tabs::{
-    HARNESS_ICON, ICON_SMALL, PAGE, TAB_GAP, TAB_PADDING_X, TITLE_SIZE, TOOLTIP_CLOSE_TAB, TabsEvent, end_width,
-};
+use crate::vm::tabs::{ICON_SMALL, PAGE, TAB_GAP, TAB_PADDING_X, TITLE_SIZE, TOOLTIP_CLOSE_TAB, TabsEvent, end_width};
 
 /// `copy.tooltip_unpin_tab`.
 const TOOLTIP_UNPIN: &str = "Unpin tab";
@@ -156,7 +154,7 @@ impl Tabs {
                 )
             })
             .child(ui_id(
-                glyph(tab.icon(), HARNESS_ICON, ink),
+                tab_icon(tab.icon(), &tab.style, ink),
                 format!("tabs.tab.icon:{id}"),
             ))
             .child(ui_id(

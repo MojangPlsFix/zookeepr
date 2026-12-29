@@ -39,7 +39,8 @@ fn metadata_methods_decode_their_params_for_the_model() {
     };
     let want = WorktreeRename {
         id: "w_1".into(),
-        name: "X".into(),
+        name: Some("X".into()),
+        ..WorktreeRename::default()
     };
     let got = op(&mut h, "worktree.rename", json!({"id":"w_1","name":"X"}));
     assert_eq!(got, ProjectOp::WorktreeRename(want, c.clone()));
@@ -429,6 +430,8 @@ fn terminal_methods_decode_their_params_for_the_registry() {
                 title: None,
                 seen: None,
                 pinned: None,
+                icon: None,
+                color: None,
             }),
         }
     );
@@ -443,6 +446,8 @@ fn terminal_methods_decode_their_params_for_the_registry() {
                 title: Some("logs".to_owned()),
                 seen: None,
                 pinned: None,
+                icon: None,
+                color: None,
             }),
         }
     );

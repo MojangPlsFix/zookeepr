@@ -16,7 +16,6 @@ use crate::vm::close::{
     running_program, tab_close,
 };
 use crate::vm::config::CoreOs;
-use crate::vm::palette::{Palette, Step};
 use crate::vm::projects::tab_worktree;
 use crate::vm::resume::{self, ACTION_RESUME, ACTION_SHELL, ACTION_START_FRESH};
 use crate::vm::session::Target;
@@ -124,6 +123,7 @@ impl RootView {
                 command: tab_command(s.env(), t),
                 fresh: tab_harness(t) == Harness::Shell && s.unseen.is_marked(t.id.as_str()),
                 pinned: t.pinned,
+                style: t.style.clone(),
             })
             .collect();
         for (key, beside) in pending {
@@ -139,6 +139,7 @@ impl RootView {
                 command: None,
                 fresh: false,
                 pinned: false,
+                style: Default::default(),
             };
             input.tabs.insert(at.map_or(input.tabs.len(), |at| at + 1), tab);
         }
@@ -568,21 +569,6 @@ impl RootView {
         {
             s.tabs.update(cx, |tabs, cx| tabs.move_active(direction, cx));
         }
-    }
-
-    /// `tab.rename`: the palette text step over the visible tab's title, selected (AC-TABS-23); a pending tab has
-    /// no terminal to rename yet.
-    pub(super) fn open_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(s) = &self.session else { return };
-        let Some(prompt) = self
-            .named_tab()
-            .filter(|a| !s.pending.contains(a))
-            .and_then(|id| s.tabs.read(cx).rename_prompt(id))
-        else {
-            return;
-        };
-        let palette = Palette::text(Step::RenameTab(prompt.id), &prompt.query);
-        self.open_text(palette, true, window, cx);
     }
 
     /// A bar's action `label` on tab `id`: the exited bar (AC-STATE-16), the resume-failed line (AC-STATE-15) and

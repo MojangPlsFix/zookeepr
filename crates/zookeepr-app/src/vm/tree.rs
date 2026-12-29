@@ -14,7 +14,7 @@
 
 use std::collections::BTreeSet;
 
-use zookeepr_proto::model::{GitStatus, Icon, LineCount, ProjectView, Worktree};
+use zookeepr_proto::model::{GitStatus, Icon, LineCount, ProjectView, Style, Worktree};
 
 use crate::vm::filter::{self, Marks};
 use crate::vm::folder;
@@ -52,11 +52,13 @@ pub struct Folder {
     pub tooltip: String,
 }
 
-/// A worktree row: glyph slot · name · branch · counters (AC-TREE-04).
+/// A worktree row: glyph slot · icon, if it has one · name · branch · counters (AC-TREE-04).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorktreeRow {
     /// The alias, else the directory name.
     pub name: String,
+    /// The user's icon and colour; without an icon the row has none.
+    pub style: Style,
     /// The branch, where the name does not say it ([`Worktree::branch_beside`]).
     pub branch: Option<String>,
     /// `* ↑2 ↓1`; empty when clean and even (DD10).
@@ -140,7 +142,7 @@ impl WorktreeRow {
     }
 }
 
-/// What a project or group icon draws.
+/// What an icon of the user's draws.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum IconDraw {
     Glyph(char),
@@ -737,6 +739,7 @@ fn worktree_row(w: &Worktree, level: usize) -> Row {
         level,
         kind: RowKind::Worktree(WorktreeRow {
             name: w.display_name().to_owned(),
+            style: w.style.clone(),
             branch: w.branch_beside().map(str::to_owned),
             counters: counters(w.status.as_ref()),
             lines: w

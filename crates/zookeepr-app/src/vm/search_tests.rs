@@ -46,7 +46,8 @@ fn ac_pal_15_at_rest_the_open_tabs_of_every_environment() {
         first.lead,
         Lead::Found {
             status: Some(TabStatus::Blocked),
-            icon: Harness::Claude.icon()
+            icon: Harness::Claude.icon(),
+            style: Default::default(),
         }
     );
     assert_eq!(
@@ -65,7 +66,8 @@ fn ac_pal_15_at_rest_the_open_tabs_of_every_environment() {
         shell.lead,
         Lead::Found {
             status: None,
-            icon: Harness::Shell.icon()
+            icon: Harness::Shell.icon(),
+            style: Default::default(),
         }
     );
     assert_eq!(
@@ -194,7 +196,8 @@ fn ac_pal_19_projects_and_worktrees_by_name_alias_and_branch() {
         row.lead,
         Lead::Found {
             status: None,
-            icon: Icon::Folder
+            icon: Icon::Folder,
+            style: Default::default(),
         }
     );
     assert_eq!(p.results()[0].ranges, vec![0..4]);
@@ -225,7 +228,8 @@ fn ac_pal_19_projects_and_worktrees_by_name_alias_and_branch() {
         row.lead,
         Lead::Found {
             status: None,
-            icon: Icon::Branch
+            icon: Icon::Branch,
+            style: Default::default(),
         }
     );
     assert_eq!(p.results()[0].detail, vec![5..13]);

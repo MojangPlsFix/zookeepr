@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::ids::TerminalId;
-use crate::model::TerminalRec;
+use crate::model::{Style, TerminalRec};
 
 /// `terminal.closed` → the closed tabs that can be opened again, the last closed first ([`ClosedTab`]).
 pub const TERMINAL_CLOSED: &str = "terminal.closed";
@@ -46,6 +46,8 @@ pub struct ClosedTab {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub harness: Option<String>,
     pub closed_ms: u64,
+    #[serde(flatten)]
+    pub style: Style,
 }
 
 /// `terminal.reopen` params.

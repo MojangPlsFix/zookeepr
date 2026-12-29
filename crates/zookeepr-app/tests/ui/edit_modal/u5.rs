@@ -594,7 +594,7 @@ fn ac_modal_25_rename_is_never_inline() {
             // Each rename runs from the palette action on its row and opens the modal.
             let (project, name) = GROUP.split_once('/').expect("group");
             let cases = [
-                ("worktree.rename", RowKey::Worktree(W_LOGIN.into()), "Rename worktree"),
+                ("worktree.rename", RowKey::Worktree(W_LOGIN.into()), "Edit worktree"),
                 ("project.rename", zk(), "Edit project"),
                 ("group.create", zk(), "New group in zookeepr"),
                 (
@@ -631,11 +631,11 @@ fn ac_modal_25_rename_is_never_inline() {
                 .filter(|id| !id.starts_with("panel.tree.row.actions"))
                 .collect();
             assert_eq!(before.len(), after.len(), "the tree's elements are unchanged");
-            // The palette's Rename worktree… runs the same modal on the current worktree.
+            // The palette's Edit worktree… runs the same modal on the current worktree.
             assert!(with_root(&mut app, |r, w, cx| r.run_action("worktree.rename", w, cx)));
             assert_eq!(
                 edit(&app).map(|e| e.title().to_owned()).as_deref(),
-                Some("Rename worktree")
+                Some("Edit worktree")
             );
             assert!(requests(&app).is_empty(), "nothing sent");
         },

@@ -43,7 +43,7 @@ fn ac_tabs_34_a_tab_is_pinned_from_its_menu_and_named_there() {
     // The tab that is not in front.
     app.driver.right_click(&format!("tabs.tab:{first}"));
     let all = [
-        "Rename tab…",
+        "Edit tab…",
         "Copy path of tab",
         "Pin tab",
         "Close other tabs",

@@ -273,7 +273,7 @@ fn bound(scenario: &str) -> Vec<String> {
             v
         }
         "c3-edit-project" => modal(copy("modal_edit_project"), "modal_save"),
-        "c3-edit-worktree" => vec![copy("modal_rename_worktree"), copy("modal_cancel"), copy("modal_save")],
+        "c3-edit-worktree" => modal(copy("modal_edit_worktree"), "modal_save"),
         "c3-edit-custom-icon" => vec![
             copy("modal_choose_image"),
             copy("modal_colour_label"),

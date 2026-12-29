@@ -640,7 +640,7 @@ The search row on top opens the search over all environments (D30b); the project
 
 ### Edit modal (D31; design notes R6)
 
-Project, group and worktree rename opens a small Edit modal, not an inline editor. Focus starts in the name field; Enter saves, Esc cancels, and validation errors appear beneath the field. Project and group modals have separate labelled icon and colour rows. Icons include 48 curated Symbols Nerd Font glyphs (30 animals, then 18 general) and custom choices: any glyph via full-set name search or a pasted codepoint, or a PNG/SVG image displayed untinted at 16 px. Colours include eight muted swatches, none and a custom colour chosen with a compact picker (saturation/value square plus hue strip) linked to a hex field. The curated icons lead with animals (each project is an animal in your zoo). Colour tints only a glyph icon, never an image, text, status glyph or row background. Worktrees have a name field only. New groups use the same modal pattern.
+`Edit…` on a project, group, worktree or tab opens a small Edit modal, not an inline editor. Focus starts in the name field; Enter saves, Esc cancels, and validation errors appear beneath the field. It has separate labelled icon and colour rows. Icons include 48 curated Symbols Nerd Font glyphs (30 animals, then 18 general) and custom choices: any glyph via full-set name search or a pasted codepoint, or a PNG/SVG image displayed untinted at 16 px. Colours include eight muted swatches, none and a custom colour chosen with a compact picker (saturation/value square plus hue strip) linked to a hex field. The curated icons lead with animals (each project is an animal in your zoo). Colour tints only a glyph icon, never an image, text, status glyph or row background. Worktrees have a name field only. New groups use the same modal pattern.
 
 Embed a compressed glyph-name-to-codepoint table generated from the exact bundled Symbols Nerd Font release; decompress it lazily when full-set search is first opened and reuse it for that session. Budget approximately 100–300 KiB compressed in the app binary, an estimate to measure against the selected font metadata in M2; the font itself is already bundled. No network lookup is needed.
 
@@ -798,7 +798,7 @@ pub struct TerminalRec {
 ```
 
 
-Project and worktree aliases, manual groups and assignments, and optional project/group icon and colour choices are stored in the environment's `workspace.json`. An icon is `{"nf":"<name or U+XXXX>"}` or `{"image":"<path>"}`; image paths use the environment's native path syntax. A colour is a swatch name or `#rrggbb`. Manual folders are one level deep; there is no automatic grouping. The branch remains visible alongside an alias. `WorktreeMeta` entries whose path git no longer lists are dropped on the next successful listing (their terminals close); worktrees created outside zookeepr just appear. Folder projects have one pseudo-worktree and never call git.
+Project and worktree aliases, manual groups and assignments, and optional project/group icon and colour choices are stored in the environment's `workspace.json`, those of worktrees and tabs in `marks.json`. An icon is `{"nf":"<name or U+XXXX>"}` or `{"image":"<path>"}`; image paths use the environment's native path syntax. A colour is a swatch name or `#rrggbb`. Manual folders are one level deep; there is no automatic grouping. The branch remains visible alongside an alias. `WorktreeMeta` entries whose path git no longer lists are dropped on the next successful listing (their terminals close); worktrees created outside zookeepr just appear. Folder projects have one pseudo-worktree and never call git.
 
 ### Git command table (D32)
 
@@ -961,7 +961,7 @@ For `project rename` and `group rename`, at least one of the name, `--icon` or `
 | `worktree list` | `[--project P] [--refresh]` | `[Worktree {id, project, env, name, path, main, branch, detached?, locked?, prunable?, status:{upstream, ahead, behind, staged, unstaged, untracked?, conflicted, age_ms}, terminals:[{id, kind, harness?, agent_state?}]}]` | `project_not_found` |
 | `worktree current` | — | `Worktree` | `not_in_worktree` |
 | `worktree create <name>` | `[--project P] [--branch BRANCH \| --existing BRANCH] [--from REF] [--agent claude\|codex\|omp\|pi\|opencode] [--prompt TEXT] [--focus]` | `{created, branch_created, base, fetched, worktree, agent_terminal?, persistence, focused}`; an existing checkout is reused (`created:false`) | `invalid_name`, `invalid_branch`, `path_exists`, `git_failed`, `timeout`, `harness_not_found`, `prompt_too_long`, `prompt_unencodable` |
-| `worktree rename <worktree> <name>` | — | updated worktree alias | `worktree_not_found` |
+| `worktree rename <worktree> [<name>]` | `[--icon <name\|U+XXXX\|path>] [--color <swatch\|#rrggbb>]` | updated worktree alias and/or icon and colour | `worktree_not_found`, `invalid_name` |
 | `worktree move <worktree>` | `--group NAME \| --order N` | updated manual group assignment; `{}` for a place among the worktrees of the project, where 0 is the main checkout's | `worktree_not_found`, `group_not_found`, `is_main_worktree` |
 | `group create <name>` | `[--project P] [--icon <name\|U+XXXX\|path>] [--color <swatch\|#rrggbb>]` | created manual group | `project_not_found`, `invalid_name` |
 | `group rename <group> [<name>]` | `[--project P] [--icon <name\|U+XXXX\|path>] [--color <swatch\|#rrggbb>]` | updated manual group name and/or icon and colour | `group_not_found`, `invalid_name` |
@@ -1276,8 +1276,9 @@ Every file zookeepr writes and reads back as state. The versions and the pure lo
 | `notes.json` (+`.bak`) | 1 | core → next core | starts without notes, keeps new ones in memory and never writes the file | ladder |
 | `tabs.json` (+`.bak`) | 1 | core → next core | starts without closed tabs and typed options and never writes the file | ladder |
 | `clones.json` (+`.bak`) | 1 | core → next core | clones all the same, keeps its notes in memory and never writes the file | ladder |
-| `ui.json` (+`.bak`) | 3 | app → app | runs on defaults and never saves | the ladder migrates it in memory; the next save writes it, the old bytes in `.bak` |
-| `envs/native.json`, `envs/wsl-<hash8>.json`, `envs/ssh-<key>.json` (+`.bak`) | 1 | app → app | draws nothing cached for that environment and never saves it | as `ui.json` |
+| `marks.json` (+`.bak`) | 1 | core → next core | starts without pins and the icons and colours of worktrees and tabs, and never writes the file | ladder |
+| `ui.json` (+`.bak`) | 10 | app → app | runs on defaults and never saves | the ladder migrates it in memory; the next save writes it, the old bytes in `.bak` |
+| `envs/native.json`, `envs/wsl-<hash8>.json`, `envs/ssh-<key>.json` (+`.bak`) | 2 | app → app | draws nothing cached for that environment and never saves it | as `ui.json` |
 
 **A newer file** has a higher `version`, or, at the reader's own version, an enum value the reader does not have, or a key or value that reading it and writing it back would drop. It is never renamed, rewritten or replaced with defaults, as the primary or as the `.bak`. Refusing rather than carrying unknown records along is what loses nothing when two builds take turns: a build that cannot interpret a record would still prune, reorder or reconcile the records around it. So **every change of what a file holds raises its version**, adds the ladder rung and a new fixture, and leaves the old fixtures; the unknown-value and unknown-key rules only catch a change that forgot to.
 

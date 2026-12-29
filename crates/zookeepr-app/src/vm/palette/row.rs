@@ -8,6 +8,8 @@
 
 use std::borrow::Cow;
 
+use zookeepr_proto::model::Style;
+
 use crate::icons::Icon;
 use crate::vm::keymap::Chord;
 use crate::vm::tabs::TabStatus;
@@ -58,7 +60,7 @@ impl Group {
 }
 
 /// The lead slot left of a row's title.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Lead {
     /// No slot: the title starts at the row padding (actions).
     None,
@@ -66,13 +68,18 @@ pub enum Lead {
     Blank,
     /// A `colors.muted` kind icon (`icons.add`, `icons.branch`, a harness icon, the default folder).
     Icon(Icon),
-    /// A `colors.muted` Symbols Nerd Font glyph the user picked for a group (D31).
-    Glyph(char),
     /// A worktree's roll-up status glyph in the status slot (f3-palette's Worktrees rows).
     Status(TabStatus),
-    /// A row of the search (AC-PAL-25): its status glyph slot (empty without a status), then the `colors.muted` icon of
-    /// its harness, or of a project or worktree.
-    Found { status: Option<TabStatus>, icon: Icon },
+    /// A tab or a group: the user's icon, else the one it has by itself (its program's, the folder), in the user's colour,
+    /// else `colors.muted`.
+    Own(Icon, Style),
+    /// A row of the search (AC-PAL-25): its status glyph slot (empty without a status), then the icon of a tab as for
+    /// [`Lead::Own`], or the `colors.muted` one of a project or worktree.
+    Found {
+        status: Option<TabStatus>,
+        icon: Icon,
+        style: Style,
+    },
 }
 
 /// A row's second line (`metrics.palette.row_height_two_line`): `type.roles.secondary`, with `mono` spans in the

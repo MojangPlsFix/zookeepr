@@ -1,0 +1,11 @@
+# docs/ui/FIXTURES.md `s-edit-tab`: s-own-icons + `dispatch tab.rename target t_zsh`.
+id = "s-edit-tab"
+available = "M5"
+base = "s-own-icons"
+scene = "app-root"
+size = [1280.0, 800.0]
+scales = [1.0]
+
+[[step]]
+dispatch = "tab.rename"
+target = "t_zsh"

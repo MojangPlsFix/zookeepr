@@ -1,6 +1,8 @@
 //! The Edit modal's wiring (M2.U5; D31, R6): the palette actions `Edit project…` (`project.rename`), `Edit group…`
-//! (`group.rename`), `Rename worktree…` (`worktree.rename`) and `New group…` (`group.create`) open [`EditModal`] on
-//! the tree's cursor row of their kind, else on the current worktree, its group or its project. While it is open
+//! (`group.rename`), `Edit worktree…` (`worktree.rename`) and `New group…` (`group.create`) open [`EditModal`] on
+//! the tree's cursor row of their kind, else on the current worktree, its group or its project; `Edit tab…`
+//! (`tab.rename`) on the tab whose menu it is in, else the one in front. Every menu opens it with
+//! [`RootView::edit_thing`]. While it is open
 //! it takes its keys first and swallows the global chords; a save goes to the selected environment's core (P8), and
 //! closing returns focus to where it was (AC-KEY-07). `Choose image…` asks the platform file chooser and maps the
 //! file into the environment's namespace (a WSL distro reads `C:\x.png` as `/mnt/c/x.png`).
@@ -11,7 +13,7 @@ use gpui::{AppContext as _, Context, Entity, Focusable as _, KeyDownEvent, PathP
 
 use zookeepr_proto::model::EnvId;
 
-use super::{RootEvent, RootView, paste};
+use super::{RootEvent, RootView, paste, status::tab_harness};
 use crate::ui::{
     actions,
     edit_modal::{EditModal, ModalEvent, modal_key},
@@ -29,7 +31,7 @@ use crate::vm::tree::RowKey;
 /// The palette actions that open the modal (their ids are the CLI verbs, D29).
 pub(super) const PROJECT_EDIT: &str = "project.rename";
 pub(super) const GROUP_EDIT: &str = "group.rename";
-pub(super) const WORKTREE_RENAME: &str = "worktree.rename";
+pub(super) const WORKTREE_EDIT: &str = "worktree.rename";
 pub(super) const GROUP_CREATE: &str = "group.create";
 /// Membership (`vm/groups.rs`): the `Move worktree to group…` palette step and `Remove group`.
 pub(super) const WORKTREE_MOVE: &str = "worktree.move";
@@ -39,8 +41,19 @@ pub(super) const GROUP_REMOVE: &str = "group.remove";
 pub(super) fn is_edit(id: &str) -> bool {
     matches!(
         id,
-        PROJECT_EDIT | GROUP_EDIT | WORKTREE_RENAME | GROUP_CREATE | WORKTREE_MOVE | GROUP_REMOVE
+        PROJECT_EDIT | GROUP_EDIT | WORKTREE_EDIT | GROUP_CREATE | WORKTREE_MOVE | GROUP_REMOVE
     )
+}
+
+/// What the Edit modal opens on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Editable {
+    /// A project, group or worktree of the selected environment.
+    Row(RowKey),
+    /// A tab of the selected environment, by its terminal's id.
+    Tab(String),
+    /// An environment, by its id.
+    Env(String),
 }
 
 /// The open modal and where focus returns when it closes.
@@ -65,7 +78,7 @@ impl RootView {
             PROJECT_EDIT => cursor
                 .filter(|k| matches!(k, RowKey::Project(_)))
                 .or_else(|| current_project.map(RowKey::Project)),
-            WORKTREE_RENAME | WORKTREE_MOVE => cursor
+            WORKTREE_EDIT | WORKTREE_MOVE => cursor
                 .filter(|k| matches!(k, RowKey::Worktree(_)))
                 .or_else(|| current.map(|w| RowKey::Worktree(w.id.as_str().to_owned()))),
             GROUP_CREATE => cursor
@@ -103,7 +116,7 @@ impl RootView {
         let tree = self.projects.read(cx).tree();
         let worktree = tree.worktrees().iter().find(|w| w.id.as_str() == wid)?;
         let project = tree.projects().iter().find(|p| p.project.id == worktree.project)?;
-        MoveToGroup::new(project, worktree, &theme::CURATED_ICONS)
+        MoveToGroup::new(project, worktree)
     }
 
     /// The request of row `id` of the open `Move worktree to group…` step, which ends with it.
@@ -135,12 +148,6 @@ impl RootView {
     /// Opens the modal of Edit action `id` on row `target` (also the row menu and scripted dispatch); false when
     /// the row does not fit the action or is gone.
     pub fn open_edit(&mut self, id: &str, target: &RowKey, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let home = self
-            .session
-            .as_ref()
-            .and_then(|s| s.env().welcome.as_ref().map(|w| w.env.home.as_str().to_owned()))
-            .unwrap_or_default();
-        let (curated, swatches) = (&theme::CURATED_ICONS[..], &theme::SWATCHES[..]);
         match (id, target) {
             (WORKTREE_MOVE, RowKey::Worktree(wid)) => {
                 let Some(step) = self.move_step(wid, cx) else {
@@ -162,26 +169,67 @@ impl RootView {
                 }
                 return true;
             }
-            _ => {}
+            (GROUP_CREATE, RowKey::Project(pid)) => {
+                let tree = self.projects.read(cx).tree();
+                let project = tree.projects().iter().find(|p| p.project.id.as_str() == pid);
+                let edit = project.map(|p| Edit::new_group(p, &theme::CURATED_ICONS, &theme::SWATCHES));
+                return edit.is_some_and(|edit| self.show_here(edit, window, cx));
+            }
+            (PROJECT_EDIT, RowKey::Project(_))
+            | (GROUP_EDIT, RowKey::Group { .. })
+            | (WORKTREE_EDIT, RowKey::Worktree(_)) => {}
+            _ => return false,
         }
+        self.edit_thing(&Editable::Row(target.clone()), window, cx)
+    }
+
+    /// Opens the Edit modal for `thing`: its name, icon and colour. False when it is gone.
+    pub fn edit_thing(&mut self, thing: &Editable, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let env = self.session.as_ref().map(|s| s.env());
+        let home = env
+            .and_then(|env| env.welcome.as_ref())
+            .map_or("", |w| w.env.home.as_str());
+        // An older core would leave them out in silence.
+        let keeps = env.is_none_or(|env| env.keeps_styles());
+        let styled = |edit: Edit| if keeps { edit } else { edit.without_style() };
         let tree = self.projects.read(cx).tree();
         let project = |pid: &str| tree.projects().iter().find(|p| p.project.id.as_str() == pid);
-        let edit = match (id, target) {
-            (PROJECT_EDIT, RowKey::Project(pid)) => {
-                project(pid).map(|p| Edit::project(p, tilde(p.project.root.as_str(), &home), curated, swatches))
+        let (curated, own_first, swatches) = (&theme::CURATED_ICONS, &theme::ICONS_WITH_DEFAULT, &theme::SWATCHES);
+        let edit = match thing {
+            Editable::Row(RowKey::Project(pid)) => {
+                project(pid).map(|p| Edit::project(p, tilde(p.project.root.as_str(), home), curated, swatches))
             }
-            (GROUP_CREATE, RowKey::Project(pid)) => project(pid).map(|p| Edit::new_group(p, curated, swatches)),
-            (GROUP_EDIT, RowKey::Group { project: pid, name }) => {
+            Editable::Row(RowKey::Group { project: pid, name }) => {
                 project(pid).and_then(|p| Edit::group(p, name, curated, swatches))
             }
-            (WORKTREE_RENAME, RowKey::Worktree(wid)) => tree
-                .worktrees()
-                .iter()
-                .find(|w| w.id.as_str() == wid)
-                .map(Edit::worktree),
-            _ => None,
+            Editable::Row(RowKey::Worktree(wid)) => {
+                let worktree = tree.worktrees().iter().find(|w| w.id.as_str() == wid);
+                worktree.map(|w| styled(Edit::worktree(w, own_first, swatches)))
+            }
+            Editable::Tab(tab) => {
+                let tab = env.and_then(|env| env.terminals.iter().find(|t| t.id.as_str() == tab));
+                tab.map(|t| {
+                    let (icon, folder) = (tab_harness(t).icon(), tilde(&t.cwd, home));
+                    styled(Edit::terminal(t, icon, folder, own_first, swatches))
+                })
+            }
+            Editable::Env(id) => {
+                self.open_env_edit(id, window, cx);
+                return self.edit_modal().is_some();
+            }
         };
-        let Some(edit) = edit else { return false };
+        edit.is_some_and(|edit| self.show_here(edit, window, cx))
+    }
+
+    /// `tab.rename`: the modal of [`Self::named_tab`]; a pending one has no terminal yet.
+    pub(super) fn edit_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(tab) = self.named_tab().map(str::to_owned) {
+            self.edit_thing(&Editable::Tab(tab), window, cx);
+        }
+    }
+
+    /// Opens the modal of `edit`, which is about something of the selected environment.
+    fn show_here(&mut self, edit: Edit, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let env = self.session.as_ref().map(|s| s.env().spec.id.parse());
         let edit = if matches!(env, Some(Ok(EnvId::Ssh(_)))) {
             edit.without_images()

@@ -31,6 +31,7 @@ use crate::ui::theme::Hairlines as _;
 use crate::ui::{
     fonts::{mono_font, ui_font},
     icons,
+    own_icon::tab_icon,
     test_ids::{ui_focus_id, ui_id},
     text_input::{TextInput, TextInputEvent, TextInputStyle},
     theme::{self, Color},
@@ -356,18 +357,18 @@ fn row(item: &PaletteItem, ranked: &Ranked, selected: bool, cx: &mut Context<Pal
         .gap(px(ROW_GAP))
         .flex()
         .items_center();
-    match item.lead {
+    match &item.lead {
         Lead::None => {}
         Lead::Blank => el = el.child(div().flex_none().size(px(ICON_BOX))),
-        Lead::Icon(asset) => el = el.child(lead_icon(asset)),
-        Lead::Glyph(c) => el = el.child(icons::glyph(c, ICON_BOX, theme::MUTED)),
+        Lead::Icon(asset) => el = el.child(lead_icon(*asset)),
+        Lead::Own(icon, style) => el = el.child(tab_icon(*icon, style, theme::MUTED)),
         // In the kind slot, so the title lines up with the worktree rows without an agent (`Lead::Blank`).
-        Lead::Status(state) => el = el.child(status_slot(key, Some(state), ICON_BOX, cx)),
+        Lead::Status(state) => el = el.child(status_slot(key, Some(*state), ICON_BOX, cx)),
         // The status glyph slot (empty without a status, so titles align; AC-STAT-02), then the icon of what it is.
-        Lead::Found { status, icon } => {
+        Lead::Found { status, icon, style } => {
             el = el
-                .child(status_slot(key, status, theme::STATUS_LEAD_SLOT, cx))
-                .child(lead_icon(icon));
+                .child(status_slot(key, *status, theme::STATUS_LEAD_SLOT, cx))
+                .child(tab_icon(*icon, style, theme::MUTED));
         }
     }
     el = el.child(text);

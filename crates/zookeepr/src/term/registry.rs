@@ -17,7 +17,9 @@ use std::time::Instant;
 
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::ids::TerminalId;
-use zookeepr_proto::model::{AgentStatus, Creator, EnvPath, StatusView, TermKind, TermState, TerminalRec, TypedAgent};
+use zookeepr_proto::model::{
+    AgentStatus, Creator, EnvPath, StatusView, Style, TermKind, TermState, TerminalRec, TypedAgent,
+};
 use zookeepr_proto::msg::{
     Display, EventBody, RecordKind, Settings, TerminalInfo, TerminalKind, TerminalNew, TerminalRead, TerminalText,
 };
@@ -120,6 +122,7 @@ struct Info {
     /// `terminal.new --title`: shown instead of the program's title.
     user_title: Option<String>,
     pinned: bool,
+    style: Style,
     /// The command its shell ran last, for the app's strip.
     command: Option<CommandState>,
     /// The title the program set (OSC 0/2); empty when none or after a reset.
@@ -397,7 +400,10 @@ impl Terminals {
         let mut status = AgentStatus::default();
         let now = self.host.wall_ms();
         let mut marks = Marks::default();
-        let pinned = matches!(&origin, Origin::Resume { rec, .. } if rec.pinned);
+        let (pinned, style) = match &origin {
+            Origin::Resume { rec, .. } => (rec.pinned, rec.style.clone()),
+            Origin::New { .. } => Default::default(),
+        };
         let (worktree, note) = match origin {
             Origin::New { by, quiet, .. } => {
                 marks.quiet = quiet;
@@ -426,6 +432,8 @@ impl Terminals {
                     quiet,
                     unread_hold: false,
                     pinned: false,
+                    pinned_here: false,
+                    style: Style::default(),
                     typed_agent: None,
                     line_unfinished: None,
                 })?;
@@ -464,6 +472,7 @@ impl Terminals {
         let info = Arc::new(Mutex::new(Info {
             user_title: params.title,
             pinned,
+            style,
             vt_title: String::new(),
             program,
             cwd: cwd.to_string_lossy().into_owned(),

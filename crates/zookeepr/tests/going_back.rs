@@ -71,12 +71,12 @@ fn the_released_build_starts_on_this_builds_state_and_nothing_is_lost() {
         assert_eq!(answer["ok"], true, "{args:?}: {answer}");
         answer["result"].clone()
     };
-    git(&["init", "-q"]);
+    git(&["init", "-q", "-b", "main"]);
     std::fs::write(dir.join("f.txt"), "one\n").unwrap();
     git(&["add", "f.txt"]);
     git(&["commit", "-qm", "one"]);
     std::fs::write(dir.join("f.txt"), "two\n").unwrap();
-    ok(&inst, &["project", "add", dir.to_str().unwrap()]);
+    ok(&inst, &["project", "add", dir.to_str().unwrap(), "--name", "app"]);
     in_repo(&["changes", "note", "f.txt:1", "remember"]);
     let cwd = dir.to_string_lossy().into_owned();
     let new = || {
@@ -91,15 +91,79 @@ fn the_released_build_starts_on_this_builds_state_and_nothing_is_lost() {
     wait_for("the typed agent's options", PATIENCE, || {
         inst.tabs_json()?["options"].as_array()?.first().map(|_| ())
     });
+    // What came after alpha 7: marks on worktrees and tabs, one that is closed among them, places, a group taken away and
+    // brought back, and the variables the app gives the core.
+    let beside = new();
+    for id in [&typed, &closed] {
+        ok(&inst, &["terminal", "pin", id]);
+        ok(
+            &inst,
+            &["terminal", "rename", id, "--icon", "md-owl", "--color", "clay"],
+        );
+    }
+    ok(&inst, &["terminal", "move", &beside, "0"]);
+    ok(
+        &inst,
+        &[
+            "worktree",
+            "rename",
+            "app/main",
+            "--icon",
+            "md-rocket",
+            "--color",
+            "teal",
+        ],
+    );
+    let other = inst.path("src/other");
+    std::fs::create_dir_all(&other).unwrap();
+    ok(&inst, &["project", "add", other.to_str().unwrap(), "--folder"]);
+    ok(&inst, &["project", "move", "other", "0"]);
+    ok(&inst, &["group", "create", "g", "--project", "app"]);
+    let app_id = ok(&inst, &["project", "list"])[1]["id"].as_str().unwrap().to_owned();
+    ok(&inst, &["group", "remove", "g", "--project", "app"]);
+    let mut app = TestApp::connect(&inst);
+    app.ok("project.undo_remove", json!({"id": format!("{app_id}/g")}));
+    app.ok(
+        "core.settings",
+        json!({"resume": {"harness_hooks": true, "enabled": false}, "variables": {"everywhere": {"ZK_ONE": "1"}}}),
+    );
+    drop(app);
     ok(&inst, &["terminal", "close", &closed, "--force"]);
+    let order = |tabs: &Value| -> Vec<String> {
+        let ids = tabs
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["id"].as_str().unwrap().to_owned());
+        ids.collect()
+    };
+    let tabs = order(&ok(&inst, &["terminal", "list"]));
+    assert_eq!(tabs.len(), 2);
     ok(&inst, &["core", "stop"]);
 
-    assert_eq!(count(&old(&inst, &previous, &["terminal", "list"])), 1);
+    assert_eq!(order(&old(&inst, &previous, &["terminal", "list"])), tabs);
+    let projects = old(&inst, &previous, &["project", "list"]);
+    assert_eq!(
+        (&projects[0]["name"], &projects[1]["groups"][0]["name"]),
+        (&json!("other"), &json!("g"))
+    );
     old(&inst, &previous, &["core", "stop"]);
 
     inst.start_daemon_direct();
-    assert_eq!(count(&ok(&inst, &["terminal", "list"])), 1);
-    assert_eq!(count(&ok(&inst, &["terminal", "closed"])), 1);
+    let listed = ok(&inst, &["terminal", "list"]);
+    assert_eq!(order(&listed), tabs);
+    let back = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["id"] == typed.as_str())
+        .unwrap();
+    let marks = |row: &Value| [&row["pinned"], &row["icon"]["nf"], &row["color"]].map(Clone::clone);
+    assert_eq!(marks(back), [json!(true), json!("md-owl"), json!("clay")]);
+    let worktrees = ok(&inst, &["worktree", "list", "--project", "app"]);
+    assert_eq!(marks(&worktrees[0]), [Value::Null, json!("md-rocket"), json!("teal")]);
+    let notes_of_tabs = ok(&inst, &["terminal", "closed"]);
+    assert_eq!((count(&notes_of_tabs), &notes_of_tabs[0]["color"]), (1, &json!("clay")));
     assert_eq!(inst.tabs_json().unwrap()["options"][0]["options"][1], "opus");
     let notes = in_repo(&["changes", "notes"]).to_string();
     assert!(notes.contains("remember"), "{notes}");
@@ -124,7 +188,9 @@ fn the_released_build_starts_after_a_restart_with_a_line_half_typed() {
     wait_for("the half line", PATIENCE, || {
         app.read(&shell, 100)["text"].as_str()?.contains("half").then_some(())
     });
+    ok(&inst, &["terminal", "pin", &shell]);
     let closed = app.terminal(&["cat"], None);
+    ok(&inst, &["terminal", "pin", &closed]);
     ok(&inst, &["terminal", "close", &closed, "--force"]);
 
     let mut daemon = inst.daemon();

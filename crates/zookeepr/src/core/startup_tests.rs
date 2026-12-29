@@ -195,6 +195,8 @@ fn rec(n: u32, state: TermState, retry: Option<Retry>) -> TerminalRec {
         unread_hold: false,
         typed_agent: None,
         pinned: false,
+        pinned_here: false,
+        style: Default::default(),
     }
 }
 

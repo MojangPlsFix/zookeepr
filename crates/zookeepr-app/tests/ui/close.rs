@@ -66,7 +66,6 @@ struct NoUpdates;
 
 impl TabRequests for NoUpdates {
     fn update_order(&mut self, _: &str, _: usize) {}
-    fn update_title(&mut self, _: &str, _: &str) {}
 }
 
 /// One tab of the fixture and the daemon facts the close rules need.
@@ -125,6 +124,7 @@ fn strip(active: &str) -> StripInput {
                 command: None,
                 fresh: false,
                 pinned: false,
+                style: Default::default(),
             })
             .collect(),
         active: Some(active.into()),

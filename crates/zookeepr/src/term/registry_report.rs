@@ -514,6 +514,7 @@ mod tests {
             sessions: 0,
             prompt_back: false,
             pinned: false,
+            style: Default::default(),
             command: None,
         }
     }

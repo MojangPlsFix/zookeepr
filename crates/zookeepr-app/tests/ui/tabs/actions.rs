@@ -2,7 +2,7 @@
 //! scrolling, rename and move.
 
 use zookeepr_app::ui::tabs::TabsEvent;
-use zookeepr_app::vm::tabs::{CAPTION_BUTTON_WIDTH, Harness, Move, RENAME_TAB_PATH, StripInput};
+use zookeepr_app::vm::tabs::{CAPTION_BUTTON_WIDTH, Harness, Move, StripInput};
 
 use super::{STRIP_X, Update, assert_near, c3_main, open, tab_overflow};
 use crate::harness::{Scenario, case};
@@ -230,29 +230,6 @@ fn ac_tabs_37_golden_s_tab_edges_narrow() {
         "golden",
         || {
             Scenario::new("s-tab-edges-narrow").render().golden();
-        },
-    );
-}
-
-#[test]
-fn ac_tabs_23_rename_sends_one_title() {
-    case(
-        "ac_tabs_23_rename_sends_one_title",
-        Some("AC-TABS-23"),
-        "s-rename-tab",
-        "interact, unit",
-        || {
-            let mut opened = open("s-rename-tab", c3_main());
-            let prompt = opened.update(|tabs, _| tabs.rename_prompt("t_zsh")).expect("tab");
-            assert_eq!((prompt.path, prompt.query.as_str()), (RENAME_TAB_PATH, "zsh"));
-            let before = opened.driver.bounds_now("tabs.tab.title:t_zsh");
-            assert!(opened.update(|tabs, cx| tabs.rename("t_zsh", "build", cx)));
-            assert_eq!(opened.take_sent(), [Update::Title("t_zsh".into(), "build".into())]);
-            // `build` is wider than `zsh`: the title box grew with the new text.
-            let after = opened.driver.bounds_now("tabs.tab.title:t_zsh");
-            assert!(after.w > before.w, "{before:?} → {after:?}");
-            assert!(!opened.update(|tabs, cx| tabs.rename("t_zsh", "", cx)));
-            assert!(opened.take_sent().is_empty());
         },
     );
 }

@@ -45,7 +45,6 @@ struct NoDaemon;
 
 impl TabRequests for NoDaemon {
     fn update_order(&mut self, _: &str, _: usize) {}
-    fn update_title(&mut self, _: &str, _: &str) {}
 }
 
 /// The controls side by side in one window.
@@ -93,6 +92,7 @@ fn tab(id: &str, name: &str) -> TabInput {
         command: None,
         fresh: false,
         pinned: false,
+        style: Default::default(),
     }
 }
 
@@ -226,13 +226,13 @@ const POINTER_ONLY: &[Path] = &[
         id: "panel.agents.row.more",
         scene: "c3-main",
         keys: ("ctrl-shift-a shift-f10", "", ""),
-        effect: Effect::Shows("Rename tab…"),
+        effect: Effect::Shows("Edit tab…"),
     },
     Path {
         id: "panel.attention.row.more",
         scene: "c3-main",
         keys: ("ctrl-shift-e shift-tab shift-f10", "", ""),
-        effect: Effect::Shows("Rename tab…"),
+        effect: Effect::Shows("Edit tab…"),
     },
     // `⋯` opens the palette on the row's actions; the palette lists them for the tree cursor.
     Path {

@@ -3,13 +3,12 @@
 //! is P8's `worktree.move {id, group}` (`none` unassigns, R2). `Remove group` sends `group.remove {project, group}`
 //! at once: the members stay, unassigned, so nothing is destroyed and no dialog asks (AC-MODAL-30); the notice has `Undo`.
 
-use zookeepr_proto::model::{NONE, ProjectView, Worktree};
+use zookeepr_proto::model::{NONE, ProjectView, Style, Worktree};
 use zookeepr_proto::workspace::{GROUP_REMOVE, GroupRemove, WORKTREE_MOVE, WorktreeMove};
 
 use crate::icons::Icon;
 use crate::vm::edit::Request;
 use crate::vm::palette::{Group, Lead, PaletteItem};
-use crate::vm::tree::{IconDraw, icon_draw};
 
 /// The key prefix of a group row.
 const GROUP_ROW: &str = "group:";
@@ -27,8 +26,8 @@ pub struct MoveToGroup {
 
 impl MoveToGroup {
     /// The step for `worktree` of `project`; `None` when there is nowhere to move it (no other group, not grouped).
-    /// Group rows lead with the group's glyph (the default folder otherwise, or for an image icon).
-    pub fn new(project: &ProjectView, worktree: &Worktree, curated: &[(&str, char)]) -> Option<MoveToGroup> {
+    /// Group rows lead with the group's icon as the tree has it.
+    pub fn new(project: &ProjectView, worktree: &Worktree) -> Option<MoveToGroup> {
         let groups = &project.project.groups;
         let own = worktree
             .group
@@ -38,10 +37,8 @@ impl MoveToGroup {
             .iter()
             .filter(|g| Some(g.name.as_str()) != own)
             .map(|g| {
-                let lead = match icon_draw(g.icon.as_ref(), curated) {
-                    Some(IconDraw::Glyph(c)) => Lead::Glyph(c),
-                    _ => Lead::Icon(Icon::Folder),
-                };
+                let (icon, color) = (g.icon.clone(), g.color.clone());
+                let lead = Lead::Own(Icon::Folder, Style { icon, color });
                 PaletteItem::new(format!("{GROUP_ROW}{}", g.name), g.name.clone())
                     .group(Group::Choices)
                     .lead(lead)
@@ -98,7 +95,7 @@ mod tests {
     fn project() -> ProjectView {
         serde_json::from_value(
             json!({"env": "native", "id": "p_1", "name": "app", "root": "/src/app", "kind": "git",
-            "order": 0, "groups": [{"name": "Experiments", "icon": {"nf": "flask"}}, {"name": "Later"},
+            "order": 0, "groups": [{"name": "Experiments", "icon": {"nf": "flask"}}, {"name": "Later", "color": "teal"},
                                    {"name": "Pics", "icon": {"image": "/i/a.png"}}]}),
         )
         .expect("project")
@@ -112,8 +109,6 @@ mod tests {
         .expect("worktree")
     }
 
-    const CURATED: &[(&str, char)] = &[("flask", 'F')];
-
     fn rows(step: &MoveToGroup) -> Vec<(String, String, Lead)> {
         step.items()
             .into_iter()
@@ -123,13 +118,22 @@ mod tests {
 
     #[test]
     fn an_ungrouped_worktree_lists_every_group() {
-        let step = MoveToGroup::new(&project(), &worktree(None), CURATED).expect("step");
+        let step = MoveToGroup::new(&project(), &worktree(None)).expect("step");
+        let lead = |style: serde_json::Value| Lead::Own(Icon::Folder, serde_json::from_value(style).expect("a style"));
         assert_eq!(
             rows(&step),
             [
-                ("group:Experiments".into(), "Experiments".into(), Lead::Glyph('F')),
-                ("group:Later".into(), "Later".into(), Lead::Icon(Icon::Folder)),
-                ("group:Pics".into(), "Pics".into(), Lead::Icon(Icon::Folder)),
+                (
+                    "group:Experiments".into(),
+                    "Experiments".into(),
+                    lead(json!({"icon": {"nf": "flask"}}))
+                ),
+                ("group:Later".into(), "Later".into(), lead(json!({"color": "teal"}))),
+                (
+                    "group:Pics".into(),
+                    "Pics".into(),
+                    lead(json!({"icon": {"image": "/i/a.png"}}))
+                ),
             ]
         );
         assert!(step.items().iter().all(|i| i.group == Group::Choices));
@@ -147,7 +151,7 @@ mod tests {
 
     #[test]
     fn a_grouped_worktree_leaves_out_its_group_and_offers_no_group() {
-        let step = MoveToGroup::new(&project(), &worktree(Some("Later")), CURATED).expect("step");
+        let step = MoveToGroup::new(&project(), &worktree(Some("Later"))).expect("step");
         let keys: Vec<String> = rows(&step).into_iter().map(|(k, _, _)| k).collect();
         assert_eq!(keys, ["group:Experiments", "group:Pics", "nogroup"]);
         assert_eq!(rows(&step)[2], ("nogroup".into(), NO_GROUP.into(), Lead::Blank));
@@ -156,7 +160,7 @@ mod tests {
             Some(json!({"id": "w_1", "group": "none"}))
         );
         // A group that is not (or no longer) one of the project's counts as ungrouped.
-        let step = MoveToGroup::new(&project(), &worktree(Some("Gone")), CURATED).expect("step");
+        let step = MoveToGroup::new(&project(), &worktree(Some("Gone"))).expect("step");
         assert_eq!(step.items().len(), 3);
     }
 
@@ -165,11 +169,11 @@ mod tests {
         let mut p = project();
         p.project.groups.truncate(1);
         assert_eq!(
-            MoveToGroup::new(&p, &worktree(Some("Experiments")), CURATED).map(|s| s.items().len()),
+            MoveToGroup::new(&p, &worktree(Some("Experiments"))).map(|s| s.items().len()),
             Some(1)
         );
         p.project.groups.clear();
-        assert!(MoveToGroup::new(&p, &worktree(None), CURATED).is_none());
+        assert!(MoveToGroup::new(&p, &worktree(None)).is_none());
     }
 
     #[test]

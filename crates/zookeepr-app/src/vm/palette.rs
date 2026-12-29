@@ -2,7 +2,7 @@
 //!
 //! Modes: the command list (actions, then the current environment's worktree jump rows), settings, confirmations,
 //! the search, the new-tab chooser, and one-line text steps (`Add project ›` with `fs.complete` rows,
-//! `Rename tab ›`, `New worktree ›` and its `from ›` ref step). Rows sort by kind first ([`Group`]); a kind's
+//! `New worktree ›` and its `from ›` ref step). Rows sort by kind first ([`Group`]); a kind's
 //! heading is drawn only when the visible rows mix kinds (AC-PAL-08). What was used last in the command list stands on top
 //! of it until something is typed (AC-PAL-28).
 //!
@@ -59,8 +59,6 @@ pub enum Step {
     AddProject,
     /// `Clone <name> to ›`: the folder the repository of the address goes into, completed as in the step before.
     CloneTo { address: String, name: String },
-    /// `Rename tab ›` over this tab (AC-TABS-23).
-    RenameTab(String),
     /// `Variable for project shop ›`: `NAME=value` (`vm/variables.rs`).
     Variable(crate::vm::variables::Target),
     /// `New worktree ›`: the branch name, with Create rows and the project's branches.
@@ -101,7 +99,6 @@ impl Mode {
         Some(match step {
             Step::AddProject => Cow::Borrowed(ADD_PROJECT_PATH),
             Step::CloneTo { name, .. } => Cow::Owned(format!("Clone {name} to ›")),
-            Step::RenameTab(_) => Cow::Borrowed(crate::vm::tabs::RENAME_TAB_PATH),
             Step::Variable(target) => Cow::Owned(target.path().to_owned()),
             Step::NewWorktree(_) => Cow::Borrowed(NEW_WORKTREE_PATH),
             Step::From(_, branch) => Cow::Owned(format!("{NEW_WORKTREE_PATH} {branch} › from ›")),
@@ -329,7 +326,7 @@ impl Palette {
     fn field_first(&self) -> bool {
         let field = matches!(
             self.mode,
-            Mode::Text(Step::AddProject | Step::CloneTo { .. } | Step::RenameTab(_) | Step::Variable(_))
+            Mode::Text(Step::AddProject | Step::CloneTo { .. } | Step::Variable(_))
         );
         field && !self.offers_clone()
     }
@@ -516,7 +513,7 @@ impl Palette {
         }
         let Some(item) = self.selected().cloned() else {
             return match (&self.mode, self.query.trim()) {
-                (Mode::Text(Step::AddProject | Step::RenameTab(_) | Step::Variable(_)), text) if !text.is_empty() => {
+                (Mode::Text(Step::AddProject | Step::Variable(_)), text) if !text.is_empty() => {
                     Outcome::Submit(text.to_owned())
                 }
                 _ => Outcome::Stay,

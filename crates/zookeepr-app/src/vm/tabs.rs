@@ -1,4 +1,4 @@
-//! Tab strip state: sizing, title sanitization, scroll-into-view, reorder, rename (M1.U13), and the caption map of
+//! Tab strip state: sizing, title sanitization, scroll-into-view, reorder (M1.U13), and the caption map of
 //! the custom titlebar (M1.U5).
 //!
 //! The strip follows `docs/mockups/layout-c3.html` (`.strip`, `.tab`, `.add`, `.drag`, `.ctl`) and R7: boxed tabs
@@ -6,8 +6,10 @@
 //! caption buttons at the right end when the app draws its own chrome. Every length is a `ui-spec` value (the unit
 //! tests compare them with the spec file). `ui/tabs.rs` measures text and paints [`StripLayout`]; what a tab reads,
 //! how wide it is, where the strip scrolls, what a point of the strip is to the OS (AC-TABS-09) and which request a
-//! drag, a move or a rename sends are decided here. Order and title changes leave through [`TabRequests`] as
-//! `terminal.update {id, order}` and `terminal.update {id, title}`; the daemon owns the order (PLAN §Tab strip).
+//! drag or a move sends are decided here. Order changes leave through [`TabRequests`] as `terminal.update {id, order}`;
+//! the daemon owns the order (PLAN §Tab strip).
+
+use zookeepr_proto::model::Style;
 
 use crate::icons::Icon;
 use crate::vm::command_sign::CommandSign;
@@ -61,8 +63,6 @@ pub const TOOLTIP_HIDE_PANEL: &str = "Hide panel  Ctrl+Shift+B";
 /// The caption buttons' accessible names, minimize to close. They have no tooltip: over maximize Windows opens its snap
 /// layouts there.
 pub const CAPTION_NAMES: [&str; 3] = ["Minimize", "Maximize", "Close"];
-/// `copy.palette_rename_tab_path`: the palette step of `tab.rename` (AC-TABS-23).
-pub const RENAME_TAB_PATH: &str = "Rename tab ›";
 
 /// The agent state a tab's status glyph shows (D27, R10). A tab without an agent has none (AC-TABS-12).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -121,6 +121,8 @@ pub struct TabInput {
     pub fresh: bool,
     /// The user pinned it: it stands before the others and does not scroll away.
     pub pinned: bool,
+    /// The user's icon and colour, in the place of its program's.
+    pub style: Style,
 }
 
 /// One new-tab chooser entry; `on_path = false` draws it `faint` (AC-TABS-21).
@@ -197,12 +199,10 @@ impl StripInput {
     }
 }
 
-/// `terminal.update` requests the strip sends; the daemon keeps order and title (PLAN §Wire methods).
+/// The `terminal.update` request the strip sends; the daemon keeps the order (PLAN §Wire methods).
 pub trait TabRequests {
     /// `terminal.update {id, order}`: `order` is the tab's new index in its worktree's tab order.
     fn update_order(&mut self, id: &str, order: usize);
-    /// `terminal.update {id, title}`: the user's name for the tab.
-    fn update_title(&mut self, id: &str, title: &str);
 }
 
 /// What the strip asks its host to do.
@@ -316,14 +316,6 @@ impl Chooser {
             TabsEvent::Choose(self)
         }
     }
-}
-
-/// The palette step `tab.rename` opens: its path and the selected query (AC-TABS-23).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RenamePrompt {
-    pub id: String,
-    pub path: &'static str,
-    pub query: String,
 }
 
 /// `tab.move_left` / `tab.move_right`.
@@ -474,6 +466,7 @@ pub struct Tab {
     pub command: Option<CommandSign>,
     pub fresh: bool,
     pub pinned: bool,
+    pub style: Style,
     /// It shows a file or the changes, by this icon: none of a core's terminals.
     pub page: Option<Icon>,
     pub active: bool,
@@ -536,6 +529,7 @@ impl TabStrip {
                     command: t.command.filter(|_| t.status.is_none()),
                     fresh: t.fresh,
                     pinned: t.pinned,
+                    style: t.style,
                     page: None,
                     status: t.status,
                     msg: t.msg,
@@ -755,28 +749,6 @@ impl TabStrip {
     /// `×` shows on the active and the hovered tab (AC-TABS-05); a pinned one has its pin there.
     pub fn shows_close(&self, tab: &Tab) -> bool {
         self.keeps_end(tab) || self.hovered.as_deref() == Some(tab.id.as_str())
-    }
-
-    /// `tab.rename`'s palette step for tab `id` (AC-TABS-23).
-    pub fn rename_prompt(&self, id: &str) -> Option<RenamePrompt> {
-        let tab = self.tabs.get(self.index(id)?).filter(|tab| tab.page.is_none())?;
-        Some(RenamePrompt {
-            id: tab.id.clone(),
-            path: RENAME_TAB_PATH,
-            query: tab.title.clone(),
-        })
-    }
-
-    /// Enter in the rename step: a non-empty name becomes the tab's title and is sent once; an empty one
-    /// sends nothing. True when sent.
-    pub fn rename(&mut self, id: &str, name: &str, requests: &mut dyn TabRequests) -> bool {
-        let title = sanitize_title(name);
-        let Some(i) = self.index(id).filter(|_| !title.is_empty()) else {
-            return false;
-        };
-        requests.update_title(id, &title);
-        self.tabs[i].title = title;
-        true
     }
 
     /// `+` and `tab.new`: create at once or open the chooser, preselecting the last-used kind.

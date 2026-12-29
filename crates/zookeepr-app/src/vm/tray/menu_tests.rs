@@ -17,6 +17,7 @@ fn agent(tab: &str, status: TabStatus, since_ms: u64) -> Session {
         harness: Harness::Claude,
         agent: true,
         pinned: false,
+        style: Default::default(),
         status: Some(status),
         markable: false,
         msg: None,
@@ -156,6 +157,7 @@ fn ac_tray_02_rows_only_for_what_there_is() {
         status: None,
         agent: false,
         pinned: false,
+        style: Default::default(),
         ..agent("shell", TabStatus::Idle, 1)
     };
     assert_eq!(texts(&with(&[shell])), PLAIN);

@@ -69,6 +69,7 @@ pub(super) fn session(
         harness,
         agent: true,
         pinned: false,
+        style: Default::default(),
         status: Some(TabStatus::Blocked),
         markable: false,
         msg: msg.map(str::to_owned),

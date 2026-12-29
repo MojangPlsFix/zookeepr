@@ -232,7 +232,7 @@ mod tests {
     #[test]
     fn tiers_rank_prefix_word_substring_scatter() {
         let list = [
-            "Rename worktree…",
+            "Edit worktree…",
             "Network",
             "Worktree next",
             "New worktree…",
@@ -242,7 +242,7 @@ mod tests {
         // Prefix beats word start beats inside-word; ties keep list order; non-matches drop out.
         assert_eq!(
             titles("work", &list),
-            ["Worktree next", "Rename worktree…", "New worktree…", "Network"]
+            ["Worktree next", "Edit worktree…", "New worktree…", "Network"]
         );
         assert_eq!(titles("WORK", &list), titles("work", &list));
         assert_eq!(titles("", &list), list);

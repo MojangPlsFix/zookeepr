@@ -16,10 +16,10 @@ use zookeepr_proto::model::{
 };
 use zookeepr_proto::variables::Place;
 
-use super::groups::Choices;
+use super::beside::Beside;
+use super::groups::{Choices, Look};
 use super::path::{PathStyle, normalize};
 use super::removed::Undone;
-use super::tabs_file::{self, Tabs};
 use super::workspace::{AddOutcome, RemoveOutcome, Workspace};
 use super::worktrees::{Admitted, GitRoot, Listed, SyncOutcome};
 use crate::agent::typed;
@@ -91,8 +91,7 @@ enum Durability {
 pub struct Service<I> {
     ws: Workspace,
     writer: Arc<Writer>,
-    /// `tabs.json`; none for one that did not load, which stays as it is.
-    tabs: Option<Arc<Writer>>,
+    beside: Beside,
     ids: I,
 }
 
@@ -100,21 +99,10 @@ fn internal(e: impl fmt::Display) -> ErrorBody {
     ErrorBody::new(ErrorCode::Internal, format!("cannot persist workspace.json: {e}"))
 }
 
-/// What `tabs.json` beside `file` holds and where to write it; none when it cannot be read.
-fn tabs_beside(env: &Env, file: &Path) -> Option<(Option<Tabs>, Arc<Writer>)> {
-    let path = file.with_file_name(tabs_file::FILE);
-    match load::<Tabs>(env, &path, &tabs_file::SCHEMA) {
-        Ok(loaded) => Some((loaded.value, Writer::new(env.clone(), path))),
-        Err(err) => {
-            tracing::warn!(file = %path.display(), %err, "starting without closed tabs; the file stays as it is");
-            None
-        }
-    }
-}
-
 impl<I: FnMut() -> u32> Service<I> {
     /// Loads `file` (with `.bak` recovery). Nothing usable starts an empty workspace that is published at once,
-    /// so `workspace.json` always exists afterwards; a clean primary or a `.bak` recovery writes nothing.
+    /// so `workspace.json` always exists afterwards; a clean primary or a `.bak` recovery writes nothing, but for pins that go to
+    /// their own file ([`Beside::take_pins`]).
     pub fn open(
         env: Env,
         file: PathBuf,
@@ -123,23 +111,22 @@ impl<I: FnMut() -> u32> Service<I> {
         ids: I,
     ) -> Result<(Self, LoadReport), OpenError> {
         let loaded = load::<Workspace>(&env, &file, &SCHEMA).map_err(OpenError::Load)?;
-        let tabs = tabs_beside(&env, &file);
-        let writer = Writer::new(env, file);
+        let writer = Writer::new(env.clone(), file.clone());
         let mut ws = loaded
             .value
             .unwrap_or_else(|| Workspace::new(env_id.clone(), windows_host));
         ws.adopt(env_id, windows_host);
-        if loaded.report.source == Source::Empty {
+        let beside = Beside::open(&env, &file, &mut ws);
+        if beside.take_pins(&mut ws) || loaded.report.source == Source::Empty {
             let bytes = to_bytes(&ws).map_err(OpenError::Serialize)?;
             writer.commit(&bytes).map_err(OpenError::Publish)?;
         }
-        let tabs = tabs.map(|(held, tabs)| {
-            if let Some(held) = held {
-                held.give(&mut ws);
-            }
-            tabs
-        });
-        let service = Self { ws, writer, tabs, ids };
+        let service = Self {
+            ws,
+            writer,
+            beside,
+            ids,
+        };
         Ok((service, loaded.report))
     }
 
@@ -148,16 +135,11 @@ impl<I: FnMut() -> u32> Service<I> {
     pub fn open_idle(env: Env, file: PathBuf, ids: I) -> Result<Option<Self>, LoadError> {
         let ws = load::<Workspace>(&env, &file, &SCHEMA)?.value;
         Ok(ws.map(|mut ws| {
-            let tabs = tabs_beside(&env, &file).map(|(held, tabs)| {
-                if let Some(held) = held {
-                    held.give(&mut ws);
-                }
-                tabs
-            });
+            let beside = Beside::open(&env, &file, &mut ws);
             Self {
                 ws,
                 writer: Writer::new(env, file),
-                tabs,
+                beside,
                 ids,
             }
         }))
@@ -195,13 +177,8 @@ impl<I: FnMut() -> u32> Service<I> {
     /// Sees to it that the file follows `next`, which the caller adopts at once: durable ones are in it, with
     /// everything that waited.
     fn write(&self, durability: Durability, next: &Workspace) -> Result<(), ErrorBody> {
-        // First, and at once: it changes seldom, and a closed tab's note is on disk before its record is gone.
-        if let Some(tabs) = &self.tabs
-            && tabs_file::changed(&self.ws, next)
-        {
-            let bytes = to_bytes(&Tabs::of(next)).map_err(internal)?;
-            tabs.commit(&bytes).map_err(internal)?;
-        }
+        // First, so that a closed tab's note is on disk before its record is gone.
+        self.beside.write(&self.ws, next).map_err(internal)?;
         match durability {
             Durability::Sync => {
                 let bytes = to_bytes(next).map_err(internal)?;
@@ -491,8 +468,20 @@ impl<I: FnMut() -> u32> Service<I> {
     }
 
     /// `worktree rename`.
-    pub fn rename_worktree(&mut self, reference: &str, name: &str) -> Result<Outcome<Worktree>, ErrorBody> {
-        self.apply(Durability::Debounced, |ws, _| ws.rename_worktree(reference, name))
+    pub fn rename_worktree(
+        &mut self,
+        reference: &str,
+        name: Option<&str>,
+        choices: Choices<'_>,
+    ) -> Result<Outcome<Worktree>, ErrorBody> {
+        self.apply(Durability::Debounced, |ws, _| {
+            ws.rename_worktree(reference, name, choices, is_file)
+        })
+    }
+
+    /// The icon and colour `choices` ask for, to be given to a tab.
+    pub fn look(&self, choices: Choices<'_>) -> Result<Look, ErrorBody> {
+        self.ws.look(choices, is_file)
     }
 
     /// `worktree move --group`.

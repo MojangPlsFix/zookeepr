@@ -8,8 +8,8 @@ use zookeepr_proto::closed::{ClosedLimits, ClosedRec};
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::ids::ProjectId;
 use zookeepr_proto::model::{
-    EnvId, EnvPath, Project, ProjectEvent, ProjectKind, ProjectView, TermId, TerminalRec, WaitsFor, WorktreeMeta,
-    worktree_id,
+    EnvId, EnvPath, Project, ProjectEvent, ProjectKind, ProjectView, Style, TermId, TerminalRec, WaitsFor,
+    WorktreeMeta, worktree_id,
 };
 use zookeepr_proto::statefile::StateFile;
 
@@ -306,6 +306,7 @@ impl Workspace {
             order,
             worktrees: vec![WorktreeMeta {
                 hidden: false,
+                style: Style::default(),
                 path: root,
                 alias: None,
                 group: None,

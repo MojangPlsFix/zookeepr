@@ -144,6 +144,7 @@ mod tests {
             sessions: 0,
             command: None,
             pinned: false,
+            style: Default::default(),
         }
     }
 
