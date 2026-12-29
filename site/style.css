@@ -28,8 +28,16 @@
   --done: #65de9a;
   --idle: #a4a4a4;
   --error: #ff727c;
+  --resuming: #c89aff;
+  --disabled: #3a3a3a;
   --clay: #be8874;
+  --sand: #b69d7c;
+  --olive: #9fa578;
   --sage: #84a484;
+  --teal: #76a7a7;
+  --slate: #8696bb;
+  --iris: #9992bf;
+  --rose: #b889a1;
   --ui: "Geist", system-ui, sans-serif;
   --mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", monospace;
   --ease: cubic-bezier(0.16, 1, 0.3, 1);

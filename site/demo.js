@@ -1,4 +1,4 @@
-// The stage: its six points, the one time it plays by itself, and the visitor's keys.
+// The stage: its points, the one time it plays by itself, and the visitor's keys.
 "use strict";
 (() => {
   const $ = (s) => document.querySelector(s);
@@ -7,6 +7,7 @@
   const calm = matchMedia("(prefers-reduced-motion: reduce)");
   let seen = false;
   let point = 0;
+  const LAST = tabs.length - 1;
 
   // Later, but only while somebody sees the window. What nobody asked for also waits until no pointer is over the lists,
   // so that no row moves away under it.
@@ -24,6 +25,7 @@
     ({ S, A } = M);
     V = Demo.view(M);
     Demo.state = S;
+    Demo.act = A;
   };
   begin();
   // Where the visitor is in the story of a point, and which stories are over.
@@ -35,6 +37,7 @@
   const next = $("#next");
   const ring = Demo.ring($(".stage"));
   Demo.changed = () => {
+    M.visit();
     V.draw();
     $("#start-over").hidden = !S.touched;
     $("#reopen").hidden = !S.closed.length;
@@ -45,10 +48,10 @@
       done[point] = true;
       tabs[point].classList.add("done");
       tabs[point].setAttribute("aria-description", "done");
-      if (point === 5) g.words += " That is zookeepr.";
+      if (point === LAST) g.words += " That is zookeepr.";
     }
     next.hidden = !over && !done[point]; // who comes back may go on at once
-    const label = point === 5 ? "Install it" : `Next: ${tabs[point + 1]?.textContent}`;
+    const label = point === LAST ? "Install it" : `Next: ${tabs[point + 1]?.textContent}`;
     if (next.textContent !== label) next.textContent = label;
     const words = `${g.step ? `${g.step} of ${g.of}` : ""}|${g.words}`;
     if (cue.dataset.words !== words) {
@@ -71,7 +74,8 @@
   const target = (at) => [...$(".frame").querySelectorAll(`[data-g="${CSS.escape(at)}"]`)].find((x) => !x.closest("[inert]"));
   // The mark is to be seen: its list scrolls to it, and a notification does not lie on it.
   Demo.sight = (el) => {
-    const list = el.closest(".code, .list, .lists, .agents, .term");
+    const list = el.closest(".code, .list, .lists, .agents, .term, .cells");
+    if (el.matches(".tab")) V.reveal(el);
     if (list) {
       const [r, l] = [el.getBoundingClientRect(), list.getBoundingClientRect()];
       const up = r.top - l.top - (list.matches(".code") ? 72 : 4);
@@ -100,11 +104,11 @@
       if (M.small()) S.panel = true;
     },
     () => {
-      M.go("promo");
+      M.go(S.wt.promo ? "promo" : Object.values(S.wt).find((w) => w.files.length)?.id);
       if (!M.small()) S.side = "changes";
       if (M.narrow()) S.panel = false;
       M.page({ kind: "changes" });
-      if (!S.writing && !S.wt.promo.notes.length) S.goto = "src/api/client.ts";
+      if (!S.writing && S.wt.promo && !S.wt.promo.notes.length) S.goto = "src/api/client.ts";
     },
     () => {
       M.tests();
@@ -127,6 +131,12 @@
     },
     () => {
       S.side = null;
+      if (!M.small()) S.panel = true;
+      else S.panel = false;
+      if (M.here().tab === "page") M.here().tab = M.terminals(M.here())[0]?.id || "page";
+    },
+    () => {
+      S.side = null;
       S.panel = true;
     },
   ];
@@ -138,14 +148,15 @@
     });
     $("#stage-window").setAttribute("aria-labelledby", tabs[p].id);
     $("#stage-title").textContent = tabs[p].dataset.title;
-    $("#stage-say").textContent = tabs[p].dataset.say;
+    const { say } = tabs[p].dataset;
+    $("#stage-say").textContent = matchMedia("(hover: none)").matches ? say.replace("Right-click", "Hold") : say;
   };
   let played = false;
   const pick = (p, { link, focus } = {}) => {
     const way = Math.sign(p - point);
     played = true;
     S.open = true;
-    S.menu = S.pop = S.toast = null;
+    S.menu = S.pop = S.toast = S.edit = S.find = null;
     BRING[p]();
     mark(p);
     from = S.log.length;
@@ -162,7 +173,7 @@
     } catch {}
   };
   next.onclick = () => {
-    if (point < 5) return pick(point + 1, { focus: true });
+    if (point < LAST) return pick(point + 1, { focus: true });
     const box = $("#install");
     box.scrollIntoView({ behavior: calm.matches ? "auto" : "smooth", block: "center" });
     box.querySelector('[aria-selected="true"]').focus({ preventScroll: true });
@@ -174,7 +185,7 @@
   tabs.forEach((t, i) => {
     t.onclick = () => pick(i);
     t.onkeydown = (e) => {
-      const to = { Home: 0, End: 5 }[e.key];
+      const to = { Home: 0, End: LAST }[e.key];
       if (to === undefined) return;
       e.preventDefault();
       pick(to, { focus: true });
@@ -207,29 +218,7 @@
   };
   $("#reopen").onclick = () => A.reopen();
 
-  // ---------- keys, as the app takes them ----------
-  $(".frame").addEventListener("keydown", (e) => {
-    if (e.ctrlKey || e.altKey || e.metaKey) return;
-    const field = e.target.closest("textarea");
-    const t = S.tabs[M.here().tab];
-    if (e.key === "Escape") {
-      if (S.writing) A.unwrite();
-      else if (S.menu || S.pop) A.dismiss();
-      else return;
-      return e.preventDefault();
-    }
-    if (field) return;
-    if (S.open && !S.menu && t?.ask && t.ask.options[e.key - 1]) return e.preventDefault(), A.answer(t, e.key - 1);
-    const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
-    const list = e.target.closest("button")?.closest(".rail, .panel, .strip, .code, .list, .picker, .dialog, .ask");
-    if (!step || !list) return;
-    e.preventDefault();
-    const all = [...list.querySelectorAll("button:not(:disabled)")];
-    const to = all[(all.indexOf(e.target.closest("button")) + step + all.length) % all.length];
-    list._at = to;
-    for (const b of all) if (!b.closest(".picker, .dialog, .ask")) b.tabIndex = b === to ? 0 : -1;
-    to.focus();
-  });
+  Demo.hands($(".frame"), () => M);
 
   // ---------- the one time it plays by itself ----------
   const play = () => {
@@ -262,7 +251,7 @@
   $(".frame").addEventListener("touchend", (e) => {
     const [dx, dy] = touch ? [e.changedTouches[0].clientX - touch.clientX, e.changedTouches[0].clientY - touch.clientY] : [0, 0];
     touch = null;
-    if (Math.abs(dx) < 70 || Math.abs(dx) < 2 * Math.abs(dy) || e.target.closest("textarea")) return;
+    if (Math.abs(dx) < 70 || Math.abs(dx) < 2 * Math.abs(dy) || e.target.closest("textarea, input, .tscroll")) return;
     e.preventDefault(); // no click after it
     const p = point + (dx < 0 ? 1 : -1);
     if (tabs[p]) pick(p);
