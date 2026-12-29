@@ -10,7 +10,7 @@ use crate::{
 /// The project goes with its tab; the notice says so for ten seconds and brings both back, the tab in its place in the strip,
 /// and the palette can still do it after that.
 #[test]
-fn ac_proj_42_a_removed_project_comes_back() {
+fn a_removed_project_comes_back() {
     let mut home = Home::new();
     let mut app = App::open(&home);
     app.connected(&mut home);

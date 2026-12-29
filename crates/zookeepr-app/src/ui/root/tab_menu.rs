@@ -1,5 +1,5 @@
-//! The menu of a tab, opened on it in the strip or on its row in the panel, and the pin that keeps it on top of the Agents
-//! list (AC-PANEL-59, AC-TABS-34). The palette lists the same actions for the tab in front.
+//! The menu of a tab, opened on it in the strip or on its row in the panel, and the pin that puts it into the panel's
+//! Pinned section (AC-PANEL-59, AC-TABS-34). The palette lists the same actions for the tab in front.
 
 use gpui::{Context, Window};
 
