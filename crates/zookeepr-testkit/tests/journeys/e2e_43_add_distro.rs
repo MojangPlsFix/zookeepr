@@ -10,6 +10,7 @@ use crate::app_steps::connected;
 use crate::env_steps::{FAKE, echo_product, live_shell, main_worktree, open_worktree, select_env, two_envs};
 use crate::envs2_steps::{rail, running};
 use crate::git_steps::{ok, until};
+use crate::mouse_steps::{dialog, press};
 
 const OTHER: &str = "wsl:Other";
 
@@ -58,6 +59,9 @@ zk_journey! {
             app.click_shown("rail.add");
             app.type_text("fake");
             app.keys("enter");
+            dialog(&mut app, "Set up zookeepr in Fake?");
+            assert!(t.b.serve_processes().is_empty(), "nothing before the yes");
+            press(&mut app, "action");
             joined(&mut app, &t.a, FAKE, &["Fake"]);
             app.wait(json!({"path": "$.facts.env", "eq": FAKE}));
             open_worktree(&mut app, &main_worktree(&t.b, "lib"));
@@ -109,6 +113,8 @@ zk_journey! {
             app.click_shown("rail.add");
             app.type_text("other");
             app.keys("enter");
+            dialog(&mut app, "Set up zookeepr in Other?");
+            press(&mut app, "action");
             joined(&mut app, &t.a, OTHER, &["Fake", "Other"]);
         });
     }

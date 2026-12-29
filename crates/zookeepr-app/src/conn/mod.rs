@@ -42,7 +42,7 @@ use zookeepr_proto::handshake::{Handshake, Hello, LOCAL_APP, PROTO, Role, SSH_AP
 use zookeepr_proto::model::EnvId;
 use zookeepr_proto::msg::{DaemonMsg, Request, decode_daemon_msg};
 
-use crate::ssh_deploy::Session;
+use crate::ssh_deploy::{Session, Told};
 use crate::vm::server::End;
 pub use inbox::Inbox;
 pub use launch::{Before, Launch, bin_name, locate_zookeepr, wsl_launch};
@@ -103,7 +103,9 @@ pub enum Item {
         stream: u32,
         frame: StreamFrame,
     },
-    /// The program is being sent to a server: how much of it is, in percent.
+    /// zookeepr is not on the server, and [`Link::answer_set_up`] has to say whether it may be.
+    New,
+    /// The program is being sent to a server, or to a distro without a percentage: how much of it is, in percent.
     Installing(u8),
     /// Why the link of a server is about to end, just before [`Item::Ended`]: whether it is tried again depends on it.
     Why(End),
@@ -277,6 +279,13 @@ impl Link {
         self.ssh.as_ref().is_some_and(|ssh| ssh.0.administrator())
     }
 
+    /// The user's answer to [`Item::New`].
+    pub fn answer_set_up(&self, yes: bool) {
+        if let Some(ssh) = &self.ssh {
+            ssh.0.answer_set_up(yes);
+        }
+    }
+
     /// The bridge's pid once it runs; `None` while a WSL link still deploys (or for an adopted wire).
     pub fn pid(&self) -> Option<u32> {
         Some(self.pid.load(Ordering::Acquire)).filter(|&pid| pid != 0)
@@ -313,7 +322,12 @@ impl Link {
             .spawn(move || {
                 let push = |item| inbox.push(Incoming { env, link, item });
                 let started = launch
-                    .open(&session, |percent| push(Item::Installing(percent)))
+                    .open(&session, |told| {
+                        push(match told {
+                            Told::New => Item::New,
+                            Told::Installing(percent) => Item::Installing(percent),
+                        });
+                    })
                     .and_then(|opened| {
                         let Opened {
                             stdin,

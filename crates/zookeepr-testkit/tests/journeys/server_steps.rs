@@ -10,6 +10,7 @@ use zookeepr_testkit::{Instance, Journey, Must as _, Sshd, bin_dir};
 
 use crate::env_steps::{live_shell, select_env};
 use crate::git_steps::until;
+use crate::mouse_steps::{dialog, press};
 
 /// The environment of [`zookeepr_testkit::sshd::HOST`].
 pub const SERVER: &str = "ssh:box";
@@ -85,6 +86,16 @@ pub fn rail(state: &Value, env: &str) -> Option<String> {
 pub fn on_server(app: &mut AppDriver) {
     until(app, "the server on the rail", |state| rail(state, SERVER).map(|_| ()));
     select_env(app, SERVER);
+    // The first time the user says that zookeepr may be put there.
+    let asks = until(app, "the server connected, or not set up", |state| {
+        let asks = banner(state).as_deref() == Some("server_not_set_up");
+        (asks || rail(state, SERVER)? == "connected").then_some(asks)
+    });
+    if asks {
+        app.action("server.connect");
+        dialog(app, "Set up zookeepr on Build box?");
+        press(app, "action");
+    }
     back(app);
 }
 

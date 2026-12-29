@@ -3672,8 +3672,16 @@ every registered distro stood in the rail, and one that ran when the app started
 - **`+` offers the distros that are not in the rail and a server** **[user]**, in the palette as every choice of the app: name, `Running`, `Stopped` or `Hidden`, and last
   `Server over SSH…`. Whether they run is one `wsl.exe -l --running -q` when the step opens; until it answers no state is shown. With no distro to add, and on Linux, `+` opens the
   server dialog at once. The palette's own action is `Add WSL distro…`, beside `Add server…`. A hidden distro is in the step too, since it is not in the rail either; choosing it shows it.
-- **Choosing is the yes** **[user]**. Under the step's field stands what it does: the program in `~/.local/share/zookeepr`, the command in `~/.local/bin`, and that a stopped distro is
-  started. No second question follows. The dialog for a server says the same of the server, which it did not, above the address, where the offered names and an error leave it readable.
+- **The question comes with the choice** (user, 2026-12-29, after he had tried it: "for + why the text? just say when connecting that it needs to be setup?"). The step behind `+` and the
+  server dialog have no text about it. Before zookeepr is put anywhere for the first time stands `Set up zookeepr in Ubuntu?` with one line in plain words and `Set up`; while it works it says
+  `Setting up Ubuntu`. Where zookeepr is, nothing is asked: a folder `core` of ours says so. A newer version is not asked about, it is the same yes. The paths are in the README.
+- **A stopped distro is asked about even when it has zookeepr**: looking would start it. The question says that it is started, and a yes changes nothing where zookeepr is.
+- **A server** says first that nothing is there and writes nothing until it hears the yes, over the same `ssh`, so nobody signs in twice. What the user did not begin (the app's start, an entry
+  written by hand into `config.toml`) asks nothing and shows `Set up…` over that server.
+- **A command never says yes for him** **[user]** ("nothing is auto installed"): `zookeepr env add` and `env connect` get the same question in the window, with who wants it, and wait for it. That
+  question starts on `Cancel`, because it comes while he may be typing. In the tray the command says who has to answer.
+- **What prepares a Windows PC is on the settings page** (user, 2026-12-29: "also whats this set up this pc as server?"), under Environments: `Reach this PC from another one` and `Reach another
+  Windows PC from here`, each with one sentence. Somebody who adds a server looks for neither.
 - **Whoever has zookeepr loses nothing** **[user]**. Which distros are added is a list in `ui.json` (D9: the environments are the app's), by the GUID of the registration, so that a renamed distro
   stays and another one under its name does not come in. The first start without that list makes it from what the app before kept on the Windows side. A distro stays when its snapshot
   (`envs/wsl-<hash8>.json`) has a project or a tab, which only a core can have told, or when there is a snapshot and it was the selected environment, had something selected in it, was looked at

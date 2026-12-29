@@ -186,10 +186,8 @@ pub fn not_connected(server: &Server, end: &End) -> ErrorBody {
             ErrorCode::NeedsUser,
             format!("{name} runs a newer zookeepr: the user has to update zookeepr on this computer"),
         ),
-        End::Gone => error(
-            ErrorCode::NeedsUser,
-            format!("zookeepr was removed from {name}: only the user installs it there again, in zookeepr"),
-        ),
+        End::NotSetUp => not_set_up(name, "is not set up on"),
+        End::Gone => not_set_up(name, "was removed from"),
         End::Unsupported(_) => error(
             ErrorCode::NotConnected,
             format!("{name} runs a system that zookeepr does not run on"),
@@ -203,6 +201,22 @@ pub fn not_connected(server: &Server, end: &End) -> ErrorBody {
             error(ErrorCode::NotConnected, server_words::failure(server, end))
         }
     }
+}
+
+/// Only the user says that zookeepr may be put on the server called `name`.
+fn not_set_up(name: &str, state: &str) -> ErrorBody {
+    error(
+        ErrorCode::NeedsUser,
+        format!("zookeepr {state} {name}: the user has to open its window, choose {name} there and say yes"),
+    )
+}
+
+/// The user was asked for a command whether zookeepr may be put on the server called `name`, and said no.
+pub fn refused_set_up(name: &str) -> ErrorBody {
+    error(
+        ErrorCode::NeedsUser,
+        format!("the user does not want zookeepr on {name}: do not ask again unless he says so"),
+    )
 }
 
 fn unquoted(name: &str, what: &str) -> String {

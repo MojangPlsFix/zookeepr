@@ -652,7 +652,10 @@ fn a_click_is_answered_by_the_banner() {
     assert_eq!(c.banner_changes_at(long), Some(long + FALLBACK_MS));
 
     // A distro that starts says so for the whole attempt, whatever its core was before; what follows is told as ever.
-    let starting = Some(Banner::DistroStarting { name: "Arch".into() });
+    let starting = Some(Banner::DistroStarting {
+        name: "Arch".into(),
+        setting_up: false,
+    });
     type Before = fn(&mut ConnState);
     let states: [Before; 3] = [
         |_| {},

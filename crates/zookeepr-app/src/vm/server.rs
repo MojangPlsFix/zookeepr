@@ -85,13 +85,20 @@ pub enum End {
     NewerCore,
     /// This entry leads to the core that environment `id`, called `name`, is connected to: one connection is enough.
     Same { id: String, name: String },
-    /// zookeepr was removed from it, by another app or by hand: it is installed again only when the user connects.
+    /// zookeepr is not set up there, and nobody was asked whether it may be, or he said no.
+    NotSetUp,
+    /// zookeepr was removed from it, by another app or by hand: it is set up again only when the user says so.
     Gone,
     /// It was connected; the bridge or the core ended.
     Lost,
 }
 
 impl End {
+    /// Whether the user's yes to setting zookeepr up there is what is missing.
+    pub fn wants_set_up(&self) -> bool {
+        matches!(self, End::NotSetUp | End::Gone)
+    }
+
     /// Whether the app tries again by itself. What only the user can change waits for him: servers lock out an address
     /// that keeps failing to sign in.
     pub fn retries(&self) -> bool {
@@ -108,6 +115,7 @@ impl End {
             | End::NotInstalled(_)
             | End::Same { .. }
             | End::NewerCore
+            | End::NotSetUp
             | End::Gone => false,
         }
     }

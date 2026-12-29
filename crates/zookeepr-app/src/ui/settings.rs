@@ -34,7 +34,7 @@ use crate::vm::a11y::activates;
 use crate::vm::config::keys_path;
 use crate::vm::settings::shortcuts::RECORDING;
 use crate::vm::settings::shown::{SEARCH_ID, SEARCH_PLACEHOLDER, Shown, category_id};
-use crate::vm::settings::{Act, CLOSE_ID, Cell, Look, Page, Row, Section, ServerAct, Step, TITLE, entered};
+use crate::vm::settings::{Act, CLOSE_ID, Cell, Look, Page, Pc, Row, Section, ServerAct, Step, TITLE, entered};
 use crate::vm::update;
 
 // The grid (DECISIONS "The settings page has a grid"): the list and the content beside each other, centred together. What
@@ -130,6 +130,8 @@ pub enum SettingsEvent {
         id: String,
         add: bool,
     },
+    /// Prepare a Windows PC as a server.
+    Pc(Pc),
     Close,
 }
 
@@ -363,6 +365,7 @@ impl SettingsView {
             Act::Update(action) => cx.emit(SettingsEvent::Update(action)),
             Act::Server { id, what } => cx.emit(SettingsEvent::Server { id, what }),
             Act::Distro { id, add } => cx.emit(SettingsEvent::Distro { id, add }),
+            Act::Pc(pc) => cx.emit(SettingsEvent::Pc(pc)),
             Act::Edit { path, text } => self.edit(path, id, text, window, cx),
             Act::Record(action) => self.recording = Some(action),
         }

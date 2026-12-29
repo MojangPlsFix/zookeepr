@@ -142,7 +142,7 @@ fn a_removal_is_not_undone_by_the_other_app() {
     desk.driver.advance(std::time::Duration::from_secs(120));
     assert_eq!(banner(&mut desk), Some("server_gone"));
     assert!(!desk.read(|r, _| r.bridge_pids().iter().any(|(id, _)| id == "ssh:build")));
-    desk.driver.click("term.banner.action:Install again");
+    desk.driver.click("term.banner.action:Set up…");
     desk.wait("the core", |a| {
         a.phase() == Some(Phase::Connected) && banner(a).is_none()
     });

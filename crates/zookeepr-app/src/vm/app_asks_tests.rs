@@ -32,6 +32,7 @@ fn every_end() -> Vec<(End, ErrorCode)> {
         ),
         (End::NewerCore, NeedsUser),
         (End::Gone, NeedsUser),
+        (End::NotSetUp, NeedsUser),
         (End::Unreachable(forged()), NotConnected),
         (End::Ssh("This computer has no ssh.".into()), NotConnected),
         (End::Bundle("it is missing".into()), NotConnected),

@@ -230,13 +230,12 @@ fn a_server_that_another_app_cleared_says_so() {
     c.on_item(link, Item::Ended("eof".into()), 3);
     assert_eq!((c.state.retry_at(3), c.state.hurry(90_000)), (None, false));
     let (key, actions) = told(&c).expect("a banner");
-    assert_eq!((key, actions), ("server_gone", vec!["Install again".to_owned()]));
+    assert_eq!((key, actions), ("server_gone", vec!["Set up…".to_owned()]));
 }
 
-/// AC-SSH-83: only an attempt of the app's own at the address where zookeepr was finds it gone; the user's click and
-/// another address install it.
+/// AC-SSH-83: only an attempt of the app's own at the address where zookeepr was finds it gone.
 #[test]
-fn only_the_users_click_installs_again_what_was_removed() {
+fn an_attempt_of_the_apps_own_knows_that_zookeepr_was_there() {
     use crate::conn::{Before, Launch};
     use crate::vm::server::{Destination, Server};
     let to = |address: &str, asking| {
@@ -263,6 +262,41 @@ fn only_the_users_click_installs_again_what_was_removed() {
     assert!(known(&c), "in this run");
     c.set_launch(to("dev@other", true), 4);
     assert!(!known(&c), "the user's click");
+}
+
+/// AC-SSH-104: a yes counts until zookeepr is there, and only for the address it was said about.
+#[test]
+fn a_yes_is_for_one_address() {
+    use crate::conn::{Before, Launch};
+    use crate::vm::server::{Destination, Server};
+    let to = |address: &str| {
+        let server = Server {
+            key: zookeepr_proto::model::ServerKey::new("build").expect("a key"),
+            destination: Destination::new(address).expect("a destination"),
+            name: None,
+        };
+        Some(Launch::server(&server, false))
+    };
+    let agreed = |c: &EnvConn| match c.next_launch().and_then(|launch| launch.deploy) {
+        Some(Before::Server(ssh)) => ssh.agreed,
+        other => panic!("a server's launch: {other:?}"),
+    };
+    let (mut c, ..) = conn();
+    c.set_launch(to("dev@build"), 1);
+    assert!(!agreed(&c));
+    c.answer_set_up(true);
+    assert!(agreed(&c));
+    let link = c.adopt(Wire::new(mpsc::channel().0), 2);
+    c.on_item(link, Item::Ended("cut".into()), 3);
+    assert!(agreed(&c), "a connection that broke does not ask again");
+    c.set_launch(to("dev@other"), 4);
+    assert!(!agreed(&c), "another computer");
+
+    let link = c.adopt(Wire::new(mpsc::channel().0), 5);
+    assert_eq!(c.on_item(link, Item::New, 6), [Update::Phase]);
+    assert!(c.asks_set_up());
+    c.on_item(link, Item::Ended("cut".into()), 7);
+    assert!(!c.asks_set_up(), "nobody waits for the answer");
 }
 
 /// AC-SSH-77: a core that another app or the command line stopped is not started again before the user says so; one that ends in any

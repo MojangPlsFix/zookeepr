@@ -67,8 +67,8 @@ administrator rights. Two PCs with Windows 11, both with the release candidate; 
 
 | Step | Expected | Date | Build | Machine | Result |
 |---|---|---|---|---|---|
-| On `A`: Add server, `Copy the setup for a Windows PC`; on `B`: paste it into PowerShell as administrator | It installs, says what is open now (passwords, your key, private networks) and names `user@pc` | | | | human-pending |
-| On `B`, another day: `Set up this PC as a server` | Windows asks first; "No" changes nothing; "Yes" opens a window that says the same and closes with Enter | | | | human-pending |
+| On `A`: Settings, Environments, `Reach another Windows PC from here`, `Copy`; on `B`: paste it into PowerShell as administrator | It installs, says what is open now (passwords, your key, private networks) and names `user@pc` | | | | human-pending |
+| On `B`, another day: Settings, Environments, `Reach this PC from another one`, `Set up` | Windows asks first; "No" changes nothing; "Yes" opens a window that says the same and closes with Enter | | | | human-pending |
 | Add `B` with a local, then with a Microsoft account; once as an administrator | It connects; the administrator is told once that a normal account is safer | | | | human-pending |
 | zookeepr open at `B` with a terminal; connect from `A` | The same terminals on both, and typing shows on both | | | | human-pending |
 | Nobody signed in at `B` after a restart; connect from `A`, start an agent, then sign in at `B` and open zookeepr | The agent is there; the banner says it was started over the network; `Restart it here` asks, then git's login works | | | | human-pending |

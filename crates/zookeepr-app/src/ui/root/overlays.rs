@@ -120,7 +120,7 @@ impl RootView {
             return true;
         }
         if let Some(id) = distro_add::of_row(key) {
-            self.add_distro(id, false, window, cx);
+            self.choose_distro(id, false, window, cx);
             return true;
         }
         if let Some(worktree) = jump::worktree_of(key) {

@@ -922,12 +922,12 @@ Runs on `windows-2025` with `ZOOKEEPR_ALLOW_ELEVATED=1`.
 
 - **Setup:** Linux. The testkit's `sshd` (§2.15) as the server `box`, with a repository and a FAKE `claude` of its own; the app's `ssh` is the client that knows it. Skipped where there is no `sshd`.
 - **Steps** (`e2e_38_a_server_from_adding_to_removing`):
-  1. **Add.** `+` on the rail, the address, Enter: the core is installed there and connected, with no question (AC-SSH-40, AC-RAIL-26, AC-SSH-12).
+  1. **Add.** `+` on the rail, the address, Enter: one question whether zookeepr may be set up there, and nothing there before the yes; then the core is installed and connected (AC-SSH-40, AC-SSH-104, AC-RAIL-26, AC-SSH-12).
   2. **Use.** The first project by its path there, then a shell by its shortcut with no click in between, and an agent (AC-SSH-47, AC-KEY-17).
   3. **Close and open the window.** Both are there and run (AC-SSH-47).
   4. **Quit and start the app.** The server connects by itself, with the same two terminals (AC-SSH-21, AC-SSH-47).
   5. **Remove, with the tick.** The question counts both; afterwards nothing of zookeepr runs or lies on the server, and the entry and its snapshot are gone here (AC-SSH-42, AC-SSH-43).
-- **ACs:** AC-KEY-17, AC-SSH-12, AC-SSH-21, AC-SSH-40, AC-SSH-42, AC-SSH-43, AC-SSH-47, AC-RAIL-26.
+- **ACs:** AC-KEY-17, AC-SSH-12, AC-SSH-21, AC-SSH-40, AC-SSH-42, AC-SSH-43, AC-SSH-47, AC-SSH-104, AC-RAIL-26.
 
 #### E2E-39 · A Linux server that goes away and comes back
 
@@ -981,7 +981,7 @@ Runs on `windows-2025` with `ZOOKEEPR_ALLOW_ELEVATED=1`.
 - **Setup:** Linux and Windows. An instance and two more as the distros `wsl:Fake` (with the project `lib`) and `wsl:Other`, which WSL has and the user did not add (`offered_env`, §2.10).
 - **Steps** (`e2e_43_the_user_adds_a_distro`, `e2e_43_an_update_keeps_the_distro_in_use`):
   1. **First start.** The rail has this computer alone, the app one bridge, and no core runs in either distro (AC-RAIL-30).
-  2. **Behind `+`** `Fake` is chosen: connected, shown, a shell works in it, and `ui.json` names it; nothing runs in `Other` (AC-RAIL-29). The next start has it without a question.
+  2. **Behind `+`** `Fake` is chosen, and nothing runs in it before the yes: then connected, shown, a shell works in it, and `ui.json` names it; nothing runs in `Other` (AC-RAIL-29). The next start has it without a question.
   3. **An update.** An app that connects every distro has a shell in `Fake`; its `ui.json` is made one of alpha 7. The next start has `Fake` with that shell, still running, and `Other` behind `+` (AC-RAIL-30).
 - **ACs:** AC-RAIL-29, AC-RAIL-30.
 
@@ -1451,7 +1451,7 @@ UI criteria (`docs/ui/ACCEPTANCE.md`) cited in journeys keep their primary metho
 | E2E-35 | AC-ERR-01, AC-ERR-02, AC-ERR-03, AC-ERR-04, AC-ERR-05, AC-ERR-06 |
 | E2E-36 | AC-PKG-30, AC-PKG-31, AC-PKG-32, AC-RAIL-24, AC-STATE-27 |
 | E2E-37 | AC-RESUME-37, AC-AGENT-54, AC-MODAL-39, AC-PANEL-57 |
-| E2E-38 | AC-KEY-17, AC-SSH-12, AC-SSH-21, AC-SSH-40, AC-SSH-42, AC-SSH-43, AC-SSH-47, AC-RAIL-26 |
+| E2E-38 | AC-KEY-17, AC-SSH-12, AC-SSH-21, AC-SSH-40, AC-SSH-42, AC-SSH-43, AC-SSH-47, AC-SSH-104, AC-RAIL-26 |
 | E2E-39 | AC-SSH-23, AC-SSH-48, AC-SSH-49, AC-SSH-50, AC-SSH-51, AC-SSH-52, AC-SSH-53, AC-SSH-54, AC-SSH-56, AC-SSH-77 |
 | E2E-40 | AC-SSH-40, AC-SSH-43, AC-SSH-72, AC-SSH-73 |
 | E2E-41 | AC-SSH-56, AC-SSH-75, AC-SSH-76, AC-SSH-77 |

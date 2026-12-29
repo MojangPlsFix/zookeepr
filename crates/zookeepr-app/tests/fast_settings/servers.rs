@@ -144,7 +144,7 @@ fn a_servers_row_says_how_its_connection_goes() {
     assert_eq!(
         told(&page(EnvState::Starting, Some(40), None)),
         (
-            "dev@a. Installing zookeepr on Bee, 40 %…".to_owned(),
+            "dev@a. Setting up Bee, 40 %…".to_owned(),
             None,
             buttons(&[("Cancel", "disconnect"), edit])
         )

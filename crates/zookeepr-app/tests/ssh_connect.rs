@@ -70,7 +70,7 @@ fn program(dir: &Path, version: &str, len: usize) -> PathBuf {
     path
 }
 
-/// A launch that signs in to `destination` without asking and puts `bundle` there.
+/// A launch that signs in to `destination` without asking and puts `bundle` there, to which the user said yes.
 fn launch(destination: &str, bundle: PathBuf) -> Launch {
     let server = Server {
         key: ServerKey::new("box").expect("a key"),
@@ -83,6 +83,7 @@ fn launch(destination: &str, bundle: PathBuf) -> Launch {
     ssh.bundle = bundle;
     ssh.root = ROOT.to_owned();
     ssh.isolated = false;
+    ssh.agreed = true;
     launch
 }
 
@@ -96,6 +97,8 @@ fn ssh_of(launch: &mut Launch) -> &mut Ssh {
 /// How one attempt went until its first message or its end.
 #[derive(Debug, Default)]
 struct Attempt {
+    /// It waits for the user's yes.
+    asks: bool,
     installing: Vec<u8>,
     build: Option<String>,
     first: Option<DaemonMsg>,
@@ -131,6 +134,7 @@ fn attempt_until(launch: &Launch, until: impl Fn(&Attempt) -> bool) -> Attempt {
     loop {
         for incoming in inbox.drain() {
             match incoming.item {
+                Item::New => attempt.asks = true,
                 Item::Installing(percent) => attempt.installing.push(percent),
                 Item::Build(build) => attempt.build = Some(build),
                 Item::Msg(msg) => attempt.first = Some(msg),
