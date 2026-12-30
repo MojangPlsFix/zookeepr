@@ -14,7 +14,7 @@ use serde_json::Value;
 use zookeepr_proto::model::EnvId;
 use zookeepr_proto::usage::{AccountKey, Failure, OtherAccount, Provider, Reading, Source, Status};
 
-use super::copilot_ask::{Answer, parse};
+use super::copilot_ask::{Answer, parse, rate_limited};
 use super::copilot_files::{CacheMiss, Login, Quota, newest, parse_logins, parse_quota, pick_cache};
 use super::creds::Signature;
 use super::provider::{FetchCtx, FetchError, UsageProvider};
@@ -175,12 +175,12 @@ pub enum GhVerdict {
 pub fn classify_stderr(stderr: &str) -> GhVerdict {
     let lower = stderr.to_ascii_lowercase();
     let has = |code: &str| lower.split(|c: char| !c.is_ascii_alphanumeric()).any(|t| t == code);
-    if has("401") || lower.contains("bad credentials") || lower.contains("gh auth login") {
+    if has("429") || rate_limited(stderr) {
+        GhVerdict::RateLimited
+    } else if has("401") || lower.contains("bad credentials") || lower.contains("gh auth login") {
         GhVerdict::Auth
     } else if has("403") || has("404") {
         GhVerdict::NoSubscription
-    } else if has("429") || lower.contains("rate limit") {
-        GhVerdict::RateLimited
     } else if ["500", "502", "503", "504"].iter().any(|c| has(c)) {
         GhVerdict::Server
     } else {

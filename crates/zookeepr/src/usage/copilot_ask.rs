@@ -98,8 +98,16 @@ pub fn parse(stdout: &str) -> Option<Answer> {
     })
 }
 
-/// The HTTP status an error names: `Failed to fetch OAuth user login (401): …`.
+/// Whether GitHub refused because of its rate limit: it does so with 403 too, as if the account had no right to ask.
+pub fn rate_limited(text: &str) -> bool {
+    text.to_ascii_lowercase().contains("rate limit")
+}
+
+/// The HTTP status an error names: `Failed to fetch OAuth user login (401): …`; 429 for a rate limit.
 fn status(error: &str) -> Option<u16> {
+    if rate_limited(error) {
+        return Some(429);
+    }
     error
         .split('(')
         .skip(1)

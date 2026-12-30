@@ -3302,7 +3302,8 @@ must not wait, the whole night through:
 - An agent idle, at work or with a queue shows an empty composer, and a message goes in at once. Measured with nobody
   typing, at two window sizes, 56 messages to Claude, Codex, omp and Pi, at rest and at work: each went in within half a
   second. omp shows its next suggestion for half a second before that can be told from text: so long one can wait.
-- Where a composer never looked as expected (a new version, one of an extension's), a message goes in as before.
+- Where a composer never looked as expected (a new version, one of an extension's), a message goes in once the agent has
+  started: it took a turn, or was still for 5 s.
 - What a command typed is not the user's until the agent took it: a message to an agent that is still starting may stay in
   its input, and the next one does not wait for it.
 - omp's suggestion is known by its colour, that of omp's mark (`π`) in the status line. Without that mark or without
@@ -3322,7 +3323,8 @@ screen does not say.
 
 What the five agents do with 28 key sequences is recorded from the real programs, with their versions, in
 `crates/zookeepr/tests/fixtures/composers`, for omp in each of its shapes; `user_line` plays it. Record it again when a
-version looks different. `user_line` also presses random keys in the shells, whose own word is the truth of what is in the
+version looks different, with the environment of our terminals and its answers to queries (`COLORTERM`, the background): without
+them Copilot looks different. The others were checked so on 2026-12-30. `user_line` also presses random keys in the shells, whose own word is the truth of what is in the
 line, and walks at random through the recordings; the message of a failure has the seed.
 
 **`terminal wait`.**
@@ -4093,7 +4095,7 @@ row of the tree pressed last, which nothing shows, or the terminal behind a file
 "also yes add copilot cli": GitHub's Copilot CLI has what the others have. The rest is by the agent, tried with 1.0.129 (`docs/research/agents.md` §2c).
 
 - **Last in the list, without a shortcut**, as OpenCode: nobody's keys move. It is called `Copilot`, as its usage is, with the same mark.
-- **Its status is its own word.** It writes OSC 7501, `done` too, and says of a question whether it is for permission or an answer. One gap: while it asks whether it may trust a folder that it does not know it says `idle`, and zookeepr does not guess from the screen.
+- **Its status is its own word.** It writes OSC 7501, `done` too, and says of a question whether it is for permission or an answer. One gap: while it asks whether it may trust a folder that it does not know it says `idle`, so nothing notifies. A message is refused there all the same ("A message answers no question that is the user's").
 - **Its hook is a file of ours** beside the user's in its `hooks` folder, set up only after his yes. It says which session a tab shows after `/new` and for one typed by hand. Copilot also tells how it resumes (OSC 7577), but not for a config in another folder.
 - **What gives more access never comes back by itself**: no `--allow-…`, `--yolo` or `--autopilot`, also when the command it reports for its own resume names it, as it does with what was allowed "for this session". It asks once more instead. What takes access away comes back whole, or the agent is not started again.
 - **Its updates are those of its repository**, which its own updater reads, for every kind of install.
@@ -4205,6 +4207,25 @@ The third review: with `CLAUDE_CONFIG_DIR` among the user's own variables every 
   with the conversation it was started with, or with the one the agent told itself (Codex, Copilot, omp, Pi). What is missing: after `/clear` or `/resume` a Claude tab comes back with the conversation before that, an OpenCode of a tab of its own starts anew, a Claude or OpenCode typed by hand leaves
   its shell alone, and Claude does not know zookeepr's commands unless told. Who wants them copies the `SessionStart` entry of `settings.json`, or `plugins/zookeepr-session`, and `skills/zookeepr` over; zookeepr does not update or remove such a copy.
 
+## A message answers no question that is the user's (Main and agent, 2026-12-30)
+
+Found by the third review: `agent send` typed into Copilot's question whether it may trust the folder, and the Enter behind it picked "1. Yes". Tried then with the real programs, in a throwaway home without a sign-in. What was typed before the
+question came was as bad: Pi trusted the folder and Claude ended. Codex shows its composer first and keeps the text there as a draft; its question stays.
+
+| | Its first question | What it reports there |
+|---|---|---|
+| Claude Code 2.1.358 | trust the folder; use an API key it found | `blocked`; nothing for the key |
+| Codex 0.180.0 | trust the folder; how to sign in | `blocked`; not seen for the sign-in |
+| Copilot 1.0.129 | trust the folder | `idle` |
+| omp 19.9.0 | six steps of setup, the sign-in first | `idle` |
+| Pi 1.12.0 | trust the folder, where that has settings for Pi | `blocked` |
+| OpenCode 2.7.0 | none | |
+
+- **An agent that shows a question before its first composer takes no message**, whatever it reports: `busy`, at once, and it says that the agent asks something first. zookeepr reads that from the screen: a mark before one of the answers, and below it which keys pick it. All of them draw
+  it so. `--force` types all the same, and `send-key` stays, which is for menus.
+- **A message waits until the agent has started.** That is when it shows its composer, or took a turn. Where zookeepr does not know the composer it is when it wrote nothing for 5 s. Before, it went in at once.
+- **A menu he opened later holds as before**: the message waits up to a minute and goes in when he closes it.
+- **Known gap**: the status of Copilot and omp stays `idle` there, so nothing notifies.
 ## Smaller things of the third review of alpha 8 (agent, 2026-12-30)
 
 - **Three more options take access away** and come back: `--untrusted-project` (omp), `--pure` (OpenCode 1) and `--sync-session` (Copilot). The `--help` of all six was compared with the tables; no other was missing.

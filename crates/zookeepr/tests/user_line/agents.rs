@@ -109,6 +109,14 @@ fn a_message_that_stays_in_the_composer_was_not_taken() {
         let cli = inst.cli().args(["agent", "send", &t, "hello"]);
         let call = std::thread::spawn(move || cli.run().envelope.unwrap());
         shows(&inst, &t, "hello");
+        // The Enter comes a moment behind the text, and its echo leaves the row: only then is all of the message there. Behind
+        // what the program draws next it would move the cursor out of the composer, and nobody could say what stands in it.
+        wait_for("the echo of the Enter", PATIENCE, || {
+            let read = ok(&inst, &["terminal", "read", &t]);
+            let rows = read["text"].as_str()?.lines();
+            let text = rows.enumerate().find(|(_, row)| row.contains("hello"))?.0;
+            (read["cursor"][1].as_u64()? > text as u64).then_some(())
+        });
         inst.fake()
             .ctl(inst.fake().launches()[0]["pid"].as_u64().unwrap())
             .next();
@@ -120,7 +128,7 @@ fn a_message_that_stays_in_the_composer_was_not_taken() {
     }
 }
 
-/// An agent that was still starting shows the message in its input and has not taken it: the next one goes in all the same,
+/// An agent that zookeepr took for started shows the message in its input and has not taken it: the next one goes in all the same,
 /// also when the first came by keys. Nobody else typed there.
 #[cfg(target_os = "linux")]
 #[test]
@@ -131,11 +139,17 @@ fn a_message_that_came_too_early_holds_no_other() {
         let script = format!("print starting\nwait ctl\nemit raw \"{empty}early\\e7\\e[1;1Hdrawn\\e8\"\nwait ctl\n");
         let (inst, t, _app, _) = agent("claude", &script, &recorded);
         shows(&inst, &t, "starting");
-        if by_keys {
-            ok(&inst, &["terminal", "send", &t, "early", "--no-enter"]);
-            ok(&inst, &["terminal", "send-key", &t, "enter"]);
+        let first = if by_keys {
+            ["terminal", "send", &t, "early", "--no-enter"].to_vec()
         } else {
-            ok(&inst, &["agent", "send", &t, "early"]);
+            ["agent", "send", &t, "early"].to_vec()
+        };
+        let first = waiting(&inst, &first, HELD);
+        // It has been still for so long that it asks nothing.
+        advance(&inst, 5_000);
+        assert!(first.join().unwrap()["result"]["sent"].is_u64());
+        if by_keys {
+            ok(&inst, &["terminal", "send-key", &t, "enter"]);
         }
         inst.fake()
             .ctl(inst.fake().launches()[0]["pid"].as_u64().unwrap())
@@ -145,6 +159,50 @@ fn a_message_that_came_too_early_holds_no_other() {
         assert!(sent["sent"].is_u64(), "by keys {by_keys}: {sent}");
         shows(&inst, &t, "next");
     }
+}
+
+/// The first question of an agent, as whether it may trust the folder, is the user's: Enter behind a message would pick its
+/// answer. Copilot says that it is idle there. Nor does a message go in before the agent has drawn anything.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_message_answers_no_question_of_a_starting_agent() {
+    let recorded = Recording::parse(include_str!("../fixtures/composers/copilot.json")).unwrap();
+    let raw = |text: &str| text.replace('\x1b', "\\e").replace('"', "\\x22");
+    let empty = raw(&String::from_utf8(recorded.empty()).unwrap());
+    let questions: serde_json::Value = serde_json::from_str(include_str!("../fixtures/questions.json")).unwrap();
+    let question = raw(questions["GitHub Copilot CLI 1.0.129, 64 columns"]["screen"]
+        .as_str()
+        .unwrap());
+    let script = format!(
+        "emit 7501 state=idle app=copilot\nprint Loading\nwait ctl\nemit raw \"\\e[2J{question}\"\nwait ctl\nemit raw \
+         \"\\e[2J{empty}\"\nwait ctl\n"
+    );
+    let (inst, t, _app, _) = agent("copilot", &script, &recorded);
+    shows(&inst, &t, "Loading");
+    let next = || {
+        // The core may have asked it for its version before.
+        let pid = inst.fake().launches().last().unwrap()["pid"].as_u64().unwrap();
+        inst.fake().ctl(pid).next();
+    };
+    let early = waiting(&inst, &["agent", "send", &t, "MSG"], HELD);
+    next();
+    shows(&inst, &t, "Do you trust");
+    let early = early.join().unwrap();
+    for refused in [
+        early,
+        inst.cli().args(["agent", "send", &t, "MSG"]).run().envelope.unwrap(),
+    ] {
+        assert_eq!(refused["error"]["code"], "busy", "{refused}");
+        assert!(
+            refused["error"]["message"].as_str().unwrap().contains("asks the user"),
+            "{refused}"
+        );
+    }
+    next();
+    shows(&inst, &t, "Interactive");
+    assert!(!screen(&inst, &t).contains("MSG"));
+    answer(&inst, &["agent", "send", &t, "MSG"]);
+    shows(&inst, &t, "MSG");
 }
 
 /// A core that crashed says nothing of the user's lines: a draft in a composer is his, and an agent nobody typed in gets
@@ -242,4 +300,5 @@ composers! {
     a_message_waits_for_text_in_pis_composer, random_drafts_in_pi: "pi" as "pi", "pi.json";
     a_message_waits_for_text_in_opencodes_composer, random_drafts_in_opencode: "opencode" as "opencode", "opencode.json";
     a_message_waits_for_text_in_copilots_composer, random_drafts_in_copilot: "copilot" as "copilot", "copilot.json";
+    a_message_waits_for_text_in_copilots_plain_composer, random_drafts_in_copilots_plain_composer: "copilot" as "copilot", "copilot_plain.json";
 }

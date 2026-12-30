@@ -93,11 +93,22 @@ impl UsageStore {
         &self.readings
     }
 
-    /// A `usage.refresh` was answered: its result, or `None` when the core refused it. The readings themselves
-    /// arrive as `usage.changed`, which the core sends whenever they change.
+    /// A `usage.refresh` was answered: its result, or `None` when the core refused it. Its readings count although they look
+    /// like the last ones, for which the core sends no `usage.changed`: their age is new.
     pub fn answered(&mut self, result: Option<RefreshResult>) {
         self.answers += 1;
-        self.throttled = result.map(|r| r.throttled).unwrap_or_default();
+        let Some(result) = result else {
+            self.throttled.clear();
+            return;
+        };
+        self.throttled = result.throttled;
+        for reading in result.readings {
+            let mut held = self.readings.iter_mut();
+            match held.find(|held| held.provider == reading.provider) {
+                Some(held) => *held = reading,
+                None => self.readings.push(reading),
+            }
+        }
     }
 
     pub fn throttled(&self) -> &[Throttled] {

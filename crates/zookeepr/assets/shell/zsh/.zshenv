@@ -23,7 +23,8 @@ if [[ -o interactive ]]; then
         REPLY=
         for ((i = 1; i <= ${#1}; i++)); do
             c=${1[i]}
-            [[ $c == [a-zA-Z0-9/._~-] ]] || printf -v c '%%%02X' "'$c"
+            # No `printf`: a subshell for each byte is slow, and `-v` came with zsh 5.3.
+            [[ $c == [a-zA-Z0-9/._~-] ]] || c=%${(l:2::0:)$(([##16] #c & 255))}
             REPLY+=$c
         done
     }

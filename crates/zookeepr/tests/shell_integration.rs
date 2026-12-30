@@ -377,7 +377,11 @@ fn zsh_says_the_command_it_runs() {
     let Some(path) = Shell::Zsh.path() else {
         return Shell::Zsh.missing();
     };
-    let mut rig = Rig::start(Temp::new(), &Options::new(path));
+    let temp = Temp::new();
+    // Before 5.3 its `printf` has no `-v`, and prints that.
+    let old = "printf() { if [[ $1 == -v ]]; then print -rn -- -v; else builtin printf \"$@\"; fi }\n";
+    temp.write_home(".zshrc", old);
+    let mut rig = Rig::start(temp, &Options::new(path));
     rig.first_prompt();
     for typed in ["KEY='a b' true; true %41", "true käse 日本"] {
         let out = String::from_utf8_lossy(&rig.run(typed)).into_owned();

@@ -495,6 +495,7 @@ fn gh_stderr_is_classified() {
         ("gh: Forbidden (HTTP 403)", NoSubscription),
         ("gh: API rate limit exceeded (HTTP 429)", RateLimited),
         ("API rate limit exceeded", RateLimited),
+        ("gh: API rate limit exceeded for user ID 1. (HTTP 403)", RateLimited),
         ("gh: Bad Gateway (HTTP 502)", Server),
         ("gh: id 14012 is odd", Other),
         ("", Other),

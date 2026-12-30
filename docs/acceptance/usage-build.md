@@ -237,6 +237,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   - **Cache rejected.** The cache entry is rejected when it has another login or host, when `retrievedAt` is 7 days old or older, or when its reset is in the past.
   - **No login.** Without a login in the config and an answer of Copilot, neither `gh` nor the cache is asked: no account is guessed.
   - **It says why.** Where no way gives numbers the reading is an error with one sentence naming the step that failed. Only where Copilot is not there at all (no program, no account) it is `unavailable`, and nothing is shown. The log has the failed step without a name or a token.
+  - **A rate limit is none of those.** GitHub refuses with 403 there too: a text that names it means `rate_limited`, from Copilot and from `gh`, and asking goes on.
   - **A sign-in that is gone is said.** Signed out, or refused by GitHub (401): neither `gh` nor older numbers stand in for it. It never holds the polling, so the numbers come back by themselves after the next sign-in, of the same account too.
   - **Parsing.** The JSONC config with comments and trailing commas parses.
   - **Not a new sign-in.** Copilot rewrites its config at each fetch; only another login or host counts as a credential change (AC-USE-31).
@@ -433,7 +434,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 
 #### AC-USE-38 — `usage.changed` fires only on change
 - **Statement:**
-  - **No event.** A fetch whose result equals the stored reading, with `used_pct` compared after rounding to 1 % (42.2 vs 42.4), emits no event.
+  - **No event.** A fetch whose result equals the stored reading, with `used_pct` compared after rounding to 1 % (42.2 vs 42.4), emits no event. The answer of `usage.refresh` has the reading all the same, and the app takes it from there: after a reload the age is that of the new answer.
   - **Event.** A change in rounded `used_pct`, `resets_at_ms`, `status` or `failure` emits exactly one `usage.changed {env, readings}`.
 - **Verify:** unit
 - **Test:** `crates/zookeepr/src/usage/merge.rs::tests::changed_only_on_rounded_difference`

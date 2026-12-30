@@ -280,8 +280,9 @@ pub struct Spec {
     pub shared_daemon: bool,
     /// The subcommands (and aliases) a whole operand still names after `--`.
     pub operand_commands: &'static [&'static str],
-    /// Whether it attaches a prompt that starts with `@` as a file, even after `--`.
-    pub at_prompt_is_file: bool,
+    /// The first characters that make its prompt something else than text: Pi attaches `@…` as a file even after `--`, Copilot
+    /// runs `!…` in a shell without a question. In the others both are text (tried, `docs/research/agents.md` §2f).
+    pub prompt_signs: &'static [char],
     /// Its version check and updater; `None`: neither is offered. The installed version is the first `x.y.z` its
     /// `--version` prints.
     pub updates: Option<Updates>,

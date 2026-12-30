@@ -87,7 +87,7 @@ pub(super) const SPEC: Spec = Spec {
     shared_daemon: false,
     operand_commands: &[],
     // Pi attaches `@<file>` even after `--`.
-    at_prompt_is_file: true,
+    prompt_signs: &['@'],
     // `pi update` updates Pi alone (not its extensions) and asks this address for the version, however it was
     // installed (`utils/version-check.ts`).
     updates: Some(Updates {

@@ -77,6 +77,7 @@ fn agent_states_refuse_what_is_no_agent() {
 fn a_blocked_report_lands_before_a_sends_check_or_after_its_admission() {
     let f = fixture(Vec::new(), None);
     let entry = agent(&f);
+    entry.session.signals().turn_began(0);
     let blocked = AgentStatus {
         word: Some(Word::Blocked),
         ..AgentStatus::default()
