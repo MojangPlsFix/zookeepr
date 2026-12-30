@@ -148,3 +148,181 @@ fn an_agent_typed_by_hand_comes_back_inside_its_shell() {
     assert_eq!(nth(&inst, t, 1).0, ["claude", "--resume", U, "--model", "opus"]);
     assert_eq!(record(&inst, t)["kind"]["type"], "shell");
 }
+
+#[cfg(target_os = "linux")]
+const U: &str = "0150dfa9-cfda-469c-aca4-03b1d25b2a8f";
+
+/// Starts a core whose fake Codex reports over OSC 7577 how it resumes session [`U`]; the folder of its project.
+#[cfg(target_os = "linux")]
+fn reports_codex(inst: &Instance) -> String {
+    use zookeepr_testkit::script::base64;
+    inst.fake()
+        .plan("[default]\nscript = \"idle.zkfake\"\n[[launch]]\nharness = \"codex\"\nscript = \"codex.zkfake\"\n");
+    inst.fake().script("idle.zkfake", "print ready\nwait ctl\n");
+    let script = format!("emit 7577 {U}\nemit 7501 state=idle app=codex\nwait ctl\n");
+    inst.fake().script("codex.zkfake", &script);
+    let dir = inst.path("src/w");
+    let cwd = dir.to_string_lossy().into_owned();
+    let codex = inst.path("fakebin/codex");
+    let [codex, resume, cwd64] = [codex.to_str().unwrap(), "resume", &cwd].map(|word| base64(word.as_bytes()));
+    inst.fake().script(
+        "7577.fixture",
+        &format!("pid={{pid}}:time={{time}}:argv={codex},{resume},{{uuid64}}:cwd={cwd64}:mac={{mac}}"),
+    );
+    inst.start_daemon_direct();
+    zookeepr_testkit::TestApp::connect(inst).set_up_agents();
+    inst.add_folder(&dir);
+    cwd
+}
+
+/// Waits until the command that the program in `t` reported is on its record.
+#[cfg(target_os = "linux")]
+fn reported(inst: &Instance, t: &str) {
+    let programs = inst.state().join(format!("resume/programs/{t}.json"));
+    let said = || {
+        std::fs::read_to_string(&programs)
+            .unwrap_or_default()
+            .contains("resume")
+    };
+    wait_for("the reported command", PATIENCE, || said().then_some(()));
+}
+
+/// An agent comes back with the options it was started with in whichever way its harness names the session: by an OSC 7577
+/// command of its own, by the file of the session it shows since `/resume`, or in the place of one nobody wrote to; and
+/// once more after that.
+#[cfg(target_os = "linux")]
+#[test]
+fn every_harness_keeps_its_options_and_restrictions() {
+    let inst = Instance::builder()
+        .fake_harnesses(&["claude", "codex", "omp", "pi", "opencode"])
+        .build();
+    let cwd = reports_codex(&inst);
+    let sessions = inst.path("fake/sessions");
+    let file = sessions.join(U).to_string_lossy().into_owned();
+    let omp = format!("--resume={file}");
+    for (harness, app, options, resumed) in [
+        // First: the fake writes a transcript with a session that is new.
+        ("claude", "claude-code", &["--tools", "Read"][..], &["--resume", U][..]),
+        (
+            "codex",
+            "codex",
+            &["--sandbox", "read-only", "--model", "gpt-6"],
+            &["resume", U],
+        ),
+        ("pi", "pi", &["--model", "sonnet", "--no-tools"], &["--session", &file]),
+        ("omp", "omp", &["--model", "opus", "--approval-mode", "write"], &[&omp]),
+        ("opencode", "opencode", &["--agent", "plan"], &["--session", U]),
+    ] {
+        let spawn = ["agent", "spawn", harness, "--cwd", &cwd, "--prompt", "hello", "--"];
+        let spawned = ok(&inst, &[&spawn[..], options].concat());
+        let t = spawned["terminal"]["id"].as_str().unwrap().to_owned();
+        let (_, pid) = nth(&inst, &t, 0);
+        if harness != "codex" {
+            inst.fake().ctl(pid).send(&format!("session hook {U} resume"));
+        }
+        let known = |rec: &Value| rec["typed_agent"]["session_id"] == U || rec["kind"]["session_id"] == U;
+        wait_for("the session on the record", PATIENCE, || {
+            known(&record(&inst, &t)).then_some(())
+        });
+        let want = [&[harness], resumed, options].concat();
+        for n in 1..3 {
+            let (_, pid) = nth(&inst, &t, n - 1);
+            inst.fake().ctl(pid).send(&format!("emit 7501 state=idle app={app}"));
+            wait_state(&inst, &t, "idle");
+            if harness == "codex" {
+                reported(&inst, &t);
+            }
+            ok(&inst, &["agent", "restart", &t]);
+            assert_eq!(nth(&inst, &t, n).0, want, "{harness}, restart {n}");
+        }
+        ok(&inst, &["terminal", "close", &t]);
+    }
+}
+
+/// What cannot be repeated whole, or read, ends nothing: the agent goes on as it is.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_agent_that_would_get_more_access_is_not_restarted() {
+    let (inst, cwd) = serve();
+    zookeepr_testkit::TestApp::connect(&inst).set_up_agents();
+    let key_like = "WebFetch(domain:abcdefghij0123456789xyz.example)";
+    let refused = |t: &str, why: &str| {
+        for args in [&["agent", "restart", t][..], &["agent", "restart", t, "--force"]] {
+            let error = inst
+                .cli()
+                .args(args.iter().copied())
+                .run()
+                .assert_err("conflict")
+                .clone();
+            assert!(error["message"].as_str().unwrap().contains(why), "{error}");
+        }
+        assert_eq!(
+            (record(&inst, t)["state"]["type"].clone(), launches(&inst, t).len()),
+            (json!("running"), 1)
+        );
+    };
+    let spawn = ["agent", "spawn", "claude", "--cwd", &cwd, "--prompt", "hello", "--"];
+    let spawned = ok(&inst, &[&spawn[..], &["--disallowedTools", "Bash", key_like]].concat());
+    let tab = spawned["terminal"]["id"].as_str().unwrap();
+    nth(&inst, tab, 0);
+    wait_state(&inst, tab, "idle");
+    refused(tab, "a restriction that a restart cannot repeat");
+
+    // Typed by hand: the same, and through a wrapper whose options nobody sees.
+    inst.fake().script(
+        "agent.zkfake",
+        &format!("session hook {U}\nemit 7501 state=idle app=claude-code\nwait ctl\n"),
+    );
+    let claude = inst.path("fakebin/claude");
+    let wrapper = inst.path("wrapped");
+    std::fs::write(&wrapper, format!("#!/bin/sh\n'{}' --tools Read\n:\n", claude.display())).unwrap();
+    for (line, why) in [
+        (
+            format!("'{}' --tools '{key_like}'", claude.display()),
+            "a restriction that a restart cannot repeat",
+        ),
+        (format!("sh '{}'", wrapper.display()), "cannot be read"),
+    ] {
+        let t = ok(&inst, &["terminal", "new", "--cwd", &cwd]);
+        let t = t["id"].as_str().unwrap();
+        ok(&inst, &["terminal", "send", t, &line]);
+        nth(&inst, t, 0);
+        wait_for("the session on the record", PATIENCE, || {
+            (record(&inst, t)["typed_agent"]["session_id"] == U).then_some(())
+        });
+        wait_state(&inst, t, "idle");
+        refused(t, why);
+        ok(&inst, &["terminal", "close", t, "--force"]);
+    }
+}
+
+/// One typed by hand comes back by the command it reported, as it is (DECISIONS "An agent typed by hand comes back with its
+/// options"): where that says nothing of a restriction it is not restarted.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_reported_command_without_the_restriction_restarts_no_typed_agent() {
+    let inst = Instance::builder().fake_harnesses(&["codex"]).build();
+    let cwd = reports_codex(&inst);
+    let codex = inst.path("fakebin/codex");
+    for (options, restarts) in [("--sandbox read-only", false), ("--model gpt-6", true)] {
+        let t = ok(&inst, &["terminal", "new", "--cwd", &cwd]);
+        let t = t["id"].as_str().unwrap();
+        ok(
+            &inst,
+            &["terminal", "send", t, &format!("'{}' {options}", codex.display())],
+        );
+        nth(&inst, t, 0);
+        wait_state(&inst, t, "idle");
+        reported(&inst, t);
+        let restarted = inst.cli().args(["agent", "restart", t]).run();
+        if restarts {
+            restarted.assert_ok();
+            assert_eq!(nth(&inst, t, 1).0, ["codex", "resume", U]);
+        } else {
+            let error = restarted.assert_err("conflict");
+            assert!(error["message"].as_str().unwrap().contains("a restriction"), "{error}");
+            assert_eq!(launches(&inst, t).len(), 1);
+        }
+        ok(&inst, &["terminal", "close", t, "--force"]);
+    }
+}

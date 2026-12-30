@@ -55,6 +55,10 @@ fn a_note_holds_the_session_or_folder_and_no_program_or_prompt() {
     let kept = note(&prompted, 5).unwrap().terminal;
     assert_eq!((kept.argv.len(), &kept.kind), (0, &prompted.kind));
     assert!(kept.quiet && !kept.unread_hold);
+    // The options it had come back with it, a restriction among them, without the prompt.
+    let restricted = ["claude", "--session-id", U, "--tools", "Read", "--", "the secret plan"];
+    let kept = note(&rec(2, agent(), &restricted), 5).unwrap().terminal;
+    assert_eq!(kept.argv, ["claude", "--tools", "Read"]);
     // Options without a prompt are what a session with nothing to resume starts with again.
     let plain = rec(3, agent(), &["claude", "--session-id", U, "--model", "opus"]);
     assert_eq!(note(&plain, 5).unwrap().terminal.argv, plain.argv);

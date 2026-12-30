@@ -180,10 +180,8 @@ fn a_reported_program_comes_back_and_forged_reports_change_nothing() {
     // A spawned agent's record names its command too (and, for Codex, its session id).
     inst.fake()
         .script("7577.fixture", &legit(&[&codex, "resume", "{uuid}", "--from-7577"]));
-    let spawned = ok(&inst, &["agent", "spawn", "codex", "--cwd", &cwd])["terminal"]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let restricted = ["agent", "spawn", "codex", "--cwd", &cwd, "--", "--sandbox", "read-only"];
+    let spawned = ok(&inst, &restricted)["terminal"]["id"].as_str().unwrap().to_owned();
     shown(&inst, &spawned, "reported");
 
     lose(&inst);
@@ -201,7 +199,8 @@ fn a_reported_program_comes_back_and_forged_reports_change_nothing() {
     let agent = wait_for("the agent back", PATIENCE, || launches(&inst, &spawned).get(1).cloned());
     assert_eq!(
         zookeepr_testkit::fake_harness::launch_argv(&agent),
-        ["resume", U, "--from-7577"]
+        ["resume", U, "--from-7577", "--sandbox", "read-only"],
+        "with what it was started with (AC-RESUME-47)"
     );
     assert_eq!(agent["cwd"], there.as_str());
     wait_for("the forged tab back", PATIENCE, || {

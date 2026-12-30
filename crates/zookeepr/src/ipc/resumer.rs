@@ -27,7 +27,7 @@ use super::clock::DaemonClock;
 use super::hub::Hub;
 use super::server::Shared;
 use crate::agent::harness::{Harness, Unrecorded, name_of, no_longer};
-use crate::agent::launch::{Kind, start_flags};
+use crate::agent::launch::Kind;
 use crate::agent::options;
 use crate::agent::sys::{Request, launch_settings};
 use crate::agent::update::gate::Starting;
@@ -43,7 +43,7 @@ use crate::term::{Records, Watch};
 
 mod reopen;
 mod restart;
-use restart::kept_options;
+use restart::options_again;
 mod returns;
 pub(crate) use returns::returning;
 mod rounds;
@@ -612,11 +612,7 @@ impl Resumer {
                 };
                 let fresh = matches!(kind, Kind::New { .. });
                 let injected = launch_settings(harness, &settings.usage.claude, Some(cwd.as_str()));
-                let flags = if fresh {
-                    start_flags(harness, &rec.argv).unwrap_or_default().to_vec()
-                } else {
-                    kept_options(harness, &rec.argv, &cwd)
-                };
+                let flags = options_again(harness, &rec.argv, &cwd, fresh);
                 let launch = shared.agents.plan(&Request {
                     harness,
                     kind,

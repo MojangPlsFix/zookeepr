@@ -129,10 +129,8 @@ fn wrap(
     })
 }
 
-/// The options of the process in front of `session`, when it runs the harness `typed` names: those its resume repeats
-/// ([`options`]). Read once, when its hook reports.
-fn typed_options(session: &Session, typed: &TypedAgent) -> Option<Vec<String>> {
-    let harness = Harness::from_key(&typed.harness)?;
+/// The options of the process in front of `session`, when it runs `harness`: those its resume repeats ([`options`]).
+fn front_options(session: &Session, harness: Harness) -> Option<Vec<String>> {
     let front = session.front(Path::new(PROC))?;
     let args = options::arguments(harness, &front.cmdline)?;
     let cwd = front.cwd.to_string_lossy();
@@ -149,6 +147,11 @@ pub(super) struct Launched {
 }
 
 impl Terminals {
+    /// The options of the agent of `harness` that runs in the shell of terminal `id` now; `None` when they cannot be read.
+    pub fn front_options(&self, id: &TerminalId, harness: Harness) -> Option<Vec<String>> {
+        front_options(&self.find(id).ok()?.session, harness)
+    }
+
     /// How `program` starts in terminal `id` under `settings`, with the user's variables of the worktree that holds `folder`.
     pub(super) fn launch(
         &self,
@@ -241,7 +244,7 @@ impl Terminals {
         let entry = self.find(&report.terminal)?;
         // An agent tab comes back with the arguments it was spawned with; a typed agent with those of its process.
         let found = (lock(&entry.info).kind == TerminalKind::Shell)
-            .then(|| typed_options(&entry.session, &new))
+            .then(|| front_options(&entry.session, Harness::from_key(&new.harness)?))
             .flatten();
         let mut info = lock(&entry.info);
         let own = self.rec(&report.terminal).and_then(|rec| match rec.kind {

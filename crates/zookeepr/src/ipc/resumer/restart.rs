@@ -5,12 +5,14 @@ use std::path::Path;
 
 use zookeepr_proto::agent::AgentRestart;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
+use zookeepr_proto::model::TermKind;
 use zookeepr_proto::msg::TerminalInfo;
 
-use super::returns::{returns_now, under};
+use super::returns::{refusal, returns_now, under};
 use super::rounds::END_WAIT;
 use super::{Resumer, no_terminal};
 use crate::agent::harness::Harness;
+use crate::agent::launch::start_flags;
 use crate::agent::options;
 use crate::agent::typed::from_cwd;
 use crate::ipc::server::Shared;
@@ -18,15 +20,14 @@ use crate::resume::plan::Gate;
 use crate::resume::sched::Lane;
 use crate::term::control::Ends;
 
-/// The options that the agent tab launched with `argv` comes back with in `cwd`, by the rules of one typed by hand. None
-/// where a restriction among them cannot be repeated.
-pub(super) fn kept_options(harness: Harness, argv: &[String], cwd: &str) -> Vec<String> {
-    let is_dir = |folder: &str| Path::new(&from_cwd(cwd, folder)).is_dir();
-    let kept = options::launched(harness, argv, &is_dir);
-    if options::restriction_lost(&kept) {
-        return Vec::new();
+/// The options that the agent tab launched with `argv` comes back with in `cwd`, by the rules of one typed by hand; in a new
+/// session (`fresh`) all of them when it was started with nothing but flags.
+pub(super) fn options_again(harness: Harness, argv: &[String], cwd: &str, fresh: bool) -> Vec<String> {
+    if let Some(flags) = start_flags(harness, argv).filter(|_| fresh) {
+        return flags.to_vec();
     }
-    kept
+    let is_dir = |folder: &str| Path::new(&from_cwd(cwd, folder)).is_dir();
+    options::repeated(harness, argv, &is_dir)
 }
 
 impl Resumer {
@@ -37,13 +38,23 @@ impl Resumer {
         let Some(info) = shared.terminals.list().into_iter().find(|info| info.id == *id) else {
             return Err(no_terminal(id));
         };
+        let stays = |why: &str| ErrorBody::new(ErrorCode::Conflict, why);
         if !info.running {
+            let rec = shared
+                .terminals
+                .rec(id)
+                .filter(|rec| matches!(rec.kind, TermKind::Agent { .. }));
+            if let Some(why) = rec.and_then(|rec| refusal(shared, &rec)) {
+                return Err(stays(why).with_hint(format!("zookeepr agent resume {id} starts it without its options")));
+            }
             return self.resume_one(shared, id);
         }
         // An unknown one is no agent.
         shared.terminals.agent_state(id)?;
-        let stays = |why: &str| ErrorBody::new(ErrorCode::Conflict, why);
         let rec = shared.terminals.rec(id).ok_or_else(|| stays("it has no record"))?;
+        if let Some(why) = refusal(shared, &rec) {
+            return Err(stays(why).with_hint("close it and start a new one"));
+        }
         let back = under(shared, std::slice::from_ref(&rec), Gate::Resume).pop();
         let Some((_, harness, _)) = back else {
             return Err(stays("the agent has no conversation to come back to yet")
@@ -52,12 +63,6 @@ impl Resumer {
         shared.updates.gate.check(harness)?;
         if self.holds(harness) {
             return Err(ErrorBody::new(ErrorCode::Busy, "its harness is updated first"));
-        }
-        let folder = |_: &str| true;
-        if options::restriction_lost(&options::launched(harness, &rec.argv, &folder)) {
-            return Err(stays(
-                "the agent was started with a restriction that a restart cannot repeat",
-            ));
         }
         if let Some(job) = info.jobs.first().filter(|_| !params.force) {
             return Err(
