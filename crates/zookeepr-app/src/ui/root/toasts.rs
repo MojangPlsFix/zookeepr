@@ -5,6 +5,7 @@
 //! the desktop, which is installed as the [`Toasts`] global (`notify_sys` in the app, a recorder under the e2e control
 //! channel), or nobody. Without that global (the UI suite) no toast is raised.
 
+use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::path::Path;
 use std::time::Duration;
@@ -18,17 +19,17 @@ use crate::tray_sys::Sink;
 use crate::ui::notices;
 use crate::ui::window::AppConfig;
 use crate::vm::agents::{Session, with_latest_msgs};
-use crate::vm::attention::{Facts, Kind, Notifier, Now, Order, Route, Toast, click_target, passed};
+use crate::vm::attention::{Facts, Kind, Notifier, Now, Order, Route, Toast, click_target};
 use crate::vm::config::Show;
 use crate::vm::rail::env_label;
 use crate::vm::trust;
-use zookeepr_proto::notify::Attention;
+use zookeepr_proto::notify::AttentionReason;
 
 /// The app's notifications: what the platform does and the toasts raised so far.
 pub struct Toasts {
     notifier: Notifier,
     platform: Box<dyn Fn(Order)>,
-    /// Looks at the `attention` that is held, while one is.
+    /// Looks again when the next one that asks is to be told.
     look: Option<Task<()>>,
 }
 
@@ -85,7 +86,8 @@ fn now_of<'a>(envs: &'a [EnvConn], env: &str, terminal: &str) -> Now<'a> {
 }
 
 impl RootView {
-    /// An `attention`, `command_ended` or `notify` update from environment `env`: a toast unless the user wants none, the
+    /// An `attention`, `command_ended` or `notify` update from environment `env`: what asks is told by [`Self::tell_who_asks`],
+    /// the others are a toast at once unless the user wants none, the
     /// user sees the terminal ([`RootView::sees`]) in the focused window (`focused`) or it is rate-limited; with it its sound.
     pub(super) fn raise_toast(&mut self, env: usize, update: &Update, focused: bool, cx: &mut Context<Self>) {
         if !cx.has_global::<Toasts>() {
@@ -102,16 +104,12 @@ impl RootView {
             _ => return,
         };
         let now_ms = self.now_ms(cx);
-        if let Update::Attention(attention) = update
-            && cx.update_global::<Toasts, _>(|toasts, _| toasts.notifier.hold(&env_id, attention, now_ms))
-        {
-            if cx.global::<Toasts>().look.is_none() {
-                Self::tell_soon(now_ms, cx);
-            }
+        if let Update::Attention(attention) = update {
+            // Told by the look that ends the batch, when every status of it is known.
+            cx.update_global::<Toasts, _>(|toasts, _| toasts.notifier.on_attention(&env_id, attention, now_ms));
             return;
         }
         let kind = match update {
-            Update::Attention(attention) => Kind::of(attention.reason),
             Update::CommandEnded(ended) => Kind::of_command(ended),
             _ => Kind::Notify,
         };
@@ -127,7 +125,6 @@ impl RootView {
             server: server.as_deref(),
         };
         let toast = cx.update_global::<Toasts, _>(|toasts, _| match update {
-            Update::Attention(attention) => toasts.notifier.on_attention(&env_id, attention, facts),
             Update::CommandEnded(ended) => toasts.notifier.on_command(&env_id, ended, facts),
             Update::Notify(notify) => toasts.notifier.on_notify(&env_id, notify, facts),
             _ => None,
@@ -151,9 +148,8 @@ impl RootView {
         Self::sound(kind, now_ms, cx);
     }
 
-    /// Looks at the `attention` that is held when the first of it has stood for its moment, and goes on until none is: a timer
-    /// may end a moment early.
-    fn tell_soon(now_ms: u64, cx: &mut Context<Self>) {
+    /// Looks again when the next one is to be told; a timer may end a moment early.
+    fn look_at_asks(now_ms: u64, cx: &mut Context<Self>) {
         let wait = cx.global::<Toasts>().notifier.next_due(now_ms);
         let look = wait.map(|wait| {
             cx.spawn(async move |this, cx| {
@@ -162,44 +158,55 @@ impl RootView {
                 let window = this.read_with(cx, |root, _| root.window).ok().flatten();
                 let focused =
                     window.and_then(|window| cx.update_window(window, |_, window, _| window.is_window_active()).ok());
-                let _ = this.update(cx, |root, cx| {
-                    root.flush_deferred_toasts(focused == Some(true), cx);
-                    Self::tell_soon(root.now_ms(cx), cx);
-                });
+                let _ = this.update(cx, |root, cx| root.tell_who_asks(focused == Some(true), cx));
             })
         });
         cx.update_global::<Toasts, _>(|toasts, _| toasts.look = look);
     }
 
-    /// Delivers the `attention` events that waited, where their agent still asks and their terminal is listed.
-    pub(super) fn flush_deferred_toasts(&mut self, focused: bool, cx: &mut Context<Self>) {
-        if !cx.has_global::<Toasts>() || !cx.global::<Toasts>().notifier.has_deferred() {
+    /// Tells of the agents that ask, once they stood for their moment and within the limits ([`Notifier::look`]).
+    pub(super) fn tell_who_asks(&mut self, focused: bool, cx: &mut Context<Self>) {
+        if !cx
+            .try_global::<Toasts>()
+            .is_some_and(|toasts| toasts.notifier.watches())
+        {
             return;
         }
-        let sessions = self.toast_sessions(cx);
-        let notify = AppConfig::get(cx).config().notify.clone();
         let now_ms = self.now_ms(cx);
+        // Out of the global while it looks: the facts read the app.
+        let route = cx.global::<Toasts>().notifier.route();
+        let mut notifier =
+            cx.update_global::<Toasts, _>(|toasts, _| std::mem::replace(&mut toasts.notifier, Notifier::new(route)));
+        let notify = AppConfig::get(cx).config().notify.clone();
         let envs = self.session.as_ref().map_or(&[][..], |s| &s.envs);
         let servers: HashMap<&str, String> = envs
             .iter()
             .filter_map(|conn| Some((conn.spec.id.as_str(), server_label(conn)?)))
             .collect();
-        let facts_of = |env: &str, attention: &Attention| {
-            let terminal = attention.terminal.as_str();
-            let stands = !passed(attention, now_of(envs, env, terminal));
-            stands.then(|| Facts {
-                enabled: notify.wants(Kind::of(attention.reason)),
-                sounds: notify.show.sounds(),
-                watched: focused && self.sees(env, terminal),
-                now_ms,
-                session: sessions.iter().find(|x| x.env == env && x.tab == terminal),
-                server: servers.get(env).map(String::as_str),
-            })
+        // Most looks have nothing to tell.
+        let sessions = OnceCell::new();
+        let now = |env: &str, terminal: &str| {
+            let conn = envs.iter().find(|conn| conn.spec.id == env);
+            let info = conn.and_then(|conn| conn.terminals.iter().find(|t| t.id.as_str() == terminal));
+            (now_of(envs, env, terminal), info.is_some_and(|info| info.quiet))
         };
-        let toasts = cx.update_global::<Toasts, _>(|toasts, _| toasts.notifier.retry_deferred(now_ms, facts_of));
+        let facts_of = |env: &str, terminal: &str, reason: AttentionReason| Facts {
+            enabled: notify.wants(Kind::of(reason)),
+            sounds: notify.show.sounds(),
+            watched: focused && self.sees(env, terminal),
+            now_ms,
+            session: sessions
+                .get_or_init(|| self.toast_sessions(cx))
+                .iter()
+                .find(|x| x.env == env && x.tab == terminal),
+            server: servers.get(env).map(String::as_str),
+        };
+        let toasts = notifier.look(now_ms, now, facts_of);
+        cx.update_global::<Toasts, _>(|toasts, _| toasts.notifier = notifier);
         for toast in toasts {
             Self::tell(toast, now_ms, cx);
         }
+        Self::look_at_asks(now_ms, cx);
     }
 
     /// Takes back the toasts that are answered, and with `looks` (the window has the focus, and what it shows is

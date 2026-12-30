@@ -235,7 +235,7 @@ impl RootView {
             self.apply_updates(env, updates, &mut changes, window, cx);
         }
         self.settle(changes, window, cx);
-        self.flush_deferred_toasts(window.is_window_active(), cx);
+        self.tell_who_asks(window.is_window_active(), cx);
         self.withdraw_toasts(false, cx);
         self.settle_questions(cx);
         self.settle_app_asks(cx);

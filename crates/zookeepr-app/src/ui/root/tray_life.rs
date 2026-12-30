@@ -213,7 +213,7 @@ impl RootView {
         self.keep_lists(&mut changes, cx);
         self.settle_questions(cx);
         self.settle_app_asks(cx);
-        self.flush_deferred_toasts(false, cx);
+        self.tell_who_asks(false, cx);
         self.withdraw_toasts(false, cx);
     }
 

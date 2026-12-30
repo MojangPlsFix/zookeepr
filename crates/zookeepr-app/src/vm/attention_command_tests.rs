@@ -1,6 +1,6 @@
 //! The notice of a long command (AC-NOTIF-23), and which notices the user wants (AC-NOTIF-24).
 
-use super::tests::{UBUNTU, attention, c3, facts, notifier, notify};
+use super::tests::{UBUNTU, asked, attention, c3, facts, notifier, notify};
 use super::*;
 use crate::vm::config::{Notify as Wanted, Show};
 
@@ -87,10 +87,7 @@ fn a_command_keeps_the_limits_of_the_others() {
     );
     // Only the look at the tab answers it.
     let blocked = attention(TAB, AttentionReason::Blocked);
-    assert!(
-        n.on_attention(UBUNTU, &blocked, facts(Some(&all[0]), 3 * RATE_LIMIT_MS))
-            .is_some()
-    );
+    assert!(asked(&mut n, UBUNTU, &blocked, facts(Some(&all[0]), 3 * RATE_LIMIT_MS)).is_some());
 
     // A server's events have a budget of their own.
     let mut n = notifier();
@@ -144,11 +141,7 @@ fn a_toast_is_silent_while_zookeepr_plays() {
         ..facts(Some(&all[0]), 0)
     };
     let blocked = attention(TAB, AttentionReason::Blocked);
-    assert!(
-        notifier()
-            .on_attention(UBUNTU, &blocked, sounds)
-            .is_some_and(|toast| toast.silent)
-    );
+    assert!(asked(&mut notifier(), UBUNTU, &blocked, sounds).is_some_and(|toast| toast.silent));
     let said = notify(Some(TAB), None, "x");
     assert!(
         notifier()

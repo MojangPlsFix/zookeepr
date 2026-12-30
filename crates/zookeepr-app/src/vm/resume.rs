@@ -152,6 +152,7 @@ mod tests {
             sessions: 0,
             command: None,
             pinned: false,
+            quiet: false,
             style: Default::default(),
         }
     }

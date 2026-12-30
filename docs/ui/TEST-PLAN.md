@@ -571,6 +571,7 @@ Setup for all of them:
 6. Repeat step 1 in a full-screen game, a full-screen video, with a presentation running and with do not disturb on. Expect: nothing, then or later (AC-NOTIF-29).
 7. GNOME on Wayland: GNOME's own notification with zookeepr's sound, and Settings says so.
 8. While one stands: unplug its screen or let it sleep, change the resolution, connect by remote desktop. Expect: it stands in the corner of a screen that is there, at once or when one is back, and goes after what was left of 8 s (AC-NOTIF-27, 28).
+9. KDE, with `Start at login` on: restart the computer and log in with several programs that start with it. Expect: zookeepr's tray icon and no window. A tray that takes more than 2 s to answer is not waited for: then the window opens, and there is no icon for that session. Write down if that happens.
 
 **MAN-LOGIN**
 1. Windows: turn `Start at login` on, confirm `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` has the zookeepr entry, sign out and back in. Expect: tray icon only, no window.

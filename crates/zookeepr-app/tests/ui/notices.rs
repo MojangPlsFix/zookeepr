@@ -241,6 +241,41 @@ fn only_an_agent_that_still_asks_is_told_of() {
     );
 }
 
+/// AC-NOTIF-19, AC-NOTIF-26: an agent that paused for a moment and then waits for good is told of, though the core is silent about
+/// the second time: it raises one event in 5 s.
+#[test]
+fn a_short_wait_does_not_hide_the_long_one() {
+    case(
+        "a_short_wait_does_not_hide_the_long_one",
+        Some("AC-NOTIF-19"),
+        "c3-main",
+        "interact",
+        || {
+            let mut d = Scenario::new("c3-main").open();
+            let w = world(&mut d);
+            let tab = real_id("base-c3", "t_herdr_omp");
+            let says = |d: &mut Driver, word: &str| {
+                let view = json!({"word": word, "app": "omp", "seq": 9, "state": word});
+                send(
+                    d,
+                    json!({"seq": 90_000, "ev": "status", "terminal": tab, "status": view}),
+                );
+            };
+            says(&mut d, "blocked");
+            asks(&mut d, &tab, "blocked");
+            d.advance(Duration::from_millis(300));
+            says(&mut d, "working");
+            d.advance(Duration::from_millis(2_700));
+            says(&mut d, "blocked");
+            assert_eq!(w.since(&mut d), (0, 0, 0));
+            seconds(&mut d, 1);
+            assert_eq!(w.since(&mut d), (1, 0, 1));
+            seconds(&mut d, 20);
+            assert_eq!(w.since(&mut d), (0, 0, 0), "once");
+        },
+    );
+}
+
 /// AC-NOTIF-27, AC-NOTIF-28: one window, as large as what stands in it; the cross takes one away and opens nothing, the time
 /// stands still under the pointer, and with the last one the window, its view and its clock are gone.
 #[test]
@@ -455,6 +490,85 @@ fn a_window_that_was_taken_comes_back() {
             assert_eq!((w.since(&mut d).0, w.runs(&mut d)), (0, false));
             say(&mut d, "t_nvim", "four");
             assert_eq!((d.window_count(), w.since(&mut d).0), (2, 1));
+        },
+    );
+}
+
+/// AC-NOTIF-28: only windows that were taken one after the other count: one that went with its last notification begins anew.
+#[test]
+fn a_window_that_went_by_itself_is_none_that_was_taken() {
+    case(
+        "a_window_that_went_by_itself_is_none_that_was_taken",
+        Some("AC-NOTIF-28"),
+        "c3-main",
+        "interact",
+        || {
+            let mut d = Scenario::new("c3-main").open();
+            let w = world(&mut d);
+            for tab in ["t_update_ui_plan", "t_herdr_omp", "t_login_codex", "t_nvim"] {
+                say(&mut d, tab, "one");
+                take_window(&mut d, &w);
+                seconds(&mut d, 1);
+                assert_eq!((d.window_count(), w.since(&mut d)), (2, (1, 0, 1)), "{tab}");
+                seconds(&mut d, 8);
+                assert!(!w.runs(&mut d));
+            }
+        },
+    );
+}
+
+/// AC-NOTIF-07: where no window comes the desktop shows those that stood, and one that was still asked about is not lost.
+#[test]
+fn one_that_is_asked_about_outlives_the_window() {
+    case(
+        "one_that_is_asked_about_outlives_the_window",
+        Some("AC-NOTIF-07"),
+        "c3-main",
+        "interact",
+        || {
+            let mut d = Scenario::new("c3-main").open();
+            let w = world(&mut d);
+            say(&mut d, "t_update_ui_plan", "one");
+            d.cx.run_until_parked();
+            d.cx.update(|cx| {
+                w.own.update(cx, |own, cx| {
+                    let mut second = own.stack().notices()[0].toast.clone();
+                    second.id += 1;
+                    own.show(second, cx);
+                    own.give_up(cx);
+                })
+            });
+            let (own, desktop, _) = w.since(&mut d);
+            assert_eq!((own, desktop), (1, 1));
+        },
+    );
+}
+
+/// AC-NOTIF-28: the time of the others goes on when one is taken back.
+#[test]
+fn one_that_is_taken_back_leaves_the_time_of_the_others() {
+    case(
+        "one_that_is_taken_back_leaves_the_time_of_the_others",
+        Some("AC-NOTIF-28"),
+        "c3-main",
+        "interact",
+        || {
+            let mut d = Scenario::new("c3-main").open();
+            let w = world(&mut d);
+            say(&mut d, "t_update_ui_plan", "one");
+            seconds(&mut d, 1);
+            say(&mut d, "t_herdr_omp", "two");
+            seconds(&mut d, 6);
+            d.cx.update(|cx| {
+                w.own.update(cx, |own, cx| {
+                    let first = own.stack().notices()[0].toast.id;
+                    own.take(&[first], cx);
+                })
+            });
+            seconds(&mut d, 1);
+            assert_eq!(w.since(&mut d).0, 1);
+            seconds(&mut d, 1);
+            assert_eq!(w.since(&mut d).0, 0, "8 s after it came");
         },
     );
 }

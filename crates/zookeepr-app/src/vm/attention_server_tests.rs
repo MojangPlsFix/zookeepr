@@ -1,6 +1,6 @@
 //! The notifications of servers: a limit for each server, which is always named.
 
-use super::tests::{UBUNTU, attention, c3, facts, notifier, notify, session};
+use super::tests::{UBUNTU, asked, attention, c3, facts, notifier, notify, says, session};
 use super::*;
 use crate::vm::tabs::Harness;
 
@@ -36,7 +36,7 @@ fn a_server_that_invents_terminals_is_limited_as_a_whole() {
             }
             let listed = session(env, &terminal, Harness::Claude, None, "x", None);
             let event = attention(&terminal, AttentionReason::Done);
-            n.on_attention(env, &event, from_server(Some(&listed), now)).is_some()
+            asked(&mut n, env, &event, from_server(Some(&listed), now)).is_some()
         });
         raised.count()
     };
@@ -76,9 +76,7 @@ fn a_servers_notification_always_names_it() {
     let mut listed = session(SERVER, "t_2", Harness::Claude, Some(&"p".repeat(3_000)), "x", None);
     listed.env_label = LABEL.into();
     let event = attention("t_2", AttentionReason::Blocked);
-    let toast = n
-        .on_attention(SERVER, &event, from_server(Some(&listed), 0))
-        .expect("a toast");
+    let toast = asked(&mut n, SERVER, &event, from_server(Some(&listed), 0)).expect("a toast");
     let line = toast.attribution.expect("an attribution");
     assert!(line.ends_with(LABEL) && line.chars().count() < 80, "{line}");
     // This computer's own say it as they did.
@@ -93,22 +91,43 @@ fn a_servers_notification_always_names_it() {
 fn a_server_cannot_push_out_what_waits_for_a_listing() {
     let mut n = notifier();
     let blocked = |tab: &str| attention(tab, AttentionReason::Blocked);
-    assert_eq!(n.on_attention(UBUNTU, &blocked("t_updateuiplan"), facts(None, 0)), None);
+    n.on_attention(UBUNTU, &blocked("t_updateuiplan"), 0);
     for tab in 0..100 {
-        n.on_attention(SERVER, &blocked(&format!("t_{tab}")), from_server(None, 0));
+        n.on_attention(SERVER, &blocked(&format!("t_{tab}")), 0);
     }
-    assert_eq!(n.deferred.len(), 1 + DEFERRED);
-    assert_eq!(
-        n.deferred.last().map(|d| d.attention.terminal.as_str()),
-        Some("t_99"),
-        "its latest"
-    );
+    assert_eq!(n.watched.len(), 1 + WATCHED);
     let all = c3();
-    let toasts = n.retry_deferred(1, |env, a| {
-        let listed = all.iter().find(|s| s.env == env && s.tab == a.terminal.as_str());
-        Some(facts(listed, 1))
-    });
+    let toasts = n.look(
+        SETTLE_MS,
+        |_, _| (Now::Gone, false),
+        |env, tab, _| facts(all.iter().find(|s| s.env == env && s.tab == tab), SETTLE_MS),
+    );
     assert_eq!(toasts.len(), 1);
+}
+
+/// AC-SSH-38, AC-NOTIF-26: more agents of a server than its limit lets through wait for good: each is told once, as the limit
+/// has room again.
+#[test]
+fn the_agents_of_a_server_that_wait_are_all_told() {
+    let mut n = notifier();
+    let tabs: Vec<Session> = (0..13)
+        .map(|i| session(SERVER, &format!("t_{i}"), Harness::Claude, None, "x", None))
+        .collect();
+    for tab in &tabs {
+        n.on_attention(SERVER, &attention(&tab.tab, AttentionReason::Blocked), 0);
+    }
+    let waiting = says(Word::Blocked, 0);
+    let (mut now, mut told) = (0, Vec::new());
+    while let Some(wait) = n.next_due(now) {
+        now += wait;
+        let toasts = n.look(
+            now,
+            |_, _| (Now::Open(Some(&waiting)), false),
+            |_, tab, _| from_server(tabs.iter().find(|s| s.tab == tab), now),
+        );
+        told.push((now, toasts.len()));
+    }
+    assert_eq!(told, [(1_000, 10), (6_000, 1), (11_000, 1), (16_000, 1)]);
 }
 
 /// The limit of a terminal holds while others raise theirs.

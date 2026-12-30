@@ -180,6 +180,8 @@ fn a_mark_holds_until_the_tab_is_left_and_entered() {
 
 #[test]
 fn a_quiet_agent_stays_quiet_about_done_across_restart_and_resume() {
+    // The terminals as the app lists them.
+    let told = |inst: &Instance| TestApp::connect(inst).ok("terminal.list", json!({}))[0]["quiet"].clone();
     // AC-NOTIF-21, AC-CLI-45.
     let inst = instance();
     let clock = inst.clock();
@@ -187,6 +189,7 @@ fn a_quiet_agent_stays_quiet_about_done_across_restart_and_resume() {
     let (t, ctl) = agent(&inst, &["--quiet"]);
     show(&mut ui, OTHER);
     assert_eq!(row(&inst)["quiet"], true);
+    assert_eq!(told(&inst), true, "the app too");
     turn(&inst, &ctl, "done");
     assert_eq!((attention(&mut ui), seen(&inst)), (Vec::<String>::new(), false));
     report(&inst, &ctl, "blocked");
@@ -200,6 +203,7 @@ fn a_quiet_agent_stays_quiet_about_done_across_restart_and_resume() {
     let mut ui = app(&inst);
     show(&mut ui, OTHER);
     assert_eq!(row(&inst)["quiet"], true);
+    assert_eq!(told(&inst), true, "the app too");
     clock.advance(Duration::from_secs(6));
     turn(&inst, &ctl, "done");
     assert_eq!(attention(&mut ui), Vec::<String>::new());
@@ -209,6 +213,7 @@ fn a_quiet_agent_stays_quiet_about_done_across_restart_and_resume() {
     ui.ok("terminal.resume", json!({"id": t}));
     let resumed = self::ctl(&inst, &t, 1);
     assert_eq!(row(&inst)["quiet"], true);
+    assert_eq!(told(&inst), true, "the app too");
     clock.advance(Duration::from_secs(6));
     turn(&inst, &resumed, "done");
     assert_eq!(attention(&mut ui), Vec::<String>::new());

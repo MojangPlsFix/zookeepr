@@ -399,16 +399,12 @@ impl TrayApp {
                 .ok()
                 .flatten();
             let Some(request) = request else { return };
-            let gone = request.await;
-            if let Err(e) = &gone {
-                tracing::debug!("staying windowed in tray-only mode: {e:#}");
+            if let Err(e) = request.await {
+                tracing::debug!("not headless in tray-only mode: {e:#}");
             }
-            let now = if gone.is_ok() {
-                Display::None
-            } else {
-                Display::Connected
-            };
-            let _ = this.update(cx, |this, cx| this.switched(now, cx));
+            // Also when it was headless all the time, as after a device that could not be made: the next window asks for the
+            // display again, which costs nothing where it is still there.
+            let _ = this.update(cx, |this, cx| this.switched(Display::None, cx));
         })
         .detach();
     }

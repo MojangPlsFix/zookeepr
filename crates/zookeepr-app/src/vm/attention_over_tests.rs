@@ -2,7 +2,7 @@
 
 use zookeepr_proto::model::{AgentStatus, Completion, Reason};
 
-use super::tests::{UBUNTU, attention, c3, facts, notifier, notify};
+use super::tests::{UBUNTU, asked, attention, c3, facts, notifier, notify};
 use super::*;
 
 const A: &str = "t_updateuiplan";
@@ -35,7 +35,7 @@ fn raised(t: &str, reason: AttentionReason) -> (Notifier, u64) {
 fn add(n: &mut Notifier, t: &str, reason: AttentionReason) -> u64 {
     let all = c3();
     let session = all.iter().find(|s| s.tab == t).expect("session");
-    n.on_attention(UBUNTU, &attention(t, reason), facts(Some(session), 0))
+    asked(n, UBUNTU, &attention(t, reason), facts(Some(session), 0))
         .expect("toast")
         .id
 }

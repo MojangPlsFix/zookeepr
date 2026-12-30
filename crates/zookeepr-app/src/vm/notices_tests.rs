@@ -102,6 +102,16 @@ fn the_time_stands_still_under_the_pointer() {
     assert_eq!(stack.next_look(), Some(LIFE_MS));
 }
 
+/// Where no window comes those that stood are gone, and one that is still asked about comes with its answer.
+#[test]
+fn what_is_asked_about_outlives_those_that_stood() {
+    let mut stack = standing(2);
+    stack.ask(9);
+    stack.clear_standing();
+    assert!(stack.is_empty());
+    assert!(stack.answered(9));
+}
+
 /// Without a window no time passes, whatever was known of the pointer and of him, and it goes on with the next window.
 #[test]
 fn the_time_stands_still_without_a_window() {

@@ -93,6 +93,14 @@ pub const NOTIFY_BURST: u64 = 10;
 pub struct NotifyBudget(HashMap<String, (u64, u64)>);
 
 impl NotifyBudget {
+    /// When server `env` may raise the next one: at once, or when the first of those it has raised no longer counts.
+    pub fn next(&self, env: &str) -> u64 {
+        self.0
+            .get(env)
+            .filter(|(left, _)| *left == 0)
+            .map_or(0, |(_, since)| since + RATE_LIMIT_MS)
+    }
+
     /// Whether server `env` may raise one at `now_ms`, which is then taken from what it has left.
     pub fn take(&mut self, env: &str, now_ms: u64) -> bool {
         let (left, since) = self.0.get(env).copied().unwrap_or((NOTIFY_BURST, now_ms));

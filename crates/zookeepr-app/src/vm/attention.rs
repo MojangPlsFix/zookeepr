@@ -7,7 +7,9 @@
 //! - `notify` events (OSC 9/777, `zookeepr notify`) become toasts too, under the same limit of one toast per
 //!   terminal per `limits.notify_rate_limit_s`, counted from that terminal's last toast of either kind.
 //! - The end of a long command of the user's (`command_ended`) becomes one too (AC-NOTIF-23), under the same limits.
-//! - What an agent asks for or has done is told once it stood for [`SETTLE_MS`] ([`Notifier::hold`], AC-NOTIF-26).
+//! - What an agent asks for or has done is told once it stood for [`SETTLE_MS`] (AC-NOTIF-26). The daemon's event only says
+//!   where to look, as the daemon is silent for 5 s after one: what is told is the state that stands ([`Notifier::look`]),
+//!   and the limit puts it off instead of dropping it, so nobody who waits for good stays unheard.
 //! - `notify.show` says who shows a toast and plays its sound (`ui/root/toasts.rs`): zookeepr's own window ([`Card`],
 //!   `vm/notices.rs`), the desktop, or nobody.
 //! - `notify.show = "off"` raises none (AC-NOTIF-07), nor does the switch of its kind (AC-NOTIF-24); neither does a terminal whose tab is shown in the
@@ -24,7 +26,8 @@
 
 use std::collections::{HashMap, VecDeque};
 
-use zookeepr_proto::model::{StatusView, Style, Word};
+use zookeepr_proto::ids::TerminalId;
+use zookeepr_proto::model::{Completion, StatusView, Style, Word};
 use zookeepr_proto::notify::{Attention, AttentionReason, CommandEnded, Notify};
 
 use crate::vm::agents::{DOT, Session};
@@ -47,8 +50,11 @@ pub const RATE_LIMIT_MS: u64 = 5_000;
 pub const KEPT: usize = 64;
 /// An `attention` for a terminal the app does not list yet waits this long (ms) for its listing.
 pub const DEFER_MS: u64 = 10_000;
-/// At most this many `attention` events of an environment wait.
-const DEFERRED: usize = KEPT;
+/// At most this many terminals of an environment are watched.
+const WATCHED: usize = KEPT;
+/// So long after an `attention` the state of its terminal is watched: the daemon raises no other within its own limit, whatever
+/// it was that raised the first; and a moment more, as the two do not arrive equally fast.
+const WATCH_MS: u64 = RATE_LIMIT_MS + 1_000;
 /// `limits.notify_settle_s`, in ms: an agent that asks or is done for less than that is not told of.
 pub const SETTLE_MS: u64 = 1_000;
 /// The longest command a notification shows, in characters.
@@ -235,11 +241,36 @@ fn answered(kind: Kind, now: Now<'_>) -> bool {
     }
 }
 
-/// Whether an agent that raised `attention` a moment ago no longer asks for that, by what `now` says of its terminal. One
-/// that is not listed may not be listed yet.
-pub fn passed(attention: &Attention, now: Now<'_>) -> bool {
-    let known = attention.reason != AttentionReason::Unknown && matches!(now, Now::Open(_));
-    known && answered(Kind::of(attention.reason), now)
+/// What a terminal asks the user for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Asks {
+    /// What an event said, until the terminal's status is known.
+    Said(AttentionReason),
+    Blocked,
+    /// The result with this `completion_gen`.
+    Result(u32, AttentionReason),
+}
+
+impl Asks {
+    /// By its status; a finished turn of a `quiet` agent asks for nothing.
+    fn of(view: &StatusView, quiet: bool) -> Option<Asks> {
+        if view.status.word == Some(Word::Blocked) {
+            return Some(Asks::Blocked);
+        }
+        let reason = match view.status.result().filter(|_| !view.seen)? {
+            Completion::Error => AttentionReason::Error,
+            _ if quiet => return None,
+            _ => AttentionReason::Done,
+        };
+        Some(Asks::Result(view.status.completion_gen, reason))
+    }
+
+    fn reason(self) -> AttentionReason {
+        match self {
+            Asks::Said(reason) | Asks::Result(_, reason) => reason,
+            Asks::Blocked => AttentionReason::Blocked,
+        }
+    }
 }
 
 /// What the app knows when an event arrives.
@@ -329,14 +360,41 @@ struct Shown {
     stands: bool,
 }
 
-/// An `attention` that waits: to stand for a moment ([`Notifier::hold`]), or for its terminal to be listed.
+/// A terminal the daemon raised an `attention` for, while the daemon may be silent about the next one ([`WATCH_MS`]) or one
+/// is still to be told.
 #[derive(Clone, Debug)]
-struct Deferred {
+struct Watched {
     env: String,
-    attention: Attention,
+    terminal: TerminalId,
+    /// The last event.
     arrived_ms: u64,
-    /// It is not looked at before.
-    due_ms: u64,
+    /// What it asks for now, and since when.
+    asks: Option<Asks>,
+    since_ms: u64,
+    /// That was told, or is not to be.
+    told: bool,
+}
+
+impl Watched {
+    /// It asks for `asks` now.
+    fn note(&mut self, asks: Option<Asks>, now_ms: u64) {
+        if self.asks == asks {
+            return;
+        }
+        // The status that an event spoke of stands since the event.
+        if !matches!(self.asks, Some(Asks::Said(_))) {
+            self.since_ms = now_ms;
+            self.told = false;
+        }
+        self.asks = asks;
+    }
+
+    /// What is to be told; an error at once, as no agent goes on from one by itself.
+    fn waits(&self) -> Option<(AttentionReason, u64)> {
+        let reason = self.asks.filter(|_| !self.told)?.reason();
+        let settle = if reason == AttentionReason::Error { 0 } else { SETTLE_MS };
+        Some((reason, self.since_ms + settle))
+    }
 }
 
 /// The toasts raised so far: ids, the per-terminal limit for `notify`, and the click targets of recent toasts.
@@ -350,7 +408,7 @@ pub struct Notifier {
     shown: VecDeque<Shown>,
     /// Toasts that left `shown` and still stand somewhere.
     pushed_out: Vec<u64>,
-    deferred: Vec<Deferred>,
+    watched: Vec<Watched>,
     /// What the servers may still raise.
     servers: NotifyBudget,
 }
@@ -363,79 +421,116 @@ impl Notifier {
             last: HashMap::new(),
             shown: VecDeque::new(),
             pushed_out: Vec::new(),
-            deferred: Vec::new(),
+            watched: Vec::new(),
             servers: NotifyBudget::default(),
         }
     }
 
-    /// Whether an `attention` waits.
-    pub fn has_deferred(&self) -> bool {
-        !self.deferred.is_empty()
+    pub fn route(&self) -> Route {
+        self.route
     }
 
-    /// In how many ms the first `attention` that is held has stood for its moment; none that is due already, which waits
+    /// Whether there is something to look at.
+    pub fn watches(&self) -> bool {
+        !self.watched.is_empty()
+    }
+
+    /// In how many ms after the look at `now_ms` the next one has something to tell; none for what is due already, which waits
     /// for its tab to be listed.
     pub fn next_due(&self, now_ms: u64) -> Option<u64> {
-        let waits = self.deferred.iter().filter_map(|d| d.due_ms.checked_sub(now_ms));
-        waits.filter(|wait| *wait > 0).min()
+        let due = self.watched.iter().filter_map(|w| self.due(w));
+        due.filter_map(|at| at.checked_sub(now_ms))
+            .filter(|wait| *wait > 0)
+            .min()
     }
 
-    /// Whether `attention` waits for [`SETTLE_MS`] first: an agent may go on by itself in the next moment. An error is
-    /// told at once.
-    pub fn hold(&mut self, env: &str, attention: &Attention, now_ms: u64) -> bool {
-        let holds = attention.reason != AttentionReason::Error;
-        if holds {
-            self.defer(env, attention, now_ms, now_ms + SETTLE_MS);
-        }
-        holds
+    /// When what `watched` asks for may be told: when it has settled and the terminal's limit and its server's are over.
+    fn due(&self, watched: &Watched) -> Option<u64> {
+        let (_, settled) = watched.waits()?;
+        let last = self
+            .last
+            .get(&(watched.env.clone(), Some(watched.terminal.as_str().to_owned())));
+        Some(
+            settled
+                .max(last.map_or(0, |at| at + RATE_LIMIT_MS))
+                .max(self.servers.next(&watched.env)),
+        )
     }
 
-    fn defer(&mut self, env: &str, attention: &Attention, arrived_ms: u64, due_ms: u64) {
-        self.deferred
-            .retain(|d| !(d.env == env && d.attention.terminal == attention.terminal));
-        let mut waiting = self.deferred.iter().enumerate().filter(|(_, d)| d.env == env);
-        if let Some((first, _)) = waiting.next()
-            && waiting.count() + 1 == DEFERRED
+    /// The daemon's `attention` event in `env`: [`Self::look`] tells what stands there.
+    pub fn on_attention(&mut self, env: &str, attention: &Attention, now_ms: u64) {
+        let said = Asks::Said(attention.reason);
+        if let Some(w) = self
+            .watched
+            .iter_mut()
+            .find(|w| w.env == env && w.terminal == attention.terminal)
         {
-            self.deferred.remove(first);
+            w.arrived_ms = now_ms;
+            // The status tells a result from the one before; one that waits again looks the same.
+            if !matches!(w.asks, Some(Asks::Result(..))) {
+                (w.asks, w.since_ms, w.told) = (Some(said), now_ms, false);
+            }
+            return;
         }
-        self.deferred.push(Deferred {
+        let mut of_env = self.watched.iter().enumerate().filter(|(_, w)| w.env == env);
+        if let Some((first, _)) = of_env.next()
+            && of_env.count() + 1 == WATCHED
+        {
+            self.watched.remove(first);
+        }
+        self.watched.push(Watched {
             env: env.to_owned(),
-            attention: attention.clone(),
-            arrived_ms,
-            due_ms,
+            terminal: attention.terminal.clone(),
+            arrived_ms: now_ms,
+            asks: Some(said),
+            since_ms: now_ms,
+            told: false,
         });
     }
 
-    /// Delivers the deferred `attention` events that are due at `now_ms` and whose terminal is listed; `facts_of` reads the
-    /// facts of one event, none where its agent went on. Those still unlisted wait, until [`DEFER_MS`] passed.
-    pub fn retry_deferred<'a>(
+    /// The toasts for what stands at `now_ms`. `now` is what an environment says of a terminal, and whether its agent is quiet;
+    /// `facts_of` are the facts for a reason there. Nothing is told of a terminal the user watches as it begins to ask or when
+    /// it would be told. One that is not listed waits for that, up to [`DEFER_MS`].
+    pub fn look<'a, 'b>(
         &mut self,
         now_ms: u64,
-        mut facts_of: impl FnMut(&str, &Attention) -> Option<Facts<'a>>,
+        now: impl Fn(&str, &str) -> (Now<'a>, bool),
+        facts_of: impl Fn(&str, &str, AttentionReason) -> Facts<'b>,
     ) -> Vec<Toast> {
-        let waiting = std::mem::take(&mut self.deferred).into_iter();
-        let (due, later): (Vec<Deferred>, _) = waiting.partition(|d| d.due_ms <= now_ms);
-        self.deferred = later;
         let mut toasts = Vec::new();
-        for Deferred {
-            env,
-            attention,
-            arrived_ms,
-            ..
-        } in due
-        {
-            if now_ms.saturating_sub(arrived_ms) >= DEFER_MS {
-                continue;
+        for mut w in std::mem::take(&mut self.watched) {
+            let terminal = w.terminal.as_str();
+            // The reason of a newer daemon is told as it is said.
+            let unknown = w.asks == Some(Asks::Said(AttentionReason::Unknown));
+            if let (Now::Open(view), quiet) = now(&w.env, terminal)
+                && !unknown
+            {
+                let before = w.asks;
+                w.note(view.and_then(|view| Asks::of(view, quiet)), now_ms);
+                if w.asks != before
+                    && let Some((reason, _)) = w.waits()
+                {
+                    w.told = facts_of(&w.env, w.terminal.as_str(), reason).watched;
+                }
             }
-            let Some(facts) = facts_of(&env, &attention) else {
-                continue;
-            };
-            toasts.extend(self.on_attention(&env, &attention, facts));
-            // Unlisted again: it is there with its first arrival time.
-            let kept = self.deferred.last_mut();
-            if let Some(kept) = kept.filter(|d| d.env == env && d.attention == attention) {
-                kept.arrived_ms = arrived_ms;
+            if self.due(&w).is_some_and(|due| due <= now_ms)
+                && let Some((reason, _)) = w.waits()
+            {
+                let facts = facts_of(&w.env, w.terminal.as_str(), reason);
+                if facts.quiet() {
+                    w.told = true;
+                } else if let Some(session) = facts.session {
+                    if facts.server.is_none() || self.servers.take(&w.env, now_ms) {
+                        toasts.push(self.asked(&w, reason, session, facts));
+                        w.told = true;
+                    }
+                } else if now_ms.saturating_sub(w.arrived_ms.max(w.since_ms)) >= DEFER_MS {
+                    w.told = true;
+                }
+            }
+            let silent = now_ms.saturating_sub(w.arrived_ms) < WATCH_MS && !(unknown && w.told);
+            if silent || w.waits().is_some() {
+                self.watched.push(w);
             }
         }
         toasts
@@ -447,39 +542,26 @@ impl Notifier {
             .is_some_and(|&at| recent(at, now_ms))
     }
 
-    /// The toast for the daemon's `attention` event in `env`, unless toasts are off, the tab is watched or the
-    /// terminal had a toast less than 5 s ago. A terminal not listed yet defers the event until it is
-    /// ([`Self::retry_deferred`]).
-    pub fn on_attention(&mut self, env: &str, attention: &Attention, facts: Facts<'_>) -> Option<Toast> {
-        if facts.quiet() || self.limited(env, Some(attention.terminal.as_str()), facts.now_ms) {
-            return None;
-        }
-        let Some(session) = facts.session else {
-            self.defer(env, attention, facts.now_ms, facts.now_ms);
-            return None;
-        };
-        if facts.server.is_some() && !self.servers.take(env, facts.now_ms) {
-            return None;
-        }
+    fn asked(&mut self, watched: &Watched, reason: AttentionReason, session: &Session, facts: Facts<'_>) -> Toast {
         let payload = Payload {
-            sign: Some(match attention.reason {
+            sign: Some(match reason {
                 AttentionReason::Error => TabStatus::Error,
                 AttentionReason::Done => TabStatus::Done,
                 AttentionReason::Blocked | AttentionReason::Unknown => TabStatus::Blocked,
             }),
             drawn: None,
-            kind: Kind::of(attention.reason),
-            title: title(attention.reason, &sanitize_msg(&session.label)),
+            kind: Kind::of(reason),
+            title: title(reason, &sanitize_msg(&session.label)),
             body: body(session),
             attribution: Some(attribution(session, facts.server.is_some())),
         };
-        let toast = self.raise(env, Some(attention.terminal.as_str()), payload, facts);
-        if attention.reason == AttentionReason::Unknown
+        let toast = self.raise(&watched.env, Some(watched.terminal.as_str()), payload, facts);
+        if reason == AttentionReason::Unknown
             && let Some(shown) = self.shown.back_mut()
         {
             shown.waits = Kind::Notify;
         }
-        Some(toast)
+        toast
     }
 
     /// The toast for a `notify` event in `env`: its title (else the session's label, else the app name) and body,

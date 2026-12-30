@@ -605,6 +605,9 @@ pub struct TerminalInfo {
     /// The user pinned it ([`crate::terminal::TERMINAL_PIN`]).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pinned: bool,
+    /// `agent spawn --quiet`: a finished turn of its agent is not told of. A daemon that predates the field never says it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub quiet: bool,
     #[serde(flatten)]
     pub style: Style,
 }
