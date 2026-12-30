@@ -130,6 +130,10 @@ impl TerminalView {
             // The marks were read before their cells moved.
             self.refresh_find(cx);
         }
+        // The button to the newest line was drawn, or not, for where the view stood before that.
+        if self.is_back() != (self.covers.1 > 0.0) {
+            window.request_animation_frame();
+        }
         self.follow_drag(window, cx);
         let now = Instant::now();
         let held = self.render.as_ref().map_or(Ok(false), |r| r.holds(&self.term, now));
@@ -164,7 +168,9 @@ impl TerminalView {
                 Err(e) => return report(Err(e)),
             };
         }
-        frame.rows.extend(self.below.clone());
+        if let Some(below) = self.below.clone() {
+            render.add_below(&mut frame, below);
+        }
         self.schedule_hold(deadline, cx);
         let selection = match self.term.selection() {
             Ok(selection) => selection,

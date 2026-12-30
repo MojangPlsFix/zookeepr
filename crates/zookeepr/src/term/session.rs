@@ -727,7 +727,7 @@ impl Session {
         });
         match applied {
             Ok(()) => {
-                self.shared.streams().resized(size);
+                self.shared.streams().resized(vt, size);
                 true
             }
             Err(err) => {
