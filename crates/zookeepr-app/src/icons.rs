@@ -87,12 +87,12 @@ macro_rules! icons {
 agents! { icons
     /// cod-claude: the usage of Claude, an Anthropic account's, whether zookeepr has the agent or not.
     ClaudeUsage = "claude", '\u{ec82}';
+    /// cod-copilot: the usage of Copilot, a GitHub account's, the same.
+    CopilotUsage = "copilot", '\u{ec1e}';
     /// cod-openai: the usage of Codex, which is an OpenAI account's.
     OpenAi = "openai", '\u{ec81}';
     /// cod-terminal: a shell tab.
     Shell = "shell", '\u{ea85}';
-    /// The Copilot usage provider.
-    Copilot = "copilot", '\u{ec1e}';
     /// Windows' mark since Windows 11, four squares; the font has the slanted one before it.
     EnvWindows = "env_windows";
     EnvUbuntu = "env_ubuntu", '\u{f31b}';

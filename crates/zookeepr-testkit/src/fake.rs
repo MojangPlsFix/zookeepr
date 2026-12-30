@@ -66,7 +66,7 @@ impl FakeHarness {
             program: program.to_owned(),
         };
         for name in names {
-            if cfg!(windows) && matches!(*name, "pi" | "omp" | "opencode") {
+            if cfg!(windows) && matches!(*name, "pi" | "omp" | "opencode" | "copilot") {
                 fake.npm_shim(name);
             } else {
                 fake.exe(name);

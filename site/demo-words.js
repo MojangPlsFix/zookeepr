@@ -40,7 +40,8 @@ Demo.words = {
     "Codex",
     "omp",
     "Pi",
-    "OpenCode"
+    "OpenCode",
+    "Copilot"
   ],
   "toast_title_blocked": "{worktree} waits for you",
   "notice_place": "{project} · {env}",

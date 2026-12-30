@@ -152,7 +152,7 @@ fn harness_ids_round_trip() {
     for harness in Harness::ALL {
         assert_eq!(Harness::from_id(harness.id()), Some(harness));
     }
-    assert_eq!(Harness::from_id("copilot"), None);
+    assert_eq!(Harness::from_id("gemini"), None);
 }
 
 #[test]

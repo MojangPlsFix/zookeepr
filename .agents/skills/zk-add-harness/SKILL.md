@@ -1,7 +1,7 @@
 ---
 name: zk-add-harness
 description: >-
-  Add or retire a coding-agent harness (an `agent spawn` program such as Claude Code, Codex, omp, Pi or OpenCode): its one
+  Add or retire a coding-agent harness (an `agent spawn` program such as Claude Code, Codex, omp, Pi, OpenCode or Copilot): its one
   entry in the core, its one row in the app, its session hook, the fake that tests it, what to check against the real
   program, and how support ends without leaving anything on a user's machine. Use when adding, removing or changing
   support for a harness, or when the `harness-names` test-policy rule fails because code needs a fact about one.

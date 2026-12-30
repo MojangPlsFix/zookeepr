@@ -20,6 +20,7 @@ use super::update::version::Release;
 
 mod claude;
 mod codex;
+mod copilot;
 mod gone;
 mod omp;
 mod opencode;
@@ -56,6 +57,7 @@ table! {
     Omp = omp::SPEC,
     Pi = pi::SPEC,
     OpenCode = opencode::SPEC,
+    Copilot = copilot::SPEC,
     // The extra harness that proves the seam, played by `zk-fake-harness`: in no release build. Unit tests have it as a
     // retired one.
     #[cfg(any(feature = "test-hooks", test))]
@@ -150,6 +152,8 @@ pub enum Hook {
     TrustedHooksJson,
     /// zookeepr's extension file in the extension dir.
     Extension,
+    /// zookeepr's own file in the folder of hooks ([`super::hooks::ext::HOOKS_FILE`]).
+    HooksFile,
     /// zookeepr's plugin in a folder of its own, listed in `tui.jsonc` ([`super::hooks::plugin`]).
     TuiPlugin,
 }
@@ -486,7 +490,7 @@ fn words(items: &[&str]) -> Vec<String> {
     items.iter().map(|s| (*s).to_owned()).collect()
 }
 
-/// The launch of a harness that opens or creates the id given with `--session-id` (omp, Pi).
+/// The launch of a harness that opens or creates the id given with `--session-id` (omp, Pi, Copilot).
 fn session_id_launch(start: Start<'_>, _: &Options<'_>) -> Vec<String> {
     match start {
         Start::New { session, .. } => session.map_or_else(Vec::new, |id| words(&["--session-id", id])),

@@ -28,6 +28,10 @@ fn published(row: &Row, latest: &str) -> (&'static str, serde_json::Value) {
             "https://releases.openai.com/codex/channels/latest",
             json!({ "tag_name": latest }),
         ),
+        "copilot" => (
+            "https://api.github.com/repos/github/copilot-cli/releases/latest",
+            json!({ "tag_name": format!("v{latest}") }),
+        ),
         other => panic!("[[setup]] cannot publish {other}"),
     }
 }

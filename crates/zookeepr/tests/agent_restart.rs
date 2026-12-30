@@ -194,7 +194,7 @@ fn reported(inst: &Instance, t: &str) {
 #[test]
 fn every_harness_keeps_its_options_and_restrictions() {
     let inst = Instance::builder()
-        .fake_harnesses(&["claude", "codex", "omp", "pi", "opencode"])
+        .fake_harnesses(&["claude", "codex", "omp", "pi", "opencode", "copilot"])
         .build();
     let cwd = reports_codex(&inst);
     let sessions = inst.path("fake/sessions");
@@ -212,6 +212,12 @@ fn every_harness_keeps_its_options_and_restrictions() {
         ("pi", "pi", &["--model", "sonnet", "--no-tools"], &["--session", &file]),
         ("omp", "omp", &["--model", "opus", "--approval-mode", "write"], &[&omp]),
         ("opencode", "opencode", &["--agent", "plan"], &["--session", U]),
+        (
+            "copilot",
+            "copilot",
+            &["--model", "gpt-5", "--deny-tool", "shell(git push)"],
+            &["--session-id", U],
+        ),
     ] {
         let spawn = ["agent", "spawn", harness, "--cwd", &cwd, "--prompt", "hello", "--"];
         let spawned = ok(&inst, &[&spawn[..], options].concat());

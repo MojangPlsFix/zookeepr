@@ -4050,3 +4050,13 @@ row of the tree pressed last, which nothing shows, or the terminal behind a file
 - **Pinned tabs first is a rule of the core's model**, for every way a tab comes, moves or returns, and for a file that a build without pins wrote. An index on the other side is the nearest place, no error, as one past the end has always been.
 - **A tab opened again is in the worktree it was in.** It went by its shell's folder, so that one moved to another worktree, or whose shell stood elsewhere, came back somewhere else or in no list at all.
 - **What cannot be sent is not lost.** The Edit window stays with what was typed, and `Undo` can be done later.
+
+## Copilot is an agent (user, 2026-12-30)
+
+"also yes add copilot cli": GitHub's Copilot CLI has what the others have. The rest is by the agent, tried with 1.0.129 (`docs/research/agents.md` §2c).
+
+- **Last in the list, without a shortcut**, as OpenCode: nobody's keys move. It is called `Copilot`, as its usage is, with the same mark.
+- **Its status is its own word.** It writes OSC 7501, `done` too, and says of a question whether it is for permission or an answer. One gap: while it asks whether it may trust a folder that it does not know it says `idle`, and zookeepr does not guess from the screen.
+- **Its hook is a file of ours** beside the user's in its `hooks` folder, set up only after his yes. It says which session a tab shows after `/new` and for one typed by hand. Copilot also tells how it resumes (OSC 7577), but not for a config in another folder.
+- **What allows more never comes back**: no `--allow-…`, `--yolo` or `--autopilot`, though other agents get back what he typed. It asks once more instead. What takes access away comes back whole, or the agent is not started again. The command it reports itself for its resume is taken as it says.
+- **Its updates are those of its repository**, which its own updater reads, for every kind of install.

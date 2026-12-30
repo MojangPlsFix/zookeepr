@@ -44,8 +44,8 @@ pub const VARS_MARKER: &str = "__ZOOKEEPR_VARS_7f3a__";
 /// How a git of the user's reaches a server over SSH: his agent, and the program he chose.
 pub const GIT_VARS: [&str; 3] = ["SSH_AUTH_SOCK", "GIT_SSH_COMMAND", "GIT_SSH"];
 
-/// Where Copilot keeps its sign-in and its copy of the account's numbers (`usage::copilot`).
-pub const COPILOT_VARS: [&str; 3] = ["COPILOT_HOME", "COPILOT_CACHE_HOME", "XDG_CACHE_HOME"];
+/// Where Copilot keeps its copy of the account's numbers (`usage::copilot`).
+pub const COPILOT_VARS: [&str; 2] = ["COPILOT_CACHE_HOME", "XDG_CACHE_HOME"];
 
 /// The login environment's variables the daemon reads besides PATH: where the harnesses keep their config (their
 /// session hooks go there, D41), [`GIT_VARS`] and [`COPILOT_VARS`].

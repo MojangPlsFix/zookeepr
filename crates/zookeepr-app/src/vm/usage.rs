@@ -67,7 +67,7 @@ pub const fn provider_icon(provider: Provider) -> Icon {
         Provider::Claude => Icon::ClaudeUsage,
         Provider::Codex => Icon::OpenAi,
         // Only the providers of `Provider::ALL` are drawn.
-        Provider::Copilot | Provider::Unknown => Icon::Copilot,
+        Provider::Copilot | Provider::Unknown => Icon::CopilotUsage,
     }
 }
 
