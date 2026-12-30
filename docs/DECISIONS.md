@@ -4126,8 +4126,10 @@ repeat; then all were left out in silence. Amends "An agent typed by hand comes 
 - **One typed by hand keeps them behind the command it reports** (OSC 7577). zookeepr reads the options of the program that reports, once, when it does, and keeps them beside that command in the same private file; so it needs no hook. Where they cannot be repeated the shell comes back alone and says so.
 - **What a reported command allows beyond that was for one session** and is taken out: `--allow-…`, `--yolo` and the like, added folders, and a sandbox, an approval or a permission mode looser than the one the agent was started with. What its user typed at the start comes back as before, where the table lists it.
 - **Not seen**: what stands in environment variables or in a program's own settings, as before.
-- **Known gap** (Main, 2026-12-30): options that nobody could read are not known after a restart of the PC. That is an agent typed by hand whose command line is empty and which told nothing, or one behind a script. `Restart agent` refuses it; the restart of the PC brings it back
-  without them, for else every such tab would be a plain shell.
+- **Options that nobody could read are "unknown", not "none"** (Main, 2026-12-30; before, this was a known gap and silent). That is an agent typed by hand whose command line is empty and which told nothing, or one behind a script; every one typed by hand
+  when `tabs.json` cannot be read; and a tab whose agent was closed under alpha 7, which kept no word of its options. `Restart agent` refuses the first. After a restart of the PC, or opened again, the agent comes back all the same, since it waits for the user
+  anyway and else every such tab would be a plain shell. It has its usual options, and a line above it in its terminal says that zookeepr does not know the ones it was started with. What was typed under alpha 7 without a readable command line is not told apart
+  from one without options: alpha 7 wrote down neither.
 ## Windows finds the text cursor (user, 2026-12-30)
 
 "When I openup windows + v for clipboard manager the manager opens on some other monitor. In windows terminal this works just fine." zookeepr draws its cursor itself and told Windows of it only while an input method composed. How is by the agent.
@@ -4198,3 +4200,10 @@ The third review: with `CLAUDE_CONFIG_DIR` among the user's own variables every 
 - **The setup (session hook, plugin, Claude's skill) goes to the usual folder alone** and never by itself into one from a variable. There, without it: the state is shown as always, but for OpenCode 1, whose plugin tells it; an agent's own tab comes back
   with the conversation it was started with, or with the one the agent told itself (Codex, Copilot, omp, Pi). What is missing: after `/clear` or `/resume` a Claude tab comes back with the conversation before that, an OpenCode of a tab of its own starts anew, a Claude or OpenCode typed by hand leaves
   its shell alone, and Claude does not know zookeepr's commands unless told. Who wants them copies the `SessionStart` entry of `settings.json`, or `plugins/zookeepr-session`, and `skills/zookeepr` over; zookeepr does not update or remove such a copy.
+
+## Smaller things of the third review of alpha 8 (agent, 2026-12-30)
+
+- **Three more options take access away** and come back: `--untrusted-project` (omp), `--pure` (OpenCode 1) and `--sync-session` (Copilot). The `--help` of all six was compared with the tables; no other was missing.
+- **`terminal move --worktree` names a worktree as every other command does**, from where the caller is: `current` and `.` too. Until now it was read as from the tab that moves, so `current` answered ok and moved nothing.
+- **A worktree is not removed under an agent at work whose tab was moved away**: its program stays in the folder that goes, so the removal is refused as if the tab were there still. With `--force` the worktree goes and the agent is left alone: it is not that
+  worktree's any more. Taking a worktree or project off the list deletes no folder and asks nothing of it.

@@ -751,3 +751,28 @@ fn a_branch_names_its_worktree_right_after_the_core_started() {
     }
     assert_eq!(lists(started), 1);
 }
+
+/// `busy` (the table of AC-WTREE-19): the folder of an agent at work is not deleted because its tab was moved to another worktree.
+#[cfg(unix)]
+#[test]
+fn a_worktree_stays_while_an_agent_works_in_it_from_another_tab() {
+    let inst = instance();
+    project(&inst, "a");
+    let (left, other) = (create(&inst, "left", &[]), create(&inst, "other", &[]));
+    let (from, to) = (left["path"].as_str().unwrap(), other["path"].as_str().unwrap());
+    let script = r"printf '\033]7501;state=working\033\\'; exec cat";
+    let made = ok(&inst, &["terminal", "new", "--cwd", from, "--", "sh", "-c", script]);
+    let t = id(&made);
+    let works = || {
+        let list = ok(&inst, &["terminal", "list", "--worktree", to]);
+        (list[0]["status"]["word"] == "working").then_some(())
+    };
+    ok(&inst, &["terminal", "move", &t, "--worktree", to]);
+    wait_for("the agent at work", PATIENCE, works);
+    err(&inst, &["worktree", "remove", &id(&left)], "busy");
+    assert!(Path::new(from).is_dir());
+    // The other one goes with the tab, and a folder that stays asks nothing of it.
+    ok(&inst, &["worktree", "remove", &id(&left), "--force"]);
+    assert!(!Path::new(from).exists());
+    works().expect("it goes on");
+}

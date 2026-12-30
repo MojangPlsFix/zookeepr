@@ -359,7 +359,7 @@ impl Workspace {
     pub fn remove(&mut self, reference: &str, force: bool) -> Result<RemoveOutcome, ErrorBody> {
         let at = self.resolve(reference)?;
         for worktree in &self.projects[at].worktrees {
-            crate::term::control::removal_set(&self.terminals, &worktree.path, force)?;
+            crate::term::control::removal_set(&self.terminals, &worktree.path, |_| false, force)?;
         }
         let worktrees = &self.projects[at].worktrees;
         let terminals_closed: Vec<TermId> = self

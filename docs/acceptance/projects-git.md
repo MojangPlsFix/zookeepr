@@ -971,7 +971,7 @@ PLAN leaves the following points open. The criteria below fix them so they can b
   | The caller's own worktree, by `ZOOKEEPR_TERMINAL_ID` of a terminal in it | `caller_inside` | Yes |
   | The caller's own worktree, by cwd inside it with no terminal id | `caller_inside` | Yes |
   | A dirty worktree with 1 staged, 1 unstaged, 1 untracked and 1 conflicted file, without `--force` | `dirty_worktree`, `message` containing `1 staged`, `1 unstaged`, `1 untracked`, `1 conflicted` | — |
-  | A worktree with an agent displaying `working` or `blocked`, without `--force` (wire: `stop_busy`, checked after the rows above, so a dirty or locked refusal stops no agent; M3; also `worktree.hide` without `force`, consistency fix 2026-12-16) | `busy` | — |
+  | A worktree with an agent displaying `working` or `blocked`, in one of its tabs or in its folder from a tab that was moved to another worktree (`crates/zookeepr/tests/cli_worktree.rs::a_worktree_stays_while_an_agent_works_in_it_from_another_tab`), without `--force` (wire: `stop_busy`, checked after the rows above, so a dirty or locked refusal stops no agent; M3; also `worktree.hide` without `force`, consistency fix 2026-12-16) | `busy` | — |
 
   After every refusal:
   - the worktree's `tree_digest` is unchanged;

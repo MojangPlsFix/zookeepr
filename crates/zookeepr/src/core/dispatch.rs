@@ -691,7 +691,7 @@ fn on_request(conn: &mut Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
         },
         Method::TerminalReopen => terminal(req, TermOp::Reopen),
         Method::TerminalAttach => terminal(req, TermOp::Attach),
-        Method::TerminalUpdate => terminal(req, TermOp::Update),
+        Method::TerminalUpdate => terminal(req, |params| TermOp::Update(params, caller(conn))),
         Method::TerminalResume => terminal(req, TermOp::Resume),
         Method::CoreResumeAll => Action::Terminal {
             id: req.id,

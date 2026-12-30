@@ -712,9 +712,10 @@ pub struct TerminalRec {
     #[serde(skip)]
     pub style: Style,
     /// Those of the user's own variables that move a harness's folder, as its program was started with them: its agent finds
-    /// its conversation by them, whatever they are now. Empty where none was set. Kept in `marks.json`.
+    /// its conversation by them, whatever they are now. Empty where none was set, `None` where nobody knows. Kept in
+    /// `marks.json`.
     #[serde(skip)]
-    pub folders: Named,
+    pub folders: Option<Named>,
 }
 
 /// Model change events (`upsert` / `remove` of kind `project` or `worktree`).

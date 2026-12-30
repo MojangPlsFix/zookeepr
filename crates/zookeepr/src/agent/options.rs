@@ -30,7 +30,7 @@ pub enum Arg {
 /// The options that take access away, in every harness's spelling. One that cannot be repeated whole ([`keep`]) leaves
 /// no resume at all: the agent would come back with more access than the user gave it. Environment variables in front
 /// of the command are not seen; an alias is, as the program's own arguments.
-const RESTRICTS: [&str; 62] = [
+const RESTRICTS: [&str; 65] = [
     "--disallowedTools",
     "--disallowed-tools",
     "--tools",
@@ -93,6 +93,9 @@ const RESTRICTS: [&str; 62] = [
     "--no-custom-instructions",
     "--max-ai-credits",
     "--additional-content-exclusion-policies",
+    "--pure",
+    "--sync-session",
+    "--untrusted-project",
 ];
 /// The options that give more access, in every harness's spelling. A program that reports how it is resumed names what its
 /// user allowed for one session among them; only what the agent was started with comes back ([`added`]).
@@ -225,10 +228,20 @@ pub fn are_told(options: &[String]) -> bool {
     options.last().is_some_and(|last| last == TOLD)
 }
 
-/// `options`, no longer known to be all of them.
-pub fn untold(mut options: Vec<String>) -> Vec<String> {
-    options.retain(|option| option != TOLD);
+/// Stands behind the options of an agent that has others too, for all anybody knows: its command line could not be read, or
+/// what was written down of it could not. [`keep`] leaves it out.
+const UNKNOWN: &str = "--zookeepr-unknown";
+
+/// `options`, not known to be all of them.
+pub fn unknown(mut options: Vec<String>) -> Vec<String> {
+    options.retain(|option| option != TOLD && option != UNKNOWN);
+    options.push(UNKNOWN.to_owned());
     options
+}
+
+/// Whether `options` may lack some that the agent was started with.
+pub fn are_unknown(options: &[String]) -> bool {
+    options.last().is_some_and(|last| last == UNKNOWN)
 }
 
 /// The most arguments that come back, and the longest of them.
@@ -327,8 +340,8 @@ pub fn launched(harness: Harness, argv: &[String], is_dir: &dyn Fn(&str) -> bool
 }
 
 /// What a resume of that tab repeats, or why it does not come back at all ([`unrepeatable`]). One that was started with nothing
-/// but flags is started with them again, whatever they say. A tab opened again has no command when there was nothing to
-/// repeat.
+/// but flags is started with them again, whatever they say. Without any command, as in the note that alpha 7 kept of a closed
+/// tab, nobody knows them: it comes back with none and is told so.
 pub fn repeated(harness: Harness, argv: &[String], is_dir: &dyn Fn(&str) -> bool) -> Result<Vec<String>, &'static str> {
     if argv.is_empty() {
         return Ok(Vec::new());

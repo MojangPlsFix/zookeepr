@@ -573,3 +573,64 @@ fn an_agent_no_longer_supported_leaves_its_shell_with_a_word() {
     });
     assert_eq!(launches(&inst, &t).len(), 1, "no agent was started");
 }
+
+/// Whether the terminal says that nobody knows the options of its agent.
+fn says_unknown(inst: &Instance, t: &str) -> bool {
+    let read = ok(inst, &["terminal", "read", t]);
+    let text = read["text"].as_str().unwrap().replace('\n', " ");
+    text.contains("could not read which ones")
+}
+
+/// Options that nobody could read are not taken for none: the agent comes back with its usual ones and its terminal says so.
+/// That is one behind a script, and every one when `tabs.json`, where they are written down, cannot be read.
+#[test]
+fn an_agent_whose_options_nobody_knows_comes_back_and_says_so() {
+    // AC-RESUME-51
+    let inst = Instance::builder().fake_harnesses(&["claude"]).build();
+    inst.fake().plan("[default]\nscript = \"typed.zkfake\"\n");
+    inst.fake().script(
+        "typed.zkfake",
+        &format!("session hook {U}\nemit 7501 state=idle app=claude-code\nwait ctl\n"),
+    );
+    inst.start_daemon_direct();
+    TestApp::connect(&inst).set_up_agents();
+    let dir = inst.path("src/w");
+    inst.add_folder(&dir);
+    let claude = inst.path("fakebin/claude");
+    let wrapper = inst.path("wrapped");
+    std::fs::write(
+        &wrapper,
+        format!("#!/bin/sh\n'{}' --disallowedTools Bash\n:\n", claude.display()),
+    )
+    .unwrap();
+    let t = ok(&inst, &["terminal", "new", "--cwd", dir.to_str().unwrap()]);
+    let t = t["id"].as_str().unwrap();
+    ok(&inst, &["terminal", "send", t, &format!("sh '{}'", wrapper.display())]);
+    let known = || record(&inst, t)["typed_agent"]["session_id"] == U;
+    wait_for("the agent on the record", PATIENCE, || known().then_some(()));
+
+    let back = |n: usize| {
+        let launch = wait_for("the resume", PATIENCE, || launches(&inst, t).get(n).cloned());
+        assert_eq!(argv(&launch), ["claude", "--resume", U]);
+        // Its own hook, which reads its command line again.
+        wait_for("its options read", PATIENCE, || {
+            kept_options(&inst, t).is_null().then_some(())
+        });
+    };
+    lose(&inst);
+    back(1);
+    assert!(says_unknown(&inst, t));
+    // Now they are known: there are none.
+    ok(&inst, &["core", "stop"]);
+    inst.start_daemon_direct();
+    back(2);
+    assert!(!says_unknown(&inst, t));
+
+    ok(&inst, &["core", "stop"]);
+    for name in ["tabs.json", "tabs.json.bak"] {
+        std::fs::write(inst.state().join(name), r#"{"version":99}"#).unwrap();
+    }
+    inst.start_daemon_direct();
+    back(3);
+    assert!(says_unknown(&inst, t));
+}

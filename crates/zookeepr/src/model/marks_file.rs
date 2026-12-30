@@ -47,10 +47,17 @@ fn worktrees(ws: &Workspace) -> impl Iterator<Item = (&EnvPath, &Style)> {
         .filter(|(_, style)| **style != Style::default())
 }
 
-fn terminals(ws: &Workspace) -> impl Iterator<Item = (&TermId, &Style, bool, &Named)> {
+fn terminals(ws: &Workspace) -> impl Iterator<Item = (&TermId, &Style, bool, Option<&Named>)> {
     let all = ws.terminals.iter().chain(ws.closed.iter().map(|note| &note.terminal));
-    all.map(|rec: &TerminalRec| (&rec.id, &rec.style, rec.pinned, &rec.folders))
-        .filter(|(_, style, pinned, folders)| *pinned || **style != Style::default() || !folders.is_empty())
+    all.map(|rec: &TerminalRec| {
+        (
+            &rec.id,
+            &rec.style,
+            rec.pinned,
+            rec.folders.as_ref().filter(|folders| !folders.is_empty()),
+        )
+    })
+    .filter(|(_, style, pinned, folders)| *pinned || **style != Style::default() || folders.is_some())
 }
 
 /// Whether the file of `next` differs from that of `before`.
@@ -74,9 +81,18 @@ impl Marks {
                     id: id.clone(),
                     style: style.clone(),
                     pinned,
-                    folders: folders.clone(),
+                    folders: folders.cloned().unwrap_or_default(),
                 })
                 .collect(),
+        }
+    }
+
+    /// Those of a workspace without the file.
+    pub(super) fn none() -> Marks {
+        Marks {
+            version: SCHEMA.current,
+            worktrees: Vec::new(),
+            terminals: Vec::new(),
         }
     }
 
@@ -90,10 +106,12 @@ impl Marks {
         }
         let notes = ws.closed.iter_mut().map(|note| &mut note.terminal);
         for rec in ws.terminals.iter_mut().chain(notes) {
+            // What says nothing of them had none.
+            rec.folders = Some(Named::new());
             if let Some(held) = self.terminals.iter().find(|held| held.id == rec.id) {
                 rec.style.clone_from(&held.style);
                 rec.pinned = held.pinned;
-                rec.folders.clone_from(&held.folders);
+                rec.folders = Some(held.folders.clone());
             }
         }
     }
