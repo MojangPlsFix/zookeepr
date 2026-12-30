@@ -120,6 +120,11 @@ impl Rows {
         (above, self.flag(y, GhosttyRowData_GHOSTTY_ROW_DATA_WRAP_CONTINUATION))
     }
 
+    /// Whether row `y` may go on with the line above: that one was wrapped, or is full, as before the first character here.
+    pub fn follows(self, y: u32) -> bool {
+        self.marked(y).0 || y > 0 && self.cell(self.cols - 1, y - 1).0
+    }
+
     /// Whether row `y` goes on with the line above without a gap.
     pub fn joins(self, y: u32) -> bool {
         if self.marked(y) != (true, true) {

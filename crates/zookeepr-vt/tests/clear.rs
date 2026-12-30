@@ -76,7 +76,25 @@ fn a_console_that_draws_the_line_again_keeps_all_of_it() {
         let mut t = terminal(&format!("{}{PROMPT}{typed}", lines(20)));
         assert_eq!(cleared(&mut t, Keep::Typed), (left.to_owned(), cursor, 0), "{typed:?}");
         assert_eq!(t.typed_height().unwrap(), height, "{typed:?}");
+        assert!(t.in_typed_line().unwrap(), "{typed:?}");
     }
+}
+
+/// AC-VT-35: what cmd's programs print looks typed, as it marks no command. It stands in lines of its own.
+#[test]
+fn output_behind_an_unmarked_command_is_no_typed_line() {
+    for (typed, line) in [
+        ("dir\r\n", false),
+        ("dir\r\none\r\ntwo", false),
+        ("copy one.txt two.txt\r\none", false),
+        ("eighteen.character", true),
+        ("eighteen.character\r\n", true),
+        ("eighteen.character\r\none\r\n", false),
+    ] {
+        let t = terminal(&format!("{}{PROMPT}{typed}", lines(9)));
+        assert_eq!(t.in_typed_line().unwrap(), line, "{typed:?}");
+    }
+    assert!(!terminal("$ dir").in_typed_line().unwrap(), "no marks");
 }
 
 /// AC-VT-35: ConPTY keeps the row of its cursor alone.
