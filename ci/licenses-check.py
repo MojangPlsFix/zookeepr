@@ -15,8 +15,9 @@ Rules (docs/acceptance/usage-build.md):
   allowlist-sync    D19        about.toml `accepted` equals deny.toml `[licenses].allow`
   herdr-headers     AC-LIC-08  the .rs files under crates/ whose header says `Derived from herdr-<app|core>` are exactly the
                                "Herdr-derived files" list of THIRD-PARTY-NOTICES (about.hbs)
-  nested-texts      AC-LIC-05  a licence or notice file that a crate of THIRD-PARTY-NOTICES ships beside its own licence is
-                               in THIRD-PARTY-NOTICES or licenses/, or listed in ci/licence-files-skipped.txt with why not
+  nested-texts      AC-LIC-05  a licence or notice file that a crate of THIRD-PARTY-NOTICES ships beside its own licence, and
+                               a <copyright> block of an XML file there that is not MIT's, is in THIRD-PARTY-NOTICES or
+                               licenses/, or listed in ci/licence-files-skipped.txt with why not
   zig-deps          AC-LIC-05  every package of deps/libghostty-vt.txt (in the fetched libghostty-vt source, when present)
                                has a licence text in licenses/libghostty-vt-deps/
 M4.O1 adds the Orca rule, notices-cover-tree stays with its own task.
@@ -51,6 +52,8 @@ OWN_LICENCE = re.compile(
     re.I,
 )
 SKIPPED = "ci/licence-files-skipped.txt"
+# A protocol's copyright block with this grant is MIT, the licence its crate is listed under.
+MIT_GRANT = "Permission is hereby granted, free of charge"
 
 errors: list[str] = []
 
@@ -124,15 +127,22 @@ def version_tuple(version: str) -> tuple[int, ...]:
     return tuple(int(x) for x in m.groups()) if m else ()
 
 
-def nested_texts(crate: Path) -> list[str]:
-    """The licence files of `crate` beside its own at its top, as paths in it."""
+def nested_texts(crate: Path) -> list[tuple[str, str]]:
+    """What `crate` ships beside its own licence, each as its path in the crate and the text: licence files, and the
+    copyright blocks of protocol descriptions (XML) that are not MIT's."""
     found = []
     for folder, _, files in os.walk(crate):
         top = Path(folder) == crate
         for name in files:
             path = (Path(folder) / name).relative_to(crate).as_posix()
             if LICENCE_NAME.search(name) and not name.endswith((".rs", ".a")) and not (top and OWN_LICENCE.match(name)):
-                found.append(path)
+                found.append((path, (crate / path).read_text(encoding="utf-8", errors="replace")))
+            elif name.endswith(".xml"):
+                xml = (crate / path).read_text(encoding="utf-8", errors="replace")
+                for block in re.findall(r"<copyright>(.*?)</copyright>", xml, re.S):
+                    text = html.unescape(block.replace("<![CDATA[", "").replace("]]>", ""))
+                    if MIT_GRANT not in " ".join(text.split()):
+                        found.append((path, text))
     return sorted(found)
 
 
@@ -156,13 +166,13 @@ def check_nested_texts(sums: dict[str, str]) -> None:
     ours = [" ".join(text.split()) for text in ours]
     for name, version in sorted(set(listed) & sources.keys()):
         crate = sources[name, version]
-        for path in nested_texts(crate):
+        for path, text in nested_texts(crate):
             key = f"{name}/{path}"
             matches = [p for p in skipped if fnmatch.fnmatchcase(key, p)]
             used.update(matches)
             if matches:
                 continue
-            text = " ".join((crate / path).read_text(encoding="utf-8", errors="replace").split())
+            text = " ".join(text.split())
             if not any(text in one for one in ours):
                 err(rule, f"{name} {version} ships {path}: copy it to licenses/ and name it in about.hbs, "
                           f"or list it in {SKIPPED} with why it needs none")

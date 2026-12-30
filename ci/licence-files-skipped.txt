@@ -1,4 +1,5 @@
-# Licence files that crates of THIRD-PARTY-NOTICES ship beside their own licence and that need no copy in licenses/
+# Licence files that crates of THIRD-PARTY-NOTICES ship beside their own licence, and protocol descriptions (XML) with a
+# copyright block that is not MIT's, that need no copy in licenses/
 # (`just licenses-check`, rule nested-texts). `<crate>/<path in the crate> <why>`; `*` matches any text, no version is
 # named. A new such file fails the check: copy its text to licenses/ and name it in about.hbs, or list it here.
 
@@ -25,6 +26,7 @@ fontdb/tests/*  fonts of its tests
 ttf-parser/tests/*  fonts of its tests
 tiff/tests/*  images of its tests
 gpui/examples/*  a picture of an example
+wayland-scanner/tests/*  a protocol of its tests
 freetype-sys/freetype2/*  FreeType is not linked into the app
 self_cell/LICENSE-GPLv2  the other licence; taken under Apache-2.0
 # CC0 asks for no notice.
@@ -32,3 +34,12 @@ hayro-interpret/assets/CGATS_LICENSE.txt  CC0
 hayro-jpeg2000/assets/LICENSE.txt  CC0
 # Named above with its twin, or in another copy.
 futures-lite/LICENSE-THIRD-PARTY  the text of licenses/crates/atomic-waker-third-party.txt
+# Wayland protocols of which the app has no code: the crates generate all of them, the linker keeps what is used.
+wayland-protocols-wlr/wlr-protocols/unstable/wlr-data-control-unstable-v1.xml  not used
+wayland-protocols-wlr/wlr-protocols/unstable/wlr-foreign-toplevel-management-unstable-v1.xml  not used
+wayland-protocols-wlr/wlr-protocols/unstable/wlr-gamma-control-unstable-v1.xml  not used
+wayland-protocols-wlr/wlr-protocols/unstable/wlr-input-inhibitor-unstable-v1.xml  not used
+wayland-protocols-wlr/wlr-protocols/unstable/wlr-output-management-unstable-v1.xml  not used
+wayland-protocols/protocols/staging/ext-data-control/ext-data-control-v1.xml  not used
+wayland-protocols/protocols/staging/ext-foreign-toplevel-list/ext-foreign-toplevel-list-v1.xml  not used
+wayland-protocols/protocols/staging/ext-workspace/ext-workspace-v1.xml  not used

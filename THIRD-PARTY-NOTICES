@@ -42,6 +42,12 @@ projects, and the licence each comes under:
 - d3-shape (ISC): licenses/merman/d3-shape-ISC.txt
 - ego-tree, in the crate roxmltree (ISC): licenses/merman/roxmltree-ego-tree-ISC.txt
 
+Wayland protocol descriptions from which code in zookeepr-app (Linux) is generated, in the crates wayland-protocols and
+wayland-protocols-wlr, under HPND-sell-variant:
+- wlr layer shell: licenses/wayland/wlr-layer-shell-HPND-sell-variant.txt
+- text input, version 3: licenses/wayland/text-input-v3-HPND-sell-variant.txt
+- pointer gestures: licenses/wayland/pointer-gestures-HPND-sell-variant.txt
+
 Further notices that crates ship beside their own licence:
 - The list of HTML character names in htmlize, by WHATWG (CC BY 4.0, or BSD-3-Clause where it is part of source code),
   in zookeepr-app: licenses/crates/htmlize-entities-WHATWG.txt
