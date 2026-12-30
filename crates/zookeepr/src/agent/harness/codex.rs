@@ -29,6 +29,7 @@ pub(super) const SPEC: Spec = Spec {
     uuid_sessions: true,
     unrecorded: Unrecorded::Latest,
     transcript: None,
+    folder_vars: &["CODEX_HOME", "CODEX_SQLITE_HOME"],
     hook: Some((Hook::TrustedHooksJson, hook_dir)),
     packages: &["@openai/codex"],
     own_version: None,

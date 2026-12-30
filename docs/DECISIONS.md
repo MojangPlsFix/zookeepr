@@ -4172,3 +4172,20 @@ The second round of the review of alpha 8 found words lost and files left behind
   lines with the same text could be taken for it. The lines around it are now put in the order of the view first; its newline is a change of its own.
 - **Lines are taken as the view shows them or not at all** (round 3). Where git, with the endings, holds other lines for the ones that stayed than the view does, `+` and `−` refuse and say to take the whole file. Before, a part was taken and
   the rest left without a word. A seeded walk against real git compares the index with the view.
+
+## An agent comes back in the folders it was started with (agent, 2026-12-30)
+
+The third review: with `CLAUDE_CONFIG_DIR` among the user's own variables every Claude tab came back as a new, empty session after a restart of the PC. The program had the variable, the look for its conversation had not.
+
+- **Each terminal has the folder variables of its harness written down** at its start (`TerminalRec::folders`, in `marks.json`), and what brings its agent back sets the same ones again. So an account of its own per project works, and a variable that is
+  changed or taken away while agents run takes no conversation from them: each stays where it began, and new tabs have the new folder. A shell that comes back without an agent has the variables of now, one that brings its agent back those it had.
+- **One place finds them**: `resumer/folders.rs` for a terminal that comes back, `Setup::terminal_roots` for the folders that a set of variables means. It looks in the folders of the start, then in those of now, then in the login shell's: `.zshrc` may
+  set the same variable and has the last word there. Which variables count is in the harness table (`Spec::folder_vars`), from the programs' own code; a test holds the table against the code that reads them, and another starts every harness with them.
+- **No empty session by mistake**: when the folder it was started with is not there at all (another disk), the harness is asked to resume and says itself what it misses; the tab then stops with that.
+- **What else looks into such a folder**, checked one by one:
+  - The status line was wrong too: zookeepr's passed on the user's own from the usual folder. It is the one of the agent's folder now.
+  - Usage is that of the login's account. What Claude tells from another folder was left out already, so two accounts are never mixed; the other one's numbers are not shown.
+  - Versions and updates read the release channel in the usual folder: the program is one for all of them. Titles come from the terminal and need no folder.
+- **The setup (session hook, plugin, Claude's skill) goes to the usual folder alone** and never by itself into one from a variable. There, without it: the state is shown as always, but for OpenCode 1, whose plugin tells it; an agent's own tab comes back
+  with the conversation it was started with, or with the one the agent told itself (Codex, Copilot, omp, Pi). What is missing: after `/clear` or `/resume` a Claude tab comes back with the conversation before that, an OpenCode of a tab of its own starts anew, a Claude or OpenCode typed by hand leaves
+  its shell alone, and Claude does not know zookeepr's commands unless told. Who wants them copies the `SessionStart` entry of `settings.json`, or `plugins/zookeepr-session`, and `skills/zookeepr` over; zookeepr does not update or remove such a copy.

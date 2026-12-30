@@ -7,6 +7,7 @@ use std::fmt;
 use std::str::FromStr;
 
 use crate::slug::slug;
+use crate::variables::Named;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::ids::{ProjectId, WorktreeId};
@@ -710,6 +711,10 @@ pub struct TerminalRec {
     /// Kept in `marks.json`, not with the record.
     #[serde(skip)]
     pub style: Style,
+    /// Those of the user's own variables that move a harness's folder, as its program was started with them: its agent finds
+    /// its conversation by them, whatever they are now. Empty where none was set. Kept in `marks.json`.
+    #[serde(skip)]
+    pub folders: Named,
 }
 
 /// Model change events (`upsert` / `remove` of kind `project` or `worktree`).

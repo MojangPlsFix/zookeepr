@@ -3,6 +3,7 @@
 //! it; the decision is [`super::inject`].
 
 use std::io::Read;
+use std::path::Path;
 
 use zookeepr_proto::msg::ClaudeUsage;
 
@@ -22,15 +23,15 @@ fn read(path: &Here) -> Option<String> {
     Some(text)
 }
 
-/// The `--settings` value of a Claude launch in `cwd` under this process's instance layout, `None` when none is
+/// The `--settings` value of a Claude launch in `cwd` with the config folder `config` under this process's instance layout, `None` when none is
 /// to be added (switches off, a statusline the user or repo owns, no way to locate the executable).
-pub fn settings(switches: &ClaudeUsage, cwd: Option<&str>) -> Option<String> {
+pub fn settings(switches: &ClaudeUsage, config: &Path, cwd: Option<&str>) -> Option<String> {
     if !(switches.enabled && switches.statusline) {
         return None;
     }
     let layout = crate::layout::resolve_current().ok()?;
     let exe = crate::serving::exe(&layout.state);
-    let user = read(&Here::users(layout.providers.claude.join("settings.json")));
+    let user = read(&Here::users(config.join("settings.json")));
     // The folder is a repository's, and so are the links in it.
     let project = |file: &str| read(&Here::inside(cwd?, file).ok()?);
     let project_text = project(".claude/settings.json");

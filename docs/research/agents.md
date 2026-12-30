@@ -306,6 +306,19 @@ Node's `process.title`, which leaves `pi` and nothing but zero bytes, so its ext
 (19.4.1), Pi (1.7.0) and Codex (0.176.0, not on Windows) also report how to resume themselves over OSC 7577, which
 takes precedence: those come back with what they chose to report.
 
+### 2e. Folders (checked 2026-12-30)
+
+The variables that move where a program keeps its settings, its login or its conversations, as its own code names them (`Spec::folder_vars`); `HOME` moves all of them.
+
+| Harness | Variables |
+|---|---|
+| Claude Code (2.1.358) | `CLAUDE_CONFIG_DIR`: everything, transcripts under `projects/` too; `~` is not expanded, and `.claude.json` moves into it |
+| Codex (0.180.0) | `CODEX_HOME`: everything; `CODEX_SQLITE_HOME`: its database |
+| omp | `PI_CODING_AGENT_DIR`, `PI_CONFIG_DIR` (the name of its folder), `PI_CODING_AGENT_SESSION_DIR`, `XDG_DATA_HOME`, `XDG_STATE_HOME` |
+| Pi | `PI_CODING_AGENT_DIR`, `PI_CODING_AGENT_SESSION_DIR` |
+| OpenCode (1.19.6) | `OPENCODE_CONFIG_DIR`, `XDG_CONFIG_HOME`: settings and plugins; `XDG_DATA_HOME`, `XDG_STATE_HOME`, `OPENCODE_DB`: conversations and login |
+| Copilot | `COPILOT_HOME`: everything |
+
 ### 3. Agent launch
 
 `HarnessSpec` is a static table in code, not user config in v1:

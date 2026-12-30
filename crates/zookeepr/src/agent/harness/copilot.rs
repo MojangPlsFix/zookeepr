@@ -35,6 +35,7 @@ pub(super) const SPEC: Spec = Spec {
     uuid_sessions: true,
     unrecorded: Unrecorded::Invalid,
     transcript: None,
+    folder_vars: &["COPILOT_HOME"],
     hook: Some((Hook::HooksFile, hook_dir)),
     packages: &["@github/copilot"],
     own_version: Some(own_version),

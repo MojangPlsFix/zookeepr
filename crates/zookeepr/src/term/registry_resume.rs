@@ -2,6 +2,7 @@
 //! the undo of a start whose program does not spawn.
 
 use zookeepr_proto::model::{TermState, TerminalRec};
+use zookeepr_proto::variables::Named;
 
 use crate::status;
 
@@ -22,14 +23,14 @@ pub(super) struct Taken {
 }
 
 impl Taken {
-    /// Makes `stored` the running record of the start decided on `rec`, whose program `argv` starts at `size`:
+    /// Makes `stored` the running record of the start decided on `rec`, whose program `argv` starts at `size` with the harness `folders`:
     /// with `rec`'s kind, retry state, ambiguity label and hand-typed agent, and without an earlier run's process
     /// and what is over of its program's status. `None`, `stored` unchanged, when it left the state
     /// `rec` was read in (a stop or close came first).
     pub(super) fn take(
         stored: &mut TerminalRec,
         rec: &TerminalRec,
-        argv: &[String],
+        (argv, folders): (&[String], &Named),
         size: (u16, u16),
         runs: Runs,
         now_ms: u64,
@@ -40,6 +41,7 @@ impl Taken {
         let before = stored.clone();
         stored.kind.clone_from(&rec.kind);
         stored.argv = argv.to_vec();
+        stored.folders.clone_from(folders);
         stored.size = size;
         stored.state = TermState::Running;
         stored.pid_start = None;
@@ -69,6 +71,7 @@ impl Taken {
         }
         restore(&mut stored.kind, &before.kind, &after.kind);
         restore(&mut stored.argv, &before.argv, &after.argv);
+        restore(&mut stored.folders, &before.folders, &after.folders);
         restore(&mut stored.size, &before.size, &after.size);
         restore(&mut stored.pid_start, &before.pid_start, &after.pid_start);
         restore(

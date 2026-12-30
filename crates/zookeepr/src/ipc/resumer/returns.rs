@@ -8,17 +8,12 @@ use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::{TermKind, TermState, TerminalRec};
 use zookeepr_proto::terminal::{restriction_note, unsupported_note};
 
-use super::Real;
+use super::{Real, folders};
 use crate::agent::harness::{Harness, no_longer};
 use crate::agent::options;
 use crate::ipc::server::Shared;
 use crate::resume::plan::{self, Decision, Gate, Reported, Respawn, World};
 use crate::resume::returns::{self, Back};
-
-/// Whether the session file of `id`, started in `cwd`, is there; `None` when zookeepr cannot tell.
-pub(super) fn on_disk(shared: &Shared, harness: Harness, cwd: &str, id: &str) -> Option<bool> {
-    transcript(harness, &shared.setup.transcript(harness, cwd, id)?)
-}
 
 /// Whether the session file `path` is there, where its harness names it or, for one with a directory per project, in
 /// another's: Claude Code keeps a conversation of another worktree (`/resume`) or one moved with `/cd` in that one's, names
@@ -81,7 +76,7 @@ pub(crate) fn returning(shared: &Shared, running: &[TerminalRec]) -> Vec<(Termin
 
 /// [`returning`] under `gate`.
 pub(super) fn under(shared: &Shared, running: &[TerminalRec], gate: Gate) -> Vec<(TerminalId, Harness, Back)> {
-    let on_disk = |harness, cwd: &str, id: &str| on_disk(shared, harness, cwd, id);
+    let on_disk = |rec: &TerminalRec, harness, cwd: &str, id: &str| folders::on_disk(shared, rec, harness, cwd, id);
     let settings = shared.prefs_now().0;
     let inside = |argv: &[String], cwd: &str| shared.terminals.runs_inside(argv, cwd, &settings);
     let starts = |rec: &TerminalRec, respawn: &Respawn| {

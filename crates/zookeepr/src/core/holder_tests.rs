@@ -25,6 +25,7 @@ fn rec(state: TermState) -> TerminalRec {
         typed_agent: None,
         pinned: false,
         pinned_here: false,
+        folders: Default::default(),
         style: Default::default(),
     }
 }

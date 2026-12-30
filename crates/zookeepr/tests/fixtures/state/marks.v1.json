@@ -19,7 +19,10 @@
     },
     {
       "id": "t_0000000c",
-      "color": "#aabbcc"
+      "color": "#aabbcc",
+      "folders": {
+        "CLAUDE_CONFIG_DIR": "/home/u/.claude-work"
+      }
     }
   ]
 }

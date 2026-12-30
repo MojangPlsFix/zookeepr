@@ -9,6 +9,8 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+use zookeepr_proto::variables::{Named, Secret};
+
 use super::super::harness::{self, Hook, Mark};
 use super::super::setup::HookPart;
 use super::owners::{self, Record};
@@ -503,7 +505,34 @@ fn login_var(probe: Option<&Probe>, name: &str) -> Option<String> {
 /// home) for the user whose home is `home`: the harness variables from the login environment `probe` reports
 /// (waiting for it), else from this process's own environment.
 pub fn login_roots(isolated: Option<&Path>, home: &Path, probe: Option<&Probe>) -> Roots {
-    super::roots(isolated, home, &|name| login_var(probe, name))
+    super::login(isolated, home, &|name| login_var(probe, name))
+}
+
+/// The config dirs that an agent in `cwd` finds in a terminal of that instance with `folders` of the user's own variables
+/// ([`harness::folders`](crate::agent::harness::folders)): those first, taken as they are written, then the login
+/// environment's.
+pub fn terminal_roots(
+    isolated: Option<&Path>,
+    home: &Path,
+    probe: Option<&Probe>,
+    (folders, cwd): (&Named, &Path),
+) -> Roots {
+    // An empty one counts as none to every harness.
+    let value = |name: &str| folders.get(name).map(Secret::reveal).filter(|value| !value.is_empty());
+    let own = |name: &str| value(name).map(|dir| cwd.join(dir));
+    let own_home = own(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
+    // Another home has nothing of the instance's own folders.
+    let isolated = isolated.filter(|_| own_home.is_none());
+    super::roots(isolated, own_home.as_deref().unwrap_or(home), &|name| {
+        if !folders.contains_key(name) {
+            return login_var(probe, name).filter(|_| isolated.is_none());
+        }
+        // The one that is a name, not a path.
+        if name == "PI_CONFIG_DIR" {
+            return value(name).map(str::to_owned);
+        }
+        own(name).map(|dir| dir.to_string_lossy().into_owned())
+    })
 }
 
 /// What an instance using the real home shares its hooks through.

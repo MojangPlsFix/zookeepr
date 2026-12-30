@@ -72,7 +72,11 @@ pub fn plan(
     let harness = Harness::named(key)?;
     shared.updates.gate.check(harness)?;
     let settings = shared.prefs_now().0;
-    let injected = launch_settings(harness, &settings.usage.claude, cwd);
+    let at = cwd.unwrap_or_default();
+    let roots = shared
+        .setup
+        .terminal_roots(&shared.terminals.folders(at, &settings), at);
+    let injected = launch_settings(harness, &settings.usage.claude, roots.as_ref(), cwd);
     let plan = shared.agents.plan(&Request {
         harness,
         kind: Kind::New { prompt },

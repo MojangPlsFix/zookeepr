@@ -1,9 +1,10 @@
-//! `marks.json` beside `workspace.json`: what the user marked worktrees and tabs with, their icons and colours and the pins
-//! ([`super::beside`]).
+//! `marks.json` beside `workspace.json`: what the user marked worktrees and tabs with, their icons and colours and the pins,
+//! and the harness folders a tab was started with ([`TerminalRec::folders`]; [`super::beside`]).
 
 use serde::{Deserialize, Serialize};
 use zookeepr_proto::model::{EnvPath, Style, TermId, TerminalRec, WorktreeMeta};
 use zookeepr_proto::statefile::StateFile;
+use zookeepr_proto::variables::Named;
 
 use super::Workspace;
 use crate::store::Schema;
@@ -11,7 +12,7 @@ use crate::store::Schema;
 pub const FILE: &str = "marks.json";
 pub const SCHEMA: Schema = Schema::new(StateFile::Marks.version());
 
-/// The bytes of `marks.json`: only what the user marked.
+/// The bytes of `marks.json`: only what there is something to say of.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Marks {
     pub version: u32,
@@ -36,6 +37,8 @@ struct OfTerminal {
     style: Style,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pinned: bool,
+    #[serde(default, skip_serializing_if = "Named::is_empty")]
+    folders: Named,
 }
 
 fn worktrees(ws: &Workspace) -> impl Iterator<Item = (&EnvPath, &Style)> {
@@ -44,10 +47,10 @@ fn worktrees(ws: &Workspace) -> impl Iterator<Item = (&EnvPath, &Style)> {
         .filter(|(_, style)| **style != Style::default())
 }
 
-fn terminals(ws: &Workspace) -> impl Iterator<Item = (&TermId, &Style, bool)> {
+fn terminals(ws: &Workspace) -> impl Iterator<Item = (&TermId, &Style, bool, &Named)> {
     let all = ws.terminals.iter().chain(ws.closed.iter().map(|note| &note.terminal));
-    all.map(|rec: &TerminalRec| (&rec.id, &rec.style, rec.pinned))
-        .filter(|(_, style, pinned)| *pinned || **style != Style::default())
+    all.map(|rec: &TerminalRec| (&rec.id, &rec.style, rec.pinned, &rec.folders))
+        .filter(|(_, style, pinned, folders)| *pinned || **style != Style::default() || !folders.is_empty())
 }
 
 /// Whether the file of `next` differs from that of `before`.
@@ -67,10 +70,11 @@ impl Marks {
                 })
                 .collect(),
             terminals: terminals(ws)
-                .map(|(id, style, pinned)| OfTerminal {
+                .map(|(id, style, pinned, folders)| OfTerminal {
                     id: id.clone(),
                     style: style.clone(),
                     pinned,
+                    folders: folders.clone(),
                 })
                 .collect(),
         }
@@ -89,6 +93,7 @@ impl Marks {
             if let Some(held) = self.terminals.iter().find(|held| held.id == rec.id) {
                 rec.style.clone_from(&held.style);
                 rec.pinned = held.pinned;
+                rec.folders.clone_from(&held.folders);
             }
         }
     }

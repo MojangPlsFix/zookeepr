@@ -36,6 +36,13 @@ pub(super) const SPEC: Spec = Spec {
     // It has no session before its first message.
     unrecorded: Unrecorded::Fresh,
     transcript: None,
+    folder_vars: &[
+        "OPENCODE_CONFIG_DIR",
+        "OPENCODE_DB",
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+        "XDG_STATE_HOME",
+    ],
     hook: Some((Hook::TuiPlugin, hook_dir)),
     packages: &["opencode-ai", "@opencode/cli"],
     own_version: None,

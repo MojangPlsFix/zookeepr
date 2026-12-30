@@ -56,24 +56,16 @@ pub struct Roots {
     pub copilot: PathBuf,
 }
 
-/// Where the hooks of an instance go: an isolated instance (`ZOOKEEPR_HOME` without
-/// `ZOOKEEPR_ALLOW_REAL_HOME=1`, D52) only into its own `<h>/providers/<harness>`; otherwise the harnesses' own
-/// dirs, from the user's login environment (`var`): `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `PI_CODING_AGENT_DIR`
+/// The config dirs that a harness finds by `var`: `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `PI_CODING_AGENT_DIR`
 /// (omp and Pi), `PI_CONFIG_DIR` (omp's dir name), `OPENCODE_CONFIG_DIR` and `COPILOT_HOME`, else their defaults under `home`
-/// (OpenCode's under `XDG_CONFIG_HOME`, on Windows too).
+/// (OpenCode's under `XDG_CONFIG_HOME`, on Windows too), or in an isolated instance (`ZOOKEEPR_HOME` without
+/// `ZOOKEEPR_ALLOW_REAL_HOME=1`, D52) under its own `<h>/providers/<harness>`. The hooks go where the user's login environment
+/// says ([`sys::login_roots`]), an isolated instance's only into its own; the agent of a terminal has those of
+/// [`sys::terminal_roots`].
 pub fn roots(isolated: Option<&Path>, home: &Path, var: &dyn Fn(&str) -> Option<String>) -> Roots {
-    if let Some(h) = isolated {
-        let providers = h.join("providers");
-        return Roots {
-            claude: providers.join("claude"),
-            codex: providers.join("codex"),
-            codex_canonical: true,
-            omp: Some(providers.join("omp").join("agent").join("extensions")),
-            pi: providers.join("pi").join("agent").join("extensions"),
-            opencode: providers.join("opencode"),
-            copilot: providers.join("copilot"),
-        };
-    }
+    let default = |harness: &str, real: &dyn Fn() -> PathBuf| {
+        isolated.map_or_else(real, |instance| instance.join("providers").join(harness))
+    };
     let dir = |name: &str| {
         var(name)
             .filter(|v| !v.is_empty())
@@ -87,26 +79,27 @@ pub fn roots(isolated: Option<&Path>, home: &Path, var: &dyn Fn(&str) -> Option<
     let agent = dir("PI_CODING_AGENT_DIR");
     let pi = agent
         .clone()
-        .unwrap_or_else(|| home.join(".pi").join("agent"))
+        .unwrap_or_else(|| default("pi", &|| home.join(".pi")).join("agent"))
         .join("extensions");
-    let omp_name = var("PI_CONFIG_DIR")
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| ".omp".to_owned());
-    let omp = agent
-        .unwrap_or_else(|| home.join(omp_name).join("agent"))
-        .join("extensions");
+    let omp_name = var("PI_CONFIG_DIR").filter(|v| !v.is_empty());
+    let omp_home = omp_name.map_or_else(|| default("omp", &|| home.join(".omp")), |name| home.join(name));
+    let omp = agent.unwrap_or_else(|| omp_home.join("agent")).join("extensions");
     Roots {
-        claude: dir("CLAUDE_CONFIG_DIR").unwrap_or_else(|| home.join(".claude")),
-        codex: codex_home.clone().unwrap_or_else(|| home.join(".codex")),
-        codex_canonical: codex_home.is_some(),
+        claude: dir("CLAUDE_CONFIG_DIR").unwrap_or_else(|| default("claude", &|| home.join(".claude"))),
+        codex_canonical: codex_home.is_some() || isolated.is_some(),
+        codex: codex_home.unwrap_or_else(|| default("codex", &|| home.join(".codex"))),
         omp: (omp != pi).then_some(omp),
         pi,
-        opencode: dir("OPENCODE_CONFIG_DIR").unwrap_or_else(|| {
-            let config = dir("XDG_CONFIG_HOME").unwrap_or_else(|| home.join(".config"));
-            config.join("opencode")
-        }),
-        copilot: dir("COPILOT_HOME").unwrap_or_else(|| home.join(".copilot")),
+        opencode: dir("OPENCODE_CONFIG_DIR")
+            .or_else(|| Some(dir("XDG_CONFIG_HOME")?.join("opencode")))
+            .unwrap_or_else(|| default("opencode", &|| home.join(".config").join("opencode"))),
+        copilot: dir("COPILOT_HOME").unwrap_or_else(|| default("copilot", &|| home.join(".copilot"))),
     }
+}
+
+/// Where the hooks of an instance go: by the user's login environment (`var`), an isolated one's only into its own folders.
+pub fn login(isolated: Option<&Path>, home: &Path, var: &dyn Fn(&str) -> Option<String>) -> Roots {
+    roots(isolated, home, &|name| var(name).filter(|_| isolated.is_none()))
 }
 
 /// The hook command of `harness` on `os`: the terminal's own `zookeepr` (`ZOOKEEPR_BIN_DIR`), so the hook stays

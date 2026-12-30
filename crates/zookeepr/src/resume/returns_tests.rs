@@ -89,7 +89,7 @@ fn back(rec: &TerminalRec, world: &Fake, on_disk: Option<bool>) -> bool {
         std::slice::from_ref(rec),
         Gate::Resume,
         world,
-        &|_, _, _| on_disk,
+        &|_, _, _, _| on_disk,
         &|_, _| true,
     );
     back == [(rec.id.clone(), H, Back::Session)]
@@ -113,7 +113,7 @@ fn only_an_agent_nobody_can_have_written_to_starts_empty() {
             std::slice::from_ref(rec),
             Gate::Resume,
             world,
-            &|_, _, _| on_disk,
+            &|_, _, _, _| on_disk,
             &|_, _| true,
         );
         back.first().map(|(.., back)| *back)
@@ -250,7 +250,7 @@ fn a_session_two_shells_hold_returns_once_and_none_without_the_resume() {
     let mut other = agent("claude", V);
     other.id = TerminalId::from_u32(3);
     let running = [shell(1, "claude", None), shell(2, "claude", None), other];
-    let returning = |gate| returning(&running, gate, &world(), &|_, _, _| Some(true), &|_, _| true);
+    let returning = |gate| returning(&running, gate, &world(), &|_, _, _, _| Some(true), &|_, _| true);
     let ids: Vec<TerminalId> = returning(Gate::Resume).into_iter().map(|(id, ..)| id).collect();
     assert_eq!(ids, [TerminalId::from_u32(1), TerminalId::from_u32(3)]);
     assert!(returning(Gate::Disabled).is_empty() && returning(Gate::SafeMode).is_empty());
@@ -259,7 +259,7 @@ fn a_session_two_shells_hold_returns_once_and_none_without_the_resume() {
 #[test]
 fn only_a_harness_with_known_files_loses_a_typed_session() {
     let pi = shell(1, "pi", None);
-    let none = |_: Harness, _: &str, _: &str| None;
+    let none = |_: &TerminalRec, _: Harness, _: &str, _: &str| None;
     assert!(typed_there(Harness::Pi, &pi, "/w", &world(), &none));
     assert!(!typed_there(H, &shell(1, "claude", None), "/w", &world(), &none));
 }
@@ -271,6 +271,6 @@ fn an_agent_whose_shell_cannot_start_it_does_not_return() {
     let direct = |_: &TerminalRec, respawn: &Respawn| matches!(respawn, Respawn::Agent { .. });
     let mut other = running;
     other[1].id = TerminalId::from_u32(2);
-    let back = returning(&other, Gate::Resume, &world(), &|_, _, _| Some(true), &direct);
+    let back = returning(&other, Gate::Resume, &world(), &|_, _, _, _| Some(true), &direct);
     assert_eq!(back, [(TerminalId::from_u32(2), H, Back::Session)]);
 }

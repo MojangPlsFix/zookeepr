@@ -9,20 +9,21 @@ use crate::agent::harness::Harness;
 use crate::agent::launch;
 use crate::status;
 
-/// Whether the session file of a harness's session, started in a cwd, is there; `None` when zookeepr cannot tell.
-pub type OnDisk<'a> = &'a dyn Fn(Harness, &str, &str) -> Option<bool>;
+/// Whether the session file of a record's session of a harness, started in a cwd, is there; `None` when zookeepr cannot tell.
+pub type OnDisk<'a> = &'a dyn Fn(&TerminalRec, Harness, &str, &str) -> Option<bool>;
 
 /// Whether the hand-typed agent of `rec` still has something to resume in `cwd`. Without it its shell comes back alone.
 pub fn typed_there(harness: Harness, rec: &TerminalRec, cwd: &str, world: &dyn World, on_disk: OnDisk<'_>) -> bool {
     !harness.missing_transcript_is_fresh()
         || rec.typed_agent.as_ref().is_some_and(|typed| match &typed.path {
             Some(path) => world.transcript(harness, path) == Some(true),
-            None => on_disk(harness, cwd, &typed.session_id) == Some(true),
+            None => on_disk(rec, harness, cwd, &typed.session_id) == Some(true),
         })
 }
 
-/// Whether the file of an agent tab's `session` is there: the one its harness reported, else where it keeps those of `cwd`.
+/// Whether the file of the `session` of agent tab `rec` is there: the one its harness reported, else where it keeps those of `cwd`.
 pub fn there(
+    rec: &TerminalRec,
     harness: Harness,
     session: &AgentSession,
     cwd: &str,
@@ -31,7 +32,7 @@ pub fn there(
 ) -> Option<bool> {
     match session.file() {
         Some(file) => world.transcript(harness, file),
-        None => on_disk(harness, cwd, session.id()),
+        None => on_disk(rec, harness, cwd, session.id()),
     }
 }
 
@@ -90,7 +91,7 @@ pub fn returning(
                 session: Some(session),
                 cwd,
                 ..
-            } => match there(harness, session, cwd, world, on_disk) {
+            } => match there(rec, harness, session, cwd, world, on_disk) {
                 Some(false) => unwritten(rec, harness, session.id(), cwd).then_some(Back::Empty),
                 _ => Some(Back::Session),
             },

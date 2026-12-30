@@ -24,6 +24,7 @@ use zookeepr_proto::msg::{
     Display, EventBody, RecordKind, Settings, TerminalInfo, TerminalKind, TerminalNew, TerminalRead, TerminalText,
 };
 use zookeepr_proto::terminal::CommandState;
+use zookeepr_proto::variables::Named;
 use zookeepr_vt::{Colors, Hooks, ProgramStatus, Rgb};
 
 use self::told::Told;
@@ -94,6 +95,8 @@ pub struct Resumed {
     pub inside: Option<(Option<Harness>, Vec<String>)>,
     /// The start resumes an OSC 7577 record: a loss before its early window ends resumes no 7577 record.
     pub reported: bool,
+    /// The harness folders its agent finds its conversation by ([`TerminalRec::folders`]); `None`: those of now.
+    pub folders: Option<Named>,
 }
 
 #[derive(Default)]
@@ -344,7 +347,11 @@ impl Terminals {
             Origin::New { .. } => cwd.to_string_lossy().into_owned(),
             Origin::Resume { rec, .. } => rec.worktree.as_str().to_owned(),
         };
-        let mut launched = self.launch(program, &id, &folder, settings)?;
+        let kept = match &origin {
+            Origin::New { .. } => None,
+            Origin::Resume { run, .. } => run.folders.as_ref(),
+        };
+        let mut launched = self.launch(program, &id, &folder, settings, kept)?;
         if !inside {
             launched.plain_env = None;
         }
@@ -353,6 +360,7 @@ impl Terminals {
             plain_env,
             mut env,
             integrated,
+            folders,
         } = launched;
         let shell = typed::Shell {
             launch: &mut launch,
@@ -427,6 +435,7 @@ impl Terminals {
                     unread_hold: false,
                     pinned: false,
                     pinned_here: false,
+                    folders,
                     style: Style::default(),
                     typed_agent: None,
                     line_unfinished: None,
@@ -443,7 +452,7 @@ impl Terminals {
                     None => Runs::Shell,
                 };
                 self.records.update(&id, &mut |stored| {
-                    taken = Taken::take(stored, &rec, &launched, (cols, rows), runs, now);
+                    taken = Taken::take(stored, &rec, (&launched, &folders), (cols, rows), runs, now);
                 })?;
                 let Some(taken) = &taken else {
                     return Err(ErrorBody::new(

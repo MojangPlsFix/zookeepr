@@ -14,8 +14,9 @@ use std::path::{Path, PathBuf};
 
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::EnvId;
-use zookeepr_proto::variables::{Place, Variables, bad_value, refused};
+use zookeepr_proto::variables::{Named, Place, Variables, bad_value, refused};
 
+use crate::agent::harness::{folder_var, folders};
 use crate::core::info::VERSION;
 use crate::env::shell_integration;
 use crate::pty::win_plan;
@@ -249,14 +250,30 @@ pub fn with_login_path(
 }
 
 /// Puts the user's `variables` for `place` into `base`, in the place of what has their name there. [`env`] still sets and
-/// strips what is zookeepr's.
-pub fn set_variables(base: &mut Vec<(OsString, OsString)>, variables: &Variables, place: &Place, os: Os) {
-    let set = variables.at(place, os == Os::Windows);
-    let set = set.into_iter().filter(|entry| !entry.covered);
-    for entry in set.filter(|entry| refused(entry.name).is_none() && bad_value(entry.value.reveal()).is_none()) {
-        base.retain(|(key, _)| key.to_str().is_none_or(|name| !os.is(name, entry.name)));
-        base.push((entry.name.into(), entry.value.reveal().into()));
+/// strips what is zookeepr's. Those that move a harness's folder ([`folders`]) are `kept` instead, if given: a program that
+/// comes back to a conversation needs the ones it had. Returns the ones of them that it set.
+pub fn set_variables(
+    base: &mut Vec<(OsString, OsString)>,
+    variables: &Variables,
+    place: &Place,
+    kept: Option<&Named>,
+    os: Os,
+) -> Named {
+    let windows = os == Os::Windows;
+    let mut set = |name: &str, value: &str| {
+        base.retain(|(key, _)| key.to_str().is_none_or(|key| !os.is(key, name)));
+        base.push((name.into(), value.into()));
+    };
+    let entries = variables.at(place, windows).into_iter().filter(|entry| !entry.covered);
+    for entry in entries.filter(|entry| refused(entry.name).is_none() && bad_value(entry.value.reveal()).is_none()) {
+        if kept.is_none() || folder_var(entry.name, windows).is_none() {
+            set(entry.name, entry.value.reveal());
+        }
     }
+    for (name, value) in kept.into_iter().flatten() {
+        set(name, value.reveal());
+    }
+    kept.cloned().unwrap_or_else(|| folders(variables, place, windows))
 }
 
 /// The file `program` runs from in the child environment `env`: a name with a directory part as given, a bare
@@ -596,7 +613,7 @@ mod variables_tests {
         let set = |os: Os| -> Vec<String> {
             let base = [("Editor", "vi"), ("EDITOR", "vim"), ("HOME", "/h")];
             let mut base: Vec<(OsString, OsString)> = base.map(|(name, value)| (name.into(), value.into())).into();
-            set_variables(&mut base, &variables, &Place::default(), os);
+            set_variables(&mut base, &variables, &Place::default(), None, os);
             let all = base.iter();
             all.map(|(name, value)| format!("{}={}", name.to_string_lossy(), value.to_string_lossy()))
                 .collect()

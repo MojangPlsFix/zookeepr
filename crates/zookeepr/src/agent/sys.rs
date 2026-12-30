@@ -9,6 +9,7 @@ use std::time::Duration;
 use zookeepr_proto::msg::{AutoBool, ClaudeUsage};
 
 use super::harness::{self, Harness, Options};
+use super::hooks::Roots;
 use super::launch::{self, Access, Fence, Kind, LaunchError, Plan, Resolved, Target};
 use super::own_sys::Own;
 use super::probe::CodexProbe;
@@ -388,12 +389,17 @@ fn daemon_help(located: &Located) -> Option<String> {
 }
 
 /// What a launch of `harness` in `cwd` gets as `--settings`: zookeepr's statusline, for the harness that takes it
-/// (D48).
-pub fn launch_settings(harness: Harness, usage: &ClaudeUsage, cwd: Option<&str>) -> Option<String> {
+/// (D48). `roots` are the folders the launch has: the user's own statusline is in one of them.
+pub fn launch_settings(
+    harness: Harness,
+    usage: &ClaudeUsage,
+    roots: Option<&Roots>,
+    cwd: Option<&str>,
+) -> Option<String> {
     harness
         .spec()
         .statusline
-        .then(|| crate::usage::claude_settings(usage, cwd))
+        .then(|| crate::usage::claude_settings(usage, &roots?.claude, cwd))
         .flatten()
 }
 
