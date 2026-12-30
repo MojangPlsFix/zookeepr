@@ -158,6 +158,7 @@ mod tests {
     fn a_grouped_worktree_leaves_out_its_group_and_offers_no_group() {
         let step = MoveToGroup::new(&project(), &worktree(Some("Later"))).expect("step");
         let keys: Vec<String> = rows(&step).into_iter().map(|(k, _, _)| k).collect();
+        assert_eq!(step.worktree(), "w_1");
         assert_eq!(keys, ["group:Experiments", "group:Pics", "nogroup"]);
         assert_eq!(rows(&step)[2], ("nogroup".into(), NO_GROUP.into(), Lead::Blank));
         assert_eq!(
