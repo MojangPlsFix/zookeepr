@@ -90,6 +90,7 @@ fn agent(n: u32, harness: &str, session: &str, since_ms: u64) -> TerminalRec {
         },
     );
     rec.status.since_ms = since_ms;
+    rec.argv = typed_argv(&[harness, "touch pwned"]);
     rec
 }
 
@@ -705,6 +706,7 @@ fn reported(argv: &[&str], cwd: Option<&str>, owner_cwd: Option<&str>) -> Report
         argv: typed_argv(argv),
         cwd: cwd.map(str::to_owned),
         owner_cwd: owner_cwd.map(str::to_owned),
+        options: None,
     }
 }
 

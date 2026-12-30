@@ -44,6 +44,7 @@ impl World for Fake {
             argv: self.argv.clone()?,
             cwd: None,
             owner_cwd: None,
+            options: None,
         })
     }
 }

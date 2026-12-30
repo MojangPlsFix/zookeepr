@@ -6,10 +6,11 @@
 //!   (also Enter) and `Close tab` (AC-STATE-15).
 //! - An agent that exited (not 0: that closes the tab) or was left `lost` / `stopped` offers `Resume` (`terminal.resume`),
 //!   `Shell` (a shell in its worktree) and `Close tab`; any other terminal keeps `Restart` after an exit. One whose
-//!   harness its core does not support says so and offers no `Resume` (AC-STATE-37).
+//!   harness its core does not support, or that would come back with more access than it had, says so and offers no `Resume`
+//!   (AC-STATE-37, AC-RESUME-49).
 //! - The core in safe mode shows its banner with `Resume all` (`vm::conn_state`, AC-STATE-14).
 
-use zookeepr_proto::model::{HARNESS_UNSUPPORTED, TermState};
+use zookeepr_proto::model::{HARNESS_UNSUPPORTED, RESTRICTION_LOST, TermState};
 use zookeepr_proto::msg::{TerminalInfo, TerminalKind};
 
 use crate::vm::close::{ACTION_CLOSE_TAB, ACTION_RESTART, ExitOutcome, on_exit};
@@ -29,6 +30,8 @@ pub const ACTION_SHELL: &str = "Shell";
 pub const STOPPED_TEXT: &str = "Not running.";
 /// `copy.harness_unsupported`: the line of an agent whose harness its core does not support.
 pub const UNSUPPORTED_TEXT: &str = "zookeepr no longer supports {name}.";
+/// `copy.restriction_lost`: the line of an agent that would come back with more access than it had.
+pub const RESTRICTION_TEXT: &str = "Not started again: a restriction {name} was started with cannot be set again.";
 /// Appended to a resuming terminal's title (`claude (resuming)`).
 const RESUMING_SUFFIX: &str = " (resuming)";
 
@@ -89,11 +92,16 @@ pub fn bar(t: &TerminalInfo) -> Option<Bar> {
         });
     }
     if let (Some(TermState::Stopped { reason }), Some(harness)) = (&t.state, &t.harness)
-        && reason == HARNESS_UNSUPPORTED
+        && let Some(text) = [
+            (HARNESS_UNSUPPORTED, UNSUPPORTED_TEXT),
+            (RESTRICTION_LOST, RESTRICTION_TEXT),
+        ]
+        .into_iter()
+        .find_map(|(stop, text)| (stop == reason).then_some(text))
     {
         return Some(Bar {
             kind: BarKind::Exited,
-            text: UNSUPPORTED_TEXT.replace("{name}", Harness::of_key(harness).name()),
+            text: text.replace("{name}", Harness::of_key(harness).name()),
             actions: vec![ACTION_SHELL, ACTION_CLOSE_TAB],
         });
     }
@@ -269,6 +277,17 @@ mod tests {
             assert_eq!(bar.text, format!("zookeepr no longer supports {name}."));
             assert_eq!(bar.actions, ["Shell", "Close tab"]);
         }
+    }
+
+    /// AC-RESUME-49: one that would have more access than before is not offered to resume.
+    #[test]
+    fn an_agent_that_would_lose_a_restriction_says_so() {
+        let bar = bar(&agent(stopped("restriction_lost"), None)).expect("a bar");
+        assert_eq!(
+            bar.text,
+            "Not started again: a restriction Codex was started with cannot be set again."
+        );
+        assert_eq!(bar.actions, ["Shell", "Close tab"]);
     }
 
     /// A shell or command that exited keeps AC-STATE-16's Restart and Close tab.

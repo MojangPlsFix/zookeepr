@@ -51,6 +51,7 @@ pub(super) const SPEC: Spec = Spec {
         ("--available-tools", Arg::Names),
         ("--excluded-tools", Arg::Names),
         ("--secret-env-vars", Arg::Names),
+        ("--additional-content-exclusion-policies", Arg::Name),
         ("--disable-builtin-mcps", Arg::Switch),
         ("--disable-mcp-server", Arg::Name),
         ("--disallow-temp-dir", Arg::Switch),

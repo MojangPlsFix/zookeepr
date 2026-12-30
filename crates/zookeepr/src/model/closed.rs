@@ -20,7 +20,9 @@ pub fn note(rec: &TerminalRec, now_ms: u64) -> Option<ClosedRec> {
             let argv = Harness::from_key(harness).map(|harness| match start_flags(harness, &rec.argv) {
                 Some(_) => rec.argv.clone(),
                 None => {
-                    let mut argv = options::repeated(harness, &rec.argv, &|_| true);
+                    // What cannot be repeated is said when the tab is opened again.
+                    let mut argv = options::repeated(harness, &rec.argv, &|_| true)
+                        .unwrap_or_else(|_| vec![options::RESTRICTION_LOST.to_owned()]);
                     if !argv.is_empty() {
                         argv.insert(0, harness.program().to_owned());
                     }

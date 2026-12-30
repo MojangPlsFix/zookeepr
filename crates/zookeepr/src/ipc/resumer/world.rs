@@ -62,6 +62,7 @@ impl Real<'_> {
             argv: record.argv.clone(),
             cwd: record.reported_cwd.clone(),
             owner_cwd: record.owner_cwd.clone(),
+            options: record.options.clone(),
         })
     }
 }

@@ -302,33 +302,110 @@ fn an_agent_that_would_get_more_access_is_not_restarted() {
     }
 }
 
-/// One typed by hand comes back by the command it reported, as it is (DECISIONS "An agent typed by hand comes back with its
-/// options"): where that says nothing of a restriction it is not restarted.
+/// AC-RESUME-49: one typed by hand comes back by the command it reported, with the options its process was started with that
+/// this one leaves out, a restriction among them; after a loss too, and without a hook.
 #[cfg(target_os = "linux")]
 #[test]
-fn a_reported_command_without_the_restriction_restarts_no_typed_agent() {
+fn a_reported_command_gets_the_restriction_it_leaves_out() {
     let inst = Instance::builder().fake_harnesses(&["codex"]).build();
     let cwd = reports_codex(&inst);
     let codex = inst.path("fakebin/codex");
-    for (options, restarts) in [("--sandbox read-only", false), ("--model gpt-6", true)] {
+    let line = format!("'{}' --sandbox read-only", codex.display());
+    let typed = || {
         let t = ok(&inst, &["terminal", "new", "--cwd", &cwd]);
-        let t = t["id"].as_str().unwrap();
-        ok(
-            &inst,
-            &["terminal", "send", t, &format!("'{}' {options}", codex.display())],
-        );
-        nth(&inst, t, 0);
+        let t = t["id"].as_str().unwrap().to_owned();
+        ok(&inst, &["terminal", "send", &t, &line]);
+        nth(&inst, &t, 0);
+        wait_state(&inst, &t, "idle");
+        reported(&inst, &t);
+        t
+    };
+    let want = ["codex", "resume", U, "--sandbox", "read-only"];
+    let t = typed();
+    ok(&inst, &["agent", "restart", &t]);
+    assert_eq!(nth(&inst, &t, 1).0, want);
+    ok(&inst, &["terminal", "close", &t, "--force"]);
+    let t = typed();
+    let mut daemon = inst.daemon();
+    daemon.kill9_with_holders();
+    daemon.wait_exit(PATIENCE);
+    let _daemon = inst.start_daemon_direct();
+    assert_eq!(nth(&inst, &t, 1).0, want);
+}
+
+/// AC-RESUME-49: Copilot names every rule by itself and what was allowed for the session; the tab's command stays as it is,
+/// however often it comes back.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_command_does_not_grow_or_get_more_access_with_each_comeback() {
+    use zookeepr_testkit::script::base64;
+    let inst = Instance::builder().fake_harnesses(&["copilot"]).build();
+    let cwd = reports_codex(&inst);
+    let copilot = inst.path("fakebin/copilot").to_string_lossy().into_owned();
+    let resume = format!("--resume={U}");
+    let rules = ["--deny-tool=shell(git push)", "--deny-tool=write(.env)"];
+    let words = [&copilot, &resume, rules[0], rules[1], "--allow-all-tools"].map(|word| base64(word.as_bytes()));
+    let argv = words.join(",");
+    let cwd64 = base64(cwd.as_bytes());
+    let report = format!("pid={{pid}}:time={{time}}:argv={argv}:cwd={cwd64}:mac={{mac}}");
+    inst.fake().script("7577.fixture", &report);
+    let script = format!("session create {U}\nemit 7577 {U}\nemit 7501 state=idle app=copilot\nwait ctl\n");
+    inst.fake().script("idle.zkfake", &script);
+    let rest = ["--", "--deny-tool", "shell(git push)", "write(.env)"];
+    let spawn = [&["agent", "spawn", "copilot", "--cwd", &cwd][..], &rest].concat();
+    let spawned = ok(&inst, &spawn);
+    let t = spawned["terminal"]["id"].as_str().unwrap();
+    for n in 1..5 {
+        nth(&inst, t, n - 1);
         wait_state(&inst, t, "idle");
         reported(&inst, t);
-        let restarted = inst.cli().args(["agent", "restart", t]).run();
-        if restarts {
-            restarted.assert_ok();
-            assert_eq!(nth(&inst, t, 1).0, ["codex", "resume", U]);
-        } else {
-            let error = restarted.assert_err("conflict");
-            assert!(error["message"].as_str().unwrap().contains("a restriction"), "{error}");
-            assert_eq!(launches(&inst, t).len(), 1);
-        }
-        ok(&inst, &["terminal", "close", t, "--force"]);
+        ok(&inst, &["agent", "restart", t]);
+        assert_eq!(
+            nth(&inst, t, n).0,
+            ["copilot", &resume, rules[0], rules[1]],
+            "restart {n}"
+        );
     }
+}
+
+/// AC-RESUME-49: a tab whose restrictions cannot be repeated whole does not come back without them, after a loss neither, nor
+/// when it was closed: it says why.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_agent_does_not_come_back_without_a_restriction() {
+    let (inst, cwd) = serve();
+    let rules: Vec<String> = (0..40).map(|n| format!("Bash(x{n})")).collect();
+    let mut spawn = vec![
+        "agent",
+        "spawn",
+        "claude",
+        "--cwd",
+        &cwd,
+        "--prompt",
+        "hello",
+        "--",
+        "--disallowedTools",
+    ];
+    spawn.extend(rules.iter().map(String::as_str));
+    let spawned = ok(&inst, &spawn);
+    let t = spawned["terminal"]["id"].as_str().unwrap();
+    nth(&inst, t, 0);
+    let mut daemon = inst.daemon();
+    daemon.kill9_with_holders();
+    daemon.wait_exit(PATIENCE);
+    let _daemon = inst.start_daemon_direct();
+    let stopped = json!({"type": "stopped", "reason": "restriction_lost"});
+    wait_for("the tab that says why", PATIENCE, || {
+        (record(&inst, t)["state"] == stopped).then_some(())
+    });
+    let why = "a restriction that a restart cannot repeat";
+    let refused = |args: &[&str]| {
+        let run = inst.cli().args(args.iter().copied()).run();
+        let error = run.assert_err("bad_request").clone();
+        assert!(error["message"].as_str().unwrap().contains(why), "{error}");
+    };
+    refused(&["agent", "resume", t]);
+    ok(&inst, &["terminal", "close", t]);
+    refused(&["terminal", "reopen"]);
+    assert_eq!(launches(&inst, t).len(), 1);
 }

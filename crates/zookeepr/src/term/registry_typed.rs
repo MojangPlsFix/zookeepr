@@ -20,6 +20,7 @@ use super::{Files, Origin, PROC, Session, Terminals, lock, passwd_shell, setting
 use crate::agent::harness::Harness;
 use crate::agent::relaunch::{self, LaunchFile, Wrapped};
 use crate::agent::{options, relaunch_sys, typed};
+use crate::pty::Foreground;
 
 /// What a starting terminal knows of a hand-typed agent.
 pub(super) struct Start {
@@ -131,7 +132,11 @@ fn wrap(
 
 /// The options of the process in front of `session`, when it runs `harness`: those its resume repeats ([`options`]).
 fn front_options(session: &Session, harness: Harness) -> Option<Vec<String>> {
-    let front = session.front(Path::new(PROC))?;
+    options_of(&session.front(Path::new(PROC))?, harness)
+}
+
+/// The options of the process `front`, when it runs `harness`.
+pub(super) fn options_of(front: &Foreground, harness: Harness) -> Option<Vec<String>> {
     let args = options::arguments(harness, &front.cmdline)?;
     let cwd = front.cwd.to_string_lossy();
     let is_dir = |folder: &str| Path::new(&typed::from_cwd(&cwd, folder)).is_dir();

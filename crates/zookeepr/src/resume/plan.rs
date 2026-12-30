@@ -37,6 +37,8 @@ pub const HARNESS_UNSUPPORTED: &str = zookeepr_proto::model::HARNESS_UNSUPPORTED
 pub const SESSION_AMBIGUOUS: &str = "session_ambiguous";
 /// Another tab has the agent's conversation open, or gets it back.
 pub const SESSION_OPEN: &str = "session_open";
+/// The agent would come back without a restriction it was started with.
+pub const RESTRICTION_LOST: &str = zookeepr_proto::model::RESTRICTION_LOST;
 
 /// The session an agent tab comes back with.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -144,6 +146,8 @@ pub struct Reported {
     pub cwd: Option<String>,
     /// The owner's directory when the report was accepted.
     pub owner_cwd: Option<String>,
+    /// The options its harness gives it on a resume, by its own command line, when they are known.
+    pub options: Option<Vec<String>>,
 }
 
 /// The harness a reported command starts, by its program or the script that node runs.
@@ -151,34 +155,69 @@ pub fn program_harness(argv: &[String]) -> Option<Harness> {
     harness::supported().find(|harness| options::arguments(*harness, argv).is_some())
 }
 
-/// The command `argv` that the program of agent tab `rec` reported, with the options the tab was started with that it does
-/// not name itself. `None` for another program's in a tab with a restriction, which nobody could tell that one: the tab
-/// comes back by its harness's own resume.
-fn in_tab(rec: &TerminalRec, argv: Vec<String>, cwd: &str, world: &dyn World) -> Option<Vec<String>> {
-    let TermKind::Agent { harness, .. } = &rec.kind else {
-        return Some(argv);
-    };
-    let Some(harness) = Harness::from_key(harness) else {
-        return Some(argv);
-    };
+/// The command that a program in `rec` reported, by the options it was started with ([`options::added`]): an agent tab's are
+/// those of its launch, those of one typed by hand its process's, else what its hook left on the record. `None` where a
+/// restriction would be gone. In an agent tab that is another program's, which nobody could tell one: the tab comes back by
+/// its harness's own resume.
+fn as_started(rec: &TerminalRec, reported: &Reported, cwd: &str, world: &dyn World) -> Option<Vec<String>> {
+    let argv = &reported.argv;
     let is_dir = |folder: &str| world.is_dir(&typed::from_cwd(cwd, folder));
-    let kept = options::repeated(harness, &rec.argv, &is_dir);
-    options::added(harness, &argv, &kept).or_else(|| {
-        let lost = options::loses_restriction(harness, &kept, &[]);
-        (!lost).then_some(argv)
-    })
+    if let TermKind::Agent { harness, .. } = &rec.kind
+        && let Some(harness) = Harness::from_key(harness)
+    {
+        let kept = options::repeated(harness, &rec.argv, &is_dir).ok()?;
+        return options::added(harness, argv, &kept).or_else(|| {
+            let lost = options::loses_restriction(harness, &kept, &[]);
+            (!lost).then(|| argv.clone())
+        });
+    }
+    let Some(harness) = program_harness(argv) else {
+        return Some(argv.clone());
+    };
+    let kept = reported
+        .options
+        .as_deref()
+        .or_else(|| held(rec, harness))
+        .unwrap_or_default();
+    let kept = options::keep(harness, kept, &is_dir);
+    if options::restriction_lost(&kept) {
+        return None;
+    }
+    options::added(harness, argv, &kept)
+}
+
+/// The options on the record of the agent of `harness` that was typed into `rec`.
+fn held(rec: &TerminalRec, harness: Harness) -> Option<&[String]> {
+    let typed = rec
+        .typed_agent
+        .as_ref()
+        .filter(|typed| typed.harness == harness.key())?;
+    Some(&typed.options)
+}
+
+/// The harness of the program that reported how it is resumed in the shell `rec`, and does not come back because a
+/// restriction would be gone.
+pub fn left_behind(rec: &TerminalRec, world: &dyn World) -> Option<Harness> {
+    let reported = last_reported(rec, world)?;
+    let harness = program_harness(&reported.argv)?;
+    let options = reported.options.as_deref().or_else(|| held(rec, harness))?;
+    options::restriction_lost(options).then_some(harness)
+}
+
+/// What the program in `rec`'s last run reported. A record belongs to the run whose first process `rec.pid_start` names: a
+/// later run that could not replace the records file (a newer build's, left as it is) has another, so no build resumes an
+/// earlier run's command.
+fn last_reported(rec: &TerminalRec, world: &dyn World) -> Option<Reported> {
+    let first = |reported: &Reported| (reported.root.pid, reported.root.start);
+    world
+        .reported(rec)
+        .filter(|reported| rec.pid_start == Some(first(reported)))
 }
 
 /// The [`Respawn::Reported`] of `rec`, if its program reported one in the terminal's last run: in the reported cwd
 /// (none when it is gone), else the owner's, else the first of `fallback` that is a dir, else home.
-///
-/// A record belongs to the run whose first process `rec.pid_start` names. A later run that could not replace the
-/// records file (a newer build's, left as it is) has another, so no build resumes an earlier run's command.
 fn reported(rec: &TerminalRec, world: &dyn World, fallback: &[Option<&str>], in_shell: bool) -> Option<Respawn> {
-    let reported = world.reported(rec)?;
-    if rec.pid_start != Some((reported.root.pid, reported.root.start)) {
-        return None;
-    }
+    let reported = last_reported(rec, world)?;
     let cwd = match &reported.cwd {
         Some(cwd) if world.is_dir(cwd) => cwd.clone(),
         Some(_) => return None,
@@ -188,7 +227,7 @@ fn reported(rec: &TerminalRec, world: &dyn World, fallback: &[Option<&str>], in_
         },
     };
     reported.argv.first()?;
-    let argv = in_tab(rec, reported.argv, &cwd, world)?;
+    let argv = as_started(rec, &reported, &cwd, world)?;
     Some(Respawn::Reported {
         owner: reported.owner,
         harness: program_harness(&argv),
@@ -292,6 +331,12 @@ pub fn decide(rec: &TerminalRec, world: &dyn World) -> Decision {
     }
     if unsupported(rec) {
         return Decision::Stop(HARNESS_UNSUPPORTED);
+    }
+    if let TermKind::Agent { harness, .. } = &rec.kind
+        && let Some(harness) = Harness::from_key(harness)
+        && options::repeated(harness, &rec.argv, &|_| true).is_err()
+    {
+        return Decision::Stop(RESTRICTION_LOST);
     }
     let last = rec.last_cwd.as_ref().map(|cwd| cwd.as_str());
     let start = Some(rec.start_cwd.as_str());

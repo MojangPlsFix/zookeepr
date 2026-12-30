@@ -34,14 +34,14 @@ mod os;
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]
-pub use os::{foreground_of, sys_pid_start, sys_process, sys_process_cwd, sys_resume_user};
+pub use os::{foreground_of, sys_pid_start, sys_process, sys_process_command, sys_process_cwd, sys_resume_user};
 #[cfg(unix)]
 pub use unix::{Kill, Pty, hostname, sys_new_session};
 pub mod win_plan;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub use windows::process::{sys_pid_start, sys_process, sys_process_cwd, sys_resume_user};
+pub use windows::process::{sys_pid_start, sys_process, sys_process_command, sys_process_cwd, sys_resume_user};
 #[cfg(all(windows, test))]
 pub(crate) use windows::snapshots;
 #[cfg(windows)]
@@ -280,5 +280,7 @@ mod tests {
         }
         assert_eq!(sys_process(u32::MAX - 1), Proc::Gone);
         assert!(sys_process_cwd(me).is_some_and(|cwd| !cwd.is_empty()));
+        let command = sys_process_command(me).map(|front| front.cmdline);
+        assert_eq!(command, Some(std::env::args().collect()));
     }
 }

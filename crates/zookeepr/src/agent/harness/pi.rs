@@ -48,6 +48,11 @@ pub(super) const SPEC: Spec = Spec {
         ("-ne", Arg::Switch),
         ("--no-extensions", Arg::Switch),
         ("--no-mcp", Arg::Switch),
+        ("-ns", Arg::Switch),
+        ("--no-skills", Arg::Switch),
+        ("-nc", Arg::Switch),
+        ("--no-context-files", Arg::Switch),
+        ("--offline", Arg::Switch),
         ("-a", Arg::Switch),
         ("--approve", Arg::Switch),
         ("-na", Arg::Switch),
@@ -156,7 +161,15 @@ mod tests {
     fn its_options_and_restrictions_come_back() {
         let typed = ["--model", "sonnet:high", "--no-tools", "--api-key=x", "-c"];
         assert_eq!(kept(H, &typed), ["--model", "sonnet:high", "--no-tools"]);
-        let typed = ["-ne", "--no-mcp", "-e", "gate.ts"];
+        let typed = [
+            "-ne",
+            "--no-mcp",
+            "-ns",
+            "--no-context-files",
+            "--offline",
+            "-e",
+            "gate.ts",
+        ];
         assert_eq!(kept(H, &typed), typed);
         let key_like = "WebFetch(domain:abcdefghij0123456789xyz.example)";
         assert_eq!(kept(H, &["-xt", key_like]), [RESTRICTION_LOST]);

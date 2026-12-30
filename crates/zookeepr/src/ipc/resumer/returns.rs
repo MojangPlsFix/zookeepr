@@ -5,9 +5,10 @@ use std::path::Path;
 
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::{TermKind, TermState, TerminalRec};
+use zookeepr_proto::terminal::{restriction_note, unsupported_note};
 
 use super::Real;
-use crate::agent::harness::Harness;
+use crate::agent::harness::{Harness, no_longer};
 use crate::agent::options;
 use crate::ipc::server::Shared;
 use crate::resume::plan::{self, Decision, Gate, Reported, Respawn, World};
@@ -104,9 +105,8 @@ pub(super) fn under(shared: &Shared, running: &[TerminalRec], gate: Gate) -> Vec
 /// Why the running agent of `rec` would have more access than now when it came back as `respawn`. An agent tab's options are
 /// those of its launch, which every resume repeats; those of one typed by hand are its process's.
 fn freer(shared: &Shared, rec: &TerminalRec, respawn: &Respawn) -> Option<&'static str> {
-    if let TermKind::Agent { harness, .. } = &rec.kind {
-        let had = options::launched(Harness::from_key(harness)?, &rec.argv, &|_| true);
-        return options::unrepeatable(had.as_deref());
+    if matches!(rec.kind, TermKind::Agent { .. }) {
+        return kept_from(rec);
     }
     let (harness, argv) = match respawn {
         Respawn::Typed { harness, argv, .. } => (*harness, argv),
@@ -120,11 +120,33 @@ fn freer(shared: &Shared, rec: &TerminalRec, respawn: &Respawn) -> Option<&'stat
     })
 }
 
+/// What the shell `rec` says that comes back without its agent: its harness is no longer supported, or a restriction would be
+/// gone.
+pub(super) fn left_out(shared: &Shared, rec: &TerminalRec) -> Option<String> {
+    let typed = rec.typed_agent.as_ref();
+    let without = match typed.map(|typed| (typed, Harness::from_key(&typed.harness))) {
+        Some((typed, None)) => return Some(unsupported_note(&no_longer(&typed.harness))),
+        Some((typed, Some(harness))) if options::restriction_lost(&typed.options) => Some(harness),
+        _ => plan::left_behind(rec, &Real::of(shared)),
+    };
+    without.map(|harness| restriction_note(harness.name()))
+}
+
+/// Why the agent of tab `rec` does not come back at all ([`plan::RESTRICTION_LOST`]).
+pub(super) fn kept_from(rec: &TerminalRec) -> Option<&'static str> {
+    let TermKind::Agent { harness, .. } = &rec.kind else {
+        return None;
+    };
+    options::repeated(Harness::from_key(harness)?, &rec.argv, &|_| true).err()
+}
+
 /// Why the agent of `rec` is not restarted: it would come back with more access than it has, or not at all for that.
 pub(crate) fn refusal(shared: &Shared, rec: &TerminalRec) -> Option<&'static str> {
     let rec = returns::lost(rec);
-    let Decision::Respawn(respawn) = plan::decide(&rec, &Running(Real::of(shared))) else {
-        return None;
+    let respawn = match plan::decide(&rec, &Running(Real::of(shared))) {
+        Decision::Respawn(respawn) => respawn,
+        Decision::Stop(plan::RESTRICTION_LOST) => return kept_from(&rec),
+        Decision::Stop(_) => return None,
     };
     let left_out = || {
         let typed = rec.typed_agent.as_ref().filter(|_| !respawn.is_agent())?;
