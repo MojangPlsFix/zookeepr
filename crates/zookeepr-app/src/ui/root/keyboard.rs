@@ -78,10 +78,18 @@ impl RootView {
         let terminal = terminal.map(|(id, _)| id);
         let boxed = self.files.page.read(cx).writes(window, cx);
         let chorded = m.control || m.alt || m.platform;
+        let over = self.overlay_focus(cx).is_some();
+        let writes = match stroke.key.as_str() {
+            "v" | "x" | "z" => true,
+            "enter" | "escape" | "tab" | "up" | "down" | "left" | "right" | "home" | "end" => false,
+            _ => !chorded,
+        };
+        if writes && !over && terminal.is_none() && self.in_field(window, cx) {
+            self.front.since.wrote(window.focused(cx));
+        }
         if chorded && terminal.is_none() {
             return;
         }
-        let over = self.overlay_focus(cx).is_some();
         let texts = self.palette.is_some();
         let now = cx.background_executor().now();
         let hands = &mut self.front.hands;

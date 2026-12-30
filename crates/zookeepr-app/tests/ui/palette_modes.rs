@@ -42,7 +42,7 @@ use crate::harness::{
     scenario::Fixture,
 };
 
-mod through_core;
+pub(crate) mod through_core;
 mod wt;
 
 const WINDOW: (f32, f32) = (1280.0, 800.0);

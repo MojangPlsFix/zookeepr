@@ -1,0 +1,304 @@
+//! Where the user is when he asks a core for something, and what he does until it answers: from wherever he asked it comes to the
+//! front, unless he has opened or written something since.
+
+use crate::conn::App;
+use crate::files::live::Repo;
+use crate::pal::terminal_focused;
+use crate::palette_modes::through_core::clone::server;
+use crate::targets::{act, active, listed, worktrees};
+
+type Goes = fn(&mut Repo);
+
+/// Every place he can ask from, with the keyboard there and something written where one writes.
+const PLACES: [(&str, Goes); 8] = [
+    ("the terminal", |_| {}),
+    ("the filter of the projects", |repo| {
+        repo.app.driver.keys("ctrl-shift-s").type_text("wo");
+    }),
+    ("the tree", |repo| {
+        repo.app.driver.keys("ctrl-shift-e").keys("down");
+    }),
+    ("Find a file", |repo| {
+        assert!(act(&mut repo.app, "files.find"));
+        repo.app.driver.type_text("a");
+    }),
+    ("a comment", |repo| {
+        repo.changes();
+        repo.app.driver.click("changes.row:unstaged/a.txt");
+        repo.wait("the diff", |a| {
+            a.read(|r, cx| {
+                let files = r.files_hub().read(cx).files();
+                files.changes.blocks.first().is_some_and(|block| block.doc.is_some())
+            })
+        });
+        repo.app.driver.keys("n c").type_text("why");
+        let writes = |a: &mut App| a.read(|r, cx| r.files_hub().read(cx).files().comments.open().is_some());
+        assert!(writes(&mut repo.app));
+    }),
+    ("the find line", |repo| {
+        repo.app.driver.keys("ctrl-shift-f").type_text("wo");
+    }),
+    ("the settings", |repo| {
+        assert!(act(&mut repo.app, "settings.open"));
+        repo.app.driver.type_text("font");
+    }),
+    ("the palette", |repo| {
+        repo.app.driver.keys("ctrl-shift-p");
+    }),
+];
+
+fn current(app: &mut App) -> String {
+    let id = app.read(|r, cx| r.selected_worktree(cx)).expect("a worktree");
+    let all = worktrees(app);
+    all.into_iter().find(|(of, _)| *of == id).expect("listed").1
+}
+
+/// In the first project's own tab, with nothing open.
+fn at_home(repo: &mut Repo) {
+    let home = repo.dir.to_string_lossy().into_owned();
+    let (id, _) = worktrees(&mut repo.app)
+        .into_iter()
+        .find(|(_, path)| *path == home)
+        .expect("it");
+    let (root, window) = (repo.app.root.clone(), repo.app.driver.window);
+    for _ in 0..3 {
+        repo.app.driver.keys("escape");
+    }
+    let went = repo.app.driver.cx.update_window(window, |_, window, cx| {
+        root.update(cx, |r, cx| r.open_worktree(&id, window, cx))
+    });
+    went.expect("the window");
+    repo.app.driver.cx.run_until_parked();
+    assert!(!repo.app.read(|r, _| r.settings().is_some()));
+    assert!(terminal_focused(&mut repo.app.driver));
+}
+
+/// Asks for action `id`: in the palette where that is open.
+fn ask(repo: &mut Repo, id: &str) {
+    let title = repo.app.read(|r, cx| {
+        let step = r.palette()?.read(cx).palette();
+        Some(step.items().iter().find(|row| row.id == id)?.title.to_string())
+    });
+    let Some(title) = title else {
+        assert!(act(&mut repo.app, id));
+        return;
+    };
+    repo.app.driver.type_text(&title);
+    let selected = |a: &mut App| a.read(|r, cx| Some(r.palette()?.read(cx).palette().selected()?.id.to_string()));
+    for _ in 0..5 {
+        if selected(&mut repo.app).as_deref() != Some(id) {
+            repo.app.driver.keys("down");
+        }
+    }
+    repo.app.driver.keys("enter");
+}
+
+/// `project.add` of `text`.
+fn add(repo: &mut Repo, text: &str) {
+    ask(repo, "project.add");
+    repo.app.driver.type_text(text).keys("enter");
+}
+
+fn shows(app: &mut App, from: &str, end: &str) {
+    app.wait(&format!("{end} from {from}"), |a| current(a).ends_with(end));
+}
+
+fn open() -> Repo {
+    let config = crate::harness::fake_core::config(Vec::new());
+    let mut repo = Repo::start_as(crate::conn::Home::new(), true, Some(config));
+    repo.app.new_tab_and_run("echo home", "home");
+    repo
+}
+
+/// What he asked for comes from wherever he asked, whatever the keyboard goes back to once the step he asked in has closed.
+/// `answer` asks and waits.
+fn from_everywhere(answer: impl Fn(&mut Repo, &str, usize)) {
+    let mut repo = open();
+    for (n, (from, goes)) in PLACES.into_iter().enumerate() {
+        at_home(&mut repo);
+        goes(&mut repo);
+        answer(&mut repo, from, n);
+    }
+}
+
+/// AC-WT-05
+#[test]
+fn a_worktree_comes_from_everywhere() {
+    from_everywhere(|repo, from, n| {
+        ask(repo, "worktree.create");
+        repo.app.driver.type_text(&format!("made-{n}")).keys("enter");
+        shows(&mut repo.app, from, &format!("made-{n}"));
+        repo.app
+            .wait("its shell", |a| active(a).is_some_and(|id| id.starts_with("t_")));
+        assert!(terminal_focused(&mut repo.app.driver), "from {from}");
+    });
+}
+
+/// AC-STATE-02
+#[test]
+fn a_project_comes_from_everywhere() {
+    from_everywhere(|repo, from, n| {
+        let dir = repo.home.root.join(format!("shop-{n}"));
+        std::fs::create_dir_all(&dir).expect("a folder");
+        add(repo, dir.to_str().expect("UTF-8"));
+        shows(&mut repo.app, from, &format!("shop-{n}"));
+    });
+}
+
+/// AC-STATE-30
+#[test]
+fn a_clone_comes_from_everywhere() {
+    let served = std::cell::OnceCell::new();
+    from_everywhere(|repo, from, n| {
+        let server = served.get_or_init(|| server(&repo.home));
+        let to = repo.home.root.join("fakehome").join(format!("cloned-{n}"));
+        std::fs::create_dir_all(&to).expect("a folder");
+        add(repo, &server.url("ada/zoo.git"));
+        repo.app.driver.type_text(to.to_str().expect("UTF-8"));
+        repo.app.wait("where it goes", |a| {
+            let title = |row: &zookeepr_app::vm::palette::PaletteItem| row.title.contains(&format!("cloned-{n}/zoo"));
+            a.read(|r, cx| {
+                r.palette()
+                    .is_some_and(|step| step.read(cx).palette().items().iter().any(title))
+            })
+        });
+        repo.app.driver.keys("enter");
+        shows(&mut repo.app, from, &format!("cloned-{n}/zoo"));
+    });
+}
+
+#[test]
+fn a_new_tab_comes_from_everywhere() {
+    from_everywhere(|repo, from, _| {
+        let before = listed(&repo.home);
+        repo.app.driver.keys("ctrl-shift-t").keys("enter");
+        repo.app.wait(from, |a| {
+            active(a).is_some_and(|id| id.starts_with("t_") && !before.contains(&id))
+        });
+        assert!(terminal_focused(&mut repo.app.driver), "from {from}");
+    });
+}
+
+/// A tab of the folder project `name` that was closed.
+fn close_one_in(repo: &mut Repo, name: &str) {
+    let dir = repo.home.root.join(name);
+    std::fs::create_dir_all(&dir).expect("a folder");
+    let dir = dir.to_str().expect("UTF-8");
+    repo.home.cli(&["project", "add", "--folder", dir], &[]);
+    let new = repo.home.cli(&["terminal", "new", "--cwd", dir], &[]);
+    let id = new["id"].as_str().or_else(|| new["terminal"]["id"].as_str());
+    let id = id.expect("an id").to_owned();
+    repo.home.cli(&["terminal", "close", &id, "--force"], &[]);
+}
+
+#[test]
+fn a_reopened_tab_comes_from_everywhere() {
+    from_everywhere(|repo, from, n| {
+        let name = format!("left-{n}");
+        close_one_in(repo, &name);
+        repo.app.wait("the project", |a| {
+            worktrees(a).iter().any(|(_, path)| path.ends_with(&name))
+        });
+        ask(repo, "tab.reopen");
+        shows(&mut repo.app, from, &name);
+        repo.app
+            .wait("the tab", |a| active(a).is_some_and(|id| id.starts_with("t_")));
+        assert!(terminal_focused(&mut repo.app.driver), "from {from}");
+    });
+}
+
+#[test]
+fn the_closed_tabs_come_from_everywhere() {
+    from_everywhere(|repo, from, n| {
+        if n == 0 {
+            close_one_in(repo, "left");
+        }
+        ask(repo, "tab.closed");
+        repo.app.wait(from, |a| {
+            a.read(|r, cx| {
+                r.palette().is_some_and(|step| {
+                    let mut rows = step.read(cx).palette().items().iter();
+                    rows.any(|row| row.id.starts_with("closed:"))
+                })
+            })
+        });
+    });
+}
+
+/// What he opens or writes after he asked stays, and he reads that the worktree is there; that a field has the keyboard is
+/// nothing.
+#[cfg(unix)]
+#[test]
+fn what_he_does_since_he_asked_stays() {
+    use crate::answers::told;
+    use crate::begins::Held;
+
+    let since: [(&str, Goes, bool); 9] = [
+        (
+            "a step",
+            |repo| {
+                assert!(act(&mut repo.app, "project.add"));
+            },
+            true,
+        ),
+        (
+            "an Edit window",
+            |repo| {
+                assert!(act(&mut repo.app, "project.rename"));
+            },
+            true,
+        ),
+        (
+            "the palette",
+            |repo| {
+                repo.app.driver.keys("ctrl-shift-p");
+            },
+            true,
+        ),
+        ("the settings", PLACES[6].1, true),
+        ("the find line", PLACES[5].1, true),
+        ("the filter, written in", PLACES[1].1, true),
+        ("Find a file, written in", PLACES[3].1, true),
+        (
+            "the filter, only gone to",
+            |repo| {
+                repo.app.driver.keys("ctrl-shift-s");
+            },
+            false,
+        ),
+        (
+            "the tree, walked",
+            |repo| {
+                repo.app.driver.keys("ctrl-shift-e").keys("down up");
+            },
+            false,
+        ),
+    ];
+    let mut repo = open();
+    // The branches are read once: a step that waits for them would hold its Enter.
+    crate::files::live::git(&repo.home, &repo.dir, &["branch", "made-old"]);
+    for (n, (what, does, stays)) in since.into_iter().enumerate() {
+        at_home(&mut repo);
+        let here = current(&mut repo.app);
+        assert!(act(&mut repo.app, "worktree.create"));
+        repo.app.driver.type_text("made");
+        repo.app.wait("the branches", |a| {
+            a.read(|r, cx| {
+                let step = r.palette().expect("the step").read(cx).palette();
+                step.items().iter().any(|item| item.id == "branch:made-old")
+            })
+        });
+        let held = Held::new(&mut repo.app);
+        repo.app.driver.type_text(&format!("-{n}")).keys("enter");
+        does(&mut repo);
+        drop(held);
+        if !stays {
+            shows(&mut repo.app, what, &format!("made-{n}"));
+            assert!(terminal_focused(&mut repo.app.driver), "{what}");
+            continue;
+        }
+        repo.app.wait(what, |a| told(a) == Some(format!("made-{n} is ready.")));
+        assert_eq!(current(&mut repo.app), here, "{what}");
+        assert!(!terminal_focused(&mut repo.app.driver), "{what}");
+    }
+}

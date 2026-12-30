@@ -54,9 +54,9 @@ impl RootView {
             Cloning::Add { path } => conn.add_project(path),
         };
         if sent {
-            self.typed_since = false;
             // Of an earlier try.
             self.notice = None;
+            self.note_asked(window, cx);
         } else {
             let message = not_connected(&conn.spec.name);
             let again = match cloning {
@@ -89,8 +89,7 @@ impl RootView {
         s.envs[env].clone_again(failed);
         cx.notify();
         if let Some(window) = window
-            && !self.typed_since
-            && self.overlay_focus(cx).is_none()
+            && self.may_step(window, cx)
         {
             self.open_add_project(window, cx);
         }

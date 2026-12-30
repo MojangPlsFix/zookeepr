@@ -15,10 +15,10 @@ use crate::tab_pins::{strip, wide};
 use crate::targets::{self, act, active, beside_one_that_goes, editing, file_in_front, listed, typed, worktrees};
 
 /// The bridges, which take and bring nothing until this goes.
-struct Held(Vec<u32>);
+pub(crate) struct Held(Vec<u32>);
 
 impl Held {
-    fn new(app: &mut App) -> Held {
+    pub(crate) fn new(app: &mut App) -> Held {
         let held = Held(
             app.read(|r, _| r.bridge_pids())
                 .into_iter()

@@ -28,7 +28,8 @@ impl RootView {
     }
 
     /// `tab.closed`: the list is asked for; it opens on the answer.
-    pub(super) fn list_closed(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn list_closed(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.note_asked(window, cx);
         if let Some(s) = self.session.as_mut() {
             let env = s.selected;
             let sent = s.envs[env].closed_tabs();
@@ -44,7 +45,9 @@ impl RootView {
             return;
         }
         if self.has_his(window, cx) {
-            // He asked for something else since.
+            // He is at something else since.
+            self.notice = Some(Notice::new(NoticeKind::Info, closed_tabs::NOT_SHOWN.to_owned()));
+            cx.notify();
             return;
         }
         let items = closed_tabs::items(tabs, self.clock.unix_ms());
