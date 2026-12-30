@@ -43,6 +43,10 @@ impl RootView {
             cx.notify();
             return;
         }
+        if self.has_his(window, cx) {
+            // He asked for something else since.
+            return;
+        }
         let items = closed_tabs::items(tabs, self.clock.unix_ms());
         self.open_palette(Palette::open(Mode::Closed, items), window, cx);
     }

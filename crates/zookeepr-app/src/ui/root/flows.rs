@@ -306,7 +306,8 @@ impl RootView {
     }
 
     /// `worktree` of environment `env`, which the user made (`created`) or listed again, is there: it opens where he is, one
-    /// that was made with one focused shell tab (user 2026-12-14). Elsewhere it is what shows when he goes there.
+    /// that was made with one focused shell tab (user 2026-12-14). Elsewhere it is what shows when he goes there;
+    /// while he has something open or writes, that stays, and it is ready in the tree.
     fn worktree_came(
         &mut self,
         env: usize,
@@ -316,7 +317,11 @@ impl RootView {
         cx: &mut Context<Self>,
     ) {
         let (selected, path) = (self.is_at(env), worktree.path.as_str());
-        if selected && let Some(window) = window {
+        let his = window.as_deref().is_some_and(|window| self.has_his(window, cx));
+        if selected
+            && !his
+            && let Some(window) = window
+        {
             self.feed_tree(env, cx);
             self.open_worktree(worktree.id.as_str(), window, cx);
             if created {
@@ -326,14 +331,18 @@ impl RootView {
             }
             return;
         }
-        self.shows_next(env, worktree, cx);
+        // Under what he has open it does not become the current one.
+        if !(selected && his) {
+            self.shows_next(env, worktree, cx);
+        }
         if created && let Some(s) = self.session.as_mut() {
             s.envs[env].new_terminal(Some(path), &[], None);
         }
         if selected {
-            // The next window shows it.
             self.feed_tree(env, cx);
-        } else {
+        }
+        // Without a window the next one shows it.
+        if !selected || his {
             self.tell_of(env, remove::ready(worktree.display_name()), cx);
         }
     }

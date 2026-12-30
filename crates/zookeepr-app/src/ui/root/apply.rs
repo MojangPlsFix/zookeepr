@@ -6,6 +6,7 @@ use gpui::{Context, Window};
 use super::batch::Changes;
 use super::focus::Focus;
 use super::{RootView, Update};
+use crate::conn::StreamFrame;
 use crate::ui::clipboard;
 use crate::ui::pictures::Ask;
 use crate::ui::window::AppConfig;
@@ -103,7 +104,7 @@ impl RootView {
             Update::CloseRefused(id) => self.ask_refused_close(env, &id, window, cx),
             Update::RestartRefused(id, why) => self.ask_refused_restart(env, &id, &why, window, cx),
             Update::Refused(notice) | Update::ProjectNotice(notice) => self.tell_of(env, notice, cx),
-            Update::ProjectAdded(id) => self.project_added(env, &id, window.is_some(), cx),
+            Update::ProjectAdded(id) => self.project_added(env, &id, window.as_deref(), cx),
             Update::ProjectAddFailed { path, message } => self.add_refused(env, &path, &message, window, cx),
             Update::FilePut { terminal, result } => self.file_put(env, &terminal, result, cx),
             Update::TerminalNewFailed { request, message } => self.tab_refused(env, request, &message, window, cx),
@@ -173,11 +174,16 @@ impl RootView {
         let id = s.envs[env].spec.id.clone();
         self.files.hub.update(cx, |hub, cx| hub.lost(&id, cx));
         let Some(s) = self.session.as_mut() else { return };
+        // What waits in the selected one's goes with it too; its bar says that nothing typed is sent.
+        let elsewhere = env != s.selected;
+        if elsewhere {
+            self.tell_keys_lost(Some(env), cx);
+        }
+        let Some(s) = self.session.as_mut() else { return };
         s.mirrors.drop_ids(freed);
         s.mirrors.pictures_lost(env, cx);
-        // The mirrors are the selected environment's tabs.
-        if env == s.selected {
-            s.mirrors.lost_all(cx);
+        if !elsewhere {
+            s.mirrors.lost_all(env, cx);
             *s.tab_wire.borrow_mut() = None;
         }
         // Stored are the newest statuses, not those the glyphs were still to change from.
@@ -269,45 +275,46 @@ impl RootView {
             }
             Update::TerminalCreated { request, terminal } => {
                 // The pending tab becomes the terminal's: its view, focus and held keys stay.
-                let mut reopened = None;
-                let mut opened = false;
-                if let Some(pending) = s.pending.take(env, request) {
-                    opened = true;
-                    // Start fresh: the failed tab it replaces goes now that the new agent exists.
-                    if let Some(old) = pending.replaces.as_deref()
-                        && s.envs[env].terminals.iter().any(|t| t.id.as_str() == old && !t.running)
-                    {
-                        s.envs[env].close_terminal(old);
+                let Some(pending) = s.pending.take(env, request) else {
+                    if selected {
+                        self.follow_tabs(false, window, cx);
                     }
-                    s.mirrors.rename(&pending.key, &terminal);
-                    self.ui.files.tab_became(&pending.key, &terminal);
-                    if let Some(beside) = s.pending.became(&pending.key, &terminal, pending.beside) {
-                        s.envs[env].place_beside(&terminal, &beside);
-                    }
-                    let looking = s.active.as_deref() == Some(pending.key.as_str());
-                    if looking {
-                        s.active = Some(terminal.clone());
-                    }
-                    reopened = pending.reopen.then_some(looking);
+                    return;
+                };
+                // Start fresh: the failed tab it replaces goes now that the new agent exists.
+                if let Some(old) = pending.replaces.as_deref()
+                    && s.envs[env].terminals.iter().any(|t| t.id.as_str() == old && !t.running)
+                {
+                    s.envs[env].close_terminal(old);
                 }
-                // A reopened tab may belong to another worktree: that one shows, unless the user has moved on.
-                if let Some(looking) = reopened {
-                    if looking
-                        && selected
-                        && let Ok(id) = terminal.parse()
-                    {
-                        self.show_focus(Focus::tab(env, id), window, cx);
+                s.mirrors.rename(&pending.key, &terminal);
+                self.ui.files.tab_became(&pending.key, &terminal);
+                if let Some(beside) = s.pending.became(&pending.key, &terminal, pending.beside) {
+                    s.envs[env].place_beside(&terminal, &beside);
+                }
+                let looking = selected && s.active.as_deref() == Some(pending.key.as_str());
+                if looking {
+                    s.active = Some(terminal.clone());
+                } else {
+                    // The user is elsewhere: it takes the keys that wait for it, and stays where it is.
+                    if s.mirrors.waits(&terminal, cx) {
+                        let grid = s.attach_grid(self.font, self.ui.zoom_state().terminal);
+                        s.envs[env].show_behind(&terminal, grid);
                     }
-                    if !selected {
+                    if pending.front {
                         self.tab_shows_next(env, &terminal, cx);
                     }
-                    self.refresh_tabs(window, cx);
-                } else if selected {
-                    self.show_tab(Some(terminal), window, cx);
-                    self.refresh_tabs(window, cx);
-                } else if opened {
-                    self.tab_shows_next(env, &terminal, cx);
                 }
+                if !selected {
+                    return;
+                }
+                if looking && !pending.reopen {
+                    self.show_tab(Some(terminal), window, cx);
+                } else if looking && let Ok(id) = terminal.parse() {
+                    // It may belong to another worktree: that one shows.
+                    self.show_focus(Focus::tab(env, id), window, cx);
+                }
+                self.follow_tabs(false, window, cx);
             }
             Update::ClosedTabs(tabs) => {
                 if selected {
@@ -337,10 +344,19 @@ impl RootView {
                 if let Some(wire) = s.envs[env].wire().cloned() {
                     s.mirrors.attached(&terminal, wire, stream, open);
                 }
-                let plan = s.envs[env].plan.clone();
-                s.mirrors.show(&plan, cx);
+                if selected {
+                    let plan = s.envs[env].plan.clone();
+                    s.mirrors.show(&plan, cx);
+                }
             }
-            Update::Stream { terminal, frame } => s.mirrors.frame(&terminal, frame, cx),
+            Update::Stream { terminal, frame } => {
+                let painted = matches!(frame, StreamFrame::PaintEnd);
+                s.mirrors.frame(&terminal, frame, cx);
+                // It has the keys that waited for it.
+                if painted && !selected {
+                    self.let_go(env, cx);
+                }
+            }
             Update::Closed { terminal, .. } => {
                 s.mirrors.detached(&terminal);
                 if s.envs[env].is_taken(&terminal) {

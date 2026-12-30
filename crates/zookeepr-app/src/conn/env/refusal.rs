@@ -91,7 +91,7 @@ fn method(pending: &Pending) -> &'static str {
         Pending::ProjectAdd { .. } => PROJECT_ADD,
         Pending::ClonePlan(_) => PROJECT_CLONE_PLAN,
         Pending::Clone(_) => PROJECT_CLONE,
-        Pending::CloneEnd(_) => OP_RESULT,
+        Pending::CloneEnd(..) => OP_RESULT,
         Pending::Branches { .. } => WORKTREE_BRANCHES,
         Pending::FsComplete { .. } => FS_COMPLETE,
         Pending::Close { .. } => TERMINAL_CLOSE,
@@ -179,7 +179,7 @@ fn weigh(pending: &Pending, code: ErrorCode) -> Option<Weight> {
         // Pictures come and go with what a program shows.
         Pending::RestartIfIdle | Pending::FsComplete { .. } | Pending::Picture { .. } => None,
         // So does where a clone may go, for every letter; and only the core that ran one knows how it ended.
-        Pending::ClonePlan(_) | Pending::CloneEnd(_) => None,
+        Pending::ClonePlan(_) | Pending::CloneEnd(..) => None,
         Pending::ProjectAdd { folder: false, .. } if code == ErrorCode::NotARepo => None,
         pending if closed_already(method(pending), code) => None,
         // A core that is stopping.

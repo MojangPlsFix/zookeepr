@@ -63,9 +63,10 @@ impl RootView {
         // The strip was the one of this environment, and not of another one's.
         let same_env = s.strip_place.as_ref().is_some_and(|place| place.env == s.env().spec.id);
         let ids: Vec<String> = s.env().terminals.iter().map(|t| t.id.as_str().to_owned()).collect();
-        let pending = &s.pending;
+        let (pending, envs) = (&s.pending, &s.envs);
+        let attached = |id: &str| envs.iter().any(|env| env.plan.is_attached(id));
         s.mirrors
-            .retain(|id| pending.contains(id) || ids.iter().any(|t| t == id));
+            .retain(|id| pending.contains(id) || ids.iter().any(|t| t == id) || attached(id));
         // The worktree's pending tabs stand where their terminals will appear.
         let of_worktree = || s.pending.of_worktree(s.selected, s.strip_worktree.as_deref());
         let begins = of_worktree().find(|p| p.front).map(|p| p.key.clone());
@@ -102,7 +103,9 @@ impl RootView {
         if moved {
             self.leave_settings(window, cx);
         }
-        if (moved && same_env || left && !went) && self.drop_moot(cx) {
+        // Behind the page of a file no tab was in front.
+        let about = moved && same_env || left && !went && !self.files_page_shown();
+        if (about || left && !went) && self.drop_moot(about, moved, cx) {
             self.focus_shown(window, cx);
         }
         if changed && went {

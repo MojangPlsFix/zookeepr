@@ -63,6 +63,10 @@ impl EnvConn {
                     void: false,
                 }],
                 Pending::Clone(_) if running.contains(&id) => Vec::new(),
+                Pending::CloneEnd(op, asked) => {
+                    self.clone_untold(op, asked);
+                    Vec::new()
+                }
                 pending if is_waited_for(&pending) => {
                     self.failed(id, pending, ErrorBody::new(ErrorCode::Internal, LINK_ENDED))
                 }
@@ -94,7 +98,7 @@ impl EnvConn {
             }],
             Pending::ClonePlan(question) => vec![self.clone_planned(question, Err(err))],
             Pending::Clone(asked) => clones::failed(asked, err).into_iter().collect(),
-            Pending::CloneEnd(asked) => self.clone_end(asked, Err(err)),
+            Pending::CloneEnd(_, asked) => self.clone_end(asked, Err(err)),
             Pending::Branches { project } => vec![Update::BranchesFailed {
                 project,
                 message: err.message,

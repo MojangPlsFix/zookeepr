@@ -68,6 +68,11 @@ impl<K> InputHold<K> {
         self.held
     }
 
+    /// Whether something typed waits here.
+    pub fn waits(&self) -> bool {
+        !self.queue.is_empty()
+    }
+
     /// The environment disconnected (`gated`) or connected again. Gating drops what is queued: input typed
     /// before a disconnect is never sent after the reconnect.
     pub fn set_gated(&mut self, gated: bool) {
@@ -114,7 +119,9 @@ mod hold_tests {
         assert_eq!(hold.admit(HeldInput::Key(1)), Some(HeldInput::Key(1)));
         hold.hold();
         assert!(hold.is_held());
+        assert!(!hold.waits());
         assert_eq!(hold.admit(HeldInput::Key(2)), None);
+        assert!(hold.waits());
         assert_eq!(hold.admit(HeldInput::Text("é".into())), None);
         let paste = HeldInput::Paste {
             text: "a\nb".into(),
@@ -126,7 +133,7 @@ mod hold_tests {
             hold.release(),
             vec![HeldInput::Key(2), HeldInput::Text("é".into()), paste]
         );
-        assert!(!hold.is_held());
+        assert!(!hold.is_held() && !hold.waits());
         assert!(hold.release().is_empty());
         assert_eq!(hold.admit(HeldInput::Key(3)), Some(HeldInput::Key(3)));
     }

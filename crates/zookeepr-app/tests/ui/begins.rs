@@ -4,11 +4,15 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use zookeepr_app::vm::tabs::PENDING_PREFIX;
+use zookeepr_app::vm::tabs::{PAGE, PENDING_PREFIX};
 
+use crate::answers::told;
 use crate::conn::{App, Home};
-use crate::tab_pins::strip;
-use crate::targets::{act, active, beside_one_that_goes, worktrees};
+use crate::env_switch::{FAKE, switch, two_envs};
+use crate::files::live::git;
+use crate::tab_menu::choose;
+use crate::tab_pins::{strip, wide};
+use crate::targets::{self, act, active, beside_one_that_goes, editing, file_in_front, listed, typed, worktrees};
 
 /// The bridges, which take and bring nothing until this goes.
 struct Held(Vec<u32>);
@@ -74,8 +78,8 @@ fn folder(app: &mut App, worktree: &str) -> PathBuf {
     of.expect("a worktree").1.into()
 }
 
-/// AC-TABS-48: a tab that begins belongs to its worktree: what is typed in another one runs there. Back there it is in front, as
-/// he left it.
+/// AC-TABS-48: a tab that begins belongs to its worktree: what is typed in another one runs there, and what was typed into it runs in it,
+/// without the user. Back there it is in front, as he left it.
 #[test]
 fn a_command_runs_in_the_worktree_the_user_looks_at() {
     let mut home = Home::new();
@@ -86,8 +90,10 @@ fn a_command_runs_in_the_worktree_the_user_looks_at() {
     for chord in [false, true] {
         let file = format!("where{chord}.txt");
         app.driver.click(&format!("panel.tree.row:{first}"));
+        let before = strip(&mut app);
         let held = Held::new(&mut app);
         let begins = begin(&mut app);
+        run(&mut app, &format!("echo begun > begun-{file}"));
         if chord {
             assert!(act(&mut app, "worktree.next"));
         } else {
@@ -102,6 +108,203 @@ fn a_command_runs_in_the_worktree_the_user_looks_at() {
         app.driver.click(&format!("panel.tree.row:{second}"));
         drop(held);
         assert_eq!(written(&mut app, &there.join(&file)), "here");
+        assert_eq!(written(&mut app, &here.join(format!("begun-{file}"))), "begun");
         assert!(!here.join(&file).exists());
+        assert_eq!(active(&mut app).as_ref(), theirs.first(), "he stays");
+        app.driver.click(&format!("panel.tree.row:{first}"));
+        let new = listed(&home)
+            .into_iter()
+            .find(|id| !before.contains(id) && !theirs.contains(id));
+        assert_eq!(active(&mut app), new);
+        assert_eq!(strip(&mut app).len(), before.len() + 1);
+    }
+}
+
+/// AC-TABS-48: the answer of a new tab brings it to the front only where the user waits in it.
+#[test]
+fn a_new_tab_comes_only_where_the_user_waits_for_it() {
+    let mut home = Home::new();
+    let mut app = wide(&home);
+    app.connected(&mut home);
+    app.new_tab_and_run("echo one", "one");
+    let one = active(&mut app).expect("a tab");
+    let here = app.read(|r, cx| r.selected_worktree(cx)).expect("a worktree");
+    let dir = folder(&mut app, &here);
+
+    // He goes back to the one he came from, and types on.
+    let held = Held::new(&mut app);
+    begin(&mut app);
+    app.driver.keys("ctrl-shift-tab").type_text("echo go");
+    drop(held);
+    app.wait("the second", |a| {
+        strip(a).iter().filter(|id| id.starts_with("t_")).count() == 2
+    });
+    assert_eq!(active(&mut app).as_ref(), Some(&one));
+    run(&mut app, "es-on > on.txt");
+    assert_eq!(written(&mut app, &dir.join("on.txt")), "goes-on");
+
+    // He writes in a window, and in a step.
+    for (id, open) in [("tab.rename", true), ("project.add", false)] {
+        let before = listed(&home).len();
+        let held = Held::new(&mut app);
+        begin(&mut app);
+        app.driver.keys("ctrl-shift-tab").keys("ctrl-shift-tab");
+        assert!(act(&mut app, id));
+        app.driver.type_text("ab");
+        drop(held);
+        app.wait("the next", |a| {
+            let tabs = strip(a);
+            tabs.len() == before + 1 && tabs.iter().all(|id| id.starts_with("t_"))
+        });
+        app.driver.type_text("c");
+        if open {
+            assert!(editing(&mut app));
+        } else {
+            assert!(typed(&mut app).is_some_and(|text| text.ends_with("abc")));
+        }
+        app.driver.keys("escape").keys("escape");
+    }
+
+    // Two begin; he types into the second.
+    let before = listed(&home).len();
+    let held = Held::new(&mut app);
+    begin(&mut app);
+    let second = begin(&mut app);
+    app.driver.type_text("echo sec");
+    assert_eq!(active(&mut app), Some(second));
+    drop(held);
+    app.wait("both", |a| {
+        let tabs = strip(a);
+        tabs.len() == before + 2 && tabs.iter().all(|id| id.starts_with("t_"))
+    });
+    assert_eq!(active(&mut app), strip(&mut app).pop());
+    run(&mut app, "ond > second.txt");
+    assert_eq!(written(&mut app, &dir.join("second.txt")), "second");
+    assert_eq!(told(&mut app), None);
+}
+
+/// AC-TABS-48: what was typed into a tab that begins goes into it while another environment shows, and so into one that is
+/// not drawn yet. With the window closed he reads that it does not.
+#[test]
+fn typed_keys_reach_their_tab_from_another_environment() {
+    let (mut app, native, _fake) = two_envs();
+    app.new_tab_and_run("echo one", "one");
+    let here = app.read(|r, cx| r.selected_worktree(cx)).expect("a worktree");
+    let dir = folder(&mut app, &here);
+    let held = Held::new(&mut app);
+    begin(&mut app);
+    run(&mut app, "echo mine > mine.txt");
+    switch(&mut app, FAKE);
+    drop(held);
+    assert_eq!(written(&mut app, &dir.join("mine.txt")), "mine");
+    let new = listed(&native);
+    switch(&mut app, "native");
+    assert_eq!(active(&mut app).as_ref(), new.last(), "it shows as he left it");
+    app.wait("its line", |a| {
+        a.screen().is_some_and(|screen| screen.contains("mine.txt"))
+    });
+
+    // Back at a tab, typed before it is drawn again, and gone.
+    switch(&mut app, FAKE);
+    let held = Held::new(&mut app);
+    switch(&mut app, "native");
+    run(&mut app, "echo soon > soon.txt");
+    switch(&mut app, FAKE);
+    drop(held);
+    assert_eq!(written(&mut app, &dir.join("soon.txt")), "soon");
+    switch(&mut app, "native");
+    app.wait("its line", |a| {
+        a.screen().is_some_and(|screen| screen.contains("soon.txt"))
+    });
+
+    let _held = Held::new(&mut app);
+    begin(&mut app);
+    app.driver.type_text("echo gone");
+    let root = app.root.clone();
+    app.driver.cx.update(|cx| root.update(cx, |r, cx| r.detach_window(cx)));
+    let text = told(&mut app).expect("a word");
+    assert!(text.contains("What you typed into the new tab was not sent"), "{text}");
+}
+
+/// DECISIONS "An action means what was seen": a worktree that gets ready does not take away what the user writes meanwhile.
+#[test]
+fn a_worktree_that_gets_ready_leaves_a_step_open() {
+    let (mut app, native, _fake) = two_envs();
+    let dir = native.root.join("repo");
+    std::fs::create_dir_all(&dir).expect("the folder");
+    let commit = ["commit", "-q", "--allow-empty", "-m", "first"];
+    for args in [&["init", "-q", "-b", "main"][..], &commit, &["branch", "made-old"]] {
+        git(&native, &dir, args);
+    }
+    native.cli(&["project", "add", dir.to_str().expect("UTF-8")], &[]);
+    let main = |a: &mut App| worktrees(a).into_iter().find(|(_, path)| path.ends_with("repo"));
+    app.wait("the repository", |a| main(a).is_some());
+    let (main, _) = main(&mut app).expect("its checkout");
+    app.driver.click(&format!("panel.tree.row:{main}"));
+    assert!(act(&mut app, "worktree.create"));
+    app.driver.type_text("made");
+    app.wait("the branches", |a| {
+        a.read(|r, cx| {
+            let step = r.palette().expect("the step").read(cx).palette();
+            step.items().iter().any(|item| item.id == "branch:made-old")
+        })
+    });
+    let held = Held::new(&mut app);
+    app.driver.keys("enter").keys("ctrl-shift-n").type_text("nex");
+    drop(held);
+    app.wait("the word", |a| told(a).as_deref() == Some("made is ready."));
+    app.driver.type_text("t");
+    assert_eq!(typed(&mut app).as_deref(), Some("next"));
+    app.driver.capture();
+    assert_eq!(
+        app.read(|r, cx| r.selected_worktree(cx)),
+        Some(main),
+        "he stays where he is"
+    );
+    app.wait("the row", |a| {
+        worktrees(a).iter().any(|(_, path)| path.ends_with("made"))
+    });
+    app.driver.keys("escape");
+    let (made, _) = worktrees(&mut app)
+        .into_iter()
+        .find(|(_, path)| path.ends_with("made"))
+        .expect("the worktree");
+    app.driver.click(&format!("panel.tree.row:{made}"));
+    app.wait("its shell", |a| {
+        a.screen().is_some_and(|screen| !screen.trim().is_empty())
+    });
+}
+
+/// AC-MENU-05: with a file in front no tab is: the terminal behind it may end under any menu, and under the palette.
+#[test]
+fn a_terminal_behind_a_file_ends_under_what_is_open() {
+    let open: [(&str, fn(&mut App)); 4] = [
+        ("the menu of a file", |a| {
+            a.driver.right_click(targets::FILE);
+        }),
+        ("the menu of its tab", |a| {
+            a.driver.right_click("tabs.page");
+        }),
+        ("the palette", |a| {
+            a.driver.keys("ctrl-shift-p").type_text("close");
+        }),
+        ("an Edit window", |a| {
+            let project = a.read(|r, cx| r.projects().read(cx).tree().projects()[0].project.id.clone());
+            a.driver.right_click(&format!("panel.tree.row:{}", project.as_str()));
+            choose(a, "project.rename");
+        }),
+    ];
+    for (what, open) in open {
+        let mut home = Home::new();
+        let (mut app, [behind, other]) = file_in_front(&mut home);
+        open(&mut app);
+        let is_open =
+            |a: &mut App| a.read(|r, _| r.menu().is_some() || r.palette().is_some() || r.edit_modal().is_some());
+        assert!(is_open(&mut app), "{what}");
+        home.cli(&["terminal", "close", &behind, "--force"], &[]);
+        app.wait("the tab to go", |a| !strip(a).contains(&behind));
+        app.driver.capture();
+        assert!(is_open(&mut app), "{what}");
+        assert_eq!(strip(&mut app), [PAGE, other.as_str()]);
     }
 }

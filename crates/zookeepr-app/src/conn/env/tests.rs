@@ -338,7 +338,7 @@ fn detach_all_closes_every_stream_and_the_next_show_attaches_again() {
         let req = methods(&sent(&rx)).last().map(|(req, _)| *req).unwrap();
         c.on_item(link, ok(req, json!({"stream": 5 + n})), 2);
     }
-    assert_eq!(c.detach_all(), ["t_b", "t_a"]);
+    assert_eq!(c.detach_all(|_| false), ["t_b", "t_a"]);
     let closed: Vec<u32> = sent(&rx)
         .iter()
         .filter(|f| f.kind() == Kind::Close)
@@ -381,7 +381,7 @@ fn a_superseded_attach_reply_closes_its_stream() {
         let (mut c, rx, link) = live();
         c.show(Some("t_a"), (80, 24));
         let first = last_request(&rx).id;
-        c.detach_all();
+        c.detach_all(|_| false);
         c.show(Some("t_a"), (80, 24));
         let second = last_request(&rx).id;
         let (old, new) = (ok(first, json!({"stream": 3})), ok(second, json!({"stream": 4})));
@@ -416,7 +416,7 @@ fn a_superseded_attach_failure_keeps_the_later_attach() {
     let (mut c, rx, link) = live();
     c.show(Some("t_a"), (80, 24));
     let first = last_request(&rx).id;
-    c.detach_all();
+    c.detach_all(|_| false);
     c.show(Some("t_a"), (80, 24));
     let second = last_request(&rx).id;
     let refused = Item::Msg(DaemonMsg::Response(Response {
