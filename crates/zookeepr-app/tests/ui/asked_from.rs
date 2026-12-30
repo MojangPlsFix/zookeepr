@@ -100,7 +100,9 @@ fn add(repo: &mut Repo, text: &str) {
 }
 
 fn shows(app: &mut App, from: &str, end: &str) {
-    app.wait(&format!("{end} from {from}"), |a| current(a).ends_with(end));
+    app.wait(&format!("{end} from {from}"), |a| {
+        current(a).replace('\\', "/").ends_with(end)
+    });
 }
 
 fn open() -> Repo {
@@ -156,7 +158,9 @@ fn a_clone_comes_from_everywhere() {
         add(repo, &server.url("ada/zoo.git"));
         repo.app.driver.type_text(to.to_str().expect("UTF-8"));
         repo.app.wait("where it goes", |a| {
-            let title = |row: &zookeepr_app::vm::palette::PaletteItem| row.title.contains(&format!("cloned-{n}/zoo"));
+            let title = |row: &zookeepr_app::vm::palette::PaletteItem| {
+                row.title.replace('\\', "/").contains(&format!("cloned-{n}/zoo"))
+            };
             a.read(|r, cx| {
                 r.palette()
                     .is_some_and(|step| step.read(cx).palette().items().iter().any(title))

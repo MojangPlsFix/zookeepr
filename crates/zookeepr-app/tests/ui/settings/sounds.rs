@@ -204,14 +204,14 @@ fn ac_config_25_the_list_fits_every_window() {
                 ((640.0, 360.0), 2.0),
                 ((420.0, 360.0), 1.0),
             ] {
+                let mut d = Scenario::new("s-rail-settings")
+                    .size(w, h)
+                    .scale(scale)
+                    .backend(Backend::NoGpu)
+                    .open();
                 for moment in Moment::ALL {
                     let what = format!("{moment:?} {w}x{h} at {scale}");
                     let id = format!("settings.control:{}", moment.path());
-                    let mut d = Scenario::new("s-rail-settings")
-                        .size(w, h)
-                        .scale(scale)
-                        .backend(Backend::NoGpu)
-                        .open();
                     go_to(&mut d, "Notifications", &id);
                     d.capture();
                     d.keys("enter");
@@ -236,6 +236,7 @@ fn ac_config_25_the_list_fits_every_window() {
                     d.wheel(LIST, 2_000.0);
                     let first = d.capture().bounds_of("settings.option:0");
                     assert!(first.y >= list.y - 1.0, "{what}: {first:?}");
+                    d.keys("escape");
                 }
             }
         },
