@@ -225,6 +225,18 @@ width = 148                 # with the play button beside it as wide as a field 
 list_width = 200            # at least; it ends where the field does
 list_max_height = 320       # a longer list scrolls
 
+# zookeepr's own notification (user, 2026-12-30: the picture he approved; AC-NOTIF-27). Its lines, colours, sign and icon are the
+# panel's, its frame that of a button.
+[metrics.notice]
+width = 432                 # less where the work area is narrower
+gap = 8                     # between two
+margin = 16                 # agent: from the edges of the work area
+padding = 12
+line_height = 20
+line_gap = 4                # above the message, and above the place
+sign_box = 16               # status.lead_slot
+part_gap = 8                # between the sign, the icon, the title, the time and the cross
+
 [metrics.menu]
 # The small menu of what the user points at, and the list of a select box (user, 2026-12-29; the lengths are the palette's).
 min_width = 220             # user, 2026-12-29: the picture he chose
@@ -704,6 +716,11 @@ placeholder_max_chars = 24       # accepted default (scope review): R5 "short" p
 lru_attached_tabs = 2            # D8
 command_notice_s = 30            # agent, 2026-12-29: a command that ran shorter tells no end (AC-NOTIF-23)
 notify_rate_limit_s = 5          # D30 "one per terminal per 5 s"
+notify_settle_s = 1              # agent, 2026-12-30: an agent that asks or is done for less than that is not told of (AC-NOTIF-26)
+notices = 3                      # user, 2026-12-30: zookeepr's own notifications at once; a further one takes the place of the oldest
+notice_life_s = 8                # user, 2026-12-30: how long one stands (AC-NOTIF-28)
+notice_away_s = 60               # user, 2026-12-30: without input for so long nobody is there, and the time does not start
+notice_message_lines = 2         # user, 2026-12-30
 tray_agents = 3                  # user 2026-12-22: agents named in the tray menu before "+N more"
 tray_name_max_chars = 32         # agent 2026-12-23: program, project and worktree in the tray menu
 quit_names = 3                   # agent 2026-12-26: programs named in the question of Quit zookeepr; more are counted behind them
@@ -1164,6 +1181,14 @@ settings_sound_wrong = "this is not a WAV file that can be played"  # agent, 202
 taskbar_waiting = ["1 agent waits for you", "{n} agents wait for you"]  # agent, 2026-12-29: what a screen reader says for the number on the taskbar (AC-TRAY-34)
 toast_title_command = ["✓ {command}", "✗ {command}", "{command}"]  # user, 2026-12-29: a long command worked, failed, ended without saying which (AC-NOTIF-23); the signs of done and error
 toast_body_command = ["Worked, took {time}", "Failed after {time}", "Ended after {time}"]  # agent, 2026-12-29
+notice_title_command = ["{command} is done", "{command} failed", "{command} ended"]  # user, 2026-12-30 (failed) and agent: zookeepr's own notification draws the sign
+notice_body_command = "After {time}"           # user, 2026-12-30
+notice_place = "{project} · {env}"             # user, 2026-12-30: its last line; the logo says which agent it is
+notice_close = "Close"                         # agent, 2026-12-30: tooltip of its cross
+notify_show = ["zookeepr", "System", "Only sound", "Off"]  # user, 2026-12-30: who shows notifications (AC-CONFIG-23)
+settings_show = ["zookeepr shows them, with its own sounds.", "Your desktop shows them, with zookeepr's sounds. It lets no program show its own in a corner.", "Windows shows them, with its own sound.", "Your desktop shows them, with its own sound.", "Nothing is shown. You only hear zookeepr's sounds.", "Nothing is shown or played."]  # user, 2026-12-30 (1, 3, 6) and agent: under that row; the second on GNOME's Wayland, the fourth on Linux
+settings_told = "Tell me when"                 # user, 2026-12-30: the quiet heading over the four events
+settings_told_sound = "Sounds like done or failed."  # user, 2026-12-30: behind the line of a long command, while zookeepr's sounds are heard
 settings_news = "What's new"                   # user, 2026-12-24: the page of the running version's release; a quiet button in the version's row (user, 2026-12-25; AC-CONFIG-18)
 settings_copied = "Copied"                     # user, 2026-12-24: in place of the version's first line for 2 s after a click copied it (AC-CONFIG-19); user 2026-12-29: also the pill over the terminal (AC-TERM-35)
 settings_copy_version = "Copy version info"    # user, 2026-12-25: the tooltip of the version below the list of the settings' pages

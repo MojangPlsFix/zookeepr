@@ -389,7 +389,7 @@ After a reboot, zookeepr resumes your agents when you open it; on Windows it als
 
 **Settings › Agents** shows which agents have a newer version and updates them with their own updaters. One with open sessions is updated once they are idle, and they come back in the same tabs.
 
-Notifications (Windows toasts, `org.freedesktop.Notifications` on Linux) appear when an agent that you are not looking at waits for you, fails or finishes; clicking one opens its tab. So does the end of a command you typed that ran longer than 30 seconds. Choose which of them come, and a sound for each, under **Notifications** on the settings page, or turn all off with `os_toasts = false` under `[notify]`.
+A notification with a sound appears when an agent that you are not looking at waits for you, fails or finishes; clicking it opens its tab. So does the end of a command you typed that ran longer than 30 seconds. zookeepr shows them itself, in the lower right corner. Under **Notifications** on the settings page choose whether it does, your system does, you only hear a sound, or nothing comes (`show` under `[notify]`: `"zookeepr"`, `"system"`, `"sound"`, `"off"`), and which of them come with which sound. GNOME on Wayland lets no program place such a window, so there GNOME shows them.
 
 ### Pictures in the terminal
 

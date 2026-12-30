@@ -127,7 +127,7 @@ focus = "term"                 # the terminal of the active tab has focus
 reduce_motion = false          # config [ui] reduce_motion
 os_reduce_motion = false       # FakePlatformServices
 ui_zoom = 1.0                  # UI zoom factor (1.0 = 100 %)
-os_toasts = true
+show = "zookeepr"
 hidden_envs = []                 # config.toml [environments] hidden (AC-RAIL-22)
 last_harness = "claude"
 taskbar_theme = "dark"
@@ -1169,7 +1169,8 @@ Arrow keys move focus only; the current choice (owl, clay) is unchanged until En
 | `s-settings-broken` | c3-main + `config = "[terminal\n"`; `click rail.config` | `settings.broken` names line 1; no banner; every value faint (AC-CONFIG-10, 14) |
 | `s-settings-update` | c3-main + `click rail.config`, as an app of version `0.1.0-alpha.3`; the test answers its release check with `0.1.0-alpha.4` | `General`: `Version 0.1.0-alpha.3` with `Update now` and `Check now`, `rail.update`, and the version below the categories (AC-CONFIG-14, 18, 19) |
 | `s-settings-record` | The `config` of `s-settings`; `click rail.config`, `click "settings.category:Keyboard shortcuts"`, `keys "tab end enter ctrl-shift-w"` | The last shortcut reads `Press the keys`, below its action that `Ctrl+Shift+W` is the shortcut of `Close tab` (AC-CONFIG-12, 14) |
-| `s-settings-notifications` | c3-main + `config = "[notify]\ncommands = false\nsound = true\nsound_failed = \"none\"\n"`; `click rail.config`, `click "settings.category:Notifications"` | Ten rows: the switches, `Owl`, `Zookeeper's keys`, `None`, `100 %` (AC-CONFIG-14, 23) |
+| `s-settings-notifications` | c3-main + `config = "[notify]\ncommands = false\nsound_failed = \"none\"\n"`; `click rail.config`, `click "settings.category:Notifications"` | `zookeepr`, `100 %`, and under `Tell me when` four rows: `Owl`, `Zookeeper's keys` and `None` with a switch each, and the switch of a long command (AC-CONFIG-14, 23) |
+| `s-notices` | The scene `notices`, 432×298 at 1.0 and 1.25: `ui-mockups waits for you`, `zoo-showcase is done` with two symbols of a Nerd Font, `cargo test failed` | Three notifications as in the picture the user approved (AC-NOTIF-27) |
 | `s-settings-sounds` | `s-settings-notifications` + `click "settings.control:notify.sound_done"` | The list at its field, `Zookeeper's keys` first, marked and with the check (AC-CONFIG-14, 23, 25) |
 
 ### 7.4 Statuses, Attention, Agents
@@ -1187,7 +1188,7 @@ Arrow keys move focus only; the current choice (owl, clay) is unchanged until En
 | `s-resuming` | c3-main + `t_login_codex` state resuming (title `codex (resuming)`); new tab `t_login_watch` on `w_login` (kind `command`, harness `shell`, title "cargo watch -x test", `command = "cargo watch -x test"`, `resume = "command_not_rerun"`: resumed as a fresh login shell); `click panel.tree.row:w_login` | ↻ glyph in the `resuming` colour; resumed marker. `t_login_watch` shows exactly one muted line `copy.resumed_command_note` with `cargo watch -x test` (AC-STATE-21) |
 | `s-resume-failed` | c3-main + `t_login_codex` resume failed; select w_login | Failure line "could not resume — Enter: start fresh · Ctrl+Shift+W: close" (`[copy]`) |
 | `s-notify` | The notification timeline of §7.11 | Triggers, the 5 s per-terminal rate limit, repeated statuses, payload templates, title and the notification click |
-| `s-notify-no-toasts` | s-notify + `[app] os_toasts = false` | No toast at any step; title as in s-notify (AC-TRAY-16) |
+| `s-notify-no-toasts` | s-notify + `[app] show = "off"` | No toast at any step; title as in s-notify (AC-TRAY-16) |
 | `s-cli-spawn` | c3-main + core wsl:Ubuntu emits a `terminal upsert` for `t_cli_codex` (codex, working, `w_fix_pty`, created by the CLI, `focus = false`) | Selection, active tab and focus are unchanged; the Agents list gains a row |
 | `s-focus-requested` | s-cli-spawn + core emits `focus_requested {env "wsl:Ubuntu", worktree "w_fix_pty", terminal "t_cli_codex"}` | Selection moves to fix-pty / t_cli_codex; FakePlatform records a window activate |
 
@@ -1404,7 +1405,7 @@ expect = { focus = "term", selected = "wsl:Ubuntu/p_herdr_app/w_herdr_main/t_her
 toasts = 5
 ```
 
-The variant `s-notify-no-toasts` (§7.4) replays the same timeline with `[app] os_toasts = false`.
+The variant `s-notify-no-toasts` (§7.4) replays the same timeline with `[app] show = "off"`.
 
 
 ### 7.12 Agents page (`s4-skills`, `s4-skills-installed`)

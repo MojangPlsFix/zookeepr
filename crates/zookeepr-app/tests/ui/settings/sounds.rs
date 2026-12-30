@@ -43,7 +43,7 @@ fn toasts(d: &mut Driver) -> Rc<RefCell<Vec<Toast>>> {
     let record = shown.clone();
     let platform = move |order| {
         if let Order::Show(toast) = order {
-            record.borrow_mut().push(toast);
+            record.borrow_mut().push(*toast);
         }
     };
     d.cx.update(|cx| Toasts::install(cx, Route::FdoAppIcon, Box::new(platform)));
@@ -77,7 +77,7 @@ fn listed(d: &mut Driver) -> bool {
 }
 
 /// AC-CONFIG-23: choosing one uses it and plays it once, moving through the list plays nothing, and the button beside it
-/// plays the one in use, all of it while the sounds are off.
+/// plays the one in use.
 #[test]
 fn ac_config_23_a_sound_is_heard_as_it_is_chosen() {
     case(
@@ -132,7 +132,7 @@ fn ac_config_25_the_mouse_and_what_closes_the_list() {
         "s-rail-settings",
         "interact",
         || {
-            const SWITCH: &str = "settings.control:notify.sound";
+            const SWITCH: &str = "settings.control:notify.commands";
             let mut d = scene("s-rail-settings");
             show(&mut d, "Notifications");
             d.click(ASKS);
@@ -247,15 +247,16 @@ fn a_long_command_is_told_and_heard() {
             read.collect::<Vec<_>>()
         };
 
-        // The tab in view tells nothing; another one does, without a sound at first.
+        // The tab in view tells nothing; another one does. The desktop makes its own sound where it was chosen.
+        edit(&mut d, "[notify]\nshow = \"system\"\n");
         ended(&mut d, &tab, "make", 0);
         assert_eq!(taken(&shown), []);
         ended(&mut d, other, "make", 0);
         let worked = |silent| [("✓ make".to_owned(), "Worked, took 4 min 12 s".to_owned(), silent)];
         assert_eq!((taken(&shown).as_slice(), heard(&sounds)), (&worked(false)[..], vec![]));
 
-        // With sounds the desktop is told to make none. Those that end together are heard once.
-        edit(&mut d, "[notify]\nsound = true\nsound_volume = 60\n");
+        // Without a place for zookeepr's own the desktop shows them, silent. Those that end together are heard once.
+        edit(&mut d, "[notify]\nsound_volume = 60\n");
         d.advance(Duration::from_secs(5));
         ended(&mut d, other, "make", 0);
         ended(&mut d, "t_third", "cargo test", 101);
@@ -268,7 +269,7 @@ fn a_long_command_is_told_and_heard() {
         assert_eq!(heard(&sounds), [("turtle", 60, false)]);
 
         // Switched off, it is neither shown nor heard.
-        edit(&mut d, "[notify]\nsound = true\ncommands = false\n");
+        edit(&mut d, "[notify]\ncommands = false\n");
         d.advance(Duration::from_secs(5));
         taken(&shown);
         ended(&mut d, other, "make", 0);

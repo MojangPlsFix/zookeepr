@@ -61,12 +61,12 @@ Compared with Zed PR #67766, this patch parks after 1 tick without demand instea
 
 **Drop when.** A `gpui_platform_linux` release has a demand-driven X11 refresh loop (Zed #67766 or equivalent), and D25's exact pin moves to that release.
 
-## gpui_platform_windows 0.3.0: idle redraws, GPU device latency, bundled fallback fonts, embedded-fonts text system, glyph-run faces, face styles, side buttons over the caption
+## gpui_platform_windows 0.3.0: idle redraws, GPU device latency, bundled fallback fonts, embedded-fonts text system, glyph-run faces, face styles, side buttons over the caption, a pop-up without the focus
 
 | | |
 |---|---|
 | Upstream | `gpui_platform_windows` 0.3.0 (crates.io, checksum `95287a8a84146797f782a341fabb59650cb433cb24c5b02711406c3a5b30b700`), a dependency of the pinned `gpui_platform =0.3.0` |
-| Copy / diff | `vendor/gpui_platform_windows-0.3.0/` / `vendor/gpui_platform_windows-0.3.0.diff` (+719 / −88 in `src/{platform,vsync,window,events,direct_manipulation,direct_write,gpui_platform_windows}.rs` and `Cargo.toml`; eight independent fixes, below) |
+| Copy / diff | `vendor/gpui_platform_windows-0.3.0/` / `vendor/gpui_platform_windows-0.3.0.diff` (+888 / −94 in `src/{platform,vsync,window,events,direct_manipulation,direct_write,gpui_platform_windows}.rs` and `Cargo.toml`; nine independent fixes, below) |
 | Upstream | No released fix for any of the six. (1) Same design as https://github.com/zed-industries/zed/pull/66796 (closed unmerged as a stale draft) and https://github.com/zed-industries/zed/pull/63182 (closed; "internal plans to refactor this"). (3) Same fix as https://github.com/zed-industries/zed/pull/66177 (open) and https://github.com/zed-industries/zed/pull/67787 (closed unmerged). (2) and (4) No upstream equivalent found. (5) None either: `zed-industries/gpui` main (checked 2026-12-18) still keys `DrawGlyphRun`'s faces by address; its #729 fixes the italic/oblique swap in `font_style_from_dwrite`, one cause of the lossy round trip below. (6) Port of `zed-industries/gpui` #729 (commit `5dbca35046`, unreleased) |
 
 Measurements are in `docs/perf.md` §Windows, "Windows S3 fixes".
@@ -182,7 +182,15 @@ The app hits both whenever bold or italic text falls back to another family, for
 
 **Diff.** The two messages, and `WM_NCXBUTTONDBLCLK` as a second press, go the way of the other buttons over the caption, with the button read as for `WM_XBUTTONDOWN`.
 
-**Drop when.** For each fix separately: a `gpui_platform_windows` release has a demand-driven Windows frame loop (1), bundled fallback families (3), an early or async device creation (2), a missing-glyph sink and a system-font-free text system (4), glyph runs named by a held face or a stable face identity (5), upstream #729 (6), runs kept apart without a larger size (7), or the side buttons over the caption (8), and D25's exact pin moves to it.
+### 9. A pop-up without the focus (`window.rs`, `events.rs`)
+
+**Why.** zookeepr's own notification (AC-NOTIF-27) opens as `WindowKind::PopUp` with `focus: false`. Upstream gives such a window a caption's frame, answers `WM_MOUSEACTIVATE` with `MA_ACTIVATE`, so that a click takes the keyboard from the user's program, and first creates it at a default place and moves it, after which Windows scales its size once more on a screen of another scale.
+
+**Diff.** `passive` marks a pop-up opened without the focus. It is a bare `WS_POPUP` with `WS_EX_NOACTIVATE`, `WS_EX_TOOLWINDOW` and `WS_EX_TOPMOST`, created at its place in the scale of its screen and shown by `SetWindowPos` with `SWP_NOACTIVATE`. It answers `MA_NOACTIVATE`. A new size keeps its lower right corner and puts it above the other topmost windows again. Other windows behave as before.
+
+**Effect.** `tests/notify_window.rs` reads the styles, the place, the answer and the focus of the real window, and closes it by its cross.
+
+**Drop when.** For each fix separately: a `gpui_platform_windows` release has a demand-driven Windows frame loop (1), bundled fallback families (3), an early or async device creation (2), a missing-glyph sink and a system-font-free text system (4), glyph runs named by a held face or a stable face identity (5), upstream #729 (6), runs kept apart without a larger size (7), the side buttons over the caption (8), or a pop-up that is never activated and keeps a corner (9), and D25's exact pin moves to it.
 
 ## gpui_platform_linux 0.3.0 and gpui_platform_windows 0.3.0: key equivalents for non-US layouts (M1.U11)
 
@@ -262,3 +270,21 @@ The app hits both whenever bold or italic text falls back to another family, for
 **Effect.** The Linux app is 2.2 MB smaller. Windows is unchanged.
 
 **Drop when.** `gpui_platform_linux` makes both optional, or uses one zbus for everything.
+
+## gpui_platform_linux 0.3.0: a pop-up in a corner of the work area (own notifications, 2026-12-30)
+
+| | |
+|---|---|
+| Upstream | The same crate and checksum as above |
+| Copy / diff | The same copy and diff file: `src/linux/x11/{client,display,window}.rs`, `src/linux/wayland.rs`, `src/linux/wayland/client.rs`, `src/linux.rs`, `src/gpui_platform_linux.rs` |
+| Upstream | No released fix. An X11 display is one screen over all monitors, whose visible part is the whole of it |
+
+**Why.** zookeepr's own notification (AC-NOTIF-27) stands in the lower right corner of what the panels leave of one monitor, and changes its size there. On Wayland only a layer shell places a window, and the app has to know before it opens one whether there is one: without it the desktop shows the notification.
+
+**Diff.**
+- X11: a display's `visible_bounds` are the work area (`_NET_WORKAREA`) within the monitor (RandR) of the app's window, else the primary one. A pop-up opens exactly where it is told to, without the 2 px that upstream adds, and a new size keeps its lower right corner and puts it above the others again.
+- Wayland: `has_layer_shell()` says whether the compositor offers `zwlr_layer_shell_v1`.
+
+**Effect.** `tests/notify_window.rs` opens the real window on Xvfb, with a panel's work area. Other windows open as before.
+
+**Drop when.** A `gpui_platform_linux` release gives a display per monitor with its work area, places pop-ups exactly and says whether there is a layer shell.

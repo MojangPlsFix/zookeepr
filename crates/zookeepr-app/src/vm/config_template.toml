@@ -97,20 +97,20 @@
 #update_before_resume = "ask"
 
 [notify]
-# Operating system toasts for agents that need attention, and for the rest below.
-#os_toasts = true
-# Which of them: an agent waits for you, is done, hit an error; a command you started ran longer than 30 s and ended.
+# Who tells you: "zookeepr" shows its own notifications with its own sounds, "system" leaves both to the operating system,
+# "sound" plays the sounds alone, "off" tells nothing.
+#show = "zookeepr"
+# What it tells: an agent waits for you, is done, hit an error; a command you started ran longer than 30 s and ended.
 #asks = true
 #done = true
 #failed = true
 #commands = true
-# A sound with each of them, and which: a name from the settings page ("owl", "zookeepers-keys", "turtle", ...), "none",
+# zookeepr's sound with each of them: a name from the settings page ("owl", "zookeepers-keys", "turtle", ...), "none",
 # or the whole path of a WAV file.
-#sound = false
 #sound_asks = "owl"
 #sound_done = "zookeepers-keys"
 #sound_failed = "turtle"
-# Percent.
+# Percent; 0 is silent.
 #sound_volume = 100
 
 [usage]

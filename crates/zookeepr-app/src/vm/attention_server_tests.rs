@@ -99,14 +99,14 @@ fn a_server_cannot_push_out_what_waits_for_a_listing() {
     }
     assert_eq!(n.deferred.len(), 1 + DEFERRED);
     assert_eq!(
-        n.deferred.last().map(|(_, a, _)| a.terminal.as_str()),
+        n.deferred.last().map(|d| d.attention.terminal.as_str()),
         Some("t_99"),
         "its latest"
     );
     let all = c3();
-    let toasts = n.retry_deferred(|env, a| {
+    let toasts = n.retry_deferred(1, |env, a| {
         let listed = all.iter().find(|s| s.env == env && s.tab == a.terminal.as_str());
-        facts(listed, 1)
+        Some(facts(listed, 1))
     });
     assert_eq!(toasts.len(), 1);
 }

@@ -1,0 +1,6 @@
+# docs/ui/FIXTURES.md `s-notices`: three of zookeepr's own notifications, as in the picture the user approved.
+id = "s-notices"
+available = "M5"
+scene = "notices"
+size = [432.0, 298.0]
+scales = [1.0, 1.25]

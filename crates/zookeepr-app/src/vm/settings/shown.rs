@@ -112,7 +112,7 @@ impl Shown {
         if self.holds(id) {
             return false;
         }
-        let holds = |section: &&Section| section.rows.iter().any(|row| row.id == id);
+        let holds = |section: &&Section| section.rows.iter().any(|row| row.holds(id));
         let Some(title) = self.page.sections.iter().find(holds).map(|s| s.title) else {
             return false;
         };
@@ -120,8 +120,8 @@ impl Shown {
         true
     }
 
-    /// Adds the rows the query finds, as the project filter does, by title, explanation, category, group, shortcut and what
-    /// an action's button says.
+    /// Adds the rows the query finds, as the project filter does, by title, explanation, category, group, shortcut, what an
+    /// action's button says and what a select box offers.
     fn find(&mut self) {
         let query = self.query.trim();
         let hit = |text: &str| filter::find(text, query).is_some();
@@ -131,7 +131,11 @@ impl Shown {
                 .into_iter()
                 .flatten()
                 .chain(buttons.map(|cell| &cell.label));
-            hit(&row.title) || row.group.is_some_and(hit) || texts.any(|text| hit(text))
+            let offers = |cell: &Cell| match &cell.act {
+                Some(Act::Select(choices)) => choices.iter().any(|choice| hit(&choice.label)),
+                _ => false,
+            };
+            hit(&row.title) || row.group.is_some_and(hit) || texts.any(|text| hit(text)) || row.cells.iter().any(offers)
         };
         for section in &self.page.sections {
             let whole = hit(section.title);
@@ -159,7 +163,7 @@ impl Shown {
     }
 
     fn holds(&self, id: &str) -> bool {
-        self.rows().any(|row| row.id == id)
+        self.rows().any(|row| row.holds(id))
     }
 
     /// The first row in view whose key has a problem.
@@ -222,7 +226,7 @@ impl Shown {
             let mut rows = self.rows().skip_while(|row| !own(row));
             rows.find_map(|row| row.stops().next())
         };
-        from(&|row| row.id == id || entry(row))
+        from(&|row| row.holds(id) || entry(row))
             .or_else(|| from(&|row| stop.starts_with("settings.server.") && row.id == SERVER_ADD))
             .map(|cell| cell.id.as_str())
             .or_else(|| self.first_control())

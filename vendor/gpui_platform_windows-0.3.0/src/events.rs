@@ -94,6 +94,8 @@ impl WindowsWindowInner {
             // whichever window was active before the click. If that handler consumes the
             // press, `DefWindowProc` never sees it, so the window is never activated at all.
             // So, let's eagerly activate the window.
+            // zookeepr patch: a click in a pop-up that was opened without the focus leaves it where it is.
+            WM_MOUSEACTIVATE if self.passive => Some(MA_NOACTIVATE as isize),
             WM_MOUSEACTIVATE => Some(MA_ACTIVATE as isize),
             WM_ACTIVATE => self.handle_activate_msg(wparam),
             WM_CREATE => self.handle_create_msg(handle),

@@ -30,10 +30,10 @@ impl Sounds {
 }
 
 impl RootView {
-    /// A notice of `kind` was raised at `now`.
+    /// A notice of `kind` was raised at `now`: heard where the user chose zookeepr's sounds.
     pub(super) fn sound(kind: Kind, now: u64, cx: &mut App) {
         let notify = &AppConfig::get(cx).config().notify;
-        if !notify.sound || !cx.has_global::<Sounds>() {
+        if !notify.show.sounds() || !cx.has_global::<Sounds>() {
             return;
         }
         let sound = notify.sound_for(Moment::of(kind));

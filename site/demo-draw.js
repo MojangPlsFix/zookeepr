@@ -107,6 +107,8 @@
   const sum = ([more, less]) => [more || !less ? h("span.more", `+${more}`) : null, less ? h("span.less", `−${less}`) : null];
   const ahead = (marks) => marks.split(" ").filter(Boolean).map((m) => h(m[0] === "↑" ? "span.more" : "span.less", m));
   const kindIcon = (kind) => ({ shell: "shell" })[kind] || kind;
+  // The icon and the colour the user gave it, else its own.
+  const own = (it, otherwise, cls = "") => icon(it.icon || otherwise, `${cls} ${it.color || ""}`);
   const base = (path) => path.split("/").at(-1);
   const dir = (path) => path.split("/").slice(0, -1).join("/");
 
@@ -138,7 +140,7 @@
     return h(".rw", { key, grow, "data-menu": `${of}:${id}` }, row, h("span.acts", more, named("dots", press("dots", "More", (e) => Demo.menuUnder(e.currentTarget, of, id), icon("more")), { "aria-haspopup": "menu" })));
   };
 
-  Demo.draw = { h, icon, press, named, patch, status, sum, ahead, STATUS, kindIcon, base, dir, coded, said, withMenu, calm, moves: () => (quiet = false) };
+  Demo.draw = { h, icon, press, named, patch, status, sum, ahead, STATUS, kindIcon, own, base, dir, coded, said, withMenu, calm, moves: () => (quiet = false) };
 
   // Where a menu opens: under its button, or up from it.
   Demo.under = (el) => {

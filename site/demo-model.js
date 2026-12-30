@@ -84,10 +84,12 @@ Demo.model = () => {
   };
   const notify = (t, what) => {
     if (shown(t) && !document.hidden) return;
-    S.toast = { tab: t.id, id: ++serial, title: say(what, { worktree: label(t) }), body: t.msg,
-      by: say("toast_attribution", { harness: NAMES[t.kind], project: S.projects[S.wt[t.wt].project].name, env: W.ENVS[S.wt[t.wt].env].name }) };
+    S.toast = { tab: t.id, id: ++serial, title: say(what, { worktree: label(t) }), body: t.msg, status: t.status,
+      by: say("notice_place", { project: S.projects[S.wt[t.wt].project].name, env: W.ENVS[S.wt[t.wt].env].name }) };
     const { id } = S.toast;
-    Demo.later(9000, () => S.toast?.id === id && ((S.toast = null), Demo.changed()));
+    // Its time stands still under the pointer.
+    const goes = () => S.toast?.id === id && (document.querySelector(".toast:hover") ? Demo.later(1000, goes) : ((S.toast = null), Demo.changed()));
+    Demo.later(8000, goes);
   };
   const finish = (msg) => (t) => {
     t.msg = msg;

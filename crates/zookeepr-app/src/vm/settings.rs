@@ -17,13 +17,13 @@ use toml::Value;
 
 use crate::vm::about::{About, COPY, NEWS};
 use crate::vm::config::keys::{self, Kind, Word};
-use crate::vm::config::{Config, Problem, keys_path};
+use crate::vm::config::{Config, Problem, Show, keys_path};
 use crate::vm::keymap::Keymap;
-use crate::vm::rail::EnvState;
+use crate::vm::rail::{EnvState, NativeOs};
 use crate::vm::server_state::ServerBanner;
 use crate::vm::sounds::{self, Ask, Moment};
 use crate::vm::update::{self, Line};
-use catalog::{Action, Entry, Item, SECTIONS, SERVER_ADD, SHORTCUTS, SHORTCUTS_ABOUT};
+use catalog::{Action, Entry, Item, SECTIONS, SERVER_ADD, SHORTCUTS, SHORTCUTS_ABOUT, TOLD, TOLD_SOUND, shown_by};
 use select::Choice;
 
 /// `copy.settings_title`.
@@ -126,6 +126,8 @@ pub enum Act {
         path: String,
         value: Option<Value>,
     },
+    /// Take these keys out of the file: a row with two of them.
+    Reset([&'static str; 2]),
     /// Show the environment `id`, or hide it.
     Show {
         id: String,
@@ -206,9 +208,11 @@ pub struct Cell {
 pub struct Row {
     /// The dotted path of its key; for an environment that of the list, with the id behind it; for an action its id.
     pub id: String,
+    /// The path of its second key.
+    pub second: Option<&'static str>,
     pub title: String,
     pub about: Option<String>,
-    /// The group of a shortcut.
+    /// The quiet heading it stands under with others.
     pub group: Option<&'static str>,
     /// The chords of a shortcut.
     pub keys: Option<String>,
@@ -227,6 +231,16 @@ impl Row {
             let entry = self.id.strip_prefix(list);
             entry.is_some_and(|rest| rest.starts_with(':'))
         })
+    }
+
+    /// Whether it is about the key at `path`, or is the entry or action of that id.
+    pub fn holds(&self, path: &str) -> bool {
+        self.id == path || self.second == Some(path)
+    }
+
+    /// Whether it is a shortcut's.
+    pub fn shortcut(&self) -> bool {
+        self.id.starts_with(&keys_path(""))
     }
 
     /// Its focus stops, from left to right.
@@ -264,6 +278,9 @@ pub struct Input<'a> {
     pub about: &'a About,
     /// The editor automatic has found.
     pub editor: Option<&'a str>,
+    pub os: NativeOs,
+    /// Whether this desktop has a place for zookeepr's own notifications.
+    pub own_notices: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -358,6 +375,10 @@ fn shown(path: &str, kind: Kind, value: &Value) -> String {
             .iter()
             .find(|word| word.value() == *value)
             .map_or_else(|| value.to_string(), |word| word_label(*word)),
+        (Kind::Select(all), value) => {
+            let named = all.iter().find(|(word, _)| value.as_str() == Some(word));
+            named.map_or_else(|| value.to_string(), |(_, label)| (*label).to_owned())
+        }
         (Kind::Whole { .. } | Kind::Decimal { .. }, value) => format!("{}{}", shown_number(path, value), unit(path)),
         (Kind::Sound, Value::String(sound)) => sounds::label(sound).to_owned(),
         (Kind::Sound, value) => value.to_string(),
@@ -541,7 +562,12 @@ impl Builder<'_> {
     }
 
     fn rows(&self, item: &Item) -> Vec<Row> {
+        let show = self.input.config.notify.show;
         match item {
+            // What decides nothing now is not there.
+            Item::Key(entry) if entry.path == sounds::VOLUME && !show.sounds() => Vec::new(),
+            Item::Told(..) if show == Show::Off => Vec::new(),
+            Item::Told(entry, sound) => self.told(entry, sound.as_ref()).into_iter().collect(),
             Item::Key(entry) => self.settings(entry),
             Item::Action(action) if action.id == SERVER_ADD => {
                 let servers = self.input.servers.iter().map(|server| self.server(server));
@@ -568,7 +594,14 @@ impl Builder<'_> {
             return Vec::new();
         };
         let default_text = shown(path, setting.kind, &default);
-        let about = format!("{} Default: {default_text}.{}", entry.about, entry.from.text());
+        let about = match path {
+            keys::SHOW => {
+                let show = self.input.config.notify.show;
+                shown_by(show, self.input.os, self.input.own_notices).to_owned()
+            }
+            sounds::VOLUME => entry.about.to_owned(),
+            _ => format!("{} Default: {default_text}.{}", entry.about, entry.from.text()),
+        };
         let row = Row {
             id: path.to_owned(),
             title: entry.title.to_owned(),
@@ -583,6 +616,33 @@ impl Builder<'_> {
             rows.extend(self.environments());
         }
         rows
+    }
+
+    /// What the user is told of: its sound, while zookeepr plays one, and its switch.
+    fn told(&self, entry: &Entry, sound: Option<&Entry>) -> Option<Row> {
+        let heard = self.input.config.notify.show.sounds();
+        let sound = sound.filter(|_| heard);
+        let [mut row] = <[Row; 1]>::try_from(self.settings(entry)).ok()?;
+        row.group = Some(TOLD);
+        row.about = Some(match (sound, heard) {
+            (None, true) => format!("{}{TOLD_SOUND}", entry.about),
+            _ => entry.about.to_owned(),
+        });
+        let Some(sound) = sound else { return Some(row) };
+        let [own] = <[Row; 1]>::try_from(self.settings(sound)).ok()?;
+        row.second = Some(sound.path);
+        row.cells.splice(0..0, own.cells);
+        row.problem = row.problem.or(own.problem);
+        row.reset = match (row.reset, own.reset) {
+            (None, None) => None,
+            (Some(reset), _) | (None, Some(reset)) => Some(Cell {
+                id: format!("settings.reset:{}", entry.path),
+                name: format!("Reset {}", entry.title),
+                act: self.act(Act::Reset([entry.path, sound.path])),
+                ..reset
+            }),
+        };
+        Some(row)
     }
 
     /// The app's version, with what `action` found out about a newer one.
@@ -654,6 +714,28 @@ impl Builder<'_> {
                 .enumerate()
                 .map(|(i, word)| self.word(entry, i, word_label(*word), word.value(), value))
                 .collect(),
+            Kind::Select(all) => {
+                let choices = all.iter().map(|(word, label)| {
+                    let chosen = value.as_str() == Some(word);
+                    let set = Act::Set {
+                        path: path.to_owned(),
+                        value: Some(Value::from(*word)),
+                    };
+                    Choice {
+                        label: (*label).to_owned(),
+                        about: None,
+                        chosen,
+                        act: if chosen { Act::Keep } else { set },
+                    }
+                });
+                vec![Cell {
+                    id,
+                    name: entry.title.to_owned(),
+                    label: text,
+                    look: Look::Select,
+                    act: self.act(Act::Select(choices.collect())),
+                }]
+            }
             Kind::Shell | Kind::Program => {
                 let (none, what) = if kind == Kind::Shell {
                     (AUTO, "Path")

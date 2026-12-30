@@ -5,7 +5,7 @@ use std::path::Path;
 
 use toml::Value;
 use zookeepr_app::vm::config::{
-    ChangeError, Config, ConfigFs, ConfigLoader, ConfigPaths, Edit, Reload, Section, StdFs, TEMPLATE, Trigger,
+    ChangeError, Config, ConfigFs, ConfigLoader, ConfigPaths, Edit, Reload, Section, Show, StdFs, TEMPLATE, Trigger,
 };
 use zookeepr_app::vm::keymap::{Chord, KeyLayout};
 use zookeepr_app::vm::settings::shortcuts::Shortcuts;
@@ -46,6 +46,23 @@ fn a_change_is_written_and_applies_like_an_edit_by_hand() {
     loader.check(Trigger::Action);
     assert!(!loader.is_set(FONT));
     assert_eq!(loader.config().terminal.font_size, 13);
+}
+
+/// AC-NOTIF-07: a choice made on the page counts over what alpha 7 left in the file, and taking it back takes that along.
+#[test]
+fn the_choice_of_who_shows_notifications_replaces_the_switch_of_alpha_7() {
+    let fs = FakeFs::default();
+    fs.put(&file(), 1, "[notify]\nos_toasts = false\nasks = false\n");
+    let (mut loader, _) = started(&fs);
+    assert!(loader.is_set("notify.show") && loader.config().notify.show == Show::Off);
+    let sound = |_: &Config| Ok(Edit::Set(Value::from("sound")));
+    assert_eq!(loader.change("notify.show", sound), Ok(true));
+    loader.check(Trigger::Action);
+    assert_eq!(loader.config().notify.show, Show::Sound);
+    assert_eq!(loader.change("notify.show", |_| Ok(Edit::Reset)), Ok(true));
+    loader.check(Trigger::Action);
+    assert_eq!(loader.config().notify.show, Show::Zookeepr);
+    assert_eq!(fs.text(&file()).as_deref(), Some("[notify]\nasks = false\n"));
 }
 
 /// AC-SSH-39: a new server is written like any other change, and decided against the entries the file has now.

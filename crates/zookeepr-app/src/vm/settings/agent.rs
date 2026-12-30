@@ -32,7 +32,7 @@ const LOGIN: &str = "decides whether zookeepr uses the login of an agent program
 const STARTS: &str = "decides which programs start, or how";
 
 /// Every key of `config.toml`. One without a line here is the user's ([`right`]), and a test fails.
-const RIGHTS: [(&str, Right); 39] = [
+const RIGHTS: [(&str, Right); 38] = [
     ("app.start_at_login", Right::User(STARTS)),
     ("app.check_updates", Right::User(NETWORK)),
     ("terminal.font_size", Right::Agent),
@@ -66,12 +66,11 @@ const RIGHTS: [(&str, Right); 39] = [
         "agents.update_before_resume",
         Right::User("answers a question that zookeepr asks the user"),
     ),
-    ("notify.os_toasts", Right::Agent),
+    (keys::SHOW, Right::Agent),
     ("notify.asks", Right::Agent),
     ("notify.done", Right::Agent),
     ("notify.failed", Right::Agent),
     ("notify.commands", Right::Agent),
-    ("notify.sound", Right::Agent),
     ("notify.sound_asks", Right::Agent),
     ("notify.sound_done", Right::Agent),
     ("notify.sound_failed", Right::Agent),
@@ -124,10 +123,7 @@ fn named(path: &str, shortcuts: &Shortcuts<'_>) -> Result<Named, ErrorBody> {
         });
     }
     let entry = SECTIONS.iter().find_map(|section| {
-        let mut entries = section.items.iter().filter_map(|item| match item {
-            Item::Key(entry) => Some(entry),
-            Item::Action(_) => None,
-        });
+        let mut entries = section.items.iter().flat_map(Item::entries);
         entries
             .find(|entry| entry.path == path)
             .map(|entry| (section.title, *entry))
@@ -201,6 +197,7 @@ fn allowed(kind: Kind) -> serde_json::Value {
         Kind::Whole { min, max } => json!({"min": min, "max": max}),
         Kind::Decimal { min, max } => json!({"min": min, "max": max}),
         Kind::Choice(words) => words.iter().map(|word| json!(word.value())).collect(),
+        Kind::Select(all) => all.iter().map(|(value, _)| json!(value)).collect(),
         Kind::Shell => json!("auto, or the path of a shell"),
         Kind::Program => json!("a program with its options, or empty for automatic"),
         // A file is the user's to choose.

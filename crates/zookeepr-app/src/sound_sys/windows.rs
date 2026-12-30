@@ -2,13 +2,14 @@
 
 #![allow(unsafe_code)]
 
-use windows::UI::Notifications::{NotificationSetting, ToastNotificationManager, ToastNotificationMode};
-use windows::core::HSTRING;
+use windows::UI::Notifications::{ToastNotificationManager, ToastNotificationMode};
 use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
+use windows_sys::Win32::System::SystemInformation::GetTickCount;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
 use windows_sys::Win32::UI::Shell::SHQueryUserNotificationState;
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
-use crate::vm::attention::AUMID;
+use crate::vm::notices::AWAY_MS;
 use crate::vm::sounds::Presence;
 
 #[derive(Default)]
@@ -48,11 +49,28 @@ impl Drop for Player {
     }
 }
 
-fn presence() -> Presence {
+/// `QUERY_USER_NOTIFICATION_STATE`; 0 when Windows does not say.
+fn state() -> i32 {
     let mut state = 0;
     // SAFETY: `state` is a valid out pointer for the call.
     let asked = unsafe { SHQueryUserNotificationState(&mut state) };
-    Presence::of(if asked >= 0 { state } else { 0 })
+    if asked >= 0 { state } else { 0 }
+}
+
+/// For how many ms nothing was typed or moved.
+fn idle_ms() -> u64 {
+    let mut last = LASTINPUTINFO {
+        cbSize: size_of::<LASTINPUTINFO>() as u32,
+        dwTime: 0,
+    };
+    // SAFETY: `last` is a valid out pointer with its size set; `GetTickCount` takes nothing.
+    let (known, now) = unsafe { (GetLastInputInfo(&mut last), GetTickCount()) };
+    // Both count ms since the start and wrap together.
+    if known == 0 {
+        0
+    } else {
+        u64::from(now.wrapping_sub(last.dwTime))
+    }
 }
 
 /// Whether the window in front is of this process.
@@ -63,17 +81,17 @@ fn ours_in_front() -> bool {
     process == std::process::id()
 }
 
-/// Whether do not disturb is on (Windows 11; an older one does not say), or the user switched zookeepr's notifications off
-/// in Windows.
+/// Whether do not disturb is on (Windows 11; an older one does not say). Whether Windows may show zookeepr's notifications
+/// is about those it shows itself.
 fn disturbs_not() -> bool {
     let mode = ToastNotificationManager::GetDefault().and_then(|user| user.NotificationMode());
-    let notifier = ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(AUMID));
-    let setting = notifier.and_then(|notifier| notifier.Setting());
     mode.is_ok_and(|mode| mode != ToastNotificationMode::Unrestricted)
-        || setting.is_ok_and(|setting| setting != NotificationSetting::Enabled)
 }
 
-/// Whether a notice may be heard now.
-pub fn may_be_heard() -> bool {
-    presence().hears(ours_in_front(), disturbs_not())
+pub fn free() -> bool {
+    Presence::of(state()).free(ours_in_front(), disturbs_not())
+}
+
+pub fn away() -> bool {
+    Presence::absent(state()) || idle_ms() >= AWAY_MS
 }

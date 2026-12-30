@@ -267,6 +267,14 @@ pub struct Globals {
     pub frame_ping: Ping,
 }
 
+/// zookeepr patch: what the compositor this process connected to last has.
+static LAYER_SHELL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+/// zookeepr patch: whether the Wayland compositor has `zwlr_layer_shell_v1`; `None` before a connection to one.
+pub fn has_layer_shell() -> Option<bool> {
+    LAYER_SHELL.get().copied()
+}
+
 impl Globals {
     fn new(
         globals: GlobalList,
@@ -276,6 +284,9 @@ impl Globals {
         frame_ping: Ping,
     ) -> anyhow::Result<Self> {
         let dialog_v = XdgWmDialogV1::interface().version;
+        let layer_shell = globals.bind(&qh, 1..=5, ()).ok();
+        // zookeepr patch: the compositor stays the same as long as the session.
+        LAYER_SHELL.get_or_init(|| layer_shell.is_some());
         Ok(Globals {
             activation: globals.bind(&qh, 1..=1, ()).ok(),
             compositor: globals
@@ -307,7 +318,7 @@ impl Globals {
             viewporter: globals.bind(&qh, 1..=1, ()).ok(),
             fractional_scale_manager: globals.bind(&qh, 1..=1, ()).ok(),
             decoration_manager: globals.bind(&qh, 1..=1, ()).ok(),
-            layer_shell: globals.bind(&qh, 1..=5, ()).ok(),
+            layer_shell,
             kde_blur_manager: globals.bind(&qh, 1..=1, ()).ok(),
             background_effects_manager: globals.bind(&qh, 1..=1, ()).ok(),
             text_input_manager: globals.bind(&qh, 1..=1, ()).ok(),

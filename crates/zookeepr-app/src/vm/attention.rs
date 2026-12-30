@@ -7,7 +7,10 @@
 //! - `notify` events (OSC 9/777, `zookeepr notify`) become toasts too, under the same limit of one toast per
 //!   terminal per `limits.notify_rate_limit_s`, counted from that terminal's last toast of either kind.
 //! - The end of a long command of the user's (`command_ended`) becomes one too (AC-NOTIF-23), under the same limits.
-//! - `notify.os_toasts = false` raises none (AC-NOTIF-07), nor does the switch of its kind (AC-NOTIF-24); neither does a terminal whose tab is shown in the
+//! - What an agent asks for or has done is told once it stood for [`SETTLE_MS`] ([`Notifier::hold`], AC-NOTIF-26).
+//! - `notify.show` says who shows a toast and plays its sound (`ui/root/toasts.rs`): zookeepr's own window ([`Card`],
+//!   `vm/notices.rs`), the desktop, or nobody.
+//! - `notify.show = "off"` raises none (AC-NOTIF-07), nor does the switch of its kind (AC-NOTIF-24); neither does a terminal whose tab is shown in the
 //!   focused window (AC-NOTIF-04). Tray-only, nothing is watched (AC-NOTIF-08).
 //! - A notification goes by itself once the user looked at the agent or it goes on ([`Notifier::over`], AC-NOTIF-22),
 //!   and all of them when the app goes: nobody would answer a click.
@@ -21,13 +24,13 @@
 
 use std::collections::{HashMap, VecDeque};
 
-use zookeepr_proto::model::{StatusView, Word};
+use zookeepr_proto::model::{StatusView, Style, Word};
 use zookeepr_proto::notify::{Attention, AttentionReason, CommandEnded, Notify};
 
 use crate::vm::agents::{DOT, Session};
 use crate::vm::session::Target;
 use crate::vm::status::sanitize_msg;
-use crate::vm::tabs::short_name;
+use crate::vm::tabs::{Harness, TabStatus, short_name};
 use crate::vm::trust::NotifyBudget;
 
 /// The AppUserModelID Windows toasts are raised under. The app registers it in `HKCU` ([`AUMID_KEY`]:
@@ -44,8 +47,10 @@ pub const RATE_LIMIT_MS: u64 = 5_000;
 pub const KEPT: usize = 64;
 /// An `attention` for a terminal the app does not list yet waits this long (ms) for its listing.
 pub const DEFER_MS: u64 = 10_000;
-/// At most this many unlisted terminals' `attention` events of an environment wait.
-const DEFERRED: usize = 16;
+/// At most this many `attention` events of an environment wait.
+const DEFERRED: usize = KEPT;
+/// `limits.notify_settle_s`, in ms: an agent that asks or is done for less than that is not told of.
+pub const SETTLE_MS: u64 = 1_000;
 /// The longest command a notification shows, in characters.
 const COMMAND_MAX: usize = 60;
 /// The longest project name a server's notification shows, in characters: its own name follows on the same line.
@@ -171,12 +176,27 @@ pub struct Toast {
     pub route: Route,
     /// The desktop makes no sound of its own with it: zookeepr's are on.
     pub silent: bool,
+    pub card: Card,
+}
+
+/// The same as zookeepr's own notification says it, which draws the sign and who it is about.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Card {
+    /// None for what a program says by `notify`, and for a command that ended without saying how.
+    pub sign: Option<TabStatus>,
+    /// The program of its tab, and the icon and colour the user gave that.
+    pub program: Harness,
+    pub style: Style,
+    pub title: String,
+    pub body: String,
+    /// Its project and environment.
+    pub place: Option<String>,
 }
 
 /// What the platform is told.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Order {
-    Show(Toast),
+    Show(Box<Toast>),
     /// The toasts with these ids go, from the screen and from the desktop's list of past ones.
     Withdraw(Vec<u64>),
     /// Every toast of this app goes, before the app does.
@@ -208,12 +228,19 @@ fn answered(kind: Kind, now: Now<'_>) -> bool {
     }
 }
 
+/// Whether an agent that raised `attention` a moment ago no longer asks for that, by what `now` says of its terminal. One
+/// that is not listed may not be listed yet.
+pub fn passed(attention: &Attention, now: Now<'_>) -> bool {
+    let known = attention.reason != AttentionReason::Unknown && matches!(now, Now::Open(_));
+    known && answered(Kind::of(attention.reason), now)
+}
+
 /// What the app knows when an event arrives.
 #[derive(Clone, Copy, Debug)]
 pub struct Facts<'a> {
     /// Whether the user wants this notice ([`crate::vm::config::Notify::wants`]).
     pub enabled: bool,
-    /// `notify.sound`: the toast is silent, as zookeepr plays its own.
+    /// zookeepr plays its own sound, so the toast is silent ([`crate::vm::config::Show::sounds`]).
     pub sounds: bool,
     /// The terminal's tab is shown in the focused window.
     pub watched: bool,
@@ -251,6 +278,11 @@ fn body(session: &Session) -> String {
 
 /// `copy.toast_attribution` (`{harness} · {project} · {env}`); a terminal outside every project has no project.
 fn attribution(session: &Session, server: bool) -> String {
+    [session.harness.name(), &place(session, server)].join(DOT)
+}
+
+/// `copy.notice_place` (`{project} · {env}`).
+fn place(session: &Session, server: bool) -> String {
     let project = |name: &str| {
         if server {
             short_name(name, PROJECT_MAX)
@@ -258,8 +290,7 @@ fn attribution(session: &Session, server: bool) -> String {
             sanitize_msg(name)
         }
     };
-    let mut parts = vec![session.harness.name().to_owned()];
-    parts.extend(session.project_name.as_deref().map(project));
+    let mut parts: Vec<String> = session.project_name.as_deref().map(project).into_iter().collect();
     parts.push(sanitize_msg(&session.env_label));
     parts.join(DOT)
 }
@@ -291,6 +322,16 @@ struct Shown {
     stands: bool,
 }
 
+/// An `attention` that waits: to stand for a moment ([`Notifier::hold`]), or for its terminal to be listed.
+#[derive(Clone, Debug)]
+struct Deferred {
+    env: String,
+    attention: Attention,
+    arrived_ms: u64,
+    /// It is not looked at before.
+    due_ms: u64,
+}
+
 /// The toasts raised so far: ids, the per-terminal limit for `notify`, and the click targets of recent toasts.
 #[derive(Clone, Debug)]
 pub struct Notifier {
@@ -302,8 +343,7 @@ pub struct Notifier {
     shown: VecDeque<Shown>,
     /// Toasts that left `shown` and still stand somewhere.
     pushed_out: Vec<u64>,
-    /// `attention` events that arrived before their terminal was listed: `(env, event, arrival ms)`.
-    deferred: Vec<(String, Attention, u64)>,
+    deferred: Vec<Deferred>,
     /// What the servers may still raise.
     servers: NotifyBudget,
 }
@@ -321,25 +361,74 @@ impl Notifier {
         }
     }
 
-    /// Whether an `attention` waits for its terminal to be listed.
+    /// Whether an `attention` waits.
     pub fn has_deferred(&self) -> bool {
         !self.deferred.is_empty()
     }
 
-    /// Delivers the deferred `attention` events whose terminal is listed now; `facts_of` reads the facts of one
-    /// event. Those still unlisted wait, until [`DEFER_MS`] passed.
-    pub fn retry_deferred<'a>(&mut self, mut facts_of: impl FnMut(&str, &Attention) -> Facts<'a>) -> Vec<Toast> {
+    /// In how many ms the first `attention` that is held has stood for its moment; none that is due already, which waits
+    /// for its tab to be listed.
+    pub fn next_due(&self, now_ms: u64) -> Option<u64> {
+        let waits = self.deferred.iter().filter_map(|d| d.due_ms.checked_sub(now_ms));
+        waits.filter(|wait| *wait > 0).min()
+    }
+
+    /// Whether `attention` waits for [`SETTLE_MS`] first: an agent may go on by itself in the next moment. An error is
+    /// told at once.
+    pub fn hold(&mut self, env: &str, attention: &Attention, now_ms: u64) -> bool {
+        let holds = attention.reason != AttentionReason::Error;
+        if holds {
+            self.defer(env, attention, now_ms, now_ms + SETTLE_MS);
+        }
+        holds
+    }
+
+    fn defer(&mut self, env: &str, attention: &Attention, arrived_ms: u64, due_ms: u64) {
+        self.deferred
+            .retain(|d| !(d.env == env && d.attention.terminal == attention.terminal));
+        let mut waiting = self.deferred.iter().enumerate().filter(|(_, d)| d.env == env);
+        if let Some((first, _)) = waiting.next()
+            && waiting.count() + 1 == DEFERRED
+        {
+            self.deferred.remove(first);
+        }
+        self.deferred.push(Deferred {
+            env: env.to_owned(),
+            attention: attention.clone(),
+            arrived_ms,
+            due_ms,
+        });
+    }
+
+    /// Delivers the deferred `attention` events that are due at `now_ms` and whose terminal is listed; `facts_of` reads the
+    /// facts of one event, none where its agent went on. Those still unlisted wait, until [`DEFER_MS`] passed.
+    pub fn retry_deferred<'a>(
+        &mut self,
+        now_ms: u64,
+        mut facts_of: impl FnMut(&str, &Attention) -> Option<Facts<'a>>,
+    ) -> Vec<Toast> {
+        let waiting = std::mem::take(&mut self.deferred).into_iter();
+        let (due, later): (Vec<Deferred>, _) = waiting.partition(|d| d.due_ms <= now_ms);
+        self.deferred = later;
         let mut toasts = Vec::new();
-        for (env, attention, at) in std::mem::take(&mut self.deferred) {
-            let facts = facts_of(&env, &attention);
-            if facts.now_ms.saturating_sub(at) >= DEFER_MS {
+        for Deferred {
+            env,
+            attention,
+            arrived_ms,
+            ..
+        } in due
+        {
+            if now_ms.saturating_sub(arrived_ms) >= DEFER_MS {
                 continue;
             }
-            // Unlisted again: `on_attention` puts it back with its first arrival time.
-            let waiting = self.deferred.len();
+            let Some(facts) = facts_of(&env, &attention) else {
+                continue;
+            };
             toasts.extend(self.on_attention(&env, &attention, facts));
-            if let Some(kept) = self.deferred.get_mut(waiting) {
-                kept.2 = at;
+            // Unlisted again: it is there with its first arrival time.
+            let kept = self.deferred.last_mut();
+            if let Some(kept) = kept.filter(|d| d.env == env && d.attention == attention) {
+                kept.arrived_ms = arrived_ms;
             }
         }
         toasts
@@ -359,21 +448,19 @@ impl Notifier {
             return None;
         }
         let Some(session) = facts.session else {
-            self.deferred
-                .retain(|(e, a, _)| !(e == env && a.terminal == attention.terminal));
-            let mut waiting = self.deferred.iter().enumerate().filter(|(_, (e, ..))| e == env);
-            if let Some((first, _)) = waiting.next()
-                && waiting.count() + 1 == DEFERRED
-            {
-                self.deferred.remove(first);
-            }
-            self.deferred.push((env.to_owned(), attention.clone(), facts.now_ms));
+            self.defer(env, attention, facts.now_ms, facts.now_ms);
             return None;
         };
         if facts.server.is_some() && !self.servers.take(env, facts.now_ms) {
             return None;
         }
         let payload = Payload {
+            sign: Some(match attention.reason {
+                AttentionReason::Error => TabStatus::Error,
+                AttentionReason::Done => TabStatus::Done,
+                AttentionReason::Blocked | AttentionReason::Unknown => TabStatus::Blocked,
+            }),
+            drawn: None,
             kind: Kind::of(attention.reason),
             title: title(attention.reason, &sanitize_msg(&session.label)),
             body: body(session),
@@ -407,6 +494,8 @@ impl Notifier {
             .unwrap_or_else(|| facts.server.unwrap_or(APP_NAME).to_owned());
         let attributed = facts.session.map(|s| attribution(s, facts.server.is_some()));
         let payload = Payload {
+            sign: None,
+            drawn: None,
             kind: Kind::Notify,
             title,
             body: sanitize_msg(&notify.body),
@@ -426,16 +515,20 @@ impl Notifier {
         }
         let command = ended.command.as_deref().map(|command| short_name(command, COMMAND_MAX));
         let command = command.filter(|command| !command.is_empty());
-        let (sign, went) = match ended.code {
-            None => ("", "Ended after"),
-            Some(0) => ("✓ ", "Worked, took"),
-            Some(_) => ("✗ ", "Failed after"),
+        let command = command.as_deref().unwrap_or("A command");
+        let (sign, went, status, now) = match ended.code {
+            None => ("", "Ended after", None, "ended"),
+            Some(0) => ("✓ ", "Worked, took", Some(TabStatus::Done), "is done"),
+            Some(_) => ("✗ ", "Failed after", Some(TabStatus::Error), "failed"),
         };
+        let time = lasted(ended.ms);
         let attributed = facts.session.map(|s| attribution(s, facts.server.is_some()));
         let payload = Payload {
+            sign: status,
+            drawn: Some((format!("{command} {now}"), format!("After {time}"))),
             kind: Kind::of_command(ended),
-            title: format!("{sign}{}", command.as_deref().unwrap_or("A command")),
-            body: format!("{went} {}", lasted(ended.ms)),
+            title: format!("{sign}{command}"),
+            body: format!("{went} {time}"),
             attribution: attributed.or_else(|| facts.server.map(str::to_owned)),
         };
         Some(self.raise(env, terminal, payload, facts))
@@ -460,7 +553,23 @@ impl Notifier {
             waits: payload.kind,
             stands: true,
         });
+        let (title, body) = payload
+            .drawn
+            .unwrap_or_else(|| (payload.title.clone(), payload.body.clone()));
+        let server = facts.server.is_some();
+        let card = Card {
+            sign: payload.sign,
+            program: facts.session.map_or(Harness::Shell, |s| s.harness),
+            style: facts.session.map(|s| s.style.clone()).unwrap_or_default(),
+            title,
+            body,
+            place: facts
+                .session
+                .map(|s| place(s, server))
+                .or_else(|| facts.server.map(str::to_owned)),
+        };
         Toast {
+            card,
             id: self.next,
             kind: payload.kind,
             env: env.to_owned(),
@@ -506,6 +615,9 @@ impl Notifier {
 }
 
 struct Payload {
+    sign: Option<TabStatus>,
+    /// `copy.notice_title_command` and `copy.notice_body_command`, where they differ from the title and the body.
+    drawn: Option<(String, String)>,
     kind: Kind,
     title: String,
     body: String,

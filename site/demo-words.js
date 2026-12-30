@@ -43,7 +43,7 @@ Demo.words = {
     "OpenCode"
   ],
   "toast_title_blocked": "{worktree} waits for you",
-  "toast_attribution": "{harness} · {project} · {env}",
+  "notice_place": "{project} · {env}",
   "toast_title_done": "{worktree} is done",
   "toast_title_error": "{worktree} hit an error",
   "action_mark_unread": "Mark as unread",

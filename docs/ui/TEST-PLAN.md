@@ -551,16 +551,25 @@ Setup for all of them:
 1. Repeat steps 1, 3, 4, 5 and 6 of MAN-TRAY-WIN on KDE and GNOME. Expect the same.
 2. On the bare WM, close the window. Expect: the app exits (no tray host) and the cores keep running (D12).
 
-**MAN-TOAST-WIN (installed build: `install.ps1` created the Start-menu shortcut with the AUMID)**
+**MAN-TOAST-WIN (installed build: `install.ps1` created the Start-menu shortcut with the AUMID; Settings, Notifications: `System`)**
 1. Run fixture `s-notify` and close the window to the tray.
 2. Run `zookeepr-app --fixture-emit s-notify:blocked`. Expect within 2 s: a toast whose header shows the Huddle icon and "zookeepr", the title "ui-mockups waits for you", the body "Allow edit to docs/PLAN.md?" and the attribution "Claude Code · zookeepr · WSL · Ubuntu". This is the same content as `f3-tray-toast`. Record which icon route the app logged (`aumid_icon_uri` when the registry `IconUri` was verified, else `app_logo_override`; AC-TRAY-19) and that the header icon is Huddle either way.
 3. Run step 2's emit command twice within 3 s. Expect: exactly one toast.
 4. Click the toast. Expect: the window opens on WSL · Ubuntu › zookeepr › ui-mockups with the "Update UI plan" tab active.
-5. Set `notify.os_toasts = false`, Reload config, and repeat step 2. Expect: no toast.
-6. Settings, Notifications: choose a sound for each of the three. Expect: each is heard as it is chosen. Turn `Sounds` on and repeat step 2. Expect: one sound, without Windows' own; none with do not disturb on, in a full-screen game, in a full-screen video or with a presentation running, and one with zookeepr itself in full screen (F11) in another tab (AC-NOTIF-25).
+5. Choose `Off` and repeat step 2. Expect: no toast, and nothing is heard.
+6. Choose `Only sound`, then a sound for each of the three. Expect: each is heard as it is chosen. Repeat step 2. Expect: one sound, nothing is shown; none with do not disturb on, in a full-screen game, in a full-screen video or with a presentation running, and one with zookeepr itself in full screen (F11) in another tab (AC-NOTIF-25).
 7. In PowerShell run `Start-Sleep 31` and go to another tab. Expect: a toast `✓ Start-Sleep 31`, `Worked, took 31 s` (AC-NOTIF-23).
 
-**MAN-TOAST-LINUX (GNOME and KDE; `org.freedesktop.Notifications`)** Steps 1–6 of MAN-TOAST-WIN (GNOME does not tell whether do not disturb is on). Also expect: the notification's `app_icon` is the Huddle mark (route `fdo_app_icon`, AC-TRAY-19).
+**MAN-TOAST-LINUX (GNOME and KDE; `org.freedesktop.Notifications`)** Steps 1–7 of MAN-TOAST-WIN (GNOME does not tell whether do not disturb is on). Also expect: the notification's `app_icon` is the Huddle mark (route `fdo_app_icon`, AC-TRAY-19).
+
+**MAN-NOTICE (zookeepr's own notifications: Windows with two screens of different scale; KDE and Sway or Hyprland on Wayland; X11; GNOME on Wayland)**
+1. Choose `zookeepr` and let an agent ask while you type in another program. Expect: the notification in the lower right corner above the taskbar, on the screen of zookeepr's window; what you type goes on into your program, and neither Alt+Tab nor the taskbar lists it.
+2. Click its cross, then let an agent ask again and click the notification. Expect: the first closes and your program keeps the focus; the second opens that tab, from the tray too.
+3. Let four agents ask. Expect: three stand, with nothing drawn between them, and the oldest is gone. Rest the pointer on one for 10 s, then take it away. Expect: they stay, and go after what was left of 8 s.
+4. Lock the screen, let an agent ask, unlock after a minute. Expect: it was heard, and still stands for 8 s.
+5. Move the taskbar to another edge, and zookeepr's window to the other screen. Expect: the corner of what is free there, sharp at that screen's scale (AC-NOTIF-27).
+6. Repeat step 1 in a full-screen game, a full-screen video, with a presentation running and with do not disturb on. Expect: nothing, then or later (AC-NOTIF-29).
+7. GNOME on Wayland: GNOME's own notification with zookeepr's sound, and Settings says so.
 
 **MAN-LOGIN**
 1. Windows: turn `Start at login` on, confirm `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` has the zookeepr entry, sign out and back in. Expect: tray icon only, no window.
@@ -651,6 +660,7 @@ Setup for all of them:
 | M3.U6 window attention | `tray.rs` (window title count) | `s-notify`, `s-unfocused` | Title count only: no flash or urgency hint (AC-TRAY-23). |
 | M3.U7 agent actions | `key.rs`, `tabs.rs` | `c3-main`, `s-new-tab-chooser`, `s-quick-launch` | Chooser lists only programs on PATH, with chords (AC-TABS-21); quick-launch chords (AC-TABS-25). |
 | M3.U13 section splitters | `panel.rs` | `s-panel-sections` | Drag, clamps, caps in `ui.json`, reset (AC-PANEL-42, AC-PANEL-43). |
+| Alpha 8 own notifications | `notices.rs` (who shows and plays each choice, the window, its time), `tray/notices.rs` (from the tray with a real core), `tests/notify_window.rs` (the real window) | `s-notices` | MAN-NOTICE |
 | M3.U9 notifications | `tray.rs` (unit: triggers, 5 s rate limit, payload templates, platform icon route, click → focus) | `s-notify` and `s-notify-no-toasts` (FIXTURES §7.11), `f3-tray-toast` | MAN-TOAST-*. |
 | M3.A14 skill install (UI: Agents page, D47) | `panel.rs` (PANEL-34–41) | `s4-skills`, `s4-skills-installed` | Element ids and goldens are provisional until `docs/mockups/skills-page.html` is final. |
 | M3.U10 animated status | `stat.rs`, `perf.rs` | `s-spinner-steps`, `s-reduced-motion`, `s-os-reduced-motion`, `s-unfocused`, `s-minimized`, `s-tray-only` | MAN-RM. |

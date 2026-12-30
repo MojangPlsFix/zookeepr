@@ -50,6 +50,9 @@ Markdown and SVG in the file page are 1.02 MB of the Linux app: 41.26 against 40
 Diagrams are 12.29 MB of it: 59.12 against 46.84, both built here on 2026-12-29, their engine built for size.
 With PDF it was 46.57 before the pictures, tables and logs of the same day were merged; 47.42 with its engine built for speed.
 
+zookeepr's own notifications are 0.19 MB of the Windows app: 54.09 against 53.90, over its budget. With what only dates, Markdown pages, PDF,
+diagrams, SVG and screen readers use at `"s"` too, it is 53.91 (2026-12-30); neither terminal output nor drawing goes through those.
+
 The price of building for size, measured in the review before alpha 7 on Linux, against alpha 6 as released: a flood of 24 MB of output
 costs 3 % more CPU time in the core, at the same throughput, and 300 full redraws cost 3.5 % more in the app (llvmpipe, no GPU).
 

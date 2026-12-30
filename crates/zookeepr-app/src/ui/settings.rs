@@ -85,6 +85,7 @@ const CLOSE_ICON: f32 = 12.0;
 // The switch: a frame with a square knob, as angular as everything else.
 const SWITCH: (f32, f32) = (26.0, 14.0);
 const KNOB: f32 = 8.0;
+const SWITCH_WORD: f32 = 24.0;
 
 /// Where the grid stands in a page that has the list beside the content.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -115,6 +116,8 @@ pub enum SettingsEvent {
         path: String,
         value: Option<Value>,
     },
+    /// Take these keys out of the file.
+    Reset([&'static str; 2]),
     /// Show the environment `id`, or hide it.
     Show {
         id: String,
@@ -373,6 +376,7 @@ impl SettingsView {
             Act::Close => cx.emit(SettingsEvent::Close),
             Act::Run(action) => cx.emit(SettingsEvent::Run(action)),
             Act::Set { path, value } => cx.emit(SettingsEvent::Set { path, value }),
+            Act::Reset(paths) => cx.emit(SettingsEvent::Reset(paths)),
             Act::Show { id, shown } => cx.emit(SettingsEvent::Show { id, shown }),
             Act::Copy(text) => self.copy(text, cx),
             Act::Open(address) => cx.open_url(&address),
@@ -675,7 +679,7 @@ impl SettingsView {
             self.refused = None;
         }
         let place = if let Some(id) = self.reveal.take() {
-            self.shown.place(|row| row.id == id)
+            self.shown.place(|row| row.holds(&id))
         } else if now.is_some() && now != self.focused && window.last_input_was_keyboard() {
             let focused = |cell: &Cell| Some(&cell.id) == now.as_ref();
             let at_foot = focused(&self.page().foot.cell);

@@ -92,8 +92,9 @@ NVDA), AT-SPI on Linux (Orca). zookeepr gives its controls roles and names:
 
 Limitations:
 
-- **No live regions.** GPUI has no announcement API, so toasts, banners and status changes are not spoken; the
-  OS notification (D30) is the spoken path for blocked and finished agents.
+- **No live regions.** GPUI has no announcement API, so banners, status changes and zookeepr's own notifications are
+  not spoken, only heard by their sounds. With **Settings › Notifications › System** the system shows them (D30), and
+  its notification is the spoken path for agents that wait or are done.
 - **The terminal grid is not exposed.** Its text has no accessibility nodes; a screen reader announces the tab,
   not the output. GPUI's `a11y_synthetic_children` would be the route; it is not used.
 - **Nodes exist only for elements with an id and a role**, so plain labels (section headers, counts) are not in

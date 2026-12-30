@@ -86,7 +86,8 @@ impl SettingsView {
                 .gap(px(COLUMN_GAP))
                 // Its frame ends where the fields' do.
                 .mr(px(-COLUMN_GAP))
-                .child(label)
+                // As wide on as off: what stands before it stays in its column.
+                .child(div().min_w(px(SWITCH_WORD)).flex().justify_end().child(label))
                 .child(switch(on, if live { ink } else { theme::FAINT }, window)),
             Look::Word { chosen } => base
                 .role(Role::RadioButton)
@@ -161,12 +162,13 @@ impl SettingsView {
                 .text_color(color)
                 .child(text)
         };
-        let refused = self.refused.as_ref().filter(|(path, _)| *path == row.id);
+        let refused = self.refused.as_ref().filter(|(path, _)| row.holds(path));
         let wrong = refused
             .map(|(_, why)| why.clone())
             .or_else(|| row.problem.clone())
             .or_else(|| row.failed.clone());
-        let tall = row.about.is_some() && row.group.is_none();
+        let shortcut = row.shortcut();
+        let tall = row.about.is_some() && !shortcut;
         let names = div()
             .flex_grow_1()
             .flex_basis(px(if tall { NAMES_WIDTH } else { SHORT_WIDTH }))
@@ -200,10 +202,10 @@ impl SettingsView {
         let trails = cross.is_some() || row.reset.is_some();
         let mut reset = row.reset.as_ref().map(|cell| self.cell(cell, window, cx));
         // In a narrow page `Reset` of a shortcut stands below its keys, beside the line that says the default.
-        let below = reset.take_if(|_| self.narrow && !self.tight && row.group.is_some());
+        let below = reset.take_if(|_| self.narrow && !self.tight && shortcut);
         let tight = self.tight;
         // In a narrow page only the shortcuts keep the room for what may come: their keys are a column.
-        let trail = (trails || !tight && (!self.narrow || row.group.is_some())).then(|| {
+        let trail = (trails || !tight && (!self.narrow || shortcut)).then(|| {
             div()
                 .map(|d| {
                     if tight {
@@ -216,7 +218,7 @@ impl SettingsView {
                 })
                 .flex_none()
                 .flex()
-                .when(row.group.is_some(), |d| {
+                .when(shortcut, |d| {
                     d.child(div().flex_none().size(px(CELL_HEIGHT)).children(cross))
                 })
                 .children(reset)

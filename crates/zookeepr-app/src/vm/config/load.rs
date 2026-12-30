@@ -9,6 +9,7 @@ use std::time::{Duration, SystemTime};
 
 use super::check::{Problem, check};
 use super::edit::{Edit, EditError, Key, change};
+use super::keys;
 use super::servers::{self, Listed, Step};
 use super::{Config, ConfigDiff, FILE_NAME, TEMPLATE};
 
@@ -379,9 +380,14 @@ impl<F: ConfigFs> ConfigLoader<F> {
                 Edit::Set(value) => Some(value),
                 Edit::Reset => None,
             };
-            change(text, Key::at(path), value.as_ref())
-                .map(Some)
-                .map_err(not_edited)
+            let made = change(text, Key::at(path), value.as_ref()).map_err(not_edited)?;
+            // What stood in its place in alpha 7 would go on deciding.
+            if path == keys::SHOW && value.is_none() {
+                return change(&made, Key::at(keys::OS_TOASTS), None)
+                    .map(Some)
+                    .map_err(not_edited);
+            }
+            Ok(Some(made))
         })
     }
 

@@ -363,10 +363,10 @@ zk_journey! {
             let before = shim_status();
             ctl.send("emit 133 D;0");
             ctl.next();
-            let state = until(&mut app, "blocked on every surface", |state| {
-                surfaces_agree(state, &t, &wt, "blocked").then(|| state.clone())
-            });
-            let toasts = toasts_for(&state, &t);
+            until(&mut app, "blocked on every surface", |state| surfaces_agree(state, &t, &wt, "blocked").then_some(()));
+            // It is told of once it stood for a second (AC-NOTIF-26).
+            app.advance(Duration::from_secs(1));
+            let toasts = toasts_for(&app.query(), &t);
             assert_eq!(toasts.len(), 1, "exactly one toast: {toasts:?}");
             assert_eq!(toasts[0]["kind"], "blocked", "{toasts:?}");
             assert_eq!(agent_listed(&inst, &t)["state"], "blocked");
@@ -428,6 +428,7 @@ zk_journey! {
             for key in ["terminal", "harness", "state", "since_ms", "seen", "project", "worktree"] {
                 assert!(listed.get(key).is_some(), "agent list lacks {key}: {listed}");
             }
+            app.advance(Duration::from_secs(1));
             assert_eq!(toasts_for(&app.query(), &t).len(), toasts, "no toast for a watched terminal");
         });
 
@@ -438,10 +439,9 @@ zk_journey! {
             until(&mut app, "the second agent's tab", |state| row(state, "strip", "id", &t2).map(|_| ()));
             assert_eq!(app.query()["active_tab"], t.as_str(), "the first agent stays shown");
             ctl2.next();
-            let state = until(&mut app, "done on the second agent", |state| {
-                surfaces_agree(state, &t2, &wt, "done").then(|| state.clone())
-            });
-            let toasts = toasts_for(&state, &t2);
+            until(&mut app, "done on the second agent", |state| surfaces_agree(state, &t2, &wt, "done").then_some(()));
+            app.advance(Duration::from_secs(1));
+            let toasts = toasts_for(&app.query(), &t2);
             assert_eq!(toasts.len(), 1, "one completion toast: {toasts:?}");
             assert_eq!(toasts[0]["kind"], "done");
             app.click(&format!("tabs.tab:{t2}"));

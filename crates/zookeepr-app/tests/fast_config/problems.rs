@@ -1,6 +1,6 @@
 //! What is wrong with a file, and what applies instead (AC-CONFIG-01, AC-CONFIG-02).
 
-use zookeepr_app::vm::config::{Config, Notice, Problem, check};
+use zookeepr_app::vm::config::{Config, Notice, Problem, Show, check};
 
 const ACTIONS: &[&str] = &["tab.new", "tab.close", "config.open"];
 
@@ -105,14 +105,13 @@ fn wrong_values_fall_back_alone_to_the_values_before() {
     let before =
         good("[terminal]\nfont_size = 15\nscrollback_lines = 7\n[log]\nlevel = \"debug\"\n[shell]\nunix = \"/a\"\n");
     let text =
-        "[terminal]\nfont_size = \"big\"\nscrollback_lines = 9\n[log]\nlevel = \"loud\"\n[notify]\nos_toasts = false\n";
+        "[terminal]\nfont_size = \"big\"\nscrollback_lines = 9\n[log]\nlevel = \"loud\"\n[notify]\nshow = \"off\"\n";
     let (config, problems) = read_over(&before, text);
     assert_eq!(problems.len(), 2, "{problems:?}");
     assert!(problems[0].ends_with("Using 15."), "{problems:?}");
     assert!(problems[1].ends_with("Using \"debug\"."), "{problems:?}");
-    let want = good(
-        "[terminal]\nfont_size = 15\nscrollback_lines = 9\n[log]\nlevel = \"debug\"\n[notify]\nos_toasts = false\n",
-    );
+    let want =
+        good("[terminal]\nfont_size = 15\nscrollback_lines = 9\n[log]\nlevel = \"debug\"\n[notify]\nshow = \"off\"\n");
     assert_eq!(config, want, "what the file no longer sets is the default again");
 
     let (config, _) = read_over(&before, "terminal = 3\n");
@@ -265,5 +264,31 @@ fn the_notice_shows_the_first_problem_until_dismissed() {
     assert_eq!(
         text(&notice, &both).as_deref(),
         Some("config.toml, line 1: a. It is ignored.")
+    );
+}
+
+/// AC-NOTIF-07: alpha 7 had `os_toasts`. Who switched them off there stays without, unless the file says who shows them, and
+/// nobody is told of the old key; a value it never had is a mistake as any.
+#[test]
+fn the_switch_of_alpha_7_goes_on_deciding() {
+    for (text, show, set) in [
+        ("os_toasts = false", Show::Off, true),
+        ("os_toasts = true", Show::Zookeepr, false),
+        ("os_toasts = false\nshow = \"sound\"", Show::Sound, true),
+        ("show = \"system\"\nos_toasts = false", Show::System, true),
+    ] {
+        let read = check(&format!("[notify]\n{text}\n"), &Config::default(), &[]).expect("parses");
+        assert_eq!(read.config.notify.show, show, "{text}");
+        assert_eq!(read.problems, [], "{text}");
+        assert_eq!(read.set.contains("notify.show"), set, "{text}");
+    }
+    let (config, problems) = read_over(&Config::default(), "[notify]\nos_toasts = 1\nshow = \"loud\"\n");
+    assert_eq!(config, Config::default());
+    assert_eq!(
+        problems,
+        [
+            "config.toml, line 2: there is no setting os_toasts in [notify]. It is ignored.",
+            "config.toml, line 3: show must be \"zookeepr\", \"system\", \"sound\" or \"off\", not \"loud\". Using \"zookeepr\".",
+        ]
     );
 }

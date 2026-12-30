@@ -8141,6 +8141,7 @@ dependencies = [
  "futures-lite",
  "gpui",
  "gpui_platform",
+ "gpui_platform_linux",
  "gpui_platform_windows",
  "gpui_renderer_wgpu",
  "gpui_scheduler",

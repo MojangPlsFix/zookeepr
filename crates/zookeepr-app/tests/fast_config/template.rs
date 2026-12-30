@@ -130,9 +130,14 @@ fn defaults_match_plan_sketch() {
     assert_eq!(c.agents.codex_no_daemon, CodexNoDaemon::Auto);
     assert!(c.agents.check_updates);
     assert_eq!(c.agents.update_before_resume, UpdateFirst::Ask);
-    assert!(c.notify.os_toasts && c.notify.asks && c.notify.done && c.notify.failed && c.notify.commands);
-    // The user chose the three, and hears none before he asks for it.
-    assert!(!c.notify.sound);
+    assert!(
+        c.notify.show == zookeepr_app::vm::config::Show::Zookeepr
+            && c.notify.asks
+            && c.notify.done
+            && c.notify.failed
+            && c.notify.commands
+    );
+    // The user chose the three.
     let sounds = Moment::ALL.map(|moment| c.notify.sound_for(moment));
     assert_eq!(sounds, ["owl", "zookeepers-keys", "turtle"]);
     assert_eq!(c.notify.sound_volume, 100);

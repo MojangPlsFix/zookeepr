@@ -4,9 +4,8 @@
 Demo.view = (M) => {
   const { S, A, W, NAMES } = M;
   const { ENVS, LIMITS } = W;
-  const { h, icon, press, named, patch, status, sum, ahead, STATUS, kindIcon, base, dir, coded, said, withMenu, moves } = Demo.draw;
+  const { h, icon, press, named, patch, status, sum, ahead, STATUS, kindIcon, own, base, dir, coded, said, withMenu, moves } = Demo.draw;
   const say = Demo.say;
-  const own = (it, otherwise, cls = "") => icon(it.icon || otherwise, `${cls} ${it.color || ""}`);
 
   const rail = () => {
     const env = (id) => {

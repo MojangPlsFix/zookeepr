@@ -4,7 +4,7 @@
 Demo.over = (M) => {
   const { S, A, W } = M;
   const { ENVS, LIMITS } = W;
-  const { h, icon, press, named, status, kindIcon } = Demo.draw;
+  const { h, icon, press, named, status, kindIcon, own } = Demo.draw;
   const say = Demo.say;
   const SWATCHES = ["clay", "sand", "olive", "sage", "teal", "slate", "iris", "rose"];
 
@@ -82,7 +82,14 @@ Demo.over = (M) => {
     const told = [["blocked", n("blocked") === 1 ? one : many], ["working", working], ["resuming", resuming], ["done", done]].filter(([s]) => n(s)).map(([s, words]) => words.replace("{n}", n(s))).join(" · ");
     return [h("p.told", "Your agents are still running."), h("p.mut", told), h(".taskbar", named("tray", press("tray", "The zookeepr icon beside the clock: open the window", A.openWindow, h("img", { src: "assets/zookeepr-tray.svg", alt: "" }), n("blocked") > 0 && h("span.dot", "")), { "data-g": "tray" }), h("span", "14:32"))];
   };
-  const toast = () =>
-    S.toast && !S.edit && S.menu?.kind !== "confirm" && S.menu?.kind !== "palette" && [h(".toast", { key: S.toast.id, grow: "t", "data-g": `toast-${S.toast.tab}` }, press("tm", `Notification: ${S.toast.title}. ${S.toast.body}`, () => A.reveal(S.toast.tab), h("span.hd", h("img", { src: "assets/zookeepr-tray.svg", alt: "" }), "zookeepr"), h("b", S.toast.title), h("span", S.toast.body), h("span.by", S.toast.by)), press("x", "Close the notification", A.untoast, icon("close")))];
+  // zookeepr's own notification: the sign, who it is, what it says, and where.
+  const toast = () => {
+    const told = S.toast;
+    const t = told && S.tabs[told.tab];
+    if (!t || S.edit || S.menu?.kind === "confirm" || S.menu?.kind === "palette") return;
+    return [h(".toast", { key: told.id, grow: "t", "data-g": `toast-${t.id}` },
+      press("tm", `Notification: ${told.title}. ${told.body}`, () => A.reveal(t.id), status(told.status), own(t, kindIcon(t.kind), "pico"), h("b", told.title), h("span.t", "now"), told.body && h("span.said", told.body), h("span.by", told.by)),
+      press("x", "Close the notification", A.untoast, icon("close")))];
+  };
   return { over, desk, toast };
 };

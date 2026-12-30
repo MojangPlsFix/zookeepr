@@ -124,6 +124,16 @@ impl Walk<'_> {
             } else {
                 format!("{path}.{name}")
             };
+            if key == keys::OS_TOASTS
+                && let DeValue::Boolean(on) = value.get_ref()
+            {
+                // No mistake of the user's, so nothing is told.
+                if !on && !file.contains_key("show") {
+                    out.insert("show".to_owned(), Value::from("off"));
+                    self.set.insert(keys::SHOW.to_owned());
+                }
+                continue;
+            }
             let Some(slot) = out.get_mut(name) else {
                 let what = match (path.is_empty(), value.get_ref().is_table()) {
                     (_, true) => format!("there is no section [{key}]"),

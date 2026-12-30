@@ -68,7 +68,7 @@ fn sounds_keep_apart() {
 /// AC-NOTIF-25: `QUERY_USER_NOTIFICATION_STATE` 1 to 7.
 #[test]
 fn nothing_is_heard_in_a_game_a_presentation_or_do_not_disturb() {
-    let hears = |state, ours, quiet| Presence::of(state).hears(ours, quiet);
+    let hears = |state, ours, quiet| Presence::of(state).free(ours, quiet);
     let heard: Vec<i32> = (0..=8).filter(|&state| hears(state, false, false)).collect();
     // Not there (locked), and accepting; what a later Windows says is no reason.
     assert_eq!(heard, [0, 1, 5, 8]);

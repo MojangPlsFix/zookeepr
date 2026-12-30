@@ -54,7 +54,7 @@ pub fn start(address: Option<&str>, icon: String, clicks: Clicks) -> Result<Hand
             let mut markup: Option<bool> = None;
             for (order, done) in queue {
                 let toast = match order {
-                    Order::Show(toast) => toast,
+                    Order::Show(toast) => *toast,
                     Order::Withdraw(ids) => {
                         close(&conn, &recorded, ids);
                         continue;
@@ -197,10 +197,10 @@ mod tests {
             title: "ui-mockups waits for you".into(),
             body: "Allow edit to docs/PLAN.md?".into(),
             attribution: Some("Claude Code · zookeepr · Linux".into()),
-            route: Route::FdoAppIcon,
             silent: false,
+            ..crate::vm::notices::tests::toast(7)
         };
-        notifier.carry_out(Order::Show(toast));
+        notifier.carry_out(Order::Show(Box::new(toast)));
         let call = wait_for("one Notify call", PATIENCE, || bus.notify_calls().into_iter().next());
         assert_eq!(call.app_name, "zookeepr");
         assert_eq!(call.app_icon, icon);
@@ -223,7 +223,7 @@ mod tests {
     }
 
     fn show(id: u64, body: &str, attribution: &str) -> Order {
-        Order::Show(Toast {
+        Order::Show(Box::new(Toast {
             id,
             kind: Kind::Blocked,
             env: "native".into(),
@@ -231,9 +231,8 @@ mod tests {
             title: "title".into(),
             body: body.into(),
             attribution: Some(attribution.into()),
-            route: Route::FdoAppIcon,
-            silent: true,
-        })
+            ..crate::vm::notices::tests::toast(id)
+        }))
     }
 
     fn clicks_channel() -> (Clicks, mpsc::Receiver<u64>) {

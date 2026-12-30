@@ -1,7 +1,11 @@
 //! The settings page's categories: what it says about each key of `config.toml` and about the actions that belong
 //! beside them, in page order. A key without an entry here fails `fast_settings` (AC-CONFIG-07).
 
+use crate::vm::config::Show;
+use crate::vm::config::keys::SHOW;
+use crate::vm::rail::NativeOs;
 use crate::vm::server_dialog::ADD_TITLE;
+use crate::vm::sounds::{self, Moment};
 use crate::vm::update;
 
 /// The action that opens `config.toml`.
@@ -49,10 +53,32 @@ pub struct Action {
     pub name: &'static str,
 }
 
+/// `copy.settings_told`: the heading over what the user is told of ([`Item::Told`]).
+pub const TOLD: &str = "Tell me when";
+/// `copy.settings_told_sound`: behind the explanation of a long command, which has no sound of its own.
+pub const TOLD_SOUND: &str = " Sounds like done or failed.";
+
+/// `copy.settings_show`: what the choice `show` means, on a computer with `os`. `own`: this desktop has a place for zookeepr's
+/// own notifications.
+pub fn shown_by(show: Show, os: NativeOs, own: bool) -> &'static str {
+    match (show, os) {
+        (Show::Zookeepr, _) if own => "zookeepr shows them, with its own sounds.",
+        (Show::Zookeepr, _) => {
+            "Your desktop shows them, with zookeepr's sounds. It lets no program show its own in a corner."
+        }
+        (Show::System, NativeOs::Windows) => "Windows shows them, with its own sound.",
+        (Show::System, NativeOs::Linux) => "Your desktop shows them, with its own sound.",
+        (Show::Sound, _) => "Nothing is shown. You only hear zookeepr's sounds.",
+        (Show::Off, _) => "Nothing is shown or played.",
+    }
+}
+
 /// What a category lists.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Item {
     Key(Entry),
+    /// What the user is told of: its switch, and the sound it has of its own.
+    Told(Entry, Option<Entry>),
     Action(Action),
 }
 
@@ -67,6 +93,42 @@ const fn later(from: From, path: &'static str, title: &'static str, about: &'sta
         about,
         from,
     })
+}
+
+impl Item {
+    /// The keys it is about.
+    pub fn entries(&self) -> impl Iterator<Item = &Entry> {
+        let (first, second) = match self {
+            Item::Key(entry) => (Some(entry), None),
+            Item::Told(entry, sound) => (Some(entry), sound.as_ref()),
+            Item::Action(_) => (None, None),
+        };
+        first.into_iter().chain(second)
+    }
+}
+
+const fn told(
+    (path, title, about): (&'static str, &'static str, &'static str),
+    sound: Option<(Moment, &'static str)>,
+) -> Item {
+    let entry = Entry {
+        path,
+        title,
+        about,
+        from: From::Now,
+    };
+    Item::Told(
+        entry,
+        match sound {
+            Some((moment, title)) => Some(Entry {
+                path: moment.path(),
+                title,
+                about: "The sound zookeepr plays then.",
+                from: From::Now,
+            }),
+            None => None,
+        },
+    )
 }
 
 /// A category of the page.
@@ -119,44 +181,25 @@ pub const SECTIONS: [Section; 8] = [
     Section {
         title: "Notifications",
         items: &[
-            entry(
-                "notify.os_toasts",
-                "System notifications",
-                "Shows a system notification for what is on below, unless you are looking at it.",
+            entry(SHOW, "Notifications", "Who shows them, and with whose sound."),
+            entry(sounds::VOLUME, "Volume", "0% is silent."),
+            told(
+                (
+                    "notify.asks",
+                    "An agent waits for you",
+                    "It has a question or needs your permission.",
+                ),
+                Some((Moment::Asks, "When an agent waits for you")),
             ),
-            entry(
-                "notify.asks",
-                "An agent waits for you",
-                "It has a question or needs your permission.",
+            told(
+                ("notify.done", "An agent is done", "It finished what you asked for."),
+                Some((Moment::Done, "When something is done")),
             ),
-            entry("notify.done", "An agent is done", "It finished what you asked for."),
-            entry("notify.failed", "An agent failed", "It stopped with an error."),
-            entry(
-                "notify.commands",
-                "A long command ended",
-                "One you started yourself, that ran for more than 30 seconds.",
+            told(
+                ("notify.failed", "An agent failed", "It stopped with an error."),
+                Some((Moment::Failed, "When something failed")),
             ),
-            entry(
-                "notify.sound",
-                "Sounds",
-                "Plays a sound with each notification. Not during a full-screen game, a presentation or do not disturb.",
-            ),
-            entry(
-                "notify.sound_asks",
-                "When an agent waits for you",
-                "Choose one to hear it.",
-            ),
-            entry(
-                "notify.sound_done",
-                "When something is done",
-                "For agents and commands.",
-            ),
-            entry(
-                "notify.sound_failed",
-                "When something failed",
-                "For agents and commands.",
-            ),
-            entry("notify.sound_volume", "Volume of the sounds", "From 0 to 100%."),
+            told(("notify.commands", "A long command ended", "Over 30 seconds."), None),
         ],
     },
     Section {

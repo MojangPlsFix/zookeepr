@@ -37,6 +37,7 @@ mod lost_focus;
 mod menus;
 mod motion;
 mod narrow;
+mod notices;
 mod one_look;
 mod own_icons;
 mod pal;

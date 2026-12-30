@@ -15,7 +15,7 @@ default = ["gui"]
 # The GPUI views (`ui/`), the OS integrations and the binary. Off (`--no-default-features`), the crate is the
 # gpui-free rest, `vm/` and the client engine `conn/` among it: what cargo-mutants builds, so a mutant relinks no GPUI
 # (`.cargo/mutants.toml`).
-gui = ["dep:resvg", "dep:hayro", "dep:merman", "dep:accesskit", "dep:gpui", "dep:gpui_platform", "dep:gpui_scheduler", "dep:jiff", "dep:futures-lite", "dep:zbus", "dep:windows", "dep:raw-window-handle", "dep:rustix"]
+gui = ["dep:resvg", "dep:hayro", "dep:merman", "dep:accesskit", "dep:gpui", "dep:gpui_platform", "dep:gpui_platform_linux", "dep:gpui_scheduler", "dep:jiff", "dep:futures-lite", "dep:zbus", "dep:windows", "dep:raw-window-handle", "dep:rustix"]
 # UI test hooks (ui/TEST-PLAN.md §2): GPUI's test platform, `--fixture`, `ui_id` recording. Never in release builds.
 # Also the harness's wgpu text system, a normal dependency only because dev-dependencies cannot be optional.
 ui-test = ["gui", "gpui/test-support", "gpui_platform/test-support", "dep:gpui_renderer_wgpu", "dep:gpui_platform_windows"]
@@ -111,6 +111,9 @@ log = { version = "0.4", features = ["std"] }
 futures = { version = "0.3.34", default-features = false, features = ["std"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+# `ui/notices.rs`: whether the Wayland compositor has a place for a notification (`has_layer_shell`, a `PATCHES.md` patch).
+# `gpui_platform` brings the same crate, so nothing new enters the tree.
+gpui_platform_linux = { version = "=0.3.0", default-features = false, optional = true }
 # UI harness (`ui-test` only): the embedded-fonts-only text system (`new_without_system_fonts`, TEST-PLAN §1.2 rule 1).
 gpui_renderer_wgpu = { version = "=0.3.0", features = ["test-support"], optional = true }
 # The StatusNotifierItem tray (M1.U23, `tray_sys/linux.rs`) and the notifications, through `zbus::block_on`. A second zbus
@@ -129,7 +132,8 @@ rustix = { version = "1.1", features = ["fs", "net", "process", "time"], optiona
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 # `tests/ssh_scripts.rs`: limits and an end for what is left of a script.
 rustix = { version = "1.1", features = ["event", "process"] }
-x11rb = { version = "0.13", default-features = false }
+# `tests/notify_window.rs`: `xtest` clicks in Xvfb.
+x11rb = { version = "0.13", default-features = false, features = ["xtest"] }
 
 [target.'cfg(windows)'.dependencies]
 # Lxss registry enumeration and WSL service probe for discovery without spawning a process (M1.W1).
@@ -138,10 +142,11 @@ x11rb = { version = "0.13", default-features = false }
 # the `Shell_NotifyIconW` tray, its hidden window and menu, the icon bitmap, and the HKCU Run value. `UI_HiDpi`: the
 # tray's menu and icon at the taskbar's scale. `IpHelper` + `Ndis` + `WinSock` (`tray_sys/windows.rs`): the notice of a
 # new address, so that a server is tried at once when the network is back.
-# `Media_Audio` (`sound_sys/windows.rs`): `PlaySoundW`, which plays a WAV from memory.
+# `Media_Audio` (`sound_sys/windows.rs`): `PlaySoundW`, which plays a WAV from memory. `System_SystemInformation` +
+# `UI_Input_KeyboardAndMouse` (there too): when the user last typed or moved the mouse.
 # `System_Console` + `Storage_FileSystem` (D13, `main.rs`): the GUI-subsystem app attaches to its parent's console
 # for `--version` and usage errors. `Storage_FileSystem` also has the folder notifications of `watch_sys.rs`.
-windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_System_Registry", "Win32_System_Services", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_System_Diagnostics_ToolHelp", "Win32_Security", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_UI_HiDpi", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_System_Console", "Win32_Storage_FileSystem", "Win32_Media_Audio", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_System_Registry", "Win32_System_Services", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_System_Diagnostics_ToolHelp", "Win32_Security", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_UI_HiDpi", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_System_Console", "Win32_Storage_FileSystem", "Win32_Media_Audio", "Win32_System_SystemInformation", "Win32_UI_Input_KeyboardAndMouse", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock"] }
 # Toasts (M3.U9, `notify_sys/windows.rs`): the WinRT `ToastNotificationManager`, `XmlDocument` and the `Activated`
 # handler; and `ITaskbarList3`, the number on the taskbar's button (`tray_sys/taskbar.rs`). windows-sys has no WinRT projection; this is the version GPUI's Windows platform already builds with these
 # features, so no crate enters the tree.
@@ -309,6 +314,13 @@ required-features = ["gui"]
 name = "tray_windows"
 path = "tests/tray_windows.rs"
 required-features = ["gui"]
+
+# The window of zookeepr's own notifications (AC-NOTIF-27), real on both platforms (needs `target/e2e/bin`; Linux: Xvfb,
+# skipped without it).
+[[test]]
+name = "notify_window"
+path = "tests/notify_window.rs"
+required-features = ["gui", "int-tests"]
 
 # The Linux StatusNotifierItem (M1.U23) on a private `dbus-daemon --session` with a fake watcher.
 [[test]]

@@ -60,7 +60,7 @@ fn ac_config_01_the_banner_names_the_problem_until_it_is_fixed_or_dismissed() {
                 text.starts_with("config.toml, line 4: Alt+1 cannot be the shortcut"),
                 "{text}"
             );
-            edit(&mut d, "[notify]\nos_toasts = false\n");
+            edit(&mut d, "[notify]\nshow = \"off\"\n");
             assert_eq!(banner(&mut d), None, "gone with the fix");
             // A file that does not parse.
             edit(&mut d, "[notify\n");

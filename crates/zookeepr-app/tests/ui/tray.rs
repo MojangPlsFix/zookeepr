@@ -24,9 +24,11 @@ use zookeepr_app::conn::Launch;
 use zookeepr_app::conn::instance;
 use zookeepr_app::tray_sys::TrayEvent;
 use zookeepr_app::ui::file_manager;
-use zookeepr_app::ui::root::RootView;
-use zookeepr_app::ui::tray::{self, TrayApp};
+use zookeepr_app::ui::notices::{self, Desk};
+use zookeepr_app::ui::root::{RootView, Toasts};
+use zookeepr_app::ui::tray::{self, Mailbox, TrayApp};
 use zookeepr_app::ui::window::AppConfig;
+use zookeepr_app::vm::attention::Route;
 use zookeepr_app::vm::close::{QuitProgress, TrayCommand, TrayHost};
 use zookeepr_app::vm::config::{ConfigFs, ConfigPaths, Stamp, StdFs};
 use zookeepr_app::vm::conn_state::Phase;
@@ -146,7 +148,12 @@ impl Tray {
         let exited = Arc::new(AtomicBool::new(false));
         let icon = Icon(exited.clone());
         let spec = home.spec();
+        let mailbox = Mailbox::default();
+        let click = mailbox.sink();
         let app = cx.update(|cx| {
+            Toasts::install(cx, Route::FdoAppIcon, Box::new(|_| {}));
+            let (free, away) = (Arc::new(|| true), Arc::new(|| false));
+            notices::install(cx, Desk { free, away, click });
             TrayApp::start(
                 cx,
                 tray::Launch {
@@ -166,6 +173,7 @@ impl Tray {
                 },
             )
         });
+        cx.update(|cx| TrayApp::listen(&app, mailbox, cx));
         Tray { cx, app, exited }
     }
 
@@ -482,3 +490,5 @@ fn ac_tray_04_no_tray_host_close_quits() {
 
 #[path = "tray/config.rs"]
 mod config;
+#[path = "tray/notices.rs"]
+mod notice;

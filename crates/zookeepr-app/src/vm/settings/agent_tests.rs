@@ -60,12 +60,11 @@ fn an_agent_changes_looks_and_amounts_alone() {
             "terminal.closed_tab_days",
             "shell_integration.enabled",
             "resume.max_parallel_agents",
-            "notify.os_toasts",
+            "notify.show",
             "notify.asks",
             "notify.done",
             "notify.failed",
             "notify.commands",
-            "notify.sound",
             "notify.sound_asks",
             "notify.sound_done",
             "notify.sound_failed",
@@ -207,7 +206,7 @@ fn the_user_reads_what_was_changed_and_what_it_was() {
     with(&config, |s| {
         let words = |path| words(path, &config, s.shortcuts);
         assert_eq!(words("terminal.font_size"), "13 px");
-        assert_eq!(words("notify.os_toasts"), "On");
+        assert_eq!(words("notify.show"), "zookeepr");
         assert_eq!(words("keys.tab.new"), "Ctrl+Shift+T");
         let told = |path, new| changed("W", path, (&words(path), new), s.shortcuts);
         assert_eq!(

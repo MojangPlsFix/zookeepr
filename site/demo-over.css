@@ -45,14 +45,17 @@
 .win b { color: var(--fg-strong); font-weight: 400; }
 .win i { grid-column: 1 / 4; height: var(--popover-bar-height); border-radius: var(--radius-max); background: linear-gradient(to right, var(--muted) calc(var(--u) * 100%), var(--fill-selected) 0); }
 
-.toast { position: absolute; z-index: 5; right: 20px; bottom: 20px; width: min(364px, 100% - 24px); display: flex; background: var(--bg); border: 1px solid var(--line-strong); border-radius: 8px; line-height: 1.45; }
-.frame .tm { flex: 1; padding: 14px 16px 16px; border-radius: 7px; display: block; }
-.toast .x { position: absolute; right: 8px; top: 10px; margin: 0; }
-.toast span { display: block; }
-.toast span.hd { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); margin-bottom: 10px; }
-.toast img, .tray img { width: 16px; height: 16px; }
-.toast b { display: block; color: var(--fg-strong); font-weight: 500; }
-.toast .by { font-size: 12px; color: var(--muted); margin-top: 6px; }
+.toast { position: absolute; z-index: 5; right: var(--notice-margin); bottom: var(--notice-margin); width: min(var(--notice-width), 100% - 2 * var(--notice-margin)); background: var(--bg); border: 1px solid var(--line-strong); border-radius: var(--radius-max); line-height: var(--notice-line-height); }
+.frame .tm { width: 100%; display: grid; grid-template-columns: var(--notice-sign-box) 14px minmax(0, 1fr) auto; column-gap: var(--notice-part-gap); align-items: center; padding: var(--notice-padding); }
+.tm .st { grid-column: 1; justify-self: center; }
+.tm .pico { grid-column: 2; margin: 0; }
+.tm b { color: var(--fg-strong); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tm .t { padding-right: 20px; font-size: 12px; color: var(--muted); }
+.tm .said, .tm .by { grid-column: 2 / 5; margin-top: var(--notice-line-gap); }
+.tm .said { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.tm .by { font-size: 12px; color: var(--muted); }
+.toast .x { position: absolute; right: 4px; top: 10px; margin: 0; }
+.tray img { width: 16px; height: 16px; }
 
 /* the desktop behind the closed window */
 .desk { position: absolute; inset: 0; text-align: center; padding-top: 170px; line-height: 20px; }
@@ -61,6 +64,6 @@
 .frame .tray { position: relative; width: 36px; height: 36px; display: grid; place-items: center; border-radius: 4px; background: var(--fill-selected); }
 .frame .tray:hover { background: var(--fill-hover); }
 .tray .dot { position: absolute; right: 7px; bottom: 7px; width: 6px; height: 6px; border-radius: 50%; background: var(--blocked); }
-.toasts .toast { bottom: 60px; }
-.app:not(.gone) ~ .toasts .toast { bottom: 20px; }
+.toasts .toast { bottom: calc(44px + var(--notice-margin)); }
+.app:not(.gone) ~ .toasts .toast { bottom: var(--notice-margin); }
 

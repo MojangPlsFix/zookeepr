@@ -2,7 +2,7 @@
 
 use super::tests::{UBUNTU, attention, c3, facts, notifier, notify};
 use super::*;
-use crate::vm::config::Notify as Wanted;
+use crate::vm::config::{Notify as Wanted, Show};
 
 const TAB: &str = "t_updateuiplan";
 
@@ -132,7 +132,7 @@ fn the_user_chooses_what_notifies() {
     assert_eq!(wants(|w| w.done = false), [1, 1, 0, 1, 1, 1, 1]);
     assert_eq!(wants(|w| w.failed = false), [1, 1, 1, 0, 1, 1, 1]);
     assert_eq!(wants(|w| w.commands = false), [1, 1, 1, 1, 0, 0, 1]);
-    assert_eq!(wants(|w| w.os_toasts = false), [0; 7]);
+    assert_eq!(wants(|w| w.show = Show::Off), [0; 7]);
 }
 
 /// With zookeepr's sounds on every toast is silent.

@@ -12,7 +12,7 @@ use super::servers::SERVER_ADD;
 use crate::conn::env::EnvConn;
 use crate::ui::settings::{SettingsEvent, SettingsView};
 use crate::ui::window::{AppConfig, dev_mark};
-use crate::ui::{about, actions};
+use crate::ui::{about, actions, notices};
 use crate::vm::about::{About, Core, Place};
 use crate::vm::config::{ChangeError, Config, Edit, keys_path};
 use crate::vm::keymap::{Chord, Key};
@@ -85,6 +85,11 @@ impl RootView {
                     this.change_setting(path, value.as_ref(), cx);
                     if path == sounds::VOLUME {
                         Self::try_sound(Moment::Done, cx);
+                    }
+                }
+                SettingsEvent::Reset(paths) => {
+                    for path in paths {
+                        this.change_setting(path, None, cx);
                     }
                 }
                 SettingsEvent::Sound(ask) => this.sound_asked(ask, cx),
@@ -228,6 +233,8 @@ impl RootView {
                 .editor()
                 .filter(|editor| editor.automatic)
                 .map(|editor| editor.name.as_str()),
+            os: super::native_host(cx),
+            own_notices: notices::possible(cx),
         }))
     }
 

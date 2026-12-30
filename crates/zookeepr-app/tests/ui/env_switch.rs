@@ -85,7 +85,7 @@ fn record_toasts(app: &mut App) -> Rc<RefCell<Vec<Toast>>> {
             Route::FdoAppIcon,
             Box::new(move |order| {
                 if let Order::Show(toast) = order {
-                    record.borrow_mut().push(toast);
+                    record.borrow_mut().push(*toast);
                 }
             }),
         )

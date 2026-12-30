@@ -11,8 +11,6 @@ pub mod wav;
 
 /// The value for no sound.
 pub const NONE: &str = "none";
-/// The switch of all of them.
-pub const SWITCH: &str = "notify.sound";
 pub const VOLUME: &str = "notify.sound_volume";
 /// Sounds are at least this far apart: of several agents that end together only the first is heard.
 const APART_MS: u64 = 2_000;
@@ -200,9 +198,14 @@ impl Presence {
         }
     }
 
-    /// Whether a notice may be heard. `ours`: the window in front is zookeepr's own, which may be what fills the screen.
+    /// Whether nobody is there: the screen is locked or shows its saver, or another user is in front (`QUNS_NOT_PRESENT`).
+    pub fn absent(state: i32) -> bool {
+        state == 1
+    }
+
+    /// Whether a notice may be shown and heard. `ours`: the window in front is zookeepr's own, which may be what fills the screen.
     /// `disturbs_not`: Windows' do not disturb is on.
-    pub fn hears(self, ours: bool, disturbs_not: bool) -> bool {
+    pub fn free(self, ours: bool, disturbs_not: bool) -> bool {
         !disturbs_not
             && match self {
                 Presence::Free => true,

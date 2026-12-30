@@ -1704,6 +1704,9 @@ impl X11Client {
 
     pub(crate) fn displays(&self) -> Vec<Rc<dyn PlatformDisplay>> {
         let state = self.0.borrow();
+        // zookeepr patch: a screen spans every monitor; its work area is that of the app's window's, or the primary one.
+        let main = state.windows.values().find(|window| !window.window.popup);
+        let main = main.and_then(|window| Some(window.window.state.try_borrow().ok()?.bounds.center()));
         let setup = state.xcb_connection.setup();
         setup
             .roots
@@ -1711,7 +1714,9 @@ impl X11Client {
             .enumerate()
             .filter_map(|(root_id, _)| {
                 Some(Rc::new(
-                    X11Display::new(&state.xcb_connection, state.scale_factor, root_id).ok()?,
+                    X11Display::new(&state.xcb_connection, state.scale_factor, root_id)
+                        .ok()?
+                        .at(&state.xcb_connection, main, state.scale_factor),
                 ) as Rc<dyn PlatformDisplay>)
             })
             .collect()
@@ -1725,6 +1730,8 @@ impl X11Client {
             state.x_root_index,
         )
         .log_err()
+        // zookeepr patch: the work area of the primary monitor.
+        .map(|display| display.at(&state.xcb_connection, None, state.scale_factor))
         .map(|display| Rc::new(display) as Rc<dyn PlatformDisplay>)
     }
 

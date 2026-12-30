@@ -1,6 +1,7 @@
 //! Plays a sound (AC-NOTIF-25): Windows' own `PlaySoundW` ([`windows`]), on Linux the player the desktop has ([`linux`]),
-//! silent without one. On a thread of its own, which starts with the first sound. No decisions live here: what is played, and what keeps
-//! it quiet, is `vm/sounds.rs`.
+//! silent without one. On a thread of its own, which starts with the first sound. It also asks the system whether the user may
+//! be told something now ([`free`]) and whether he is there ([`away`]). No decisions live here: what is played, and what keeps
+//! zookeepr quiet, is `vm/sounds.rs`.
 
 use std::cell::OnceCell;
 use std::fs::File;
@@ -40,7 +41,7 @@ fn start() -> Option<mpsc::Sender<Play>> {
             while let Ok(later) = queue.try_recv() {
                 play = later;
             }
-            if !play.tried && !platform::may_be_heard() {
+            if !play.tried && !free() {
                 continue;
             }
             let wav = match &play.from {
@@ -60,6 +61,26 @@ fn start() -> Option<mpsc::Sender<Play>> {
             None
         }
     }
+}
+
+/// Stands in for a desktop whose user is there and may be told: a hidden one of Windows says that it is busy
+/// (testing/E2E.md §2.10).
+#[cfg(feature = "test-hooks")]
+const TEST_DESKTOP: &str = "ZOOKEEPR_TEST_DESKTOP";
+
+/// Whether the user may be told something now, by a sound or a notification. Blocking: call it off the UI thread.
+pub fn free() -> bool {
+    #[cfg(feature = "test-hooks")]
+    if std::env::var_os(TEST_DESKTOP).is_some() {
+        return true;
+    }
+    platform::free()
+}
+
+/// Whether nobody sits at the computer: its screen is locked, or nothing was typed or moved for
+/// [`crate::vm::notices::AWAY_MS`]. Blocking, as [`free`].
+pub fn away() -> bool {
+    platform::away()
 }
 
 /// The file at `path`, one that may be a WAV; why not else.

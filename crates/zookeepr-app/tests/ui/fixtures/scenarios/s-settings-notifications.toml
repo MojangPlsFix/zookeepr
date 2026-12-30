@@ -1,4 +1,4 @@
-# docs/ui/FIXTURES.md `s-settings-notifications`: the settings page over c3-main at `Notifications`, the sounds on.
+# docs/ui/FIXTURES.md `s-settings-notifications`: the settings page over c3-main at `Notifications`, zookeepr's own.
 id = "s-settings-notifications"
 available = "M5"
 base = "c3-main"
@@ -8,7 +8,6 @@ scales = [1.0]
 config = """
 [notify]
 commands = false
-sound = true
 sound_failed = "none"
 """
 

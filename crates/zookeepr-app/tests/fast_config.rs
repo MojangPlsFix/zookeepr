@@ -13,7 +13,7 @@ use std::time::{Duration, SystemTime};
 use zookeepr_app::vm::config::servers::Entry;
 use zookeepr_app::vm::config::{
     CodexNoDaemon, Config, ConfigDiff, ConfigFs, ConfigLoader, ConfigPaths, FileStamp, LineHeight, Problem, Program,
-    Reload, Section, Stamp, TEMPLATE, Trigger, Unparsable, UpdateFirst, check, should_reload,
+    Reload, Section, Show, Stamp, TEMPLATE, Trigger, Unparsable, UpdateFirst, check, should_reload,
 };
 use zookeepr_app::vm::env_look::Look;
 use zookeepr_app::vm::metrics::TerminalFont;
@@ -224,12 +224,11 @@ fn mutators() -> Vec<Mutator> {
         (Section::Agents, |c| c.agents.codex_no_daemon = CodexNoDaemon::Off),
         (Section::Agents, |c| c.agents.check_updates = false),
         (Section::Agents, |c| c.agents.update_before_resume = UpdateFirst::Never),
-        (Section::Notify, |c| c.notify.os_toasts = false),
+        (Section::Notify, |c| c.notify.show = Show::Off),
         (Section::Notify, |c| c.notify.asks = false),
         (Section::Notify, |c| c.notify.done = false),
         (Section::Notify, |c| c.notify.failed = false),
         (Section::Notify, |c| c.notify.commands = false),
-        (Section::Notify, |c| c.notify.sound = true),
         (Section::Notify, |c| c.notify.sound_asks = "gecko".to_owned()),
         (Section::Notify, |c| c.notify.sound_done = "none".to_owned()),
         (Section::Notify, |c| {
@@ -430,15 +429,11 @@ fn reload_on_focus_when_mtime_changes() {
     assert_eq!(fs.reads(), reads);
 
     // Changed mtime: one read, one Applied (the single core.settings push).
-    fs.put(
-        &file(),
-        11,
-        "[ui]\nreduce_motion = false\n[notify]\nos_toasts = false\n",
-    );
+    fs.put(&file(), 11, "[ui]\nreduce_motion = false\n[notify]\nshow = \"off\"\n");
     let a = applied(loader.check(Trigger::Focus));
     assert_eq!(fs.reads(), reads + 1);
     assert_eq!(a.changed, vec![Section::Notify, Section::Ui]);
-    assert!(!loader.config().ui.reduce_motion && !loader.config().notify.os_toasts);
+    assert!(!loader.config().ui.reduce_motion && loader.config().notify.show == Show::Off);
 
     // And the new mtime is now the baseline.
     assert_eq!(loader.check(Trigger::Focus), Reload::Skipped);
@@ -675,7 +670,7 @@ fn a_change_in_the_folder_applies_a_save_and_skips_the_middle_of_one() {
     assert_eq!(loader.check(Trigger::Change), Reload::Skipped, "truncated");
     assert!(loader.config().ui.reduce_motion);
     assert_eq!(fs.reads(), reads);
-    fs.put(&file(), 11, "[notify]\nos_toasts = false\n");
+    fs.put(&file(), 11, "[notify]\nshow = \"off\"\n");
     assert_eq!(
         applied(loader.check(Trigger::Change)).changed,
         vec![Section::Notify, Section::Ui],

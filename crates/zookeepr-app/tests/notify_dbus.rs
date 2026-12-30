@@ -13,7 +13,7 @@
 //! - AC-TRAY-21: after Quit, a status change raises no notification.
 //! - AC-TRAY-28 to 30: the tray's menu names the blocked agent, its icon and tooltip say so, and a click on the row
 //!   opens that tab, with the window closed and with it open; Settings opens the settings page from the tray.
-//! - AC-TRAY-16, AC-NOTIF-07: with `notify.os_toasts = false` the same blocked agent raises none.
+//! - AC-TRAY-16, AC-NOTIF-07: a config of alpha 7 with `notify.os_toasts = false` stays silent.
 //!
 //! It drives `target/e2e/bin/` (`just e2e-build`), so it runs only with the `int-tests` feature (`just test-int`).
 #![cfg(all(feature = "int-tests", any(target_os = "linux", windows)))]
@@ -225,7 +225,7 @@ fn ac_tray_15_18_21_tray_only_toast_and_click_open_the_exact_tab() {
 }
 
 #[test]
-fn ac_tray_16_os_toasts_off_raises_none() {
+fn ac_tray_16_a_config_that_had_them_off_stays_silent() {
     let inst = instance();
     let host = Host::start();
     let config = inst.path("config");
@@ -236,8 +236,14 @@ fn ac_tray_16_os_toasts_off_raises_none() {
     report(&inst, &blocked, &ctl, "working");
     report(&inst, &blocked, &ctl, "blocked");
     app.wait(json!({"path": "$.attention", "len": 1}));
-    // The daemon sends its events in order: once the app shows a later change, it has handled this one's
-    // `attention` event.
+    // What a program says is told at once, an agent that asks only after a while (AC-NOTIF-26).
+    inst.cli()
+        .env("ZOOKEEPR_SOCKET", inst.socket().to_str().expect("UTF-8"))
+        .env("ZOOKEEPR_TERMINAL_ID", blocked.as_str())
+        .args(["notify", "build done"])
+        .run()
+        .assert_ok();
+    // The daemon sends its events in order: once the app shows a later change, it has handled this one's `notify`.
     report(&inst, &blocked, &ctl, "working");
     app.wait(json!({"path": "$.attention", "len": 0}));
     let state: Value = app.query();

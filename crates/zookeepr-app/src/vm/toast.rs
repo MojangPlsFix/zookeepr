@@ -169,6 +169,7 @@ mod tests {
             attribution: attribution.map(str::to_owned),
             route,
             silent: false,
+            card: crate::vm::notices::tests::toast(1).card,
         }
     }
 

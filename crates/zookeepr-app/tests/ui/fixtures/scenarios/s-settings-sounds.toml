@@ -8,7 +8,6 @@ scales = [1.0]
 config = """
 [notify]
 commands = false
-sound = true
 sound_failed = "none"
 """
 

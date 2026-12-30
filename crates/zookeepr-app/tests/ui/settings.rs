@@ -287,11 +287,8 @@ fn ac_config_09_a_change_is_made_to_the_file_as_it_is() {
             let config = file(&mut d);
             config.put("[terminal]\nfont_size = 20\n");
             show(&mut d, "Notifications");
-            d.click("settings.control:notify.os_toasts");
-            assert_eq!(
-                config.text(),
-                "[terminal]\nfont_size = 20\n\n[notify]\nos_toasts = false\n"
-            );
+            d.click("settings.control:notify.asks");
+            assert_eq!(config.text(), "[terminal]\nfont_size = 20\n\n[notify]\nasks = false\n");
             assert_eq!(label(&mut d, FONT), "20 px");
             assert_eq!(label(&mut d, LOGIN), "Off");
 
@@ -523,6 +520,8 @@ fn ac_config_13_the_controls_have_roles_and_names(cx: &mut gpui::TestAppContext)
             ..Line::development("0.1.0-alpha.6")
         },
         editor: None,
+        os: zookeepr_app::vm::rail::NativeOs::Windows,
+        own_notices: true,
         about: &About {
             own: Own {
                 version: "0.1.0-alpha.6".into(),
@@ -549,7 +548,8 @@ fn ac_config_13_the_controls_have_roles_and_names(cx: &mut gpui::TestAppContext)
                 ("A long command ended", "Switch"),
                 ("When an agent waits for you", "ComboBox"),
                 ("Play: When an agent waits for you", "Button"),
-                ("Volume of the sounds: 100%", "Button"),
+                ("Volume: 100%", "Button"),
+                ("Notifications", "ComboBox"),
             ],
         ),
         ("Terminal", &[("Font size: 13 px", "Button")]),

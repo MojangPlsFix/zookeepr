@@ -5,6 +5,9 @@ use zookeepr_proto::notify::{Attention, AttentionReason, Notify};
 use super::*;
 use crate::vm::tabs::{Harness, TabStatus};
 
+#[path = "attention_wait_tests.rs"]
+mod waits;
+
 pub(super) const UBUNTU: &str = "wsl:Ubuntu";
 const NATIVE: &str = "native";
 
@@ -205,14 +208,10 @@ fn watched_terminal_never_notifies() {
 /// toast its `attention` raised (`None`: no `attention` was due, or the app raised none) and whether one was due.
 /// The daemon's transitions are the steps that move a terminal into blocked or error, or into done; a terminal
 /// is watched while the window is focused and shows that tab (`w_ui_mockups` is current: `t_update_ui_plan`).
-/// `os_toasts` is the fixture's `[app]`.
+/// `show` is the fixture's `[app]`.
 fn replay(id: &str) -> Vec<(u64, Option<Toast>, bool, String)> {
     let fx = fixture(id);
-    let enabled = fx
-        .get("app")
-        .and_then(|a| a.get("os_toasts"))
-        .and_then(toml::Value::as_bool)
-        .unwrap_or(true);
+    let enabled = fx.get("app").and_then(|a| a.get("show")).and_then(toml::Value::as_str) != Some("off");
     let mut focused = fx
         .get("window")
         .and_then(|w| w.get("focused"))
@@ -314,13 +313,13 @@ fn ac_tray_14_s_notify_timeline_is_limited_per_terminal() {
     assert!(raised[2].0 - raised[1].0 < RATE_LIMIT_MS && raised[1].1 != raised[2].1);
 }
 
-/// AC-TRAY-16 (`s-notify-no-toasts`): with `[app] os_toasts = false` the same timeline raises no toast at any
+/// AC-TRAY-16 (`s-notify-no-toasts`): with `[app] show = "off"` the same timeline raises no toast at any
 /// step, though every transition of `s-notify` still reaches the app; with it on, `s-notify` raises its five.
 #[test]
 fn ac_tray_16_s_notify_no_toasts_raises_none_at_any_step() {
     let on = replay("s-notify");
     let off = replay("s-notify-no-toasts");
-    assert_eq!(fixture("s-notify-no-toasts")["app"]["os_toasts"].as_bool(), Some(false));
+    assert_eq!(fixture("s-notify-no-toasts")["app"]["show"].as_str(), Some("off"));
     assert_eq!(fixture("s-notify-no-toasts")["expect"]["toasts"].as_integer(), Some(0));
     assert_eq!(on.iter().filter(|s| s.1.is_some()).count(), 5);
     assert_eq!(off.iter().filter(|s| s.1.is_some()).count(), 0);
@@ -368,9 +367,9 @@ fn ac_tray_14_one_toast_per_terminal_per_5s() {
     assert!(n.on_attention(UBUNTU, &blocked, facts(Some(&all[2]), 20_000)).is_some());
 }
 
-/// AC-NOTIF-07, AC-TRAY-16: `notify.os_toasts = false` raises no toast for any trigger and records nothing.
+/// AC-NOTIF-07, AC-TRAY-16: `notify.show = "off"` raises no toast for any trigger and records nothing.
 #[test]
-fn os_toasts_off_suppresses_toasts_only() {
+fn off_suppresses_toasts_only() {
     let all = c3();
     let mut n = notifier();
     let off = Facts {
@@ -567,72 +566,61 @@ fn notify_title_falls_back_to_label_then_app_name() {
     assert_eq!(anon.map(|t| t.title), Some("zookeepr".into()));
 }
 
-/// A terminal the app does not list (yet) raises no `attention` toast at once (nothing to name or open); the
-/// event waits and raises its toast when the terminal is listed, unless that takes `DEFER_MS` or more.
+/// AC-NOTIF-27: what zookeepr's own notification says: the sign and the program are drawn, so its title and its last line go
+/// without them; the tab's own icon goes along.
 #[test]
-fn attention_before_the_tab_is_listed_waits_for_it() {
-    let all = c3();
+fn a_card_draws_the_sign_and_says_where() {
+    let mut s = c3().remove(0);
+    s.style.color = Some("blue".into());
     let mut n = notifier();
-    let blocked = attention("t_logincodex", AttentionReason::Blocked);
-    assert_eq!(n.on_attention(UBUNTU, &blocked, facts(None, 1_000)), None);
-    assert!(n.has_deferred());
-    // Still unlisted: it keeps waiting from its first arrival, not from this check.
-    assert!(n.retry_deferred(|_, _| facts(None, 5_000)).is_empty());
-    assert!(n.has_deferred());
-    let toasts = n.retry_deferred(|_, _| facts(Some(&all[2]), 10_999));
-    assert_eq!(toasts.len(), 1);
-    assert_eq!(toasts[0].title, "Login rework waits for you");
-    assert!(!n.has_deferred());
-    // Too late: dropped.
-    assert_eq!(n.on_attention(UBUNTU, &blocked, facts(None, 20_000)), None);
-    assert!(n.retry_deferred(|_, _| facts(Some(&all[2]), 30_000)).is_empty());
-    assert!(!n.has_deferred());
-    // A watched or disabled one is never kept; a second one of the terminal replaces the first.
-    let quiet = Facts {
-        watched: true,
+    let toast = n
+        .on_attention(UBUNTU, &attention(&s.tab, AttentionReason::Blocked), facts(Some(&s), 0))
+        .expect("a toast");
+    let card = toast.card;
+    assert_eq!((card.sign, card.program), (Some(TabStatus::Blocked), Harness::Claude));
+    assert_eq!((&card.title, &card.body), (&toast.title, &toast.body));
+    let place = spec_copy("notice_place")
+        .replace("{project}", "zookeepr")
+        .replace("{env}", "WSL · Ubuntu");
+    assert_eq!(card.place, Some(place));
+    assert_eq!(card.style, s.style);
+
+    let titles = ui_spec()["copy"]["notice_title_command"].clone();
+    for (code, sign, title) in [
+        (Some(0), Some(TabStatus::Done), 0),
+        (Some(101), Some(TabStatus::Error), 1),
+        (None, None, 2),
+    ] {
+        let ended = CommandEnded {
+            terminal: "t_x".parse().expect("terminal id"),
+            command: Some("cargo test".into()),
+            ms: 98_000,
+            code,
+        };
+        let card = notifier()
+            .on_command(UBUNTU, &ended, facts(None, 0))
+            .expect("a toast")
+            .card;
+        let said = titles[title].as_str().expect("copy").replace("{command}", "cargo test");
+        assert_eq!((card.sign, card.title), (sign, said));
+        assert_eq!(
+            card.body,
+            spec_copy("notice_body_command").replace("{time}", "1 min 38 s")
+        );
+        assert_eq!((card.program, card.place), (Harness::Shell, None));
+    }
+    let said = notifier().on_notify(UBUNTU, &notify(None, Some("CI"), "green"), facts(None, 0));
+    let card = said.expect("a toast").card;
+    assert_eq!(
+        (card.sign, card.title.as_str(), card.body.as_str()),
+        (None, "CI", "green")
+    );
+    let server = Facts {
+        server: Some("nas"),
         ..facts(None, 0)
     };
-    assert_eq!(n.on_attention(UBUNTU, &blocked, quiet), None);
-    assert!(!n.has_deferred());
-    assert_eq!(n.on_attention(UBUNTU, &blocked, facts(None, 40_000)), None);
-    assert_eq!(n.on_attention(UBUNTU, &blocked, facts(None, 40_100)), None);
-    assert_eq!(n.retry_deferred(|_, _| facts(Some(&all[2]), 40_200)).len(), 1);
-}
-
-/// The same terminal id in two environments waits twice; two events of one terminal and environment wait once.
-#[test]
-fn deferred_attention_is_kept_per_environment_and_terminal() {
-    let all = c3();
-    let mut n = notifier();
-    let blocked = attention("t_logincodex", AttentionReason::Blocked);
-    assert_eq!(n.on_attention(UBUNTU, &blocked, facts(None, 0)), None);
-    assert_eq!(n.on_attention(NATIVE, &blocked, facts(None, 0)), None);
-    assert_eq!(n.on_attention(NATIVE, &blocked, facts(None, 1)), None);
-    let mut seen = Vec::new();
-    let toasts = n.retry_deferred(|env, _| {
-        seen.push(env.to_owned());
-        facts(Some(&all[2]), 2)
-    });
-    assert_eq!(toasts.len(), 2);
-    assert_eq!(seen, [UBUNTU, NATIVE]);
-}
-
-/// The wait for an unlisted terminal holds a bounded number of events: the oldest goes first.
-#[test]
-fn deferred_attention_is_bounded() {
-    let all = c3();
-    let mut n = notifier();
-    for i in 0..20 {
-        let ev = attention(&format!("t_x{i}"), AttentionReason::Blocked);
-        assert_eq!(n.on_attention(UBUNTU, &ev, facts(None, 0)), None);
-    }
-    let mut seen = Vec::new();
-    let toasts = n.retry_deferred(|_, a| {
-        seen.push(a.terminal.as_str().to_owned());
-        facts(Some(&all[2]), 1)
-    });
-    assert_eq!(toasts.len(), 16);
-    assert_eq!(seen.first().map(String::as_str), Some("t_x4"));
+    let said = notifier().on_notify("ssh:nas", &notify(None, None, "x"), server);
+    assert_eq!(said.expect("a toast").card.place.as_deref(), Some("nas"));
 }
 
 /// AC-TRAY-17: the templates are ui-spec's `[copy]` strings, and the `s-notify` toasts #1–#5 (the `attention`

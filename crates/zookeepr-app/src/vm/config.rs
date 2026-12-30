@@ -319,18 +319,38 @@ impl Default for Agents {
     }
 }
 
+/// Value of `[notify] show`: who tells the user, and with whose sound.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Show {
+    /// zookeepr's own window and sounds.
+    #[default]
+    Zookeepr,
+    /// The operating system, which makes its own sound.
+    System,
+    /// zookeepr's sounds alone.
+    Sound,
+    Off,
+}
+
+impl Show {
+    /// Whether zookeepr's sounds are heard.
+    pub const fn sounds(self) -> bool {
+        matches!(self, Show::Zookeepr | Show::Sound)
+    }
+}
+
 /// `[notify]` (D30).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Notify {
-    pub os_toasts: bool,
+    pub show: Show,
     /// Which notices there are: an agent asks, is done, hit an error, a long command ended.
     pub asks: bool,
     pub done: bool,
     pub failed: bool,
     pub commands: bool,
-    /// Whether they are heard, and with what ([`sounds::choice`]).
-    pub sound: bool,
+    /// What they are heard with ([`crate::vm::sounds::choice`]).
     pub sound_asks: String,
     pub sound_done: String,
     pub sound_failed: String,
@@ -341,12 +361,11 @@ pub struct Notify {
 impl Default for Notify {
     fn default() -> Self {
         Self {
-            os_toasts: true,
+            show: Show::Zookeepr,
             asks: true,
             done: true,
             failed: true,
             commands: true,
-            sound: false,
             sound_asks: "owl".to_owned(),
             sound_done: "zookeepers-keys".to_owned(),
             sound_failed: "turtle".to_owned(),
@@ -358,7 +377,7 @@ impl Default for Notify {
 impl Notify {
     /// Whether a notice of `kind` is raised.
     pub fn wants(&self, kind: Kind) -> bool {
-        self.os_toasts
+        self.show != Show::Off
             && match kind {
                 Kind::Blocked => self.asks,
                 Kind::Done => self.done,
