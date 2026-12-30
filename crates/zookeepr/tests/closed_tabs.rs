@@ -3,6 +3,8 @@
 //! `just e2e-build`. So do the tabs of a project whose removal is undone.
 #![cfg(feature = "test-hooks")]
 
+mod git_fixture;
+
 use std::path::Path;
 
 use serde_json::{Value, json};
@@ -113,4 +115,50 @@ fn a_removed_project_comes_back_with_its_tabs() {
     );
     assert_ne!(back[0]["id"], tab.as_str(), "a tab of its own");
     assert_eq!(closed_ids(&inst), Vec::<String>::new());
+}
+
+/// AC-PROJ-42: every tab of it is opened again, however few closed ones are kept, and the user's other closed tabs stay; its
+/// comments are on its changes again.
+#[test]
+fn an_undone_removal_brings_back_all_tabs_and_the_comments() {
+    let inst = Instance::builder().git_shim().build();
+    inst.start_daemon_direct();
+    let mut app = TestApp::connect_answering(&inst);
+    app.subscribe();
+    app.ok("core.settings", json!({"closed": {"tabs": 2}}));
+    let repo = git_fixture::Repo::new(&inst.path("t").join("a"));
+    let cwd = git_fixture::s(&repo.root);
+    let project = id(&ok(&inst, &["project", "add", &cwd]));
+    std::fs::write(repo.root.join("f.txt"), "2\nalpha\nbeta\n").unwrap();
+    let comment = ["changes", "note", "f.txt:1", "why two"];
+    inst.cli().cwd(&repo.root).args(comment).run().assert_ok();
+    let comments = || inst.cli().cwd(&repo.root).args(["changes", "notes"]).run().assert_ok()["notes"].clone();
+    let before = comments();
+    let other = inst.path("src/other");
+    inst.add_folder(&other);
+    let mine = id(&ok(&inst, &["terminal", "new", "--cwd", other.to_str().unwrap()]));
+    ok(&inst, &["terminal", "close", &mine]);
+    for name in ["one", "two", "three", "four"] {
+        let tab = id(&ok(&inst, &["terminal", "new", "--cwd", &cwd]));
+        ok(&inst, &["terminal", "rename", &tab, name]);
+    }
+    ok(&inst, &["project", "remove", &project]);
+    app.events.clear();
+    app.ok("project.undo_remove", json!({"id": project}));
+    let back = ok(&inst, &["terminal", "list"]);
+    let titles: Vec<&str> = back
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(titles, ["one", "two", "three", "four"]);
+    assert_eq!(closed_ids(&inst), [mine]);
+    assert_eq!(before.as_array().unwrap().len(), 1);
+    assert_eq!(comments(), before);
+    app.until("the app told of the comments", |app| {
+        let told =
+            |event: &zookeepr_proto::msg::Event| matches!(event.body, zookeepr_proto::msg::EventBody::Notes { .. });
+        app.events.iter().any(told)
+    });
 }

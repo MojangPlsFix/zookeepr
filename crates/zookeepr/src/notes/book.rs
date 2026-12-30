@@ -95,6 +95,14 @@ impl Book {
         Ok(note)
     }
 
+    /// The notes of a worktree that is in the list again, with their ids.
+    pub fn put_back(&mut self, worktree: &str, notes: Vec<Note>) {
+        self.worktrees
+            .entry(worktree.to_owned())
+            .or_default()
+            .splice(..0, notes);
+    }
+
     fn at(&mut self, worktree: &str, id: &str) -> Result<(&mut Vec<Note>, usize), ErrorBody> {
         let notes = self.worktrees.get_mut(worktree);
         notes
@@ -192,6 +200,19 @@ mod tests {
             created_ms: 0,
             state: NoteState::Draft,
         }
+    }
+
+    /// AC-PROJ-42
+    #[test]
+    fn notes_that_come_back_are_the_ones_that_went() {
+        let mut book = Book::default();
+        let gone: Vec<Note> = ["a", "b"]
+            .map(|words| book.add("w", note(Author::User, words)).unwrap())
+            .into();
+        book.forget("w");
+        let new = book.add("w", note(Author::User, "c")).unwrap();
+        book.put_back("w", gone.clone());
+        assert_eq!(book.of("w"), [&gone[..], &[new]].concat());
     }
 
     #[test]

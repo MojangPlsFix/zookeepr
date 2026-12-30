@@ -1,6 +1,8 @@
 //! `terminal.closed` and `terminal.reopen`: a closed tab comes back as a lost terminal does at a start, its session
 //! resumed or a shell in its folder ([`crate::model::closed`]).
 
+use std::path::Path;
+
 use zookeepr_proto::closed::{ClosedRec, ClosedTab, TerminalReopen};
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::model::{EnvPath, TermKind};
@@ -37,25 +39,45 @@ impl Resumer {
         // One at a time: two requests never open one note twice.
         let _round = lock(&self.launching);
         let notes = Self::notes(shared)?;
-        let world = Real::of(shared);
-        let is_dir = |path: &str| world.is_dir(path);
+        let is_dir = |path: &str| Path::new(path).is_dir();
         let limits = shared.projects.closed_limits();
         let chosen = closed::choose(&notes, params.id.as_ref(), self.clock.wall_ms(), limits, &is_dir);
-        let (note, folder) = chosen
-            .and_then(|note| Some((note, closed::folder(note, &is_dir)?)))
-            .ok_or_else(|| {
-                ErrorBody::new(ErrorCode::TerminalNotFound, "there is no closed tab to open again")
-                    .with_hint("zookeepr terminal closed")
-            })?;
+        let size = params.cols.zip(params.rows);
+        self.open(shared, chosen.ok_or_else(none_to_open)?, size)?
+    }
+
+    /// Opens the tabs `notes` of a removal that was undone, one after another, however many closed ones are kept. Returns
+    /// those that could not be opened.
+    pub(crate) fn open_all(&self, shared: &Shared, mut notes: Vec<ClosedRec>) -> Vec<ClosedRec> {
+        let _round = lock(&self.launching);
+        notes.retain(|note| {
+            let opened = self.open(shared, note, None);
+            opened
+                .inspect_err(|err| {
+                    let tab = &note.terminal.id;
+                    tracing::warn!(%tab, error = %err.message, "a tab of what is back in the list stays closed");
+                })
+                .is_err()
+        });
+        notes
+    }
+
+    /// Opens the closed tab `note`. An error when it stays closed; else how its launch went.
+    fn open(
+        &self,
+        shared: &Shared,
+        note: &ClosedRec,
+        size: Option<(u16, u16)>,
+    ) -> Result<Result<TerminalInfo, ErrorBody>, ErrorBody> {
+        let world = Real::of(shared);
+        let folder = closed::folder(note, &|path| world.is_dir(path)).ok_or_else(none_to_open)?;
         let mut rec = note.terminal.clone();
         rec.id = shared.terminals.fresh_id();
         rec.start_cwd = EnvPath(folder.to_owned());
         if rec.kind == TermKind::Shell {
             rec.last_cwd = Some(rec.start_cwd.clone());
         }
-        if let (Some(cols), Some(rows)) = (params.cols, params.rows) {
-            rec.size = (cols, rows);
-        }
+        rec.size = size.unwrap_or(rec.size);
         let records = shared.projects.terminals();
         let respawn = match plan::decide_among(&records, &rec, &world) {
             Decision::Respawn(respawn) => respawn,
@@ -75,8 +97,13 @@ impl Resumer {
         shared.projects.forget_closed(&note.terminal.id)?;
         let launched = self.launch(shared, &rec, respawn, &|_| Ok(()));
         self.settle_launch(shared, &rec, &launched);
-        launched.started
+        Ok(launched.started)
     }
+}
+
+fn none_to_open() -> ErrorBody {
+    ErrorBody::new(ErrorCode::TerminalNotFound, "there is no closed tab to open again")
+        .with_hint("zookeepr terminal closed")
 }
 
 fn open_already() -> ErrorBody {

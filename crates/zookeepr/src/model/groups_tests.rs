@@ -448,8 +448,7 @@ fn a_removed_group_is_put_back() {
     let before = ws.projects.clone();
     let id = format!("{}/Features", before[0].id.as_str());
     ws.remove_group("app", "Features").unwrap();
-    let limits = zookeepr_proto::closed::ClosedLimits::default();
-    let (_, events) = ws.undo_remove(&id, 1, limits).unwrap();
+    let (_, events) = ws.undo_remove(&id, 1).unwrap();
     assert_eq!(ws.projects, before);
     assert_eq!(
         kinds(&events),
@@ -458,14 +457,14 @@ fn a_removed_group_is_put_back() {
 
     ws.remove_group("app", "Features").unwrap();
     ws.move_worktree(&wid(B), "Fixes").unwrap();
-    ws.undo_remove(&id, 1, limits).unwrap();
+    ws.undo_remove(&id, 1).unwrap();
     assert_eq!(group_of(&ws, A).as_deref(), Some("Features"));
     assert_eq!(group_of(&ws, B).as_deref(), Some("Fixes"), "he put it elsewhere since");
 
     // One of that name was made since: both cannot be.
     ws.remove_group("app", "Features").unwrap();
     ws.create_group("app", "Features", Choices::default(), no_file).unwrap();
-    assert_eq!(ws.undo_remove(&id, 1, limits).unwrap_err().code, ErrorCode::InvalidName);
+    assert_eq!(ws.undo_remove(&id, 1).unwrap_err().code, ErrorCode::InvalidName);
 }
 
 #[test]

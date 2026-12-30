@@ -8,7 +8,7 @@ use std::hash::{BuildHasher, Hasher, RandomState};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use zookeepr_proto::closed::ClosedLimits;
+use zookeepr_proto::closed::{ClosedLimits, ClosedRec};
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::model::{
     AgentStatus, EnvId, EnvPath, GitStatus, Group, ProjectEvent, ProjectView, TermId, TermKind, TermState, TerminalRec,
@@ -19,7 +19,7 @@ use zookeepr_proto::variables::Place;
 use super::beside::Beside;
 use super::groups::{Choices, Look};
 use super::path::{PathStyle, normalize};
-use super::removed::Undone;
+use super::removed::{Comments, Undone};
 use super::workspace::{AddOutcome, RemoveOutcome, Workspace};
 use super::worktrees::{Admitted, GitRoot, Listed, SyncOutcome};
 use crate::agent::typed;
@@ -302,9 +302,27 @@ impl<I: FnMut() -> u32> Service<I> {
         })
     }
 
-    /// `project.undo_remove`: durable as the removal was; `now_ms` and `limits` are for the notes of its tabs.
-    pub fn undo_remove(&mut self, id: &str, now_ms: u64, limits: ClosedLimits) -> Result<Outcome<Undone>, ErrorBody> {
-        self.apply(Durability::Sync, |ws, _| ws.undo_remove(id, now_ms, limits))
+    /// `project.undo_remove`: durable as the removal was; `now_ms` is for the notes of its tabs.
+    pub fn undo_remove(&mut self, id: &str, now_ms: u64) -> Result<Outcome<Undone>, ErrorBody> {
+        self.apply(Durability::Sync, |ws, _| ws.undo_remove(id, now_ms))
+    }
+
+    /// [`Workspace::keep_comments`]: kept while the core runs, as the removal.
+    pub fn keep_comments(&mut self, comments: Vec<Comments>) {
+        self.ws.keep_comments(comments);
+    }
+
+    /// [`Workspace::settle_undone`].
+    pub fn settle_undone(
+        &mut self,
+        left: Vec<ClosedRec>,
+        now_ms: u64,
+        limits: ClosedLimits,
+    ) -> Result<Outcome<()>, ErrorBody> {
+        self.apply(Durability::Sync, |ws, _| {
+            ws.settle_undone(left, now_ms, limits);
+            Ok(((), Vec::new()))
+        })
     }
 
     pub fn update_project_order(&mut self, reference: &str, position: u32) -> Result<Outcome<()>, ErrorBody> {

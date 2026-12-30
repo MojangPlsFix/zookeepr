@@ -2,7 +2,7 @@ use zookeepr_proto::ids::WorktreeId;
 use zookeepr_proto::model::{Creator, TermKind, TermState};
 
 use super::*;
-use crate::model::{Head, Listed, Undone};
+use crate::model::{Head, Listed};
 
 /// A filesystem without symlinks: nothing has a known physical spelling.
 fn no_links(_: &str) -> Option<String> {
@@ -432,8 +432,6 @@ fn remove_closes_only_its_own_terminals() {
     assert_eq!(ws.terminals[0].id, TermId::from_u32(2));
 }
 
-const LIMITS: ClosedLimits = ClosedLimits { tabs: 9, days: 7 };
-
 /// AC-PROJ-42: a removed project is back where it stood with all the user gave it, its tabs noted in their order; once.
 #[test]
 fn a_removed_project_is_put_back_as_it_was() {
@@ -458,13 +456,24 @@ fn a_removed_project_is_put_back_as_it_was() {
     ws.remove("r", false).unwrap();
     assert!(ws.closed.is_empty(), "no closed tab as long as it is away");
 
-    let (undone, events) = ws.undo_remove(&id, 500, LIMITS).unwrap();
+    // An older closed tab makes no room for them, however few are kept.
+    let few = ClosedLimits { tabs: 1, days: 7 };
+    ws.add_terminal(term(9, "/first")).unwrap();
+    ws.close_terminal(&TermId::from_u32(9), 400, few).unwrap();
+    let (undone, events) = ws.undo_remove(&id, 500).unwrap();
     assert_eq!(undone.git_root.as_deref(), Some("/r"));
-    assert_eq!(undone.tabs, [2, 3, 1].map(TermId::from_u32));
+    let ids = |notes: &[ClosedRec]| notes.iter().map(|note| note.terminal.id.clone()).collect::<Vec<_>>();
+    assert_eq!(ids(&undone.tabs), [2, 3, 1].map(TermId::from_u32));
     assert_eq!(
-        ws.closed.iter().map(|note| note.closed_ms).collect::<Vec<_>>(),
-        [500; 3]
+        ids(&ws.closed),
+        [9, 2, 3, 1].map(TermId::from_u32),
+        "until they are open"
     );
+    assert!(undone.tabs.iter().all(|note| note.closed_ms == 500));
+    // One could not be opened, and another close had dropped it meanwhile.
+    ws.closed.truncate(1);
+    ws.settle_undone(undone.tabs[1..2].to_vec(), 500, ClosedLimits { tabs: 2, days: 7 });
+    assert_eq!(ids(&ws.closed), [9, 3].map(TermId::from_u32));
     for worktree in &mut before[1].worktrees {
         worktree.tab_order.clear();
     }
@@ -476,7 +485,7 @@ fn a_removed_project_is_put_back_as_it_was() {
     };
     let last = before[2].id.as_str().to_owned();
     assert_eq!(events.iter().map(told).collect::<Vec<_>>(), [&id, "/r", "/w", &last]);
-    let again = ws.undo_remove(&id, 500, LIMITS).unwrap_err();
+    let again = ws.undo_remove(&id, 500).unwrap_err();
     assert_eq!(again.code, ErrorCode::ProjectNotFound);
 }
 
@@ -493,21 +502,16 @@ fn a_hidden_worktree_is_put_back_and_one_added_again_is_left_alone() {
     ws.add_terminal(term(1, "/w")).unwrap();
     let worktree = worktree_id(&EnvId::Native, &EnvPath("/w".into()));
     ws.set_worktree_hidden(worktree.as_str(), true).unwrap();
-    let (undone, _) = ws.undo_remove(worktree.as_str(), 5, LIMITS).unwrap();
-    assert_eq!(
-        undone,
-        Undone {
-            git_root: None,
-            tabs: vec![TermId::from_u32(1)]
-        }
-    );
+    let (undone, _) = ws.undo_remove(worktree.as_str(), 5).unwrap();
+    assert_eq!((undone.git_root, undone.tabs.len()), (None, 1));
+    assert_eq!(undone.tabs[0].terminal.id, TermId::from_u32(1));
     assert!(!ws.projects[0].worktrees[1].hidden);
 
     let id = ws.projects[0].id.as_str().to_owned();
     ws.remove("r", false).unwrap();
     add(&mut ws, "/r");
     let before = ws.clone();
-    assert_eq!(ws.undo_remove(&id, 5, LIMITS).unwrap_err().code, ErrorCode::Conflict);
+    assert_eq!(ws.undo_remove(&id, 5).unwrap_err().code, ErrorCode::Conflict);
     assert_eq!(ws, before);
     // The last ten are kept.
     for n in 0..11 {
@@ -517,11 +521,26 @@ fn a_hidden_worktree_is_put_back_and_one_added_again_is_left_alone() {
     for id in &ids {
         ws.remove(id, false).unwrap();
     }
+    assert_eq!(ws.undo_remove(&ids[0], 5).unwrap_err().code, ErrorCode::ProjectNotFound);
+    assert!(ws.undo_remove(&ids[1], 5).is_ok());
+}
+
+/// AC-PROJ-42: its name went to another project meanwhile; two of one name could not be told apart.
+#[test]
+fn a_project_that_comes_back_has_a_name_of_its_own() {
+    let mut ws = posix();
+    add(&mut ws, "/first");
+    let id = add(&mut ws, "/a/zoo").project.project.id;
+    ws.remove(id.as_str(), false).unwrap();
+    ws.add_folder("/b/zoo", None, || 7, no_links).unwrap();
+    let (_, events) = ws.undo_remove(id.as_str(), 5).unwrap();
     assert_eq!(
-        ws.undo_remove(&ids[0], 5, LIMITS).unwrap_err().code,
-        ErrorCode::ProjectNotFound
+        ws.projects.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
+        ["first", "zoo-2", "zoo"]
     );
-    assert!(ws.undo_remove(&ids[1], 5, LIMITS).is_ok());
+    let told =
+        |event: &ProjectEvent| matches!(event, ProjectEvent::Upsert { project } if project.project.name == "zoo-2");
+    assert!(events.iter().any(told));
 }
 
 #[test]
