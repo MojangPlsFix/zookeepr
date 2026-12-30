@@ -196,3 +196,25 @@ fn a_shell_that_falls_back_keeps_no_unseen_result() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// What the user changed of a tab while its resume waited shows from the start.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_resumed_tab_shows_what_was_changed_while_it_waited() {
+    let f = fixture(vec![earlier(1, TermKind::Shell, &["sh"], TermState::Pending)], None);
+    let decided = f.recs()[0].clone();
+    {
+        let rec = &mut lock(&f.book.recs)[0];
+        rec.pinned = true;
+        rec.title_user = Some("mine".to_owned());
+        rec.worktree = EnvPath("/moved".to_owned());
+        rec.style.color = Some("red".to_owned());
+    }
+    let resumed = super::respawn(&f, decided).expect("resumed");
+    assert_eq!(
+        (resumed.pinned, resumed.title.as_str(), resumed.worktree.as_str()),
+        (true, "mine", "/moved")
+    );
+    assert_eq!(resumed.style.color.as_deref(), Some("red"));
+    f.terms.close(&target(&resumed.id)).expect("closed");
+}

@@ -128,7 +128,7 @@ mod tests {
         assert_eq!(
             others.next(true, 0),
             Next::Done,
-            "asked anew by what comes with the focus"
+            "what is outdated is asked anew with the focus"
         );
         assert!(others.start());
     }

@@ -6,7 +6,7 @@
 
 mod others;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -36,6 +36,9 @@ pub(super) struct Counting {
     running: HashMap<String, bool>,
     /// By project root: until when, in ms of the core's clock, it is not counted, after a count of it took too long.
     slow: HashMap<String, u64>,
+    /// The worktree paths whose number, if they have one, is from before their last change: nothing has begun to count them
+    /// since.
+    outdated: HashSet<String>,
     others: Others,
     stopped: bool,
 }
@@ -133,6 +136,7 @@ impl Counting {
             return false;
         }
         self.running.insert(path.to_owned(), false);
+        self.outdated.remove(path);
         true
     }
 
@@ -145,10 +149,21 @@ impl Counting {
         }
     }
 
+    /// Those of the `dirty` worktrees, each with whether it has a number, that are to be counted. The others need no count
+    /// any more.
+    fn uncounted(&mut self, dirty: Vec<(Dirty, bool)>) -> Vec<Dirty> {
+        self.outdated
+            .retain(|path| dirty.iter().any(|(of, _)| of.path == *path));
+        let missing = dirty.into_iter();
+        let missing = missing.filter(|(of, counted)| !counted || self.outdated.contains(&of.path));
+        missing.map(|(of, _)| of).collect()
+    }
+
     /// Whether the worktree at `path` is counted once more, for what was asked meanwhile.
     fn again(&mut self, root: &str, path: &str, now: u64) -> bool {
         let again = !self.stopped && !self.paused(root, now) && self.running.get(path) == Some(&true);
         if again {
+            self.outdated.remove(path);
             self.running.insert(path.to_owned(), false);
         } else {
             self.running.remove(path);
@@ -195,6 +210,13 @@ impl Git {
         }
     }
 
+    /// What was counted of the dirty worktrees `of` is no longer what they have: they are counted now or, when nobody looks,
+    /// once somebody does ([`Git::count_missing`]).
+    pub(super) fn outdate(&self, of: &[Dirty]) {
+        let paths = of.iter().map(|dirty| dirty.path.clone());
+        lock(&self.counting).outdated.extend(paths);
+    }
+
     /// Counts the dirty worktrees `of` in the background: those selected in a focused window now, the others in their turn.
     pub(super) fn count(&self, shared: &Shared, of: Vec<Dirty>) {
         let selected = shared.hub.focused_worktrees();
@@ -233,8 +255,8 @@ impl Git {
         }
     }
 
-    /// Counts the dirty worktrees that have no count yet, once a window is focused: the user came back or chose another one, which no
-    /// refresh follows by itself.
+    /// Counts the dirty worktrees that have no count yet or an outdated one, once a window is focused: the user came back or chose
+    /// another one, which no refresh follows by itself.
     pub(super) fn count_missing(&self, shared: &Shared) {
         if !shared.hub.any_view(|view| view.visible && view.focused) {
             return;
@@ -252,12 +274,14 @@ impl Git {
                     path: worktree.path.as_str().to_owned(),
                 })
             });
-            shown
-                .filter(|of| {
-                    let status = workspace.worktree_status(of.id.as_str());
-                    status.is_some_and(|status| dirty(status) && status.lines.is_none())
+            let dirty: Vec<(Dirty, bool)> = shown
+                .filter_map(|of| {
+                    let status = workspace.worktree_status(of.id.as_str())?;
+                    let counted = status.lines.is_some();
+                    dirty(status).then_some((of, counted))
                 })
-                .collect()
+                .collect();
+            lock(&self.counting).uncounted(dirty)
         };
         self.count(shared, missing);
     }
@@ -290,5 +314,36 @@ mod tests {
         assert!(!counting.paused("/p", now), "one quick count ends the pause");
         counting.stop();
         assert!(!counting.begin("/r", "/r", now));
+    }
+
+    /// The window lost the focus before a changed worktree had its turn, or its project was left alone: the number it
+    /// has is from before, so it is counted when somebody looks again, and once.
+    #[test]
+    fn a_number_from_before_a_change_is_counted_anew() {
+        let mut counting = Counting::default();
+        let dirty = |path: &str| Dirty {
+            root: "/p".to_owned(),
+            id: worktree_id(
+                &zookeepr_proto::model::EnvId::Native,
+                &zookeepr_proto::model::EnvPath(path.to_owned()),
+            ),
+            path: path.to_owned(),
+        };
+        let all = || vec![(dirty("/p/new"), false), (dirty("/p/a"), true), (dirty("/p/b"), true)];
+        assert_eq!(counting.uncounted(all()), [dirty("/p/new")]);
+        counting.outdated.insert("/p/a".to_owned());
+        counting.others.add(dirty("/p/a"));
+        assert_eq!(counting.others.next(false, 0), Next::Done, "nobody looks");
+        assert_eq!(counting.uncounted(all()), [dirty("/p/new"), dirty("/p/a")]);
+        assert!(counting.begin("/p", "/p/a", 0));
+        assert_eq!(counting.uncounted(all()), [dirty("/p/new")]);
+        // It changed while it was counted, and that took too long to be done again now.
+        counting.outdated.insert("/p/a".to_owned());
+        assert!(!counting.begin("/p", "/p/a", 0));
+        counting.ended("/p", SLOW_STATUS * 2, 0);
+        assert!(!counting.again("/p", "/p/a", 0));
+        assert_eq!(counting.uncounted(all()), [dirty("/p/new"), dirty("/p/a")]);
+        assert_eq!(counting.uncounted(vec![]), []);
+        assert_eq!(counting.uncounted(all()), [dirty("/p/new")], "it was clean since");
     }
 }
