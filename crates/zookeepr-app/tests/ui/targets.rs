@@ -257,6 +257,119 @@ fn the_palette_goes_with_the_worktree_it_was_opened_over() {
     assert!(pal::terminal_focused(&mut app.driver));
 }
 
+/// Two projects, the second one's worktree current with a tab where `tab`: the project that stays, its worktree and that tab.
+fn beside_one_that_goes(home: &mut Home, tab: bool) -> (App, String, String) {
+    let mut app = wide(home);
+    app.connected(home);
+    app.new_tab_and_run("echo one", "one");
+    let here = app.read(|r, cx| r.selected_worktree(cx)).expect("a worktree");
+    home.add_project();
+    app.wait("both", |a| worktrees(a).len() == 2);
+    let other = worktrees(&mut app).into_iter().map(|(id, _)| id).find(|id| *id != here);
+    app.driver
+        .click(&format!("panel.tree.row:{}", other.expect("the other")));
+    if tab {
+        app.new_tab_and_run("echo two", "two");
+    }
+    let project = app.read(|r, cx| {
+        let tree = r.projects().read(cx).tree();
+        let of = tree.worktrees().iter().find(|w| w.id.as_str() == here);
+        of.expect("its worktree").project.as_str().to_owned()
+    });
+    (app, project, here)
+}
+
+fn typed(app: &mut App) -> Option<String> {
+    app.read(|r, cx| Some(r.palette()?.read(cx).palette().query().to_owned()))
+}
+
+/// AC-MENU-05: a menu stays while what it belongs to does, also when the current worktree or the tab in front goes by itself,
+/// and is still about its own row.
+#[test]
+fn a_menu_stays_when_something_else_goes() {
+    for tab in [false, true] {
+        let mut home = Home::new();
+        let (mut app, project, here) = beside_one_that_goes(&mut home, tab);
+        app.driver.hover(&format!("panel.tree.row:{project}"));
+        app.driver.click(&format!("panel.tree.row.actions.more:{project}"));
+        assert!(app.read(|r, _| r.menu().is_some()));
+        home.cli(&["project", "remove", "project", "--force"], &[]);
+        app.wait("one", |a| worktrees(a).len() == 1);
+        app.driver.capture();
+        assert!(app.read(|r, _| r.menu().is_some()), "with a tab: {tab}");
+        choose(&mut app, "project.rename");
+        assert!(editing(&mut app));
+        app.driver.keys("escape");
+
+        // That of a tab in the strip, when another tab ends; and it goes with its own.
+        app.new_tab_and_run("echo three", "three");
+        let ends = active(&mut app).expect("a tab");
+        let stays = strip(&mut app).into_iter().find(|id| *id != ends).expect("the first");
+        app.driver.right_click(&format!("tabs.tab:{stays}"));
+        for (id, open) in [(ends, true), (stays, false)] {
+            home.cli(&["terminal", "close", &id, "--force"], &[]);
+            app.wait("the tab to go", |a| !strip(a).contains(&id));
+            app.driver.capture();
+            assert_eq!(app.read(|r, _| r.menu().is_some()), open);
+        }
+
+        app.driver.right_click(&format!("panel.tree.row:{here}"));
+        assert!(app.read(|r, _| r.menu().is_some()));
+        home.cli(&["project", "remove", &project, "--force"], &[]);
+        app.wait("none", |a| worktrees(a).is_empty());
+        app.driver.capture();
+        assert!(app.read(|r, _| r.menu().is_none()), "its row went");
+    }
+}
+
+/// What he is typing stays when the tab in front ends by itself or the current worktree goes; what is about them goes with them.
+#[test]
+fn what_is_typed_stays_when_something_else_goes() {
+    let mut home = Home::new();
+    let (mut app, project, _) = beside_one_that_goes(&mut home, true);
+    let two = active(&mut app).expect("a tab");
+    app.new_tab_and_run("echo three", "three");
+    let three = active(&mut app).expect("a tab");
+    let close = |app: &mut App, home: &Home, id: &str| {
+        home.cli(&["terminal", "close", id, "--force"], &[]);
+        app.wait("the tab to go", |a| !strip(a).iter().any(|tab| tab == id));
+    };
+
+    // The Edit window of a project; that of the tab itself goes.
+    app.driver.right_click(&format!("panel.tree.row:{project}"));
+    choose(&mut app, "project.rename");
+    app.driver.keys("ctrl-a").type_text("sho");
+    close(&mut app, &home, &three);
+    app.driver.type_text("p").keys("enter");
+    app.wait("the name", |_| {
+        let list = home.cli(&["project", "list"], &[]);
+        list.as_array()
+            .is_some_and(|all| all.iter().any(|p| p["alias"] == "shop"))
+    });
+    app.new_tab_and_run("echo four", "four");
+    let four = active(&mut app).expect("a tab");
+    app.driver.right_click(&format!("tabs.tab:{four}"));
+    choose(&mut app, "tab.rename");
+    assert!(editing(&mut app));
+    close(&mut app, &home, &four);
+    assert!(!editing(&mut app));
+
+    // A step of the palette; the list of commands is about the tab in front.
+    assert!(act(&mut app, "project.add"));
+    app.driver.type_text("ab");
+    close(&mut app, &home, &two);
+    app.driver.type_text("c");
+    assert!(typed(&mut app).is_some_and(|text| text.ends_with("abc")));
+    home.cli(&["project", "remove", "project", "--force"], &[]);
+    app.wait("one", |a| worktrees(a).len() == 1);
+    app.driver.type_text("d");
+    assert!(typed(&mut app).is_some_and(|text| text.ends_with("abcd")));
+    app.driver.keys("escape").keys("ctrl-shift-p");
+    let one = active(&mut app).expect("the first tab");
+    close(&mut app, &home, &one);
+    assert_eq!(typed(&mut app), None);
+}
+
 /// AC-TABS-45: a hidden environment is no place to go back to, until it is shown again.
 #[test]
 fn back_does_not_lead_into_a_hidden_environment() {

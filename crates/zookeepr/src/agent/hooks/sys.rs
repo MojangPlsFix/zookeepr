@@ -280,6 +280,15 @@ fn tui_plugin(harness: &Mark, dir: &Path, on: bool) -> Result<Plan, String> {
     Ok(plan)
 }
 
+/// `harness`'s file in the folder of hooks of the config dir `dir`; a folder it was alone in goes with it.
+fn hooks_file(harness: &Mark, dir: &Path, on: bool) -> Result<Plan, String> {
+    let mut plan = extension(harness, hook_file(Hook::HooksFile, dir), on)?;
+    if !on {
+        plan.folders = vec![dir.join(ext::HOOKS_DIR)];
+    }
+    Ok(plan)
+}
+
 /// What `harness`'s hook in `dir`, which Codex's trust names as `names` do, needs to be there (`on`) or gone. Checked
 /// as a whole before anything is written: a hook without its trust would not run, one removed would leave it.
 fn plan(harness: &Mark, dir: &Path, names: &[PathBuf], os: Os, on: bool) -> Result<Plan, String> {
@@ -288,6 +297,7 @@ fn plan(harness: &Mark, dir: &Path, names: &[PathBuf], os: Os, on: bool) -> Resu
         Some((Hook::TrustedHooksJson, _)) => trusted_hooks(harness, dir, names, os, on),
         Some((hook @ Hook::Extension, _)) => extension(harness, hook_file(hook, dir), on),
         Some((Hook::TuiPlugin, _)) => tui_plugin(harness, dir, on),
+        Some((Hook::HooksFile, _)) => hooks_file(harness, dir, on),
         None => Ok(Plan {
             files: Vec::new(),
             held: false,
@@ -337,6 +347,7 @@ fn hook_file(hook: Hook, dir: &Path) -> PathBuf {
         Hook::SettingsJson => dir.join("settings.json"),
         Hook::TrustedHooksJson => dir.join("hooks.json"),
         Hook::Extension => dir.join(ext::FILE),
+        Hook::HooksFile => dir.join(ext::HOOKS_DIR).join(ext::HOOKS_FILE),
         Hook::TuiPlugin => plugin::DIR
             .iter()
             .fold(dir.to_path_buf(), |dir, step| dir.join(step))
@@ -356,7 +367,9 @@ fn holds(harness: &Mark, dir: &Path) -> bool {
     };
     match read(&hook_file(hook, dir)) {
         Ok(None) => hook == Hook::TuiPlugin && listed(),
-        Ok(Some(text)) if matches!(hook, Hook::Extension | Hook::TuiPlugin) => ext::is_of(&text, harness),
+        Ok(Some(text)) if matches!(hook, Hook::Extension | Hook::TuiPlugin | Hook::HooksFile) => {
+            ext::is_of(&text, harness)
+        }
         Ok(Some(text)) => match uninstall(&text) {
             Ok(changed) => changed.is_some(),
             Err(jsonc::Malformed) => text.contains("report-session") || text.contains("-EncodedCommand"),

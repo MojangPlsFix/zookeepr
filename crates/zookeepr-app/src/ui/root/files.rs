@@ -478,7 +478,7 @@ impl RootView {
     /// The sidebar over the right end of the work column; the strip above goes on beneath its head.
     pub(super) fn files_sidebar(&self, s: &Session, cx: &mut Context<Self>) -> Option<AnyElement> {
         let sides = self.panes.sides;
-        if sides.files == 0.0 {
+        if !self.panes.files.drawn() {
             return None;
         }
         let handle = div()

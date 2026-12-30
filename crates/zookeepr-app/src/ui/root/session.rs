@@ -110,6 +110,7 @@ impl RootView {
             finding_distros: None,
             tool_focus: cx.focus_handle().tab_stop(true),
             menu_focus: cx.focus_handle().tab_stop(true),
+            panel_focus: cx.focus_handle(),
             search_focus: cx.focus_handle().tab_stop(true),
             invoker: None,
             config_generation,

@@ -1,5 +1,5 @@
 use zookeepr_proto::model::EnvId;
-use zookeepr_proto::usage::{AccountKey, Source, ThrottleReason, Tone as Level};
+use zookeepr_proto::usage::{AccountKey, OtherAccount, Source, ThrottleReason, Tone as Level};
 
 use super::*;
 
@@ -34,6 +34,7 @@ fn reading(provider: Provider, account: &str, windows: Vec<Window>) -> Reading {
         observed_at_ms: FETCHED,
         checked_at_ms: FETCHED,
         retry_at_ms: None,
+        others: Vec::new(),
     }
 }
 
@@ -276,6 +277,102 @@ fn ac_rail_11_an_error_hides_the_value_and_its_tooltip_says_why() {
     assert_eq!(rail_inputs(&readings, None, false)[1].reading, UsageReading::Error);
 }
 
+/// Only Copilot's core says so of one that is there; without a sentence it is as absent as any other.
+#[test]
+fn ac_usage_16_copilot_says_what_is_missing() {
+    for failure in [
+        Failure::MissingCredentials,
+        Failure::NoSubscription,
+        Failure::CliUnavailable,
+    ] {
+        let mut lacks = error(Provider::Copilot, Some(failure));
+        assert!(rail_inputs(std::slice::from_ref(&lacks), None, false).is_empty());
+        lacks.message = Some("not signed in here; run copilot login".into());
+        let inputs = rail_inputs(std::slice::from_ref(&lacks), None, false);
+        assert_eq!(inputs[0].reading, UsageReading::Error);
+        assert_eq!(
+            inputs[0].tooltip.title,
+            "Copilot: not signed in here; run copilot login"
+        );
+        assert_eq!(inputs[0].tooltip.note, None, "said once");
+        let shown = popover(std::slice::from_ref(&lacks), Provider::Copilot, NOW, UTC, false).unwrap();
+        assert_eq!(shown.body, Body::Reason("not signed in here; run copilot login".into()));
+        lacks.provider = Provider::Codex;
+        assert!(rail_inputs(&[lacks], None, false).is_empty());
+    }
+    let mut gone = error(Provider::Copilot, Some(Failure::Network));
+    gone.message = Some("detail".into());
+    let tooltip = &rail_inputs(&[gone], None, false)[0].tooltip;
+    assert_eq!(tooltip.title, "Copilot: Copilot could not be reached");
+    assert_eq!(tooltip.note.as_deref(), Some("detail"));
+}
+
+/// The user, 2026-12-30: "why not show both?" The rail follows the account in use alone.
+#[test]
+fn ac_usage_17_the_other_accounts_stand_below_the_one_in_use() {
+    let mut both = c3()[0].clone();
+    both.others = vec![OtherAccount {
+        account: AccountKey("github.com:mona".into()),
+        account_label: "mona".into(),
+        plan: None,
+        windows: vec![
+            win(WinKind::Bucket("Chat".into()), 95.0, Some(NOW + 90 * MINUTE_MS + 5_000)),
+            win(WinKind::Bucket("AIC".into()), 4.0, None),
+        ],
+        observed_at_ms: NOW - DAY_MS,
+    }];
+    let alone = rail_inputs(&c3()[..1], None, false);
+    assert_eq!(rail_inputs(std::slice::from_ref(&both), None, false), alone);
+    assert_eq!(
+        tightest_line(std::slice::from_ref(&both), false),
+        tightest_line(&c3()[..1], false)
+    );
+    let shown = of(std::slice::from_ref(&both), Provider::Copilot);
+    assert_eq!(shown.account.as_deref(), Some("mojangplsfix"));
+    let [other] = &shown.others[..] else {
+        panic!("{:?}", shown.others)
+    };
+    assert_eq!((other.account.as_str(), other.ago.as_str()), ("mona", "1d ago"));
+    let lines: Vec<_> = other
+        .lines
+        .iter()
+        .map(|l| (l.label.as_str(), l.fill, l.reset.as_deref()))
+        .collect();
+    assert_eq!(
+        lines,
+        [("Premium requests", 4, None), ("Chat", 95, Some("resets in 1h 30m"))]
+    );
+    // Its texts move on, too.
+    assert_eq!(
+        next_change_ms(std::slice::from_ref(&both), Provider::Copilot, NOW),
+        5_000
+    );
+    // What the one in use lacks hides nothing of it.
+    both.status = Status::Error;
+    both.failure = Some(Failure::MissingCredentials);
+    both.message = Some("not signed in here; run copilot login".into());
+    let shown = of(std::slice::from_ref(&both), Provider::Copilot);
+    assert!(matches!(shown.body, Body::Reason(_)) && shown.others.len() == 1);
+}
+
+/// Copilot's own copy can be days old when it is read.
+#[test]
+fn the_age_is_that_of_the_numbers() {
+    let mut copy = c3()[0].clone();
+    copy.source = Source::CopilotCache;
+    copy.checked_at_ms = NOW;
+    copy.observed_at_ms = NOW - 2 * DAY_MS;
+    copy.windows[0].resets_at_ms = None;
+    let of = |copy: &Reading| {
+        popover(std::slice::from_ref(copy), Provider::Copilot, NOW, UTC, false)
+            .unwrap()
+            .ago
+    };
+    assert_eq!(of(&copy), "2d ago");
+    copy.source = Source::CopilotCli;
+    assert_eq!(of(&copy), "just now");
+}
+
 #[test]
 fn reasons_name_the_provider() {
     let says = |failure| reason(&error(Provider::Codex, failure));
@@ -395,6 +492,7 @@ fn ac_usage_02_06_popover_content_matches_c3_usage() {
                 account,
                 ago: "3m ago".into(),
                 body: Body::Lines(lines),
+                others: Vec::new(),
             }
         );
     }
@@ -459,6 +557,7 @@ fn ac_usage_10_an_error_shows_its_reason_instead_of_values() {
             account: Some("you@example.com".into()),
             ago: "5m ago".into(),
             body: Body::Reason("updates the next time Codex runs".into()),
+            others: Vec::new(),
         }
     );
     let no_reset = reading(Provider::Claude, "a", vec![win(WinKind::FiveHour, 5.0, None)]);
@@ -615,7 +714,7 @@ fn provider_names_ids_and_icons() {
     assert_eq!(Provider::ALL.map(provider_name), ["Claude", "Codex", "Copilot"]);
     assert_eq!(
         Provider::ALL.map(provider_icon),
-        [Icon::ClaudeUsage, Icon::OpenAi, Icon::Copilot]
+        [Icon::ClaudeUsage, Icon::OpenAi, Icon::CopilotUsage]
     );
 }
 

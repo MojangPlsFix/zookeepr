@@ -8,8 +8,8 @@
 //! short window line (`5h 42% · wk 18%`, shown instead of the percentage where it fits) and one provider's detail
 //! popover ([`popover`]: its account, last update and every window with its value, bar and reset text). Rules:
 //! - A provider has a button when its reading has windows, or is an error the user can act on. Nothing is shown
-//!   while a provider is unavailable here (signed out, no subscription, no `gh`): first run shows nothing
-//!   (AC-RAIL-10, `s-usage-none`).
+//!   while a provider is not there or signed out: first run shows nothing (AC-RAIL-10, `s-usage-none`). Copilot's core
+//!   says in a sentence why one that is there has no usage, and that is shown (AC-USAGE-16).
 //! - An error hides every value: icon only in the rail, the reason in its tooltip and on its popover line
 //!   (D51, AC-RAIL-11, AC-USAGE-10).
 //! - Values round to whole percent; ≥ 80 % warns, ≥ 90 % is critical (D51, [`crate::vm::rail::usage_tone`]).
@@ -18,7 +18,9 @@
 //!
 //! No `gpui` import: `ui/rail.rs` and `ui/usage_popover.rs` paint these.
 
-use zookeepr_proto::usage::{self, Failure, Provider, Reading, RefreshResult, Status, Throttled, WinKind, Window};
+use zookeepr_proto::usage::{
+    self, Failure, Provider, Reading, RefreshResult, Source, Status, Throttled, WinKind, Window,
+};
 
 use crate::icons::Icon;
 
@@ -65,7 +67,7 @@ pub const fn provider_icon(provider: Provider) -> Icon {
         Provider::Claude => Icon::ClaudeUsage,
         Provider::Codex => Icon::OpenAi,
         // Only the providers of `Provider::ALL` are drawn.
-        Provider::Copilot | Provider::Unknown => Icon::Copilot,
+        Provider::Copilot | Provider::Unknown => Icon::CopilotUsage,
     }
 }
 
@@ -125,10 +127,17 @@ const fn absent(failure: Option<Failure>) -> bool {
     )
 }
 
+/// The sentence in which the core says what a provider that is there lacks: Copilot's alone does, whose sign-in has many
+/// forms.
+fn told(reading: &Reading) -> Option<&str> {
+    let told = reading.provider == Provider::Copilot && absent(reading.failure);
+    reading.message.as_deref().filter(|_| told)
+}
+
 fn shown(reading: &Reading) -> Option<Shown<'_>> {
     match reading.status {
         Status::Unavailable | Status::Unknown => None,
-        Status::Error if absent(reading.failure) => None,
+        Status::Error if absent(reading.failure) && told(reading).is_none() => None,
         Status::Error => Some(Shown::Error(reading)),
         Status::Ok | Status::Fetching if reading.windows.is_empty() => None,
         Status::Ok | Status::Fetching => Some(Shown::Values(reading)),
@@ -209,8 +218,8 @@ fn rank(kind: &WinKind) -> u8 {
     }
 }
 
-fn ordered(reading: &Reading) -> Vec<&Window> {
-    let mut windows: Vec<&Window> = reading.windows.iter().collect();
+fn ordered(windows: &[Window]) -> Vec<&Window> {
+    let mut windows: Vec<&Window> = windows.iter().collect();
     windows.sort_by_key(|w| rank(&w.kind));
     windows
 }
@@ -218,7 +227,7 @@ fn ordered(reading: &Reading) -> Vec<&Window> {
 /// The windows a one-line summary names (tooltip, short line): the account-wide ones (5-hour, weekly, monthly,
 /// premium requests); per-model limits and other buckets are popover-only. Without any, the headline window.
 fn summary(reading: &Reading) -> Vec<&Window> {
-    let main: Vec<&Window> = ordered(reading)
+    let main: Vec<&Window> = ordered(&reading.windows)
         .into_iter()
         .filter(|w| match &w.kind {
             WinKind::FiveHour | WinKind::Weekly | WinKind::Monthly => true,
@@ -279,6 +288,9 @@ fn summary_tooltip(reading: &Reading, remaining: bool) -> String {
 
 /// Why a provider shows no value (accepted defaults, DECISIONS 2026-12-16 delegation).
 pub fn reason(reading: &Reading) -> String {
+    if let Some(told) = told(reading) {
+        return told.to_owned();
+    }
     let name = provider_name(reading.provider);
     match reading.failure {
         Some(Failure::StaleToken) => format!("updates the next time {name} runs"),
@@ -321,7 +333,11 @@ pub fn rail_inputs(readings: &[Reading], open: Option<Provider>, remaining: bool
                 short: None,
                 tooltip: Tooltip {
                     title: format!("{}: {}", provider_name(reading.provider), reason(reading)),
-                    note: reading.message.as_deref().map(str::to_owned),
+                    note: reading
+                        .message
+                        .as_deref()
+                        .filter(|_| told(reading).is_none())
+                        .map(str::to_owned),
                 },
                 remaining,
                 open: open == Some(reading.provider),
@@ -336,9 +352,19 @@ pub struct Popover {
     pub provider: Provider,
     /// The account name (email, login), on its own line under the head.
     pub account: Option<String>,
-    /// `3m ago`: the age of the reading's last check.
+    /// `3m ago`: the age of what is shown.
     pub ago: String,
     pub body: Body,
+    /// The other accounts of the provider, each below the one before.
+    pub others: Vec<Other>,
+}
+
+/// An account beside the one in use: its name, the age of its numbers and its windows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Other {
+    pub account: String,
+    pub ago: String,
+    pub lines: Vec<Line>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -372,6 +398,15 @@ fn account(reading: &Reading) -> Option<String> {
     (reading.provider == Provider::Copilot).then(|| key.0.rsplit(':').next().unwrap_or(&key.0).to_owned())
 }
 
+/// When what a reading shows was true: at its last check, but for Copilot's own copy, which can be days old.
+fn as_of(reading: &Reading) -> i64 {
+    if reading.source == Source::CopilotCache {
+        reading.observed_at_ms
+    } else {
+        reading.checked_at_ms
+    }
+}
+
 /// The reading `provider`'s button shows, if it has one.
 fn shown_of(readings: &[Reading], provider: Provider) -> Option<Shown<'_>> {
     readings.iter().filter(|r| r.provider == provider).find_map(shown)
@@ -386,31 +421,33 @@ pub fn popover(
     offset_s: &dyn Fn(i64) -> i32,
     remaining: bool,
 ) -> Option<Popover> {
-    let (reading, body) = match shown_of(readings, provider)? {
-        Shown::Values(reading) => {
-            let lines = ordered(reading)
-                .into_iter()
-                .map(|w| {
-                    let used = percent(w);
-                    let value = shown_percent(used, remaining);
-                    Line {
-                        label: window_label(&w.kind),
-                        value: format!("{value}%"),
-                        fill: value,
-                        tone: usage::tone(f32::from(used)),
-                        reset: w.resets_at_ms.map(|at| reset_text(now_ms, at, offset_s(at))),
-                    }
-                })
-                .collect();
-            (reading, Body::Lines(lines))
+    let line = |w: &Window| {
+        let used = percent(w);
+        let value = shown_percent(used, remaining);
+        Line {
+            label: window_label(&w.kind),
+            value: format!("{value}%"),
+            fill: value,
+            tone: usage::tone(f32::from(used)),
+            reset: w.resets_at_ms.map(|at| reset_text(now_ms, at, offset_s(at))),
         }
+    };
+    let lines = |windows: &[Window]| ordered(windows).into_iter().map(line).collect::<Vec<_>>();
+    let (reading, body) = match shown_of(readings, provider)? {
+        Shown::Values(reading) => (reading, Body::Lines(lines(&reading.windows))),
         Shown::Error(reading) => (reading, Body::Reason(reason(reading))),
     };
+    let others = reading.others.iter().map(|other| Other {
+        account: other.account_label.to_string(),
+        ago: ago_text(now_ms, other.observed_at_ms),
+        lines: lines(&other.windows),
+    });
     Some(Popover {
         provider,
         account: account(reading),
-        ago: ago_text(now_ms, reading.checked_at_ms),
+        ago: ago_text(now_ms, as_of(reading)),
         body,
+        others: others.collect(),
     })
 }
 
@@ -505,16 +542,22 @@ pub fn reset_text(now_ms: i64, at_ms: i64, offset_s: i32) -> String {
 /// countdown crossing a minute); the popover's tick waits this long (AC-USAGE-08).
 pub fn next_change_ms(readings: &[Reading], provider: Provider, now_ms: i64) -> u64 {
     let to_next_minute = |elapsed: i64| MINUTE_MS - elapsed.rem_euclid(MINUTE_MS);
-    let next = match shown_of(readings, provider) {
-        Some(Shown::Values(r)) => r
-            .windows
-            .iter()
-            .filter_map(|w| w.resets_at_ms)
-            .map(|at| to_next_minute(now_ms.saturating_sub(at)))
-            .fold(to_next_minute(now_ms.saturating_sub(r.checked_at_ms)), i64::min),
-        Some(Shown::Error(r)) => to_next_minute(now_ms.saturating_sub(r.checked_at_ms)),
-        None => MINUTE_MS,
+    let Some(shown) = shown_of(readings, provider) else {
+        return MINUTE_MS.unsigned_abs();
     };
+    let (reading, windows) = match shown {
+        Shown::Values(reading) => (reading, &reading.windows[..]),
+        Shown::Error(reading) => (reading, &[][..]),
+    };
+    let others = reading.others.iter();
+    let ages = others.clone().map(|other| other.observed_at_ms);
+    let next = windows
+        .iter()
+        .chain(others.flat_map(|other| &other.windows))
+        .filter_map(|w| w.resets_at_ms)
+        .chain(ages)
+        .map(|at| to_next_minute(now_ms.saturating_sub(at)))
+        .fold(to_next_minute(now_ms.saturating_sub(as_of(reading))), i64::min);
     u64::try_from(next).unwrap_or(0)
 }
 

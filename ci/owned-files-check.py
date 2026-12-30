@@ -13,8 +13,9 @@ ROOT = Path(__file__).resolve().parent.parent
 SOURCES = ("crates/zookeepr/src", "crates/zookeepr-app/src", "crates/zookeepr-proto/src")
 # A file the code names: a `…FILE…` constant, or a name joined to the state folder.
 NAMES = re.compile(r'const \w*FILE\w*: &str = "([\w.-]+\.json)"|\bstate\s*\.join\("([\w.-]+\.json)"\)')
-# Written by the installers into the program's folder, which they remove by itself.
-ELSEWHERE = {"install-options.json"}
+# Not in zookeepr's folders: written by the installers into the program's folder, which they remove by itself; the hook in
+# Copilot's folder, which `zookeepr agent hooks remove` takes out for them.
+ELSEWHERE = {"install-options.json", "zookeepr-session.json"}
 # Each list: the file, and the text that stands between which the names are.
 LISTS = (
     ("dist/install.sh", r"^ours\(\) \{$(.*?)^\}$"),

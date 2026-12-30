@@ -44,10 +44,16 @@ pub const VARS_MARKER: &str = "__ZOOKEEPR_VARS_7f3a__";
 /// How a git of the user's reaches a server over SSH: his agent, and the program he chose.
 pub const GIT_VARS: [&str; 3] = ["SSH_AUTH_SOCK", "GIT_SSH_COMMAND", "GIT_SSH"];
 
+/// Where Copilot keeps its copy of the account's numbers (`usage::copilot`).
+pub const COPILOT_VARS: [&str; 2] = ["COPILOT_CACHE_HOME", "XDG_CACHE_HOME"];
+
 /// The login environment's variables the daemon reads besides PATH: where the harnesses keep their config (their
-/// session hooks go there, D41), and [`GIT_VARS`].
+/// session hooks go there, D41), [`GIT_VARS`] and [`COPILOT_VARS`].
 pub fn vars() -> impl Iterator<Item = &'static str> {
-    crate::agent::hooks::CONFIG_VARS.into_iter().chain(GIT_VARS)
+    crate::agent::hooks::CONFIG_VARS
+        .into_iter()
+        .chain(GIT_VARS)
+        .chain(COPILOT_VARS)
 }
 
 /// Shell command line (for `-c`) that prints `MARKER PATH MARKER`, then `VARS_MARKER` and each of [`vars`] as

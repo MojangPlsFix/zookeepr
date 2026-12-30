@@ -221,25 +221,38 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 - **Milestone:** M4
 
 #### AC-USE-19 — Copilot through `gh`
-- **Statement:**
-  - **Spawn.** The Copilot config fixture has login `Octo` on host `github.com`, and `gh` resolves on the daemon's PATH. The runner receives argv exactly `gh api --hostname github.com /copilot_internal/user`, with a timeout of 8 s and `GH_HOST` absent from the child's env.
+- **Statement:** Where the installed Copilot CLI gives no answer (AC-USE-49) for another reason than that it is signed out, was refused by GitHub or did not reach it:
+  - **Spawn.** The Copilot config fixture has login `Octo` on host `github.com`. The runner receives argv exactly `gh api --hostname github.com /copilot_internal/user`, with a timeout of 8 s and `GH_HOST` absent from the child's env. The program is looked for where the login shell looks.
   - **Login check.** A response whose `.login` is `octo` (case-insensitive match) yields these buckets: `AIC` (headline), `Chat` and `Completions`.
-  - **Bucket rules.** Unlimited shows as 0 %. A bucket with entitlement 0 is omitted.
+  - **Bucket rules.** A bucket without a limit, or with entitlement 0, is omitted: it has no share to show. An account with no other says so.
   - **No gh credentials.** zookeepr never opens `gh`'s `hosts.yml`.
 - **Verify:** unit
-- **Test:** `crates/zookeepr/src/usage/copilot.rs::tests::gh_api_path`
-- **Source:** D48; PLAN §Sources and priority; M4.Q12
+- **Test:** `crates/zookeepr/src/usage/copilot_tests.rs::gh_api_path`, `crates/zookeepr/src/usage/copilot_files_tests.rs::bucket_math`
+- **Source:** D48; user 2026-12-30; PLAN §Sources and priority; M4.Q12
 - **Milestone:** M4
 
-#### AC-USE-20 — Copilot cache fallback and unavailability
+#### AC-USE-20 — Copilot cache fallback, and what is missing
 - **Statement:**
-  - **Cache fallback.** If `gh` returns `ENOENT`, a different `.login`, or 401 stderr, the reading comes from `copilot-user-cache.json`, and its `source` is `CopilotCache`.
-  - **Cache rejected.** The cache entry is rejected, giving `unavailable`, when it has another login or host, when `retrievedAt` is 7 days old or older, or when its reset is in the past.
-  - **No login.** No Copilot login in the config gives `unavailable` with 0 runner calls.
+  - **Cache fallback.** If Copilot gives no answer and `gh` returns `ENOENT`, a different `.login`, or 401 stderr, the reading comes from `copilot-user-cache.json` as Copilot 1.0.129 writes it, and its `source` is `CopilotCache`. Its newest entry of the login and host counts.
+  - **Cache rejected.** The cache entry is rejected when it has another login or host, when `retrievedAt` is 7 days old or older, or when its reset is in the past.
+  - **No login.** Without a login in the config and an answer of Copilot, neither `gh` nor the cache is asked: no account is guessed.
+  - **It says why.** Where no way gives numbers the reading is an error with one sentence naming the step that failed. Only where Copilot is not there at all (no program, no account) it is `unavailable`, and nothing is shown. The log has the failed step without a name or a token.
   - **Parsing.** The JSONC config with comments and trailing commas parses.
+  - **Not a new sign-in.** Copilot rewrites its config at each fetch; only another login or host counts as a credential change (AC-USE-31).
 - **Verify:** unit
-- **Test:** `crates/zookeepr/src/usage/copilot.rs::tests::cache_fallback_rules`
-- **Source:** D48; PLAN §Sources and priority; M4.Q12
+- **Test:** `crates/zookeepr/src/usage/copilot_tests.rs::cache_fallback_rules`, `::what_is_missing_is_said`, `::only_another_sign_in_is_a_credential_change`, `crates/zookeepr/src/usage/copilot_files_tests.rs::what_the_real_program_writes_is_read`
+- **Source:** D48; user 2026-12-30; PLAN §Sources and priority; M4.Q12
+- **Milestone:** M4
+
+#### AC-USE-49 — Copilot itself is asked first
+- **Statement:**
+  - **Spawn.** The installed `copilot`, found where the user's terminals find it, runs through the login shell as `copilot --headless --stdio --no-auto-update --log-dir <own folder>`, 30 s at most. The folder is removed afterwards, and no agent session is started. An isolated instance runs only one inside its own home.
+  - **Request.** `account.getCurrentAuth`, and `account.getQuota` for each other account of its `loggedInUsers`. Never `account.getAllUsers`, which answers with tokens, and no version before 1.0.82, whose answer has one: such a one is told to be too old.
+  - **Reading.** The account and buckets of the answer, with `source` `CopilotCli`. Where it is signed out or GitHub refused, no other way is tried under its name.
+  - **Every account.** `others` has each other account of `loggedInUsers`, with its newest cache entry by the rules of AC-USE-20 and the time of that entry. One without such an entry is left out. An answer replaces them all, an error too, and a window past its reset goes. The user's account in Copilot is never switched.
+- **Verify:** unit, int
+- **Test:** `crates/zookeepr/src/usage/copilot_ask_tests.rs`, `crates/zookeepr/src/usage/copilot_tests.rs::copilot_itself_is_asked_first_and_needs_nothing_else`, `::every_account_copilot_is_signed_in_to_is_read`, `crates/zookeepr/src/usage/merge_tests.rs::the_other_accounts_are_those_of_the_last_answer`, `crates/zookeepr/tests/usage_e2e.rs::copilot_is_asked_with_its_own_sign_in`
+- **Source:** user 2026-12-30; D48, D51
 - **Milestone:** M4
 
 ### Per-environment readings and token handling
@@ -1671,7 +1684,7 @@ The method, profiles (P1 potato, P2 software), fixtures, warm/cold definitions a
 | D34 | Repository commands | AC-USE-46 | zookeepr chains statuslines only from user-scoped settings; a repo-defined statusline is never executed (sentinel test). |
 | D43 | Managed autostart | AC-SEC-07, AC-SEC-17, AC-BUD-14, AC-BUD-23 | In a managed terminal the CLI never autostarts; `ENOENT`, `ECONNREFUSED`, `EACCES` and `EPERM` all map to `sandbox_denied`. |
 | D45 | Security only | AC-SEC-01 to AC-SEC-09, AC-SEC-13 to AC-SEC-17 | The elevated-daemon refusal comes from PLAN/research (no D-number); its error shape is proposed here. |
-| D48 | Usage sources | AC-USE-01 to AC-USE-20, AC-USE-46, AC-LIC-09 | PLAN's chaining (`--chain <b64>`) is followed for user-scoped settings only. It supersedes research/usage-orca-parity.md's "`--chain` dropped". |
+| D48 | Usage sources | AC-USE-01 to AC-USE-20, AC-USE-46, AC-USE-49, AC-LIC-09 | PLAN's chaining (`--chain <b64>`) is followed for user-scoped settings only. It supersedes research/usage-orca-parity.md's "`--chain` dropped". |
 | D49 | Per-environment daemon readings | AC-USE-21, AC-USE-22, AC-USE-44 | Showing only the selected environment is UI (USAGE area). Cross-environment substitution is deferred and gets no criteria. |
 | D50 | Polling and manual reload | AC-USE-25 to AC-USE-35, AC-USE-37, AC-USE-38, AC-USE-45, AC-USE-47, AC-USE-48, AC-SEC-18, AC-BUD-03, AC-PKG-30 | AC-USE-24 and AC-USE-36 are withdrawn (disclosure notice, `usage show`). No master switch or disclosure exists; the ↻ button and palette action use the wire `usage.refresh`. |
 | D51 | Token handling and display data | AC-USE-12, AC-USE-14, AC-USE-17, AC-USE-22, AC-USE-23, AC-USE-35, AC-USE-39, AC-USE-40, AC-USE-41, AC-USE-42, AC-USE-43, AC-SEC-11, AC-SEC-12, AC-BUILD-09, AC-BUILD-19 | The popover, icons and short text line are UI (USAGE area). "Errors hide the value" is tested at the data level (AC-USE-40). |
@@ -1687,12 +1700,12 @@ The method, profiles (P1 potato, P2 software), fixtures, warm/cold definitions a
 | `crates/zookeepr/src/usage/merge.rs` (unit) | USE-11, USE-38, USE-39, USE-40, USE-47, USE-48 | M4.Q5 |
 | `crates/zookeepr/src/usage/claude.rs` (unit) | USE-12, USE-13, USE-14 | M4.Q8 |
 | `crates/zookeepr/src/usage/codex.rs` (unit) | USE-16, USE-17, USE-18 | M4.Q9 |
-| `crates/zookeepr/src/usage/copilot.rs` (unit) | USE-19, USE-20 | M4.Q12 |
+| `crates/zookeepr/src/usage/copilot.rs`, `copilot_files.rs`, `copilot_ask.rs` (unit) | USE-19, USE-20, USE-49 | M4.Q12 |
 | `crates/zookeepr/src/usage/scheduler.rs` (unit, injected clock) | USE-15, USE-25 to USE-35 (incl. USE-29, USE-35 strike classes), USE-45 | M4.Q4, M4.Q6, M4.Q14 |
 | `crates/zookeepr/src/usage/http.rs` (unit) | USE-42, SEC-11 | M4.Q7 |
 | `crates/zookeepr/tests/usage_http.rs` (local TLS server, recording proxy) | USE-42, SEC-11, SEC-12 | M4.Q7 |
 | `crates/zookeepr/src/usage/store.rs` (unit) | USE-44 | M4.Q13 |
-| `crates/zookeepr/tests/usage_e2e.rs` (`test-hooks`) | USE-21, USE-22, USE-23, USE-30, USE-31, USE-32, USE-34, USE-37, USE-44 | M4.Q14 |
+| `crates/zookeepr/tests/usage_e2e.rs` (`test-hooks`) | USE-21, USE-22, USE-23, USE-30, USE-31, USE-32, USE-34, USE-37, USE-44, USE-49 | M4.Q14 |
 | `crates/zookeepr-proto/src/usage.rs` (unit) | USE-41 | M4.Q1 |
 | `crates/zookeepr-proto/src/layout.rs` (unit) | USE-21, SEC-02, SEC-04, SEC-06 | M1.D1 |
 | `crates/zookeepr/tests/security_network.rs` | USE-43, SEC-08, SEC-14 | M1.X1 (SEC-08), M4.Q7 (USE-43), M4 (SEC-14) |

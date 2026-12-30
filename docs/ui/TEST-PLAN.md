@@ -673,7 +673,7 @@ Setup for all of them:
 | M3.U10 animated status | `stat.rs`, `perf.rs` | `s-spinner-steps`, `s-reduced-motion`, `s-os-reduced-motion`, `s-unfocused`, `s-minimized`, `s-tray-only` | MAN-RM. |
 | M3.U11 search (was Go to session) | `pal.rs` | `f3-go-to-session`, `s-go-to-session-message` | Search matches the agent message (AC-PAL-26). |
 | M4.U1 watched gate | `usage.rs` (interact: `app.view` requests) | `s-unfocused`, `s-env-native` | |
-| M4.U2 rail usage | `usage.rs` | `c3-main`, `s-usage-thresholds`, `s-usage-error`, `s-usage-none` | |
+| M4.U2 rail usage | `usage.rs` | `c3-main`, `s-usage-thresholds`, `s-usage-error`, `s-usage-none`, `s-usage-accounts` | |
 | M4.U3 usage action | `usage.rs`, `pal.rs` | `c3-usage` | |
 | M4.U4 collapsed | `panel.rs`, `tabs.rs` | `c3-collapsed` | |
 | M4.U6 popover | `usage.rs` | `c3-usage` | |

@@ -234,17 +234,19 @@ impl Driver {
                         account,
                         ago,
                         body,
+                        others,
                     } = p.read(cx).model();
+                    let others: Vec<&str> = others.iter().map(|other| other.account.as_str()).collect();
                     match body {
                         Body::Lines(lines) => {
                             let lines: Vec<Value> = lines
                                 .iter()
                                 .map(|l| json!({"label": l.label, "value": l.value, "reset": l.reset}))
                                 .collect();
-                            json!({"provider": provider, "account": account, "ago": ago, "lines": lines})
+                            json!({"provider": provider, "account": account, "ago": ago, "lines": lines, "others": others})
                         }
                         Body::Reason(reason) => {
-                            json!({"provider": provider, "account": account, "ago": ago, "reason": reason})
+                            json!({"provider": provider, "account": account, "ago": ago, "reason": reason, "others": others})
                         }
                     }
                 });

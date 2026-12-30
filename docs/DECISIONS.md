@@ -4034,6 +4034,17 @@ since they basically contradict themselves". He approved both on pictures. Amend
 - **A Store app in front keeps no notification back.** Windows says `QUNS_APP` for it, and already for an open Start menu (https://github.com/flexits/HotCornersWin/issues/14), while an app that fills the screen is `QUNS_BUSY` there.
 - **Why not more of the system's**: Windows' notification takes neither our fonts nor our icons, and its sound is one of its own list. `System` stays for who wants them in the Action Center, and for who has a screen reader: GPUI cannot announce anything, so ours is
   heard but not spoken (`docs/accessibility.md`).
+## Copilot's usage, wherever he is signed in (user, 2026-12-30)
+
+"I installed copilot cli it doesn't show up the usage in wsl or the cli in new tab", and "I am authed in on wsl and it doesn't work". Of two accounts there: "why not show both?". Amends D48, AC-USE-19 and AC-USE-20. What is not marked is by the agent.
+
+- **Why there was nothing**: the reader expected the cache of the Copilot CLI one level higher than it is, found no entry, had no `gh` to ask, and the app keeps still about what is not there. Three more faults lay behind it: Copilot rewrites its config at each
+  fetch, which counted as a new sign-in and dropped the numbers; `gh` ran without the login shell's `PATH` and variables; and a reset in the past emptied an account without a word.
+- **Copilot itself is asked first**, by the server mode its own SDK uses. It answers with its own sign-in, so no token comes near zookeepr, and nothing else has to be installed. Then `gh` with the same login, then the cache. No session is started and nothing is asked of a model.
+  Not a version whose answer has the token in it (before 1.0.82).
+- **It says what is missing.** A Copilot that is there and gives no numbers has its button, and the popover says in one sentence which step failed. Where there is none at all nothing is shown, as before.
+- **Every account it knows is in the popover** **[user]**, the one in use first, each with its own numbers, and with their age where they are not of now. The rail follows the one in use alone. zookeepr never switches the account to ask, and never shows numbers under a name they do not belong to.
+- **What has no limit has no bar.** It stood there as 0 %, which reads as "nothing used" and says nothing. An account with no limit at all says so.
 
 ## An action means what was seen (agent, 2026-12-30)
 
@@ -4044,10 +4055,21 @@ row of the tree pressed last, which nothing shows, or the terminal behind a file
   row that was only pressed is none. What is gone by then is left alone; nothing else takes its place.
 - **`Close other tabs` keeps the list of that moment.** Going elsewhere before the core has answered changes neither which tabs close nor what he looks at. From a row in the panel it is about that tab's worktree.
 - **With a file in front the palette has no `Pin tab`, `Edit tab…`, `Copy path of tab`, `Move tab to worktree…` or `Restart agent`**: they are the terminal's, which he does not see.
-- **The palette goes when the worktree it was opened over does.** Its rows were about that one.
+- **What is open stays while what it is about does.** When the current worktree or the tab in front goes by itself (a removal that ends, a program that exits), the palette's list of commands and a menu of what was current close: their
+  rows were about it. The menu of a row, a tab or an environment, a step of the palette and the Edit window stay, with what was typed, unless their own thing went. Going somewhere closes them as before.
 - **Pinned tabs first is a rule of the core's model**, for every way a tab comes, moves or returns, and for a file that a build without pins wrote. An index on the other side is the nearest place, no error, as one past the end has always been.
 - **A tab opened again is in the worktree it was in.** It went by its shell's folder, so that one moved to another worktree, or whose shell stood elsewhere, came back somewhere else or in no list at all.
 - **What cannot be sent is not lost.** The Edit window stays with what was typed, and `Undo` can be done later.
+
+## Copilot is an agent (user, 2026-12-30)
+
+"also yes add copilot cli": GitHub's Copilot CLI has what the others have. The rest is by the agent, tried with 1.0.129 (`docs/research/agents.md` §2c).
+
+- **Last in the list, without a shortcut**, as OpenCode: nobody's keys move. It is called `Copilot`, as its usage is, with the same mark.
+- **Its status is its own word.** It writes OSC 7501, `done` too, and says of a question whether it is for permission or an answer. One gap: while it asks whether it may trust a folder that it does not know it says `idle`, and zookeepr does not guess from the screen.
+- **Its hook is a file of ours** beside the user's in its `hooks` folder, set up only after his yes. It says which session a tab shows after `/new` and for one typed by hand. Copilot also tells how it resumes (OSC 7577), but not for a config in another folder.
+- **What allows more never comes back**: no `--allow-…`, `--yolo` or `--autopilot`, though other agents get back what he typed. It asks once more instead. What takes access away comes back whole, or the agent is not started again. The command it reports itself for its resume is taken as it says.
+- **Its updates are those of its repository**, which its own updater reads, for every kind of install.
 ## Both side panes move with what stands beside them (user, 2026-12-30)
 
 "can you make the close pane animation for files and project view more smooth? Feels blocky". Measured on Windows before: the panel's 150 ms were 6 frames about 30 ms apart, the terminal and the tabs jumped the whole 220 px in the first of them,

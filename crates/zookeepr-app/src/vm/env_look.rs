@@ -8,7 +8,6 @@ use zookeepr_proto::model::{Choice, EnvId, Icon, parse_color, parse_icon};
 
 use super::config::servers::named;
 use super::config::{Config, same_env};
-use super::edit::{GLYPHS, glyph_named};
 use super::tree::{IconDraw, icon_draw, tint};
 
 /// The keys as the file has them, each already checked.
@@ -36,17 +35,10 @@ impl Look {
     pub fn draw(&self, swatches: &[(&str, u32)]) -> Drawn {
         Drawn {
             name: self.name.clone(),
-            icon: self.icon().and_then(|icon| draw_icon(&icon)),
+            icon: icon_draw(self.icon().as_ref(), &[]),
             tint: tint(self.color.as_deref(), swatches),
         }
     }
-}
-
-fn draw_icon(icon: &Icon) -> Option<IconDraw> {
-    icon_draw(Some(icon), &[]).or_else(|| match icon {
-        Icon::Nf(name) => glyph_named(GLYPHS.lines(), name).map(IconDraw::Glyph),
-        Icon::Image(_) | Icon::Unknown(_) => None,
-    })
 }
 
 /// A [`Look`] ready to draw.
@@ -110,7 +102,7 @@ pub(super) fn wrong(key: &str, text: &str) -> Option<&'static str> {
             Ok(Choice::Set(Icon::Image(path))) if !absolute(path.as_str()) => {
                 Some("must be the full path of a picture")
             }
-            Ok(Choice::Set(icon)) if draw_icon(&icon).is_some() => None,
+            Ok(Choice::Set(icon)) if icon_draw(Some(&icon), &[]).is_some() => None,
             _ => Some("must be a glyph such as \"md-owl\" or \"U+F03D2\", or a .png or .svg file"),
         },
     }

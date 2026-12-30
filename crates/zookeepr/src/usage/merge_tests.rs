@@ -1,5 +1,5 @@
 use zookeepr_proto::model::EnvId;
-use zookeepr_proto::usage::{AccountKey, Provider, Statusline, WinKind};
+use zookeepr_proto::usage::{AccountKey, OtherAccount, Provider, Statusline, WinKind};
 
 use crate::usage::provider::FetchError;
 use crate::usage::state::UsageState;
@@ -37,6 +37,7 @@ fn reading(source: Source, observed: i64, windows: Vec<Window>) -> Reading {
         observed_at_ms: observed,
         checked_at_ms: observed,
         retry_at_ms: None,
+        others: Vec::new(),
     }
 }
 
@@ -526,4 +527,34 @@ fn an_ok_merge_carries_no_failure_or_message() {
     new.message = Some("stale text".into());
     let merged = merge(Some(&old), new, NOW);
     assert_eq!((merged.failure, merged.message), (None, None));
+}
+
+/// The other accounts come with each answer, also with one that is an error, and lose what was reset.
+#[test]
+fn the_other_accounts_are_those_of_the_last_answer() {
+    let other = |name: &str, observed_at_ms: i64, resets_in: i64| OtherAccount {
+        account: AccountKey(name.into()),
+        account_label: name.into(),
+        plan: None,
+        windows: vec![five(5.0, resets_in)],
+        observed_at_ms,
+    };
+    let names = |r: &Reading| r.others.iter().map(|o| o.account.0.to_string()).collect::<Vec<_>>();
+    let mut old = reading(Source::CopilotCli, NOW - MIN, vec![five(1.0, MIN)]);
+    old.others = vec![other("gone", NOW, 9 * MIN)];
+    let mut new = reading(Source::CopilotCli, NOW, vec![five(1.0, 9 * MIN)]);
+    new.others = vec![other("a", NOW, MIN), other("reset", NOW, 0)];
+    let mut merged = merge(Some(&old), new, NOW);
+    assert_eq!(names(&merged), ["a"]);
+    let mut failed = error(Failure::NoSubscription, NOW);
+    failed.others = vec![other("a", NOW, MIN)];
+    assert_eq!(names(&merge(Some(&old), failed.clone(), NOW)), ["a"]);
+    assert_eq!(names(&merge(None, failed, NOW)), ["a"]);
+    // The age of their numbers is shown.
+    let mut later = merged.clone();
+    later.others[0].observed_at_ms += MIN;
+    assert!(!same_view(Some(&merged), Some(&later)));
+    assert!(!expire(&mut merged, NOW + MIN - 1));
+    assert!(expire(&mut merged, NOW + MIN));
+    assert_eq!((names(&merged), merged.windows.len()), (vec![], 1));
 }

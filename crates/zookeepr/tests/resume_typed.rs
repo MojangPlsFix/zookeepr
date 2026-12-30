@@ -107,8 +107,8 @@ fn hand_typed_agent_resumes_inside_its_shell(harness: &str, app: &str, resumed: 
     }
     .to_string_lossy()
     .into_owned();
-    // OpenCode keeps its sessions in a database.
-    let path = if harness == "opencode" {
+    // OpenCode keeps its sessions in a database, and Copilot's hook names no file.
+    let path = if matches!(harness, "opencode" | "copilot") {
         Value::Null
     } else {
         json!(file)
@@ -313,6 +313,12 @@ fn hand_typed_omp_resumes_inside_its_shell() {
 #[test]
 fn hand_typed_opencode_resumes_inside_its_shell() {
     hand_typed_agent_resumes_inside_its_shell("opencode", "opencode", &["--session", U]);
+}
+
+/// AC-RESUME-48
+#[test]
+fn hand_typed_copilot_resumes_inside_its_shell() {
+    hand_typed_agent_resumes_inside_its_shell("copilot", "copilot", &[&format!("--resume={U}")]);
 }
 
 #[test]

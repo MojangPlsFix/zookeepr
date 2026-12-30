@@ -8,6 +8,7 @@ use crate::ui::actions;
 use crate::ui::menu::{self, MenuEvent, MenuView};
 use crate::vm::keymap::{self, Focus, Route};
 use crate::vm::palette::{Mode, Palette, PaletteItem};
+use crate::vm::tabs::PAGE;
 
 /// The open menu.
 pub(super) struct OpenMenu {
@@ -80,6 +81,13 @@ impl RootView {
         self.clear_targets();
         cx.notify();
         Some(open)
+    }
+
+    /// Whether the open menu is about a thing it names, whatever is current or in front: a row, an environment or a terminal's
+    /// tab. It goes when that is not drawn any more.
+    pub(super) fn menu_has_own(&self) -> bool {
+        let tab = self.menu_tab.as_ref().is_some_and(|(_, tab)| tab != PAGE);
+        tab || self.menu_row.is_some() || self.menu_env.is_some()
     }
 
     /// Nothing is chosen for a thing of its own: what is in front is meant.

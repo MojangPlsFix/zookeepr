@@ -30,7 +30,7 @@ pub enum Arg {
 /// The options that take access away, in every harness's spelling. One that cannot be repeated whole ([`keep`]) leaves
 /// no resume at all: the agent would come back with more access than the user gave it. Environment variables in front
 /// of the command are not seen; an alias is, as the program's own arguments.
-const RESTRICTS: [&str; 49] = [
+const RESTRICTS: [&str; 59] = [
     "--disallowedTools",
     "--disallowed-tools",
     "--tools",
@@ -80,6 +80,16 @@ const RESTRICTS: [&str; 49] = [
     "--no-judge",
     "--no-spotlight",
     "--max-cost",
+    "--deny-tool",
+    "--deny-url",
+    "--available-tools",
+    "--excluded-tools",
+    "--secret-env-vars",
+    "--disable-builtin-mcps",
+    "--disable-mcp-server",
+    "--disallow-temp-dir",
+    "--no-custom-instructions",
+    "--max-ai-credits",
 ];
 /// Codex's `-c` settings that say what it may do: the first part of their key.
 const RESTRICTING_KEYS: [&str; 14] = [
@@ -117,12 +127,18 @@ const SPELLINGS: [(&str, &str); 14] = [
     ("--yolo", "--dangerously-bypass-approvals-and-sandbox"),
 ];
 /// Options that count once more with each value, so that another value of one does not stand for it.
-const ADDS_UP: [&str; 6] = [
+const ADDS_UP: [&str; 12] = [
     "--add-dir",
+    "--available-tools",
+    "--deny-tool",
+    "--deny-url",
     "--disable",
+    "--disable-mcp-server",
     "--disallowedTools",
+    "--excluded-tools",
     "--extension",
     "--hook",
+    "--secret-env-vars",
     "--trusted-extension",
 ];
 

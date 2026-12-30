@@ -509,6 +509,8 @@ pub struct RootView {
     tool_focus: FocusHandle,
     /// The panel head's `⋯`.
     menu_focus: FocusHandle,
+    /// Around everything in the panel: whether the keyboard is in it.
+    panel_focus: FocusHandle,
     /// The panel's search row.
     search_focus: FocusHandle,
     /// The chrome focus stop the open palette or dialog was opened from (the tree, a rail button, …): closing it

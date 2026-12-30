@@ -817,6 +817,7 @@ fn seen_reads_the_check_time_and_the_statusline_source() {
         observed_at_ms: T0 - 1,
         checked_at_ms: T0,
         retry_at_ms: None,
+        others: Vec::new(),
     };
     assert_eq!(
         Seen::of(&reading(Source::ClaudeStatusline)),

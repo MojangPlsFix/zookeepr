@@ -10,6 +10,7 @@ use crate::ui::motion::{Leaving, Slides};
 use crate::ui::palette::{PaletteEvent, PaletteView};
 use crate::ui::skills::SkillsEvent;
 use crate::vm::clone::Failed;
+use crate::vm::close::Subject;
 use crate::vm::closed_tabs;
 use crate::vm::conn_state::not_connected;
 use crate::vm::errors::Command as ErrorsCommand;
@@ -276,6 +277,35 @@ impl RootView {
             cx.notify();
         }
         open
+    }
+
+    /// The current worktree or the visible tab is another one: a menu and a list of the palette about the one before close, and
+    /// so does what is about something that went. The rest stays, with what was typed. True when something was closed.
+    pub(super) fn drop_moot(&mut self, cx: &mut Context<Self>) -> bool {
+        let menu = !self.menu_has_own() && self.drop_menu(cx).is_some();
+        let conn = self.session.as_ref().map(|s| s.env());
+        let gone = |subject: Subject<'_>| conn.is_some_and(|conn| conn.lacks(subject));
+        let palette = self.palette.as_ref().is_some_and(|view| {
+            let moved = self.editing.moves().is_some_and(|id| gone(Subject::Worktree(id)));
+            match view.read(cx).palette().mode() {
+                Mode::Commands | Mode::Pick(_) => true,
+                Mode::MoveToGroup => moved,
+                Mode::Text(Step::NewWorktree(source) | Step::From(source, _)) => {
+                    gone(Subject::Project(&source.project))
+                }
+                _ => false,
+            }
+        });
+        let edit = self
+            .edit_modal()
+            .is_some_and(|view| gone(view.read(cx).edit().subject()));
+        if palette {
+            self.drop_palette(cx);
+        }
+        if edit {
+            self.close_edit_modal(cx);
+        }
+        menu || palette || edit
     }
 
     /// The Agents page and the error list close for a terminal the user goes to from outside the window; the focus is

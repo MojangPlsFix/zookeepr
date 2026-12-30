@@ -617,11 +617,6 @@ impl Server {
         &self.shared.updates
     }
 
-    /// Registers the usage providers this daemon runs (the credential roots of its layout).
-    pub fn register_usage(&self, providers: crate::usage::provider::Providers) {
-        self.shared.usage.register(providers);
-    }
-
     fn drain(&mut self) {
         self.shared.hub.close_admission();
         self.shared.git.stop();

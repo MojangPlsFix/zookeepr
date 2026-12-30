@@ -7,8 +7,8 @@
 //! its core's `usage.changed` event (`fake_core::connect`).
 //!
 //! Row fields: `env`, `provider`, `account`, `fetched_at` (the check and observation time), `windows` (`key`,
-//! `label`, `used_pct`, `resets_at`), and for an error `status` and `failure` (snake case, as on the wire). A
-//! scenario's second state lives in `[[usage_b]]` rows (`s-usage-thresholds` state B).
+//! `label`, `used_pct`, `resets_at`), and for an error `status`, `failure` (snake case, as on the wire) and
+//! `message`; `others`, the provider's accounts not in use (`account`, `fetched_at`, `windows`). A scenario's second state lives in `[[usage_b]]` rows (`s-usage-thresholds` state B).
 
 use serde_json::{Value, json};
 use zookeepr_app::vm::usage::window_label;
@@ -23,6 +23,8 @@ fn kind(key: &str) -> WinKind {
         "weekly" => WinKind::Weekly,
         "monthly" => WinKind::Monthly,
         "premium" => WinKind::Bucket("AIC".into()),
+        "chat" => WinKind::Bucket("Chat".into()),
+        "completions" => WinKind::Bucket("Completions".into()),
         other => match other.strip_prefix("weekly_") {
             Some(model) => WinKind::ModelWeekly(model.into()),
             None => panic!("usage fixture: unknown window key {other:?}"),
@@ -54,12 +56,9 @@ pub fn unix_ms(stamp: &str) -> i64 {
     ((days * 86_400 + n(11..13) * 3600 + n(14..16) * 60 + n(17..19)) - offset * 60) * 1000
 }
 
-/// A fixture row as the core's reading. The row's `label` must be what the app paints for its key (AC-USAGE-06).
-fn reading(row: &toml::Table) -> Reading {
-    let text = |key: &str| row.get(key).and_then(toml::Value::as_str);
-    let fetched = text("fetched_at").map_or(0, unix_ms);
-    let windows: Vec<Value> = row
-        .get("windows")
+/// The windows of a fixture row or of one of its other accounts. A window's `label` must be what the app paints for its key (AC-USAGE-06).
+fn windows(row: &toml::Table) -> Vec<Value> {
+    row.get("windows")
         .and_then(toml::Value::as_array)
         .into_iter()
         .flatten()
@@ -84,11 +83,33 @@ fn reading(row: &toml::Table) -> Reading {
             }
             window
         })
+        .collect()
+}
+
+/// A fixture row as the core's reading.
+fn reading(row: &toml::Table) -> Reading {
+    let text = |key: &str| row.get(key).and_then(toml::Value::as_str);
+    let fetched = text("fetched_at").map_or(0, unix_ms);
+    let others: Vec<Value> = rows(row, "others")
+        .iter()
+        .map(|other| {
+            let text = |key: &str| {
+                let value = other.get(key).and_then(toml::Value::as_str);
+                value.unwrap_or_else(|| panic!("usage fixture account without {key}"))
+            };
+            json!({
+                "account": text("account"),
+                "account_label": text("account"),
+                "windows": windows(other),
+                "observed_at_ms": unix_ms(text("fetched_at")),
+            })
+        })
         .collect();
     let mut value = json!({
         "provider": text("provider").expect("usage fixture row without provider"),
         "env": text("env").expect("usage fixture row without env"),
-        "windows": windows,
+        "windows": windows(row),
+        "others": others,
         "status": text("status").unwrap_or("ok"),
         "source": "claude_oauth",
         "observed_at_ms": fetched,
@@ -100,6 +121,9 @@ fn reading(row: &toml::Table) -> Reading {
     }
     if let Some(failure) = text("failure") {
         value["failure"] = json!(failure);
+    }
+    if let Some(message) = text("message") {
+        value["message"] = json!(message);
     }
     serde_json::from_value(value).unwrap_or_else(|e| panic!("usage fixture row {row}: {e}"))
 }

@@ -33,6 +33,8 @@ macro_rules! agents {
                 /// OpenCode's mark (MIT, github.com/anomalyco/opencode). No chord: `Ctrl+Shift+6` is `Ctrl+^` to the
                 /// programs of everyone, whether they have OpenCode or not.
                 OpenCode = "opencode", "OpenCode", skill Agents, keys [];
+                /// cod-copilot, the mark of its usage too. No chord, as OpenCode.
+                Copilot = "copilot", "Copilot", skill Agents, keys [], glyph '\u{ec1e}';
             }
             $($rest)*
         }

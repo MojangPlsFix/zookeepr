@@ -241,4 +241,5 @@ composers! {
     a_message_waits_for_text_in_omps_other_composers, random_drafts_in_omps_other_shapes: "omp" as "omp", "omp_shapes.json";
     a_message_waits_for_text_in_pis_composer, random_drafts_in_pi: "pi" as "pi", "pi.json";
     a_message_waits_for_text_in_opencodes_composer, random_drafts_in_opencode: "opencode" as "opencode", "opencode.json";
+    a_message_waits_for_text_in_copilots_composer, random_drafts_in_copilot: "copilot" as "copilot", "copilot.json";
 }

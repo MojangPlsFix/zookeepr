@@ -12,6 +12,8 @@ pub(crate) mod b64;
 pub mod claude;
 pub mod codex;
 pub mod copilot;
+pub mod copilot_ask;
+pub mod copilot_files;
 mod copilot_sys;
 pub mod cred_fs;
 mod cred_fs_sys;
@@ -36,7 +38,6 @@ pub mod store;
 pub mod time;
 pub mod wire;
 
-pub use copilot_sys::provider as copilot_provider;
 pub use cred_fs_sys::StdFs;
 pub use creds_sys::{fingerprinter, signature_of};
 pub use http_sys::UreqTransport;

@@ -18,7 +18,9 @@ const EXTENSION: Mark = mark("pi", "Pi", (Hook::Extension, |roots| Some(&roots.p
 const OTHER: Mark = mark("omp", "omp", (Hook::Extension, |roots| roots.omp.as_deref()));
 const PLUGIN: Mark = mark("opencode", "OpenCode", (Hook::TuiPlugin, |roots| Some(&roots.opencode)));
 
-const ALL: &[Mark] = &[SETTINGS, TRUSTED, OTHER, EXTENSION, PLUGIN];
+const HOOKS_FILE: Mark = mark("copilot", "Copilot", (Hook::HooksFile, |roots| Some(&roots.copilot)));
+
+const ALL: &[Mark] = &[SETTINGS, TRUSTED, OTHER, EXTENSION, PLUGIN, HOOKS_FILE];
 const CLAUDE: &[Mark] = &[SETTINGS];
 const CODEX: &[Mark] = &[TRUSTED];
 
@@ -91,7 +93,7 @@ fn every_harness_gets_its_hook_once_and_loses_only_ours() {
     let theirs = "{\n  // mine\n  \"plugin\": [\"theirs\"]\n}\n";
     fs::write(roots.opencode.join(plugin::CONFIG), theirs).unwrap();
 
-    assert_eq!(done(&install_all(&roots, Os::Unix, ALL)), vec![Done::Installed; 5]);
+    assert_eq!(done(&install_all(&roots, Os::Unix, ALL)), vec![Done::Installed; 6]);
     let claude = fs::read_to_string(roots.claude.join("settings.json")).unwrap();
     assert!(
         claude.contains("// mine") && claude.contains("agent report-session claude"),
@@ -123,11 +125,11 @@ fn every_harness_gets_its_hook_once_and_loses_only_ours() {
     );
 
     // Idempotent.
-    assert_eq!(done(&install_all(&roots, Os::Unix, ALL)), vec![Done::Kept; 5]);
+    assert_eq!(done(&install_all(&roots, Os::Unix, ALL)), vec![Done::Kept; 6]);
     assert_eq!(fs::read_to_string(roots.codex.join("config.toml")).unwrap(), config);
 
     // Off: only ours goes.
-    assert_eq!(done(&remove(&roots)), vec![Done::Removed; 5]);
+    assert_eq!(done(&remove(&roots)), vec![Done::Removed; 6]);
     assert_eq!(settings_of(), theirs);
     assert!(!roots.opencode.join("plugins").exists(), "it was not there before");
     assert_eq!(
@@ -143,6 +145,45 @@ fn every_harness_gets_its_hook_once_and_loses_only_ours() {
             .contains("report-session")
     );
     assert_eq!(remove(&roots), []);
+}
+
+/// The folder of hooks is the user's too: only our file goes, and the folder when it held nothing else.
+#[test]
+fn a_file_of_hooks_stands_beside_the_users() {
+    let tmp = Scratch::new("hooks-file");
+    let roots = roots(tmp.path());
+    let ours = roots.copilot.join("hooks/zookeepr-session.json");
+    let theirs = roots.copilot.join("hooks/mine.json");
+    let only = &[HOOKS_FILE];
+    let part = || inspect(&roots, Os::Unix, &HOOKS_FILE).unwrap();
+    install_all(&roots, Os::Unix, only);
+    assert_eq!(part(), (HookPart::Current, ours.clone()));
+    let file: serde_json::Value = serde_json::from_str(&fs::read_to_string(&ours).unwrap()).unwrap();
+    let handler = &file["hooks"]["SessionStart"][0];
+    assert_eq!((&file["version"], &handler["type"]), (&1.into(), &"command".into()));
+    for (entry, os) in [("bash", Os::Unix), ("powershell", Os::Windows)] {
+        assert_eq!(handler[entry], super::super::command(&HOOKS_FILE, os), "{entry}");
+    }
+    assert_eq!(done(&remove(&roots)), [Done::Removed]);
+    assert!(!roots.copilot.join("hooks").exists());
+
+    fs::create_dir(roots.copilot.join("hooks")).unwrap();
+    fs::write(&theirs, "{}").unwrap();
+    fs::write(
+        &ours,
+        ext::text(&HOOKS_FILE).replace("report-session copilot ", "report-session copilot -old "),
+    )
+    .unwrap();
+    assert_eq!(part().0, HookPart::Outdated);
+    install_all(&roots, Os::Unix, only);
+    assert_eq!(done(&remove(&roots)), [Done::Removed]);
+    assert!(theirs.is_file() && !ours.exists());
+
+    // One of that name that is not ours is left alone.
+    fs::write(&ours, "{\"version\": 1, \"hooks\": {}}").unwrap();
+    assert!(matches!(part().0, HookPart::Failed { ours: false, .. }));
+    assert_eq!(remove(&roots), []);
+    assert!(ours.is_file());
 }
 
 /// A plugin without its entry in the settings, or an entry without its plugin, is no hook: it is offered again, and a

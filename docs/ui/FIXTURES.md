@@ -1244,6 +1244,7 @@ Arrow keys move focus only; the current choice (owl, clay) is unchanged until En
 | `s-usage-thresholds` | c3-main with two states. **A:** Claude 5-hour 79 %, Codex 5-hour 80 %, Copilot premium 89 %. **B:** Claude 90 %, Codex 100 %, Copilot 0 %. Other windows below these | 80 % / 90 % boundaries |
 | `s-usage-error` | c3-main + the Codex reading replaced by error `stale_token` with no earlier value; `hover rail.usage:codex` | Value hidden; tooltip explains ("updates the next time Codex runs", `[copy]`) |
 | `s-usage-none` | c3-main + no usage readings and every provider unavailable in wsl:Ubuntu | No usage icons in the rail |
+| `s-usage-accounts` | c3-main with two states. **A:** Copilot `octo-made-up` premium 36 %, and as its other account `mona-made-up` chat 0 %, completions 91 %, read at 12:20. **B:** Copilot in error `missing_credentials` with the message "not signed in here; run copilot login" | Rail and popover of A: 36 % alone in the rail, two blocks in the popover; B: no number, the sentence |
 
 ### 7.8 Modals and dialogs
 

@@ -1,1 +1,1 @@
-Fixed: On Windows, "Copied" only shows when the text really is on the clipboard.
+Fixed: On Windows, a copy that did not reach the clipboard is tried again, and you are told if it still fails.

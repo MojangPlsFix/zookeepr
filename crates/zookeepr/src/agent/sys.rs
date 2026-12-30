@@ -40,10 +40,10 @@ struct Search {
     installs: Vec<String>,
 }
 
-/// An installed harness, to run outside a terminal.
+/// An installed program, to run outside a terminal.
 #[derive(Clone, Debug)]
 pub struct Located {
-    harness: Harness,
+    program: String,
     target: Target,
     /// The `PATH` it was found on.
     path: String,
@@ -54,7 +54,7 @@ impl Located {
     #[cfg(all(test, unix))]
     pub(super) fn at(harness: Harness, file: &Path, path: &str) -> Located {
         Located {
-            harness,
+            program: harness.program().to_owned(),
             target: Target::Unix {
                 program: file.to_string_lossy().into_owned(),
                 shell: None,
@@ -77,21 +77,33 @@ impl Located {
         &self.path
     }
 
-    /// `<harness> <args>` itself, to be run on [`Located::path`] (for a node shebang), so no shell startup file adds
+    /// `<program> <args>` itself, to be run on [`Located::path`] (for a node shebang), so no shell startup file adds
     /// to its output.
     pub fn direct(&self, args: &[&str]) -> Vec<String> {
-        let argv = std::iter::once(self.harness.program())
+        let argv = std::iter::once(self.program.as_str())
             .chain(args.iter().copied())
             .map(str::to_owned)
             .collect();
         launch::typed_resume(argv, &self.target)
     }
 
-    /// `<harness> <args>` as an agent launch runs it: on Unix through the user's login shell.
+    /// `<program> <args>` as an agent launch runs it: on Unix through the user's login shell.
     pub fn launched(&self, args: &[&str]) -> Vec<String> {
-        let argv = self.direct(args);
+        self.launched_without(&[], args)
+    }
+
+    /// [`Located::launched`] without the variables `unset`, which that shell may set; on Windows, where there is none, the
+    /// caller leaves them out of the environment.
+    pub fn launched_without(&self, unset: &[&str], args: &[&str]) -> Vec<String> {
+        let mut argv = self.direct(args);
         match &self.target {
-            Target::Unix { shell, tail, .. } => launch::unix_wrap(shell.as_deref(), tail, argv),
+            Target::Unix { shell, tail, .. } => {
+                if !unset.is_empty() {
+                    let env = unset.iter().flat_map(|name| ["-u", *name]);
+                    argv.splice(0..0, ["env"].into_iter().chain(env).map(str::to_owned));
+                }
+                launch::unix_wrap(shell.as_deref(), tail, argv)
+            }
             Target::Windows(_) => argv,
         }
     }
@@ -193,6 +205,12 @@ impl Agents {
         self.probe.as_deref().filter(|_| self.fence.is_open())?.login_path()
     }
 
+    /// The login shell's value of `name`, one of [`crate::env::probe::vars`]; without `wait` only once it is known.
+    pub fn login_var(&self, name: &str, wait: bool) -> Option<&str> {
+        let probe = self.probe.as_deref().filter(|_| self.fence.is_open())?;
+        (wait || probe.login_done()).then(|| probe.login_var(name))?
+    }
+
     /// The `PATH` a new Windows terminal gets, unless the instance is isolated.
     pub fn terminal_path(&self) -> Option<String> {
         let fresh = self.fence.is_open().then(pty::base_env)?;
@@ -200,13 +218,13 @@ impl Agents {
         path.1.into_string().ok()
     }
 
-    /// Where `harness` is installed, if anywhere: an executable file the fence allows, found where a typed
+    /// Where `program` is installed, if anywhere: an executable file the fence allows, found where a typed
     /// command would be. A Unix one found in an install folder appends those folders to its launch's `PATH`
     /// ([`launch::unix_tail`]).
-    fn find(&self, harness: Harness, search: &Search) -> Option<Target> {
+    fn find(&self, program: &str, search: &Search) -> Option<Target> {
         let access = |file: &str| access(&self.fence, file);
         match Os::HOST {
-            Os::Unix => launch::unix_find(harness.program(), &search.path, self.skip.as_deref(), |file| {
+            Os::Unix => launch::unix_find(program, &search.path, self.skip.as_deref(), |file| {
                 access(file) == Access::Usable
             })
             .map(|program| {
@@ -219,8 +237,7 @@ impl Agents {
             }),
             Os::Windows => {
                 let read = |file: &str| std::fs::read_to_string(file).ok();
-                launch::windows_find(harness.program(), &search.path, &search.pathext, &access, &read)
-                    .map(Target::Windows)
+                launch::windows_find(program, &search.path, &search.pathext, &access, &read).map(Target::Windows)
             }
         }
     }
@@ -228,15 +245,20 @@ impl Agents {
     /// `welcome` / `core.status` `harnesses`: the harnesses installed now. Never waits for the login shell.
     pub fn harnesses(&self) -> Vec<String> {
         let search = self.search(false);
-        harness::available(|h| self.find(h, &search).is_some())
+        harness::available(|h| self.find(h.program(), &search).is_some())
     }
 
     /// Where `harness` is installed now, for a run outside a terminal (it may wait for the login shell's `PATH`).
     pub fn locate(&self, harness: Harness) -> Option<Located> {
+        self.locate_program(harness.program())
+    }
+
+    /// Where a program that need be no harness is installed, as [`Agents::locate`] looks.
+    pub fn locate_program(&self, program: &str) -> Option<Located> {
         let search = self.search(true);
         Some(Located {
-            harness,
-            target: self.find(harness, &search)?,
+            program: program.to_owned(),
+            target: self.find(program, &search)?,
             path: search.path,
         })
     }
@@ -252,7 +274,7 @@ impl Agents {
     pub fn found(&self) -> Vec<Harness> {
         let search = self.search(true);
         harness::supported()
-            .filter(|h| self.find(*h, &search).is_some())
+            .filter(|h| self.find(h.program(), &search).is_some())
             .collect()
     }
 
@@ -275,7 +297,7 @@ impl Agents {
     /// The table resume `argv` of a hand-typed `harness` session ([`launch::typed_resume`]) at the program a typed
     /// command would find; `None` when the harness is not installed.
     pub fn typed_resume(&self, harness: Harness, argv: Vec<String>) -> Option<Vec<String>> {
-        let target = self.find(harness, &self.search(true))?;
+        let target = self.find(harness.program(), &self.search(true))?;
         Some(launch::typed_resume(argv, &target))
     }
 
@@ -283,9 +305,9 @@ impl Agents {
     pub fn plan(&self, req: &Request<'_>) -> Result<Plan, LaunchError> {
         let search = self.search(true);
         let located = Located {
-            harness: req.harness,
+            program: req.harness.program().to_owned(),
             target: self
-                .find(req.harness, &search)
+                .find(req.harness.program(), &search)
                 .ok_or(LaunchError::NotFound(req.harness))?,
             path: search.path,
         };

@@ -3,7 +3,7 @@
 Demo.model = () => {
   const W = Demo.world();
   const say = Demo.say;
-  const NAMES = Object.fromEntries(["shell", "claude", "codex", "omp", "pi", "opencode"].map((kind, i) => [kind, Demo.words.harness_names[i]]));
+  const NAMES = Object.fromEntries(["shell", "claude", "codex", "omp", "pi", "opencode", "copilot"].map((kind, i) => [kind, Demo.words.harness_names[i]]));
   let serial = 0;
   const S = {
     open: true, env: "wsl", front: {}, wt: {}, tabs: {}, closed: [], folded: {}, panel: true,

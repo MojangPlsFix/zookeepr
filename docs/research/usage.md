@@ -341,6 +341,16 @@ Parsing:
 
 **Network (B), opt-in, Windows host / Linux host only (not inside WSL).** Run `gh api --hostname <host> /copilot_internal/user` with a 8 s timeout. Show it only if `response.login` matches the Copilot CLI login, or if there's no Copilot CLI login and the user enabled `copilot.poll` explicitly. In that case the `gh` login *is* the account. Errors: exit code or stderr containing 401 → "run `gh auth login`"; 403/404 → no Copilot subscription, so hide.
 
+**What the program really does (measured 2026-12-30, `@github/copilot` 1.0.129; the above is what Orca's code expects).**
+
+- **The cache is one level deeper**: `{"copilotUserCache": {"v1:<hash>": {"response": {…}, "retrievedAt": …}}}`. A reader of the top-level values finds no entry. One account can have several, for the hash covers more than the login: the newest counts.
+- **`config.json` is rewritten, unchanged, whenever it asks GitHub**, so its time says nothing about the sign-in. `loggedInUsers[]` has every account, `lastLoggedInUser` the one in use.
+- **`copilot --headless --stdio`** is the server its own SDK talks to (https://github.com/github/copilot-sdk): JSON-RPC 2.0 with `Content-Length` frames, over when its input ends. `account.getCurrentAuth` gives the account and GitHub's whole answer, from its own cache for some minutes, else by its own sign-in, which can be the
+  desktop's keyring, a variable or `gh`. `account.getQuota {"accountId": "https://<host>:<login>"}` asks for another account, answers with less, and leaves the whole in the cache. 0.2 to 1 s; the first run after an update unpacks itself and takes up to 10 s.
+- **Tokens**: `account.getAllUsers` answers with them, and up to 1.0.80 `account.getCurrentAuth` did too. From 1.0.82 it does not.
+- **Its log folder keeps the newest 50 files**, so zookeepr gives it one of its own (`--log-dir`).
+- **A business plan has `premium_interactions` with a limit and the other two `unlimited`**; the free plan has limits for `chat` and `completions` and entitlement 0 for `premium_interactions`.
+
 ### 7. Environments and WSL
 
 Input from the environment chunk is a list of `EnvHome { id, kind: Windows|Wsl{distro}|Linux, home: PathBuf /* host-accessible */, running: bool }`.

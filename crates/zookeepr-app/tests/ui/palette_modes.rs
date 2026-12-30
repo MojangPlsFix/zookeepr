@@ -533,11 +533,12 @@ fn ac_tabs_21_new_tab_chooser_rows() {
     );
 }
 
-/// AC-TABS-31: OpenCode is the last row, with a mark of its own and no shortcut until the user gives it one.
+/// AC-TABS-31, 47: OpenCode and Copilot are the last rows, with marks of their own and no shortcut until the user
+/// gives them one.
 #[test]
-fn ac_tabs_31_opencode_in_the_chooser() {
+fn ac_tabs_31_agents_without_a_shortcut_in_the_chooser() {
     case(
-        "ac_tabs_31_opencode_in_the_chooser",
+        "ac_tabs_31_agents_without_a_shortcut_in_the_chooser",
         Some("AC-TABS-31"),
         "s-new-tab-chooser",
         "layout, interact",
@@ -547,24 +548,28 @@ fn ac_tabs_31_opencode_in_the_chooser() {
                 .map(|harness| ChooserEntry { harness, on_path: true })
                 .collect();
             let keymap = Keymap::defaults();
-            let mut palette = Palette::open(Mode::Pick("New tab"), jump::harness_items(&entries, &keymap));
-            palette.select("harness:opencode");
-            let mut t = open(palette, false, no_paths);
-            assert_eq!(t.rows().last().map(String::as_str), Some("harness:opencode"));
-            let shot = t.driver.capture();
-            assert!(shot.has_id("palette.row.chord:harness:pi") && !shot.has_id("palette.row.chord:harness:opencode"));
-            t.driver.keys("enter");
-            assert_eq!(t.outcomes(), [Outcome::Run("harness:opencode".into())]);
+            let rows = ["harness:opencode", "harness:copilot"];
+            for (row, action) in rows.into_iter().zip(["tab.new_opencode", "tab.new_copilot"]) {
+                let chord = format!("palette.row.chord:{row}");
+                let mut palette = Palette::open(Mode::Pick("New tab"), jump::harness_items(&entries, &keymap));
+                palette.select(row);
+                let mut t = open(palette, false, no_paths);
+                assert!(t.rows().ends_with(&rows.map(str::to_owned)));
+                let shot = t.driver.capture();
+                assert!(shot.has_id("palette.row.chord:harness:pi") && !shot.has_id(&chord));
+                t.driver.keys("enter");
+                assert_eq!(t.outcomes(), [Outcome::Run(row.into())]);
 
-            let keys = BTreeMap::from([("tab.new_opencode".to_owned(), "Ctrl+Shift+6".to_owned())]);
-            let (bound, warnings) = Keymap::from_config(&keys, DEFAULT_KEYS.iter().map(|(id, _)| *id));
-            assert!(warnings.is_empty(), "{warnings:?}");
-            let mut t = open(
-                Palette::open(Mode::Pick("New tab"), jump::harness_items(&entries, &bound)),
-                false,
-                no_paths,
-            );
-            assert!(t.driver.capture().has_id("palette.row.chord:harness:opencode"));
+                let keys = BTreeMap::from([(action.to_owned(), "Ctrl+Shift+6".to_owned())]);
+                let (bound, warnings) = Keymap::from_config(&keys, DEFAULT_KEYS.iter().map(|(id, _)| *id));
+                assert!(warnings.is_empty(), "{warnings:?}");
+                let mut t = open(
+                    Palette::open(Mode::Pick("New tab"), jump::harness_items(&entries, &bound)),
+                    false,
+                    no_paths,
+                );
+                assert!(t.driver.capture().has_id(&chord));
+            }
         },
     );
 }

@@ -26,6 +26,7 @@ fn reading(provider: Provider) -> Reading {
         observed_at_ms: NOW,
         checked_at_ms: NOW,
         retry_at_ms: None,
+        others: Vec::new(),
     }
 }
 

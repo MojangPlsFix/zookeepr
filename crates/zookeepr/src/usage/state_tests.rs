@@ -25,6 +25,7 @@ fn claude(source: Source, pct: f32, observed: i64) -> Reading {
         observed_at_ms: observed,
         checked_at_ms: observed,
         retry_at_ms: None,
+        others: Vec::new(),
     }
 }
 

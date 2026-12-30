@@ -1,7 +1,7 @@
 //! The session hooks (D41, User decisions 2026-12-19; like Herdr TUI's `src/integration`): of the harnesses the user
 //! set up ([`super::setup`]), each environment's daemon keeps, in that environment's harness config dirs, a
 //! `SessionStart` hook (Claude Code `settings.json`, Codex `hooks.json` with its trust in `config.toml`) or an
-//! extension (omp, Pi) or a plugin (OpenCode) that runs `zookeepr agent report-session` from the terminal's own
+//! extension (omp, Pi) or a plugin (OpenCode) or a file of hooks (Copilot) that runs `zookeepr agent report-session` from the terminal's own
 //! `ZOOKEEPR_BIN_DIR`, so a hand-typed agent's session reaches the daemon of the terminal it runs in. Installed idempotently: our entry is recognised by its command and replaced only
 //! when it differs; everything else in the file stays as it was. `[resume] harness_hooks = false` removes only our
 //! entries and lets none in. Pure: [`sys`] reads and writes the files.
@@ -30,12 +30,13 @@ pub const TIMEOUT_S: u64 = 10;
 const MARK: &str = "agent report-session";
 
 /// The harness variables [`roots`] reads; the daemon takes them from the user's login environment.
-pub const CONFIG_VARS: [&str; 6] = [
+pub const CONFIG_VARS: [&str; 7] = [
     "CLAUDE_CONFIG_DIR",
     "CODEX_HOME",
     "PI_CODING_AGENT_DIR",
     "PI_CONFIG_DIR",
     "OPENCODE_CONFIG_DIR",
+    "COPILOT_HOME",
     "XDG_CONFIG_HOME",
 ];
 
@@ -52,12 +53,13 @@ pub struct Roots {
     pub omp: Option<PathBuf>,
     pub pi: PathBuf,
     pub opencode: PathBuf,
+    pub copilot: PathBuf,
 }
 
 /// Where the hooks of an instance go: an isolated instance (`ZOOKEEPR_HOME` without
 /// `ZOOKEEPR_ALLOW_REAL_HOME=1`, D52) only into its own `<h>/providers/<harness>`; otherwise the harnesses' own
 /// dirs, from the user's login environment (`var`): `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `PI_CODING_AGENT_DIR`
-/// (omp and Pi), `PI_CONFIG_DIR` (omp's dir name) and `OPENCODE_CONFIG_DIR`, else their defaults under `home`
+/// (omp and Pi), `PI_CONFIG_DIR` (omp's dir name), `OPENCODE_CONFIG_DIR` and `COPILOT_HOME`, else their defaults under `home`
 /// (OpenCode's under `XDG_CONFIG_HOME`, on Windows too).
 pub fn roots(isolated: Option<&Path>, home: &Path, var: &dyn Fn(&str) -> Option<String>) -> Roots {
     if let Some(h) = isolated {
@@ -69,6 +71,7 @@ pub fn roots(isolated: Option<&Path>, home: &Path, var: &dyn Fn(&str) -> Option<
             omp: Some(providers.join("omp").join("agent").join("extensions")),
             pi: providers.join("pi").join("agent").join("extensions"),
             opencode: providers.join("opencode"),
+            copilot: providers.join("copilot"),
         };
     }
     let dir = |name: &str| {
@@ -102,13 +105,14 @@ pub fn roots(isolated: Option<&Path>, home: &Path, var: &dyn Fn(&str) -> Option<
             let config = dir("XDG_CONFIG_HOME").unwrap_or_else(|| home.join(".config"));
             config.join("opencode")
         }),
+        copilot: dir("COPILOT_HOME").unwrap_or_else(|| home.join(".copilot")),
     }
 }
 
 /// The hook command of `harness` on `os`: the terminal's own `zookeepr` (`ZOOKEEPR_BIN_DIR`), so the hook stays
 /// the same across upgrades and always reaches the daemon of the terminal it runs in; outside a zookeepr terminal
 /// it does nothing and exits 0. Unix: POSIX sh. Windows: PowerShell (Claude Code runs it with `"shell":
-/// "powershell"`; Codex through an encoded `powershell` call any shell runs); `zookeepr.exe` inherits the hook's
+/// "powershell"`; Codex through an encoded `powershell` call any shell runs; Copilot from the `powershell` entry of its file); `zookeepr.exe` inherits the hook's
 /// stdin as it is, since piping `$input` re-encodes it (a BOM, `?` for non-ASCII under Windows PowerShell).
 pub fn command(harness: &Mark, os: Os) -> String {
     let key = harness.key;

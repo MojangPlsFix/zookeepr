@@ -281,25 +281,31 @@ fn fish_user_prompt_preserved() {
 /// kept of a cleared terminal is all of it.
 #[test]
 fn a_right_prompt_begins_no_prompt() {
-    for (shell, file, one, two) in [
+    for (shell, file, configs) in [
         (
             Shell::Zsh,
             ".zshrc",
-            "PROMPT='TOP> '\nRPROMPT=RIGHT\n",
-            "PROMPT=$'TOP%1(j.jobs.)\\n> '\nRPROMPT=RIGHT\n",
+            &[
+                "PROMPT='TOP> '\nRPROMPT=RIGHT\n",
+                "PROMPT=$'TOP%1(j.jobs.)\\n> '\nRPROMPT=RIGHT\n",
+                // As starship and oh-my-zsh themes: a command prints both.
+                "setopt promptsubst\nPROMPT='$(printf \"\\nTOP\\n> \")'\nRPROMPT='$(echo RIGHT)'\n",
+            ][..],
         ),
         (
             Shell::Fish,
             ".config/fish/config.fish",
-            "function fish_prompt; echo -n 'TOP> '; end\nfunction fish_right_prompt; echo -n RIGHT; end\n",
-            "function fish_prompt; echo TOP; echo -n '> '; end\nfunction fish_right_prompt; echo -n RIGHT; end\n",
+            &[
+                "function fish_prompt; echo -n 'TOP> '; end\nfunction fish_right_prompt; echo -n RIGHT; end\n",
+                "function fish_prompt; echo TOP; echo -n '> '; end\nfunction fish_right_prompt; echo -n RIGHT; end\n",
+            ][..],
         ),
     ] {
         let Some(path) = shell.path() else {
             shell.missing();
             continue;
         };
-        for config in [one, two] {
+        for config in configs {
             let temp = Temp::new();
             temp.write_home(file, config);
             let mut rig = Rig::start(temp, &Options::new(path.clone()));
@@ -319,12 +325,49 @@ fn a_right_prompt_begins_no_prompt() {
             let top = vt.prompt_top().unwrap().expect("the cursor stands in the prompt");
             let prompt = vt.text_from(top as usize).unwrap();
             assert!(
-                prompt.starts_with("TOP") && prompt.contains("RIGHT"),
+                prompt.trim_start().starts_with("TOP") && prompt.contains("RIGHT"),
                 "{shell:?}:\n{prompt}"
             );
             assert_eq!(prompt.matches("TOP").count(), 1, "{shell:?}:\n{prompt}");
         }
     }
+}
+
+/// AC-SHELL-10: a prompt of fish sees how each part of the last pipe ended, with a right prompt too, which sees it as well; and
+/// it is asked once for each time it is drawn.
+#[test]
+fn fish_prompts_see_the_whole_pipe() {
+    let Some(path) = Shell::Fish.path() else {
+        return Shell::Fish.missing();
+    };
+    let temp = Temp::new();
+    temp.write_home(
+        ".config/fish/config.fish",
+        "function fish_prompt; echo -n \"L$pipestatus,$status \"; end\nfunction fish_right_prompt; echo -n \"R$pipestatus,$status\"; end\n",
+    );
+    let mut rig = Rig::start(temp, &Options::new(path));
+    rig.first_prompt();
+    let out = rig.run_until("false | true | false", "R1 0 1,1");
+    assert_eq!(count(&out, "L1 0 1,1"), 1, "{:?}", String::from_utf8_lossy(&out));
+}
+
+/// The prompt of zsh runs as often as without zookeepr: it may ask git about a large repository.
+#[test]
+fn zsh_runs_the_users_prompt_once() {
+    let Some(path) = Shell::Zsh.path() else {
+        return Shell::Zsh.missing();
+    };
+    let temp = Temp::new();
+    temp.write_home(
+        ".zshrc",
+        "setopt promptsubst\nPROMPT='$(echo ran >> ~/ran; echo TOP; echo \"> \")'\nRPROMPT='$(echo RIGHT)'\n",
+    );
+    let ran = temp.home().join("ran");
+    let mut rig = Rig::start(temp, &Options::new(path));
+    rig.first_prompt();
+    rig.run("true");
+    let times = || fs::read_to_string(&ran).unwrap().lines().count();
+    assert_eq!(times(), 2);
 }
 
 /// AC-SHELL-10, pwsh on Linux (when installed).

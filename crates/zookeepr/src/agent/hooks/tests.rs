@@ -34,6 +34,7 @@ fn an_isolated_instance_only_touches_its_own_provider_roots() {
             omp: Some("/zk/providers/omp/agent/extensions".into()),
             pi: "/zk/providers/pi/agent/extensions".into(),
             opencode: "/zk/providers/opencode".into(),
+            copilot: "/zk/providers/copilot".into(),
         }
     );
 }
@@ -49,17 +50,20 @@ fn the_real_roots_follow_the_login_environment_else_the_defaults() {
             omp: Some("/home/u/.omp/agent/extensions".into()),
             pi: "/home/u/.pi/agent/extensions".into(),
             opencode: "/home/u/.config/opencode".into(),
+            copilot: "/home/u/.copilot".into(),
         }
     );
     let vars = |name: &str| match name {
         "CLAUDE_CONFIG_DIR" => Some("~/work/.claude".to_owned()),
         "CODEX_HOME" => Some("/opt/codex".to_owned()),
         "PI_CONFIG_DIR" => Some(".omp-dev".to_owned()),
+        "COPILOT_HOME" => Some("/opt/copilot".to_owned()),
         "PI_CODING_AGENT_DIR" => Some(String::new()),
         _ => None,
     };
     let custom = roots(None, Path::new("/home/u"), &vars);
     assert_eq!(custom.claude, Path::new("/home/u/work/.claude"));
+    assert_eq!(custom.copilot, Path::new("/opt/copilot"));
     assert_eq!(
         (custom.codex.as_path(), custom.codex_canonical),
         (Path::new("/opt/codex"), true)

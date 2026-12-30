@@ -9,14 +9,28 @@ use zookeepr_proto::model::EnvId;
 use zookeepr_proto::msg::{EventBody, Reply, Response};
 use zookeepr_proto::usage::UsageList;
 
-use super::Shared;
 use super::git::worktree::finish;
+use super::{Server, Shared};
+use crate::agent::sys::Agents;
 use crate::core::dispatch::{Outbound, UsageOp, done, result};
 use crate::core::list_order::List;
 use crate::ipc::clock::DaemonClock;
 use crate::ipc::conn::{ClientQueue, encode};
 use crate::ipc::hub::{ClientId, Hub};
+use crate::usage::provider::Providers;
 use crate::usage::{Host, Usage};
+
+impl Server {
+    /// Where this environment's programs are.
+    pub fn agents(&self) -> &Arc<Agents> {
+        &self.shared.agents
+    }
+
+    /// Registers the usage providers this daemon runs (the credential roots of its layout).
+    pub fn register_usage(&self, providers: Providers) {
+        self.shared.usage.register(providers);
+    }
+}
 
 /// The usage service's window on the daemon: the clock, the hub's events and the timer thread.
 struct DaemonHost {

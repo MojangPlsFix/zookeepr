@@ -271,7 +271,23 @@ scripted model server. The plugin was tried on 1.15.0, 1.17.0, 1.18.0, 1.19.6, 2
   computer). It does not do so in the usual config folder.
 - **Seen without our plugin too:** 1 sometimes drops an Enter that comes within the first second.
 
-### 2c. Options a hand-typed agent comes back with (checked 2026-12-27)
+### 2c. GitHub Copilot CLI (checked 2026-12-30)
+
+`@github/copilot` 1.0.129 (npm), run in a throwaway home without network against a local model; `copilot --help`, `copilot help environment|hooks|input|permissions`, https://docs.github.com/copilot/how-tos/copilot-cli and https://github.com/github/copilot-cli.
+
+- **Status**: OSC 7501 with `app=copilot`, by itself since 1.0.107: `working`, `done`, `idle`, `error`, `blocked` with `permission` or `question`. While it asks whether to trust the folder: `idle`.
+- **Session**: `--session-id <uuid>` opens or creates it, also after a quit before the first message. `--resume=<id>` fails for one it does not know; its value is optional, so it stands in the same word. `--continue` takes the latest of the repository.
+- **Resume report**: OSC 7577 `copilot --resume=<id>` with its permission options, since 1.0.119, after the first message; not with a `COPILOT_HOME`, nor with `--sandbox`.
+- **Prompt**: `-i`, `--interactive <prompt>`; there is no operand. A prompt that looks like an option has to stand in the same word.
+- **Hook**: every `*.json` in `<config>/hooks`, `{"version": 1, "hooks": {"SessionStart": [{"type": "command", "bash": …, "powershell": …, "timeoutSec": …}]}}`. With the event in Pascal case the input has Claude Code's names (`hook_event_name`, `session_id`, `source`), without a transcript. It runs at the first message of a session, not when one is only opened; `source` is `new` or `resume`. It inherits the terminal's variables.
+- **A Copilot in the shell of another**: that shell has `COPILOT_AGENT_SESSION_ID`, the outer session, and the hooks of the inner one inherit it.
+- **Folders**: `$COPILOT_HOME`, else `~/.copilot`; cache `$COPILOT_CACHE_HOME`, else `$XDG_CACHE_HOME/copilot`, `~/.cache/copilot` or `%LOCALAPPDATA%\copilot`. Skills also from `~/.agents/skills`.
+- **Images**: a pasted path of an image is attached (`copilot help input`; not tried).
+- **Updates**: `copilot update` asks nothing and reads `api.github.com/repos/github/copilot-cli/releases/latest` for npm and standalone alike (its program text); `tag_name` is `v<version>`. By itself it also downloads newer versions into its cache and runs those.
+- **`--version`**: `GitHub Copilot CLI 1.0.129.`
+- **Installs**: npm (a node entry, `npm-loader.js`; a `.cmd` on Windows), winget and its own script (one program file).
+
+### 2d. Options a hand-typed agent comes back with (checked 2026-12-27)
 
 The table is `Spec::options` in `crates/zookeepr/src/agent/harness/<name>.rs`: model, effort, profile, added folders and
 permission settings (restrictions too, since leaving one out would give more access than was typed). Sources:
@@ -283,6 +299,7 @@ permission settings (restrictions too, since leaving one out would give more acc
 | omp | `omp --help` of 19.8.14 |
 | Pi | [`docs/cli.md`](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/cli.md) and `src/cli/args.ts` |
 | OpenCode | 1: [CLI docs](https://opencode.ai/docs/cli/); 2: [`commands.ts`](https://github.com/anomalyco/opencode/blob/v2/packages/cli/src/commands/commands.ts), whose interface takes no `--model` |
+| Copilot | `copilot --help` of 1.0.129. What takes a value or none (`--resume`, `--allow-tool`) is not listed, since its next word may be an option |
 
 Seen on Linux: Claude Code's native program and omp under `bun` keep their arguments in `/proc/<pid>/cmdline`. omp
 (19.4.1), Pi (1.7.0) and Codex (0.176.0, not on Windows) also report how to resume themselves over OSC 7577, which

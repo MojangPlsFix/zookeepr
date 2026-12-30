@@ -54,6 +54,7 @@ pub fn reading(windows: Vec<Window>, env: &EnvId, now_ms: i64) -> Option<Reading
         observed_at_ms: now_ms,
         checked_at_ms: now_ms,
         retry_at_ms: None,
+        others: Vec::new(),
     })
 }
 

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>zookeepr · Agents run wild. You hold the keys.</title>
-<meta name="description" content="Agents run wild. You hold the keys. Run Claude Code, Codex, omp, Pi and OpenCode side by side on Windows, in WSL and on your servers, and see which one needs you.">
+<meta name="description" content="Agents run wild. You hold the keys. Run Claude Code, Codex, omp, Pi, OpenCode and Copilot side by side on Windows, in WSL and on your servers, and see which one needs you.">
 <meta name="theme-color" content="#000000">
 <meta property="og:title" content="zookeepr">
 <meta property="og:description" content="Agents run wild. You hold the keys. A terminal multiplexer for coding agents on Windows, in WSL, on Linux and on your servers over SSH.">
@@ -43,6 +43,7 @@
 <symbol id="i-check" viewBox="0 0 256 256"><path d="M239 42Q242 40 246 40Q251 40 253 42Q256 46 256 50Q256 54 253 56L86 214Q83 216 79 216Q74 216 71 214L3 146Q0 142 0 138Q0 134 3 131Q6 128 10 128Q14 128 17 130L79 194L239 42Z"/></symbol>
 <symbol id="i-shell" viewBox="0 0 256 256"><path d="M210 0H46Q26 0 13 13Q0 26 0 46V210Q0 230 13 243Q26 256 46 256H210Q230 256 243 243Q256 230 256 210V46Q256 26 243 13Q230 0 210 0ZM238 210Q238 222 230 230Q222 238 210 238H46Q34 238 26 230Q18 222 18 210V46Q18 34 26 26Q34 18 46 18H210Q222 18 230 26Q238 34 238 46V210ZM108 144L52 198Q50 202 46 202Q42 202 39 199Q36 196 36 192Q36 188 39 186L88 137L39 89Q36 86 36 82Q36 78 39 76Q42 74 46 74Q50 74 52 76L106 131Q110 134 110 137Q110 141 106 144H108ZM220 192Q220 196 217 199Q214 202 210 202H119Q116 202 112 199Q110 196 110 192Q110 188 112 186Q115 183 119 183H210Q214 183 217 186Q220 189 220 192Z"/></symbol>
 <symbol id="i-github" viewBox="0 0 16 16"><path d="M6.766 11.328c-2.063-.25-3.516-1.734-3.516-3.656 0-.781.281-1.625.75-2.188-.203-.515-.172-1.609.063-2.062.625-.078 1.468.25 1.968.703.594-.187 1.219-.281 1.985-.281.765 0 1.39.094 1.953.265.484-.437 1.344-.765 1.969-.687.218.422.25 1.515.046 2.047.5.593.766 1.39.766 2.203 0 1.922-1.453 3.375-3.547 3.64.531.344.89 1.094.89 1.954v1.625c0 .468.391.734.86.547C13.781 14.359 16 11.53 16 8.03 16 3.61 12.406 0 7.984 0 3.563 0 0 3.61 0 8.031a7.88 7.88 0 0 0 5.172 7.422c.422.156.828-.125.828-.547v-1.25c-.219.094-.5.156-.75.156-1.031 0-1.64-.562-2.078-1.609-.172-.422-.36-.672-.719-.719-.187-.015-.25-.093-.25-.187 0-.188.313-.328.625-.328.453 0 .844.281 1.25.86.313.452.64.655 1.031.655s.641-.14 1-.5c.266-.265.47-.5.657-.656"/></symbol>
+<symbol id="i-copilot" viewBox="0 0 256 256"><path d="M100 144Q105 144 108 148Q112 152 112 156V180Q112 184 108 188Q105 192 100 192Q94 192 91 188Q88 184 88 180V156Q88 152 91 148Q94 144 100 144ZM156 144Q162 144 165 148Q168 152 168 156V180Q168 184 165 188Q162 192 156 192Q151 192 148 188Q144 184 144 180V156Q144 152 148 148Q151 144 156 144ZM130 28Q145 12 178 17Q207 19 221 36Q232 51 232 76Q232 92 228 103Q229 106 230 112V116Q240 120 248 130Q255 141 256 150V180Q256 185 246 194Q236 204 220 214Q200 226 179 232Q154 240 128 240Q102 240 78 232Q56 226 38 216Q21 206 11 196Q1 186 0 180V149Q1 140 8 130Q16 120 26 116V112Q28 105 28 103Q24 92 24 76Q24 51 35 36Q49 19 78 17Q111 12 126 28L128 31L130 28ZM128 100Q125 107 120 112Q104 128 76 128Q59 128 48 124V125V194Q52 197 63 202Q78 208 92 211Q112 216 128 216Q144 216 164 211Q178 208 192 202Q204 197 208 194V125V124Q197 128 180 128Q152 128 136 112Q131 107 128 100ZM108 45Q102 38 81 40Q61 42 54 52Q48 58 48 76Q48 92 53 98Q58 104 76 104Q94 104 102 96Q110 88 112 70Q114 52 108 45ZM175 40Q154 38 148 45Q142 52 144 70Q146 88 154 96Q162 104 180 104Q198 104 203 98Q208 92 208 76Q208 58 202 50Q195 42 175 40Z"/></symbol>
 <symbol id="i-opencode" viewBox="0 0 2048 2048"><path fill-rule="evenodd" d="M320 144H1728V1904H320ZM672 496V1552H1376V496Z"/><path fill-opacity="0.4" d="M672 848H1376V1552H672Z"/></symbol>
 </svg>
 
@@ -58,7 +59,7 @@
   <div class="wrap">
     <h1 id="title">See which agent needs you.</h1>
     <p class="tagline">A terminal multiplexer for coding agents.</p>
-    <p class="lede">Claude Code, Codex, omp, Pi and OpenCode in real terminals, on Windows, in WSL and on your servers.</p>
+    <p class="lede">Claude Code, Codex, omp, Pi, OpenCode and Copilot in real terminals, on Windows, in WSL and on your servers.</p>
     <div class="install" id="install">
       <div class="install-tabs" role="tablist" aria-label="Install">
         <button type="button" role="tab" id="tab-win" aria-controls="cmd-win" aria-selected="true" data-os="win"><svg class="i" aria-hidden="true"><use href="#i-env-windows"/></svg>Windows</button>
@@ -133,6 +134,7 @@
       <li><svg class="i" aria-hidden="true"><use href="#i-omp"/></svg>omp</li>
       <li><svg class="i" aria-hidden="true"><use href="#i-pi"/></svg>Pi</li>
       <li><svg class="i" aria-hidden="true"><use href="#i-opencode"/></svg>OpenCode</li>
+      <li><svg class="i" aria-hidden="true"><use href="#i-copilot"/></svg>Copilot</li>
     </ul>
   </div>
 </section>
