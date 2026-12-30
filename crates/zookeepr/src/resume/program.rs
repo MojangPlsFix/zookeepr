@@ -105,6 +105,9 @@ pub struct Record {
     pub reported_cwd: Option<String>,
     /// The owner's directory when the report was accepted.
     pub owner_cwd: Option<String>,
+    /// The options its harness gives it on a resume, by its own command line; `None`: it is no known one, or cannot be read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub options: Option<Vec<String>>,
     /// When the owner was first seen gone (wall ms).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gone_since: Option<u64>,
@@ -207,6 +210,7 @@ impl Programs {
                 argv,
                 reported_cwd: cwd,
                 owner_cwd,
+                options: None,
                 gone_since: None,
             }),
             _ => None,
@@ -227,6 +231,14 @@ impl Programs {
             },
         );
         true
+    }
+
+    /// The program that reported as `pid` runs with `options`.
+    pub fn runs_with(&mut self, pid: u32, options: impl FnOnce(&Record) -> Option<Vec<String>>) {
+        let word = self.words.get_mut(&pid);
+        if let Some(record) = word.and_then(|word| word.record.as_mut()) {
+            record.options = options(record);
+        }
     }
 
     /// The record a loss resumes: of records whose owners are related, the ancestor's; else the newest.

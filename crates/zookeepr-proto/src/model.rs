@@ -460,6 +460,8 @@ pub enum TermKind {
 /// `stopped{reason}` of an agent tab whose harness its core does not support, told in place of the record's state, which
 /// stays as it was.
 pub const HARNESS_UNSUPPORTED: &str = "harness_unsupported";
+/// `stopped{reason}` of an agent tab that would come back with more access than it had.
+pub const RESTRICTION_LOST: &str = "restriction_lost";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]

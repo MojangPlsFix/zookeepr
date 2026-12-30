@@ -280,7 +280,9 @@ fn a_command_that_cannot_be_read_is_not_taken_for_one_without_options() {
                 .unwrap()
                 .contains("cannot be read")
         );
-        assert!(repeated(Harness::Codex, &s(unread), &folders).is_empty());
+        let again = repeated(Harness::Codex, &s(unread), &folders);
+        // A tab opened again has no command when there was nothing to repeat.
+        assert_eq!(again.is_ok(), unread.is_empty(), "{unread:?}");
     }
     let lost = read(&["codex", "--sandbox", "sk-1", "--model", "m"]);
     assert_eq!(unrepeatable(lost.as_deref()), Some(LOST));
@@ -298,12 +300,18 @@ fn a_reported_command_gets_the_options_it_does_not_name() {
             &["--sandbox", "read-only", "-m", "m"][..],
             Some(&["/x/codex", "resume", "u", "--sandbox", "read-only", "-m", "m"][..]),
         ),
-        // Its own word counts, however it is spelled.
+        // Its own word counts, however it is spelled, unless it allows more than the agent was started with.
         (
             Harness::Codex,
-            &["codex", "resume", "u", "-sworkspace-write", "--model=n"],
-            &["--sandbox", "read-only", "-m", "m", "-a", "never"],
-            Some(&["codex", "resume", "u", "-sworkspace-write", "--model=n", "-a", "never"]),
+            &["codex", "resume", "u", "-sread-only", "--model=n"],
+            &["--sandbox", "workspace-write", "-m", "m", "-a", "never"],
+            Some(&["codex", "resume", "u", "-sread-only", "--model=n", "-a", "never"]),
+        ),
+        (
+            Harness::Codex,
+            &["codex", "resume", "u", "-sworkspace-write", "-a", "never"],
+            &["--sandbox", "read-only"],
+            Some(&["codex", "resume", "u", "--sandbox", "read-only"]),
         ),
         // Settings and what adds up are told apart by what they say.
         (
@@ -389,4 +397,118 @@ fn a_restriction_is_lost_when_the_command_does_not_name_it() {
         &["--model", "m", "-c", "model_reasoning_effort=high"],
         &["resume", "u"]
     ));
+}
+
+/// AC-RESUME-49: Copilot reports each value of an option by itself; the tab asks for no value twice, so its command does not
+/// grow with each comeback, and a value that is missing is added alone.
+#[test]
+fn a_value_that_the_command_names_is_not_added_again() {
+    let had = [
+        "--deny-tool",
+        "shell(git push)",
+        "write(.env)",
+        "--deny-url=a.b",
+        "--deny-tool=write(.env)",
+    ];
+    let named = [
+        "--resume=u",
+        "--deny-url=a.b",
+        "--deny-tool=write(.env)",
+        "--deny-tool=shell(git push)",
+    ];
+    let own = |args: &[&str]| s(&[&["copilot"], args].concat());
+    assert_eq!(added(Harness::Copilot, &own(&named), &s(&had)), Some(own(&named)));
+    assert!(!loses_restriction(Harness::Copilot, &s(&had), &s(&named)));
+    let fewer = &named[..3];
+    assert!(loses_restriction(Harness::Copilot, &s(&had), &s(fewer)));
+    let want = [fewer, &["--deny-tool", "shell(git push)"]].concat();
+    assert_eq!(added(Harness::Copilot, &own(fewer), &s(&had)), Some(own(&want)));
+    let bare = ["--resume=u"];
+    let want = [
+        &bare[..],
+        &["--deny-tool", "shell(git push)", "write(.env)", "--deny-url=a.b"],
+    ]
+    .concat();
+    assert_eq!(added(Harness::Copilot, &own(&bare), &s(&had)), Some(own(&want)));
+    assert!(loses_restriction(Harness::Copilot, &s(&[RESTRICTION_LOST]), &s(&named)));
+}
+
+/// AC-RESUME-49: what a program allows beyond what it was started with was for one session, in whichever spelling.
+#[test]
+fn what_a_reported_command_allows_more_does_not_come_back() {
+    for (harness, reported, kept, want) in [
+        (
+            Harness::Copilot,
+            &[
+                "--resume=u",
+                "--allow-all-tools",
+                "--allow-all-paths",
+                "--allow-all-urls",
+                "--allow-tool=shell(git:*)",
+                "--allow-url",
+                "a.b",
+                "c.d",
+                "--no-sandbox",
+                "--enable-mcp-server",
+                "x",
+                "--deny-tool=write",
+                "--add-dir=/a",
+            ][..],
+            &[][..],
+            &["--resume=u", "--deny-tool=write"][..],
+        ),
+        (
+            Harness::Copilot,
+            &["--resume=u", "--add-dir=/a"],
+            &["--add-dir", "/a"],
+            &["--resume=u", "--add-dir", "/a"],
+        ),
+        // What its user started it with is his own.
+        (
+            Harness::Codex,
+            &["resume", "u", "--yolo"],
+            &["--yolo"],
+            &["resume", "u", "--yolo"],
+        ),
+        (Harness::Codex, &["resume", "u", "--yolo"], &[], &["resume", "u"]),
+        (
+            Harness::Codex,
+            &["resume", "u", "-sdanger-full-access", "-a", "on-request"],
+            &[],
+            &["resume", "u", "-a", "on-request"],
+        ),
+        (
+            Harness::Claude,
+            &["--resume", "u", "--permission-mode", "bypassPermissions"],
+            &["--permission-mode", "plan"],
+            &["--resume", "u", "--permission-mode", "plan"],
+        ),
+        (
+            Harness::Omp,
+            &["--resume=u", "--auto-approve", "--approval-mode=yolo"],
+            &[],
+            &["--resume=u"],
+        ),
+        (Harness::Pi, &["--session", "f", "-a"], &[], &["--session", "f"]),
+        (
+            Harness::OpenCode,
+            &["--session", "u", "--auto"],
+            &[],
+            &["--session", "u"],
+        ),
+        // The value of another option is no option, nor is what stands behind `--`.
+        (
+            Harness::Pi,
+            &["--name", "--approve", "--", "--approve"],
+            &[],
+            &["--name", "--approve", "--", "--approve"],
+        ),
+    ] {
+        let own = |args: &[&str]| s(&[&[harness.key()], args].concat());
+        assert_eq!(
+            added(harness, &own(reported), &s(kept)),
+            Some(own(want)),
+            "{reported:?}"
+        );
+    }
 }

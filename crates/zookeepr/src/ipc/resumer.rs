@@ -18,9 +18,9 @@ use std::thread;
 
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::ids::TerminalId;
-use zookeepr_proto::model::{Retry, TermKind, TermState, TerminalRec, TypedAgent};
+use zookeepr_proto::model::{Retry, TermKind, TermState, TerminalRec};
 use zookeepr_proto::msg::{TerminalInfo, TerminalNew};
-use zookeepr_proto::terminal::{command_note, restriction_note, unsupported_note};
+use zookeepr_proto::terminal::command_note;
 
 use super::clock::DaemonClock;
 use super::hub::Hub;
@@ -84,20 +84,11 @@ struct Launched {
     harness: Option<Harness>,
 }
 
-/// What a shell says that comes back without the agent `typed`: its harness is no longer supported, or a restriction
-/// would be gone.
-fn left_out(typed: Option<TypedAgent>) -> Option<String> {
-    let typed = typed?;
-    match Harness::from_key(&typed.harness) {
-        None => Some(unsupported_note(&no_longer(&typed.harness))),
-        Some(harness) => options::restriction_lost(&typed.options).then(|| restriction_note(harness.name())),
-    }
-}
-
 /// Why `rec` stays stopped, for `reason` of [`plan`].
 fn told(rec: &TerminalRec, reason: &str) -> String {
     match &rec.kind {
         TermKind::Agent { harness, .. } if reason == plan::HARNESS_UNSUPPORTED => no_longer(harness),
+        _ if reason == plan::RESTRICTION_LOST => returns::kept_from(rec).unwrap_or(options::LOST).to_owned(),
         _ => reason.to_owned(),
     }
 }
@@ -556,7 +547,11 @@ impl Resumer {
         let agent = respawn.is_agent();
         let mut run = Resumed::default();
         let (cwd, argv, note) = match respawn {
-            Respawn::Shell { cwd } => (cwd, Vec::new(), left_out(rec.typed_agent.take())),
+            Respawn::Shell { cwd } => {
+                let note = returns::left_out(shared, &rec);
+                rec.typed_agent = None;
+                (cwd, Vec::new(), note)
+            }
             Respawn::Command { cwd, command } => (cwd, Vec::new(), Some(command_note(&command))),
             Respawn::Typed { harness, argv, cwd } => {
                 // A session whose transcript is gone has nothing to resume: the shell forgets it.
@@ -610,7 +605,7 @@ impl Resumer {
                 };
                 let fresh = matches!(kind, Kind::New { .. });
                 let injected = launch_settings(harness, &settings.usage.claude, Some(cwd.as_str()));
-                let flags = options_again(harness, &rec.argv, &cwd, fresh);
+                let flags = options_again(harness, &rec.argv, &cwd, fresh).map_err(ErrorBody::bad_request)?;
                 let launch = shared.agents.plan(&Request {
                     harness,
                     kind,

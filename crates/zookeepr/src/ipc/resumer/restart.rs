@@ -22,10 +22,16 @@ use crate::resume::sched::Lane;
 use crate::term::control::Ends;
 
 /// The options that the agent tab launched with `argv` comes back with in `cwd`, by the rules of one typed by hand; in a new
-/// session (`fresh`) all of them when it was started with nothing but flags.
-pub(super) fn options_again(harness: Harness, argv: &[String], cwd: &str, fresh: bool) -> Vec<String> {
+/// session (`fresh`) all of them when it was started with nothing but flags. An error, and no start, where a restriction would
+/// be gone.
+pub(super) fn options_again(
+    harness: Harness,
+    argv: &[String],
+    cwd: &str,
+    fresh: bool,
+) -> Result<Vec<String>, &'static str> {
     if let Some(flags) = start_flags(harness, argv).filter(|_| fresh) {
-        return flags.to_vec();
+        return Ok(flags.to_vec());
     }
     let is_dir = |folder: &str| Path::new(&from_cwd(cwd, folder)).is_dir();
     options::repeated(harness, argv, &is_dir)
@@ -50,7 +56,7 @@ impl Resumer {
                 .rec(id)
                 .filter(|rec| matches!(rec.kind, TermKind::Agent { .. }));
             if let Some(why) = rec.and_then(|rec| refusal(shared, &rec)) {
-                return Err(stays(why).with_hint(format!("zookeepr agent resume {id} starts it without its options")));
+                return Err(stays(why).with_hint("start a new one with its options"));
             }
             return self.resume_one(shared, id);
         }

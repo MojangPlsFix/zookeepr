@@ -3907,12 +3907,12 @@ should stay so"). What is not marked is by the agent.
 - **It asks if the agent works or waits** **[user]**, and if something runs in the background of the shell it was typed into, which would end too. The core decides that, since it knows last.
 - **An agent tab keeps the options it was started with**, by the rules of an agent typed by hand (2026-12-27), and so on every resume, not only here: until now a tab that `agent spawn` started with
   `--model` or a restriction of its tools came back without them. Where a restriction cannot be repeated whole, a restart is refused instead of giving the agent more access; what comes back after a restart
-  of the PC does so without the options, as before.
+  of the PC did so without the options. Since 2026-12-30 it does not come back at all then, and says so ("A restriction never goes without a word").
   - (agent, 2026-12-30, first review of alpha 8) **In whichever way the session is named**: by its id, by the file of the one shown since `/resume` (Pi, omp), in a new session in place of one that is gone, in a closed tab opened again, and by an
-    OSC 7577 command. That command is run as reported, with the options of the tab's launch behind it that it does not name itself; its own word on one counts. A command of another program cannot take them: with a restriction among them the tab
+    OSC 7577 command. That command is run as reported, with the options of the tab's launch behind it that it does not name itself; its own word on one counts, unless it allows more. A command of another program cannot take them: with a restriction among them the tab
     comes back by its harness's own resume.
-  - **A command that cannot be read counts as a restriction that cannot be repeated**: nobody knows what it held. npm's `.cmd` and `.bat` on Windows are read. One typed by hand is read from its process at that moment, also behind an OSC 7577
-    command, which still comes back by its own words after a restart of the PC: where those leave a restriction out, `Restart agent` is refused.
+  - **A command that cannot be read counts as a restriction that cannot be repeated**: nobody knows what it held. npm's `.cmd` and `.bat` on Windows are read. One typed by hand is read from its process, also behind an OSC 7577
+    command, which gets the restrictions it leaves out from there. Where the command line holds nothing any more, what the agent told of itself counts in the same way.
   - `Update and resume` ends such an agent as little as one without a session, and the Agents page says that it keeps running as it is because its limits cannot be set again.
 - **A command ended** **[user]**: a notification with the command, how long it ran and whether it worked. On at first, since he picked it, with rules that keep it rare: only a command he typed himself, that ran
   for 30 s or longer, in a tab he is not looking at (the rule of D30); none for one he stopped with `Ctrl+C`, for what an agent or a program started, or in a shell without the integration. The core decides, and says it
@@ -4080,7 +4080,7 @@ row of the tree pressed last, which nothing shows, or the terminal behind a file
 - **Last in the list, without a shortcut**, as OpenCode: nobody's keys move. It is called `Copilot`, as its usage is, with the same mark.
 - **Its status is its own word.** It writes OSC 7501, `done` too, and says of a question whether it is for permission or an answer. One gap: while it asks whether it may trust a folder that it does not know it says `idle`, and zookeepr does not guess from the screen.
 - **Its hook is a file of ours** beside the user's in its `hooks` folder, set up only after his yes. It says which session a tab shows after `/new` and for one typed by hand. Copilot also tells how it resumes (OSC 7577), but not for a config in another folder.
-- **What allows more never comes back**: no `--allow-…`, `--yolo` or `--autopilot`, though other agents get back what he typed. It asks once more instead. What takes access away comes back whole, or the agent is not started again. The command it reports itself for its resume is taken as it says.
+- **What gives more access never comes back by itself**: no `--allow-…`, `--yolo` or `--autopilot`, also when the command it reports for its own resume names it, as it does with what was allowed "for this session". It asks once more instead. What takes access away comes back whole, or the agent is not started again.
 - **Its updates are those of its repository**, which its own updater reads, for every kind of install.
 ## Both side panes move with what stands beside them (user, 2026-12-30)
 
@@ -4098,6 +4098,16 @@ and the sidebar of the files had no movement at all. Amends "Minimal slides" and
 - **In the strip the worktree's name grows as the panel goes**, and the button of the files goes from the sidebar's edge to its place beside the caption buttons, which stand still.
 - **In the rail the search button comes down from the top as the panel goes**, and the environments move along with it by the panel's own progress; before, they dropped at once. A click hits what is seen there in every frame.
 
+## A restriction never goes without a word (Main and agent, 2026-12-30)
+
+Found by the review of Copilot: a tab with six deny rules had none of them after a few comebacks and one restart of the PC. Copilot names every rule by itself, zookeepr took them for others and added its own again each time, until they were too many to
+repeat; then all were left out in silence. Amends "An agent typed by hand comes back with its options" and "Restart agent". It holds for every agent of the table.
+
+- **Values are compared one by one**, so a rule that is named is not added again, and the command stays as it is.
+- **An agent tab whose restrictions cannot be repeated whole does not come back without them**: too many, one that reads like a key, or a command that nobody can read. The tab stays, says so, and offers a shell. Before, only `Restart agent` was refused, while a restart of the PC started it with more access. A closed tab says it when it is opened again.
+- **One typed by hand keeps them behind the command it reports** (OSC 7577). zookeepr reads the options of the program that reports, once, when it does, and keeps them beside that command in the same private file; so it needs no hook. Where they cannot be repeated the shell comes back alone and says so.
+- **What a reported command allows beyond that was for one session** and is taken out: `--allow-…`, `--yolo` and the like, added folders, and a sandbox, an approval or a permission mode looser than the one the agent was started with. What its user typed at the start comes back as before, where the table lists it.
+- **Not seen**: what stands in environment variables or in a program's own settings, as before.
 ## Windows finds the text cursor (user, 2026-12-30)
 
 "When I openup windows + v for clipboard manager the manager opens on some other monitor. In windows terminal this works just fine." zookeepr draws its cursor itself and told Windows of it only while an input method composed. How is by the agent.

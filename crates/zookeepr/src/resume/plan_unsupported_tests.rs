@@ -15,6 +15,7 @@ fn an_unsupported_agent_is_left_as_it_is() {
         argv: vec!["codex".into(), "resume".into(), V.into()],
         cwd: None,
         owner_cwd: None,
+        options: None,
     };
     world.reported = vec![(id(1), command)];
     for tab in &records[..2] {

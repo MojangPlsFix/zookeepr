@@ -62,6 +62,11 @@ pub fn sys_process_cwd(pid: u32) -> Option<String> {
         .and_then(|cwd| cwd.into_os_string().into_string().ok())
 }
 
+/// What process `pid` runs.
+pub fn sys_process_command(pid: u32) -> Option<Foreground> {
+    read_process(Path::new("/proc"), pid).ok()
+}
+
 /// Process `pid` as `<proc>/<pid>/{comm,cmdline,cwd}` describes it.
 pub(super) fn read_process(proc: &Path, pid: u32) -> io::Result<Foreground> {
     let dir = proc.join(pid.to_string());

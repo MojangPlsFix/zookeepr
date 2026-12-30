@@ -15,6 +15,7 @@ use windows_sys::Win32::System::Threading::{
 
 use super::foreground::{basic_info, open, read_process};
 use super::{owned, raw};
+use crate::pty::Foreground;
 use crate::resume::program::{Identity, Proc};
 
 /// The SID string of the user `process` runs as.
@@ -95,6 +96,11 @@ pub fn sys_process(pid: u32) -> Proc {
         parent: u32::try_from(basic.InheritedFromUniqueProcessId).unwrap_or(0),
         user,
     }
+}
+
+/// What process `pid` runs, from its PEB.
+pub fn sys_process_command(pid: u32) -> Option<Foreground> {
+    read_process(pid).ok()
 }
 
 /// `pid`'s working directory, from its PEB.

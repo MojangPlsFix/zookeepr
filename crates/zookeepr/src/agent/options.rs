@@ -4,7 +4,7 @@
 //! list and anything that looks like a secret are left out, without an error. Pure.
 
 use super::harness::Harness;
-use super::launch::unwrapped;
+use super::launch::{start_flags, unwrapped};
 
 /// What an option of a harness's command line is worth on a resume, and the values it takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,7 +30,7 @@ pub enum Arg {
 /// The options that take access away, in every harness's spelling. One that cannot be repeated whole ([`keep`]) leaves
 /// no resume at all: the agent would come back with more access than the user gave it. Environment variables in front
 /// of the command are not seen; an alias is, as the program's own arguments.
-const RESTRICTS: [&str; 59] = [
+const RESTRICTS: [&str; 62] = [
     "--disallowedTools",
     "--disallowed-tools",
     "--tools",
@@ -72,8 +72,10 @@ const RESTRICTS: [&str; 59] = [
     "--disable-slash-commands",
     "--no-chrome",
     "--no-skills",
+    "-ns",
     "--no-rules",
     "--no-context-files",
+    "-nc",
     "--no-lsp",
     "--no-pty",
     "--offline",
@@ -90,7 +92,62 @@ const RESTRICTS: [&str; 59] = [
     "--disallow-temp-dir",
     "--no-custom-instructions",
     "--max-ai-credits",
+    "--additional-content-exclusion-policies",
 ];
+/// The options that give more access, in every harness's spelling. A program that reports how it is resumed names what its
+/// user allowed for one session among them; only what the agent was started with comes back ([`added`]).
+const GRANTS: [(&str, Grant); 26] = [
+    ("--allow-all", Grant::Switch),
+    ("--allow-all-tools", Grant::Switch),
+    ("--allow-all-paths", Grant::Switch),
+    ("--allow-all-urls", Grant::Switch),
+    ("--allow-all-mcp-server-instructions", Grant::Switch),
+    ("--autopilot", Grant::Switch),
+    ("--no-sandbox", Grant::Switch),
+    ("--yolo", Grant::Switch),
+    ("--dangerously-bypass-approvals-and-sandbox", Grant::Switch),
+    ("--dangerously-skip-permissions", Grant::Switch),
+    ("--allow-dangerously-skip-permissions", Grant::Switch),
+    ("--full-auto", Grant::Switch),
+    ("--approve-for-me", Grant::Switch),
+    ("--auto-approve", Grant::Switch),
+    ("--auto", Grant::Switch),
+    ("--approve", Grant::Switch),
+    ("--allow-tool", Grant::Values),
+    ("--allow-url", Grant::Values),
+    ("--allowedTools", Grant::Values),
+    ("--allowed-tools", Grant::Values),
+    ("--add-dir", Grant::Values),
+    ("--enable-mcp-server", Grant::Value),
+    (
+        "--sandbox",
+        Grant::Level(&["read-only", "workspace-write"], &["danger-full-access"]),
+    ),
+    (
+        "--ask-for-approval",
+        Grant::Level(&["untrusted", "on-failure", "on-request"], &["never"]),
+    ),
+    (
+        "--permission-mode",
+        Grant::Level(
+            &["plan", "manual", "default"],
+            &["acceptEdits", "auto", "dontAsk", "bypassPermissions"],
+        ),
+    ),
+    ("--approval-mode", Grant::Level(&["always-ask", "write"], &["yolo"])),
+];
+/// How an option of [`GRANTS`] is written.
+#[derive(Clone, Copy)]
+enum Grant {
+    /// Alone.
+    Switch,
+    /// With one value, or with every following one.
+    Value,
+    Values,
+    /// With one value of these, each of which gives more than the one before: one that gives more than the value the agent was
+    /// started with, or of the second list when it was started with none.
+    Level(&'static [&'static str], &'static [&'static str]),
+}
 /// Codex's `-c` settings that say what it may do: the first part of their key.
 const RESTRICTING_KEYS: [&str; 14] = [
     "allow_login_shell",
@@ -110,7 +167,7 @@ const RESTRICTING_KEYS: [&str; 14] = [
 ];
 
 /// The short and other spellings of the options above, and of those a program takes once.
-const SPELLINGS: [(&str, &str); 14] = [
+const SPELLINGS: [(&str, &str); 16] = [
     ("-m", "--model"),
     ("-p", "--profile"),
     ("-s", "--sandbox"),
@@ -122,12 +179,15 @@ const SPELLINGS: [(&str, &str); 14] = [
     ("-nbt", "--no-builtin-tools"),
     ("-ne", "--no-extensions"),
     ("-na", "--no-approve"),
+    ("-ns", "--no-skills"),
+    ("-nc", "--no-context-files"),
     ("-e", "--extension"),
     ("--disallowed-tools", "--disallowedTools"),
     ("--yolo", "--dangerously-bypass-approvals-and-sandbox"),
 ];
 /// Options that count once more with each value, so that another value of one does not stand for it.
-const ADDS_UP: [&str; 12] = [
+const ADDS_UP: [&str; 13] = [
+    "--additional-content-exclusion-policies",
     "--add-dir",
     "--available-tools",
     "--deny-tool",
@@ -266,11 +326,19 @@ pub fn launched(harness: Harness, argv: &[String], is_dir: &dyn Fn(&str) -> bool
     Some(keep(harness, own.unwrap_or(args), is_dir))
 }
 
-/// What a resume of that tab repeats: nothing where a restriction cannot be ([`RESTRICTION_LOST`]) or the command cannot
-/// be read. A restart by the user is refused then ([`unrepeatable`]).
-pub fn repeated(harness: Harness, argv: &[String], is_dir: &dyn Fn(&str) -> bool) -> Vec<String> {
-    let kept = launched(harness, argv, is_dir).unwrap_or_default();
-    if restriction_lost(&kept) { Vec::new() } else { kept }
+/// What a resume of that tab repeats, or why it does not come back at all ([`unrepeatable`]). One that was started with nothing
+/// but flags is started with them again, whatever they say. A tab opened again has no command when there was nothing to
+/// repeat.
+pub fn repeated(harness: Harness, argv: &[String], is_dir: &dyn Fn(&str) -> bool) -> Result<Vec<String>, &'static str> {
+    if argv.is_empty() {
+        return Ok(Vec::new());
+    }
+    let kept = launched(harness, argv, is_dir);
+    match (unrepeatable(kept.as_deref()), start_flags(harness, argv)) {
+        (None, _) => Ok(kept.unwrap_or_default()),
+        (Some(_), Some(flags)) => Ok(flags.to_vec()),
+        (Some(why), None) => Err(why),
+    }
 }
 
 /// Why an agent whose options are `had` ([`launched`]) would come back with more access than it has.
@@ -315,8 +383,25 @@ impl Given<'_> {
         self.name() == other.name()
             && match self.arg {
                 Arg::Config(_) => key(self) == key(other),
-                _ => !ADDS_UP.contains(&self.name()) || self.values().eq(other.values()),
+                _ => true,
             }
+    }
+
+    /// The values of it that none of `others` has, of an option that counts once more with each; `None` for any other.
+    fn missing<'b>(&'b self, others: &'b [Given<'_>]) -> Option<Vec<&'b str>> {
+        let same = || others.iter().filter(|other| other.name() == self.name());
+        let held = |value: &&str| same().any(|other| other.values().any(|has| has == *value));
+        ADDS_UP
+            .contains(&self.name())
+            .then(|| self.values().filter(|value| !held(value)).collect())
+    }
+
+    /// Whether `others` say what it says.
+    fn is_in(&self, others: &[Given<'_>]) -> bool {
+        match self.missing(others) {
+            Some(missing) => missing.is_empty(),
+            None => others.iter().any(|other| other.stands_for(self)),
+        }
     }
 
     fn restricts(&self) -> bool {
@@ -359,24 +444,90 @@ fn given(harness: Harness, args: &[String]) -> Vec<Given<'_>> {
 /// Whether an agent with the options `had` has more access when it is started with `args`.
 pub fn loses_restriction(harness: Harness, had: &[String], args: &[String]) -> bool {
     let args = given(harness, args);
-    let had = given(harness, had).into_iter().filter(Given::restricts);
-    had.into_iter().any(|had| !args.iter().any(|arg| arg.stands_for(&had)))
+    let mut held = given(harness, had).into_iter().filter(Given::restricts);
+    restriction_lost(had) || held.any(|had| !had.is_in(&args))
 }
 
-/// The command `argv` a program of `harness` reported for its own resume, with those of the options `kept` that it does
-/// not name itself; `None` when it runs another program, which has other options.
+/// `args` without the options that give more access than those of `had` ([`GRANTS`]).
+fn without_grants(harness: Harness, args: &[String], had: &[Given<'_>]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    while let Some(token) = args.get(at) {
+        if token == "--" {
+            out.extend(args[at..].iter().cloned());
+            break;
+        }
+        let (flag, attached) = split(harness, token);
+        let long = SPELLINGS.iter().find(|(short, _)| *short == flag);
+        // Pi's `-a` approves, Codex's says when to ask.
+        let name = match kind(harness, flag) {
+            Some(Arg::Switch) if flag == "-a" => "--approve",
+            _ => long.map_or(flag, |(_, long)| long),
+        };
+        let behind = args[at + 1..].iter().take_while(|value| !value.starts_with('-'));
+        let grant = GRANTS.iter().find(|(grant, _)| *grant == name).map(|(_, grant)| grant);
+        let taken = match (grant, attached) {
+            (Some(Grant::Level(usual, more)), attached) => {
+                let level = |value: &str| usual.iter().chain(*more).position(|level| *level == value);
+                let value = attached.or_else(|| behind.clone().next().map(String::as_str));
+                let own = usize::from(attached.is_none());
+                let started = had.iter().find(|had| had.name() == name);
+                let started = started.and_then(|had| level(had.values().next()?));
+                let most = started.map_or(usual.len(), |level| level + 1);
+                value.and_then(level).filter(|level| *level >= most).map(|_| 1 + own)
+            }
+            (Some(_), Some(_)) | (Some(Grant::Switch), None) => Some(1),
+            (Some(Grant::Value), None) => Some(1 + behind.count().min(1)),
+            (Some(Grant::Values), None) => Some(1 + behind.count()),
+            (None, _) => None,
+        };
+        // What stands behind an option that takes any value is no option.
+        let value = kind(harness, flag) == Some(Arg::Skipped) && attached.is_none() && at + 1 < args.len();
+        let own = 1 + usize::from(value);
+        if taken.is_none() {
+            out.extend(args[at..at + own].iter().cloned());
+        }
+        at += taken.unwrap_or(own);
+    }
+    out
+}
+
+/// The command `argv` a program of `harness` reported for its own resume, without what it allows beyond the options `kept`
+/// it was started with, and with those of them that it does not name itself; `None` when it runs another program, which has
+/// other options.
 pub fn added(harness: Harness, argv: &[String], kept: &[String]) -> Option<Vec<String>> {
     let args = arguments(harness, argv)?;
-    let named = given(harness, args);
-    let missing = given(harness, kept);
-    let missing = missing
-        .iter()
-        .filter(|kept| !named.iter().any(|arg| arg.stands_for(kept)));
+    let kept = given(harness, kept);
+    let own = without_grants(harness, args, &kept);
+    let named = given(harness, &own);
+    let mut more: Vec<String> = Vec::new();
+    let mut said: Vec<(&str, &str)> = Vec::new();
+    for kept in &kept {
+        let Some(mut missing) = kept.missing(&named) else {
+            if !named.iter().any(|arg| arg.stands_for(kept)) {
+                more.extend(kept.words.iter().cloned());
+            }
+            continue;
+        };
+        // One said twice adds up to nothing more.
+        missing.retain(|value| !said.contains(&(kept.name(), value)));
+        said.extend(missing.iter().map(|value| (kept.name(), *value)));
+        if missing.is_empty() {
+            continue;
+        }
+        if kept.attached.is_some() {
+            more.extend(kept.words.iter().cloned());
+        } else {
+            more.push(kept.flag.to_owned());
+            more.extend(missing.into_iter().map(str::to_owned));
+        }
+    }
+    let mut out = argv[..argv.len() - args.len()].to_vec();
     // Nothing behind `--` is an option.
-    let end = args.iter().position(|arg| arg == "--").unwrap_or(args.len());
-    let mut out = argv.to_vec();
-    let at = argv.len() - args.len() + end;
-    out.splice(at..at, missing.flat_map(|kept| kept.words.iter().cloned()));
+    let end = own.iter().position(|arg| arg == "--").unwrap_or(own.len());
+    out.extend(own[..end].iter().cloned());
+    out.extend(more);
+    out.extend(own[end..].iter().cloned());
     Some(out)
 }
 
