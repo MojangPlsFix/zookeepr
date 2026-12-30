@@ -12,6 +12,7 @@ use zookeepr_proto::model::{EnvId, ServerKey};
 
 use super::RootView;
 use super::distro_add::{DISTRO_ADD, DISTRO_REMOVE};
+use super::envs::on_rail;
 use crate::conn::env::Update;
 use crate::ssh_remove::Removal;
 use crate::ui::actions;
@@ -73,13 +74,13 @@ pub(super) struct Servers {
     /// The dialog was opened by the settings page, which stays: no other environment is shown.
     on_page: bool,
     /// zookeepr is being taken off this server.
-    pub(super) removal: Option<(ServerKey, Removal)>,
+    pub(super) removal: Option<(Server, Removal)>,
 }
 
 impl Servers {
     /// Whether zookeepr is being taken off the server `key`.
     pub(super) fn removes(&self, key: &ServerKey) -> bool {
-        self.removal.as_ref().is_some_and(|(removing, _)| removing == key)
+        self.removal.as_ref().is_some_and(|(removing, _)| removing.key == *key)
     }
 
     /// Whether the setup for a Windows PC was just copied: an administrator runs what is on the clipboard next, so for a
@@ -296,7 +297,7 @@ impl RootView {
             let launch = shown.map(|server| config.server_launch(server, false));
             if launch != conn.spec.launch {
                 let waits = self.servers.adding.as_ref() == Some(&key);
-                changed.push((env, launch, server.is_none(), waits));
+                changed.push((env, key, launch, server.is_none(), waits));
             }
         }
         if let Some(s) = self.session.as_mut() {
@@ -304,7 +305,7 @@ impl RootView {
                 conn.spec.name = name;
             }
         }
-        for (env, launch, gone, waits) in changed {
+        for (env, key, launch, gone, waits) in changed {
             let connects = launch.is_some() && !waits;
             // Another address in the dialog that adds a server: the dialog stays.
             if launch.is_none()
@@ -316,6 +317,7 @@ impl RootView {
             }
             if launch.is_none() {
                 self.end_questions(env, cx);
+                self.removal_left(&key, cx);
             }
             self.relaunch(env, launch, window.as_deref_mut(), cx);
             if !connects {
@@ -600,9 +602,10 @@ impl RootView {
         cx.notify();
     }
 
-    /// Shows the environment that was shown when the dialog opened, else the first.
+    /// Shows the environment that was shown when the dialog opened, if it is still there, else the first.
     fn show_before(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let before = self.servers.before.as_deref().and_then(|id| self.env_index(id));
+        let before = self.servers.before.as_deref().filter(|id| on_rail(id, cx));
+        let before = before.and_then(|id| self.env_index(id));
         self.show_env_at(before.unwrap_or(0), window, cx);
     }
 

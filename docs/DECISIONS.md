@@ -4111,6 +4111,11 @@ and the sidebar of the files had no movement at all. Amends "Minimal slides" and
 - **In the strip the worktree's name grows as the panel goes**, and the button of the files goes from the sidebar's edge to its place beside the caption buttons, which stand still.
 - **In the rail the search button comes down from the top as the panel goes**, and the environments move along with it by the panel's own progress; before, they dropped at once. A click hits what is seen there in every frame.
 
+## A full rail scrolls its environments (agent, 2026-12-30)
+
+Many environments in a low window pushed the settings button out of it. The environments scroll now, with `+` at their end
+and the same scrollbar as the other lists; the search, the usage and the settings stay in their places.
+
 ## A restriction never goes without a word (Main and agent, 2026-12-30)
 
 Found by the review of Copilot: a tab with six deny rules had none of them after a few comebacks and one restart of the PC. Copilot names every rule by itself, zookeepr took them for others and added its own again each time, until they were too many to

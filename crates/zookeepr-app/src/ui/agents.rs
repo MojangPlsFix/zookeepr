@@ -456,6 +456,7 @@ impl AgentsView {
             .id(SharedString::from(id.clone()))
             .role(Role::ListItem)
             .aria_label(name)
+            .when(focused, |d| d.aria_active_descendant())
             .when_some(s.msg.clone(), |d, msg| d.aria_description(msg))
             .relative()
             .flex_none()
@@ -523,6 +524,9 @@ impl Render for AgentsView {
                 AgentRow::Idle(n) => ui_focus_id(
                     div()
                         .id("panel.agents.more")
+                        .role(Role::Button)
+                        .aria_label(idle_label(n))
+                        .when(at == Some(Cursor::Idle), |d| d.aria_active_descendant())
                         .relative()
                         .flex_none()
                         .h(px(zoom.scaled(ROW_HEIGHT)))
@@ -549,6 +553,8 @@ impl Render for AgentsView {
         }
         let section = div()
             .id("panel.agents")
+            .role(Role::List)
+            .aria_label(AGENTS_TITLE)
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down))
             .relative()

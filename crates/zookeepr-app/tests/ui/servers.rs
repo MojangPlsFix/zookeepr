@@ -7,6 +7,7 @@ use gpui::ClipboardItem;
 use serde_json::json;
 use zookeepr_app::conn::Item;
 use zookeepr_app::ui::root::set_test_native_os;
+use zookeepr_app::vm::notice::NoticeKind;
 use zookeepr_app::vm::rail::{EnvState, NativeOs};
 use zookeepr_app::vm::server::End;
 use zookeepr_app::vm::settings::{PC, PC_TOLD};
@@ -530,6 +531,76 @@ fn servers_follow_a_file_edited_by_hand() {
             app.run("config.reload");
             assert_eq!(app.rail(), [starting("native")]);
             assert!(app.attempts.borrow().is_empty(), "a file edited by hand asks nothing");
+        },
+    );
+}
+
+/// The dialog that adds a server is cancelled after the environment shown before left the file: the first one is shown.
+#[test]
+fn a_cancelled_server_never_leads_to_one_that_is_gone() {
+    case(
+        "a_cancelled_server_never_leads_to_one_that_is_gone",
+        Some("AC-SSH-40"),
+        "s-servers",
+        "interact",
+        || {
+            let mut app = App::start(TWO);
+            app.d.click("rail.env:ssh:a");
+            assert_eq!(app.selected(), "ssh:a");
+            assert!(app.run("server.add"));
+            app.d.type_text("dev@build");
+            app.d.keys("enter");
+            assert_eq!(app.selected(), "ssh:build");
+            let entry = &TWO[..TWO.find("[servers.b]").expect("b")];
+            let without = app.file.text().replace(entry, "");
+            app.file.put(&without);
+            app.run("config.reload");
+            app.d.keys("escape");
+            assert_eq!(app.selected(), "native");
+        },
+    );
+}
+
+/// A server whose entry is taken out by hand while zookeepr is taken off it: what became of that is said all the same.
+#[test]
+fn a_removal_ends_though_its_entry_is_gone() {
+    case(
+        "a_removal_ends_though_its_entry_is_gone",
+        Some("AC-SSH-42"),
+        "s-servers",
+        "interact",
+        || {
+            let mut app = App::start(TWO);
+            app.welcome(1, 1000);
+            app.run("settings.open");
+            app.d.click("settings.category:Environments");
+            app.d.click("settings.server.remove:ssh:a");
+            app.d.click("dialog.option");
+            // While the button is down no result is told (`ui::press`).
+            let at = app.d.hold("dialog.title");
+            app.d.keys("tab tab enter");
+            assert_eq!(
+                app.read(|root, _| root.notice().map(|notice| notice.text.clone()))
+                    .as_deref(),
+                Some("Removing zookeepr from a…")
+            );
+            app.file.put(&TWO[TWO.find("[servers.b]").expect("b")..]);
+            app.run("config.reload");
+            assert_eq!(app.rail().len(), 2, "its entry is gone");
+            app.d.release(at);
+            let said =
+                |app: &mut App| app.read(|root, _| root.notice().map(|notice| (notice.kind, notice.text.clone())));
+            let start = std::time::Instant::now();
+            while said(&mut app).is_none_or(|(kind, _)| kind == NoticeKind::Progress) {
+                assert!(start.elapsed().as_secs() < 5, "{:?}", said(&mut app));
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                app.d.cx.run_until_parked();
+            }
+            let (kind, text) = said(&mut app).expect("what became of it");
+            assert!(
+                kind == NoticeKind::Error && text.starts_with("zookeepr is still on a."),
+                "{text}"
+            );
         },
     );
 }

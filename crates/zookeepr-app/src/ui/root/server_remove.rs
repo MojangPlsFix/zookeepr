@@ -9,7 +9,7 @@ use crate::ssh_remove::Removal;
 use crate::ui::window::AppConfig;
 use crate::vm::clipboard::NOT_COPIED;
 use crate::vm::notice::{Notice, NoticeKind};
-use crate::vm::server::Server;
+use crate::vm::server::{End, Server};
 use crate::vm::settings::{PC_TOLD, Pc};
 use crate::vm::{server_remove, ssh_remove};
 use zookeepr_proto::model::ServerKey;
@@ -80,56 +80,64 @@ impl RootView {
         }
         self.notice = Some(Notice::new(NoticeKind::Progress, server_remove::removing(server)));
         let removal = Removal::default();
-        if let Some((_, other)) = self.servers.removal.replace((key.clone(), removal.clone())) {
+        if let Some((_, other)) = self.servers.removal.replace((server.clone(), removal.clone())) {
             other.cancel();
         }
         let launch = AppConfig::get(cx).server_launch(server, asking);
-        let cancelled = removal.clone();
-        let key = key.clone();
+        let (cancelled, key) = (removal.clone(), key.clone());
+        let server = server.clone();
         let run = move |_: &mut Self, launch: Launch, cx: &mut Context<Self>| {
+            removal.begin();
             let run = cx.background_executor().spawn(async move { removal.run(&launch) });
             cx.spawn(async move |this, cx| {
                 let result = run.await;
                 crate::ui::press::released(cx).await;
-                let _ = this.update(cx, |this, cx| this.uninstalled(&key, result, cx));
+                let _ = this.update(cx, |this, cx| this.uninstalled(&server, result, cx));
             })
             .detach();
         };
         if asking {
-            self.with_questions(env, launch, move |_, _| cancelled.cancel(), run, cx);
+            let cancelled = move |this: &mut Self, cx: &mut Context<Self>| {
+                cancelled.cancel();
+                this.removal_left(&key, cx);
+            };
+            self.with_questions(env, launch, cancelled, run, cx);
         } else {
             run(self, launch, cx);
         }
         cx.notify();
     }
 
-    pub(super) fn uninstalled(
-        &mut self,
-        key: &ServerKey,
-        result: Result<(), ssh_remove::Kept>,
-        cx: &mut Context<Self>,
-    ) {
+    /// Nothing can ask for the server `key` any more: a removal that waited for that never begins.
+    pub(super) fn removal_left(&mut self, key: &ServerKey, cx: &mut Context<Self>) {
+        let removal = self.servers.removal.as_ref();
+        if let Some((server, _)) = removal.filter(|(server, removal)| server.key == *key && !removal.begun()) {
+            self.uninstalled(&server.clone(), Err(ssh_remove::Kept::NoLink(End::Lost)), cx);
+        }
+    }
+
+    /// What became of it, also when `server` left `config.toml` by hand meanwhile.
+    fn uninstalled(&mut self, server: &Server, result: Result<(), ssh_remove::Kept>, cx: &mut Context<Self>) {
+        let key = &server.key;
         // Another removal took its place.
         if self
             .servers
             .removal
             .as_ref()
-            .is_none_or(|(removing, _)| removing != key)
+            .is_none_or(|(removing, _)| removing.key != *key)
         {
             return;
         }
         self.servers.removal = None;
-        let id = id_of(key);
-        if let Some(env) = self.env_index(&id) {
+        if let Some(env) = self.env_index(&id_of(key)) {
             self.end_questions(env, cx);
         }
-        let Some(server) = Self::server(&id, cx) else { return };
         self.notice = Some(match &result {
-            Ok(()) => Notice::new(NoticeKind::Done, server_remove::removed(&server)),
+            Ok(()) => Notice::new(NoticeKind::Done, server_remove::removed(server)),
             Err(kept) => {
-                let text = ssh_remove::failure(&server, kept);
+                let text = ssh_remove::failure(server, kept);
                 tracing::warn!("{text}");
-                self.removal_failed(&server, kept);
+                self.removal_failed(server, kept);
                 Notice::new(NoticeKind::Error, text)
             }
         });

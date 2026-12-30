@@ -116,7 +116,11 @@ impl PaletteView {
     /// [`PaletteView::prefill`] for a step that starts with text.
     pub fn new(palette: Palette, cx: &mut Context<Self>) -> Self {
         let placeholder = SharedString::from(palette.mode().placeholder().into_owned());
-        let input = cx.new(|cx| TextInput::new(placeholder, TextInputStyle::palette(), cx));
+        let input = cx.new(|cx| {
+            let mut input = TextInput::new(placeholder, TextInputStyle::palette(), cx);
+            input.set_name(palette.mode().name());
+            input
+        });
         cx.subscribe(&input, |this, input, _: &TextInputEvent, cx| {
             this.palette.set_query(input.read(cx).text());
             this.request_completion(cx);
@@ -203,6 +207,7 @@ impl PaletteView {
         if let Outcome::Fill(text) = outcome {
             let placeholder = SharedString::from(self.palette.mode().placeholder().into_owned());
             self.input.update(cx, |input, cx| {
+                input.set_name(self.palette.mode().name());
                 input.set_placeholder(placeholder, cx);
                 input.set_text(text, window, cx);
             });

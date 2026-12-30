@@ -251,6 +251,11 @@ impl TextInput {
         self.after_edit(changed, window, cx);
     }
 
+    /// Replaces the accessible name.
+    pub fn set_name(&mut self, name: Option<String>) {
+        self.name = name.map(SharedString::from);
+    }
+
     /// Replaces the placeholder (a palette step that changes its prompt).
     pub fn set_placeholder(&mut self, placeholder: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.placeholder = placeholder.into();

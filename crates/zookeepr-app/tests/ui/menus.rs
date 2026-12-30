@@ -69,6 +69,31 @@ mod itself {
         format!("tabs.tab:{}", real_id("base-c3", fixture))
     }
 
+    /// AC-MENU-01: the menu of a tab that its core has not told about yet is named like the tab. With a core of its own, which
+    /// gets that tab.
+    #[test]
+    fn ac_menu_01_the_menu_of_a_new_tab_has_a_name() {
+        let mut home = crate::conn::Home::new();
+        let mut app = crate::conn::App::open(&home);
+        app.connected(&mut home);
+        app.in_project();
+        let root = app.root.clone();
+        let d = &mut app.driver;
+        // Nothing the core answers is taken until the test lets the app run on.
+        d.cx.update_window(d.window, |_, window, cx| {
+            root.update(cx, |root, cx| root.run_action("tab.new", window, cx))
+        })
+        .expect("a window");
+        d.cx.update(|cx| {
+            root.update(cx, |root, cx| {
+                let ids = root.tab_ids(cx);
+                let new = ids.iter().find(|id| id.starts_with("pending:"));
+                root.ask_tab_menu(new.unwrap_or_else(|| panic!("no new tab: {ids:?}")), cx);
+            });
+        });
+        assert!(open(d).is_some());
+    }
+
     fn place(d: &mut Driver) -> Option<Rect> {
         let shot = d.capture();
         shot.has_id("menu").then(|| shot.bounds_of("menu"))

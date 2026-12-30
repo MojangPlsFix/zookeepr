@@ -66,8 +66,9 @@ assistive technology, an image node named by the state (`Blocked`, `Working`, â€
   the palette rows `UI zoom: N %` (rail, panel and tab strip text). Both persist in `ui.json` (AC-A11Y-09,
   `tests/ui/zoom.rs`). While the terminal zoom is not 100 %, the strip's label shows the level and resets it, and
   a pill `Zoom N%` shows after each change (AC-TABS-26, AC-TERM-12).
-- Reduced motion: `ui.reduce_motion = true` or the OS setting stops the spinner, the only animation (AC-STAT-07).
-  GPUI reads no OS setting itself; the app does (`motion_sys.rs`).
+- Reduced motion: `ui.reduce_motion = true` or the OS setting stops the spinner (AC-STAT-07). The side panes, the palette
+  and the dialogs are at their place at once instead of sliding, the wheel scrolls a terminal by whole lines, and a moving
+  picture stands until it is clicked. GPUI reads no OS setting itself; the app does (`motion_sys.rs`).
 
 ## Screen readers (GPUI 0.3 limitations)
 
@@ -79,13 +80,14 @@ NVDA), AT-SPI on Linux (Orca). zookeepr gives its controls roles and names:
 | Rail buttons, `+`, caption buttons, hide panel, usage refresh | Button | tooltip text; its chord as keyboard shortcut |
 | Tabs | Tab (selected = active) | title |
 | Terminal zoom label | Button | `Zoom N%` (its value); description `Reset zoom`; shortcut `Ctrl+0` |
+| Project tree, Agents list | Tree, List | `Projects`, `Agents`; the row with the keyboard is reported as focused |
 | Tree rows | TreeItem (level, expanded, selected) | project, group or worktree name |
 | Attention and Agents rows | Button / ListItem | `Open <worktree> Â· <harness>`; the agent message as description |
 | Palette rows | ListBoxOption (selected) | row title; detail as description; chord as shortcut |
 | Filter, palette query, settings search, `Name`, `Hex colour`, `Glyph name or codepoint` | TextInput | its label or placeholder; the text as value |
 | Settings page | Switch, RadioButton (toggled = chosen), Button, Heading | the setting and its whole value; `Reset <setting>` |
 | Settings categories | ListBox, ListBoxOption (selected) | `Categories`; the category |
-| Icon and colour cells | Button (selected = current) | icon or colour name |
+| Icon and colour cells, rows of the custom icons | Button (selected = current) | icon or colour name |
 | Confirmation dialog | AlertDialog | title; body as description; buttons and option named by their text |
 | Edit modal | Dialog | its title |
 | Status glyphs | Image | the state name |
