@@ -109,14 +109,20 @@ fn every_palette_row_runs() {
         assert_eq!(rows.iter().any(|r| r == action.id), handled, "{}", action.id);
     }
     dismiss(&mut app);
-    // Last what brings another tab to the front, or none, whenever the core answers: the others need this one.
-    let fronts = |id: &String| {
-        ["tab.new", "tab.close", "tab.reopen"]
+    // What brings another tab to the front, or none, whenever the core answers, comes after the actions that need this one.
+    let turn = |id: &str| {
+        let fronts = ["tab.new", "tab.close", "tab.reopen"]
             .iter()
-            .any(|of| id.starts_with(of))
+            .any(|of| id.starts_with(of));
+        if fronts {
+            1
+        } else {
+            2 * i32::from(!id.starts_with("tab."))
+        }
     };
-    let (last, first): (Vec<&String>, Vec<&String>) = rows.iter().partition(|id| fronts(id));
-    for id in first.into_iter().chain(last) {
+    let mut rows = rows;
+    rows.sort_by_key(|id| turn(id));
+    for id in &rows {
         assert!(with_root(&mut app, |r, w, cx| r.run_action("palette.open", w, cx)));
         assert!(
             with_root(&mut app, |r, w, cx| r.run_row(id, w, cx)),
