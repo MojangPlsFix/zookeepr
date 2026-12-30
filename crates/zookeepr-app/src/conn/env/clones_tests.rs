@@ -206,6 +206,26 @@ fn a_clone_that_is_gone_is_asked_about() {
     }
 }
 
+/// AC-STATE-31: a link that ends before the core told how it ended says nothing about the core: the next one asks again.
+#[test]
+fn a_clone_is_asked_about_until_the_core_tells() {
+    let (mut c, rx, link) = cloning_core();
+    c.clone_repository(ZOO, "zoo", "/src", "/src/zoo");
+    c.on_item(link, op(last_request(&rx).id, 7), 1);
+    let quiet = json!({"seq": 0, "core": core(&[])});
+    link_again(&mut c, quiet.clone());
+    let ended = c.end_link(4);
+    assert!(
+        !ended.iter().any(|update| matches!(update, Update::CloneFailed(_))),
+        "{ended:?}"
+    );
+    let (link, rx, _) = link_again(&mut c, quiet);
+    let ask = requests(&rx).into_iter().find(|r| r.m == OP_RESULT).expect("op.result");
+    assert_eq!(ask.p, json!({"op": OpId::from_u32(7)}));
+    let done = json!({"state": "done", "result": {"ok": project()}});
+    assert!(added(&c.on_item(link, ok(ask.id, done), 5)));
+}
+
 /// The step that opens again is the one the fault is about.
 #[test]
 fn a_folder_at_fault_is_kept_as_it_was_typed() {

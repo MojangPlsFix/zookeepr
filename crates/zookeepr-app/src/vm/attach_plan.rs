@@ -86,6 +86,25 @@ impl AttachPlan {
         }
     }
 
+    /// Tab `id` is attached behind the visible one, for the keys that wait to go into it; whether it has to be. No other one
+    /// goes for it until a tab is shown.
+    pub fn behind(&mut self, id: &str) -> bool {
+        let new = !self.is_attached(id);
+        if new {
+            self.hidden.insert(0, id.to_owned());
+        }
+        new
+    }
+
+    /// The environment does not show any more: every tab is let go but those that `stay`, none of them visible. Returns
+    /// those that go.
+    pub fn leave(&mut self, stay: impl Fn(&str) -> bool) -> Vec<String> {
+        let all = self.visible.take().into_iter().chain(self.lost());
+        let (kept, gone) = all.partition(|id| stay(id));
+        self.hidden = kept;
+        gone
+    }
+
     /// The terminal is gone (closed, removed, or its stream ended): forgotten without a `CLOSE`. Returns whether
     /// it was attached.
     pub fn forget(&mut self, id: &str) -> bool {
@@ -132,6 +151,21 @@ mod tests {
 
     fn set(plan: &AttachPlan) -> Vec<&str> {
         plan.attached().collect()
+    }
+
+    /// AC-PROTO-25: a tab that keys wait for is attached though another one shows, or another environment.
+    #[test]
+    fn a_tab_that_keys_wait_for_is_attached_behind() {
+        let mut plan = AttachPlan::default();
+        for id in ["A", "B", "C"] {
+            plan.show(id);
+        }
+        assert!(plan.behind("D") && !plan.behind("D") && !plan.behind("C"));
+        assert_eq!((plan.visible(), set(&plan)), (Some("C"), vec!["C", "D", "B", "A"]));
+        assert_eq!(plan.leave(|id| id == "D"), ["C", "B", "A"]);
+        assert_eq!((plan.visible(), set(&plan)), (None, vec!["D"]));
+        assert_eq!(plan.show("D"), step(None, &[]), "it is attached");
+        assert_eq!(plan.leave(|_| false), ["D"]);
     }
 
     /// AC-PROTO-25: A→B→C→D leaves {D (owner), C, B}; A is detached. Re-selecting B makes it the owner without

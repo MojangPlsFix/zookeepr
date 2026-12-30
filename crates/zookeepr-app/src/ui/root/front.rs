@@ -91,6 +91,24 @@ impl RootView {
             || self.projects.read(cx).filter_focused(window, cx)
     }
 
+    /// Whether he has a step, a window or a menu open.
+    pub(super) fn has_open(&self) -> bool {
+        self.palette.is_some()
+            || self.menu.is_some()
+            || self.dialog.is_some()
+            || self.edit_modal().is_some()
+            || self.server_dialog().is_some()
+            || self.ask_view().is_some()
+    }
+
+    /// Whether he has something open or writes beside the terminal, which what he asked for before would take away.
+    pub(super) fn has_his(&self, window: &Window, cx: &gpui::App) -> bool {
+        self.has_open()
+            || self.files.page.read(cx).writes(window, cx)
+            || self.files.list.read(cx).is_finding(window, cx)
+            || self.projects.read(cx).filter_focused(window, cx)
+    }
+
     /// Whether something that opens by itself has to wait because the user types; it is then looked at again.
     pub(super) fn is_typing(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
         let typing = self.front.hands.busy(cx.background_executor().now()).is_some();

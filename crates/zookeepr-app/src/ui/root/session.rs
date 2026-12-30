@@ -385,7 +385,7 @@ impl RootView {
         let conn = &s.envs[s.selected];
         let frozen = conn.state.frozen();
         self.projects.update(cx, |view, cx| view.set_frozen(frozen, cx));
-        s.mirrors.set_open(conn.state.accepts_input(), cx);
+        s.mirrors.set_open(s.selected, conn.state.accepts_input(), cx);
         s.fallback = conn.state.banner_changes_at(now).map(|at| {
             let wait = Duration::from_millis(at - now);
             cx.spawn_in(window, async move |this, cx| {

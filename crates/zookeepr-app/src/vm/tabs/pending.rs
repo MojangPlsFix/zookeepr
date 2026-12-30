@@ -23,6 +23,10 @@ pub struct PendingTab {
     pub reopen: bool,
     /// The failed tab a Start fresh spawn replaces: closed once the spawn is answered ok.
     pub replaces: Option<String>,
+    /// The worktree it was opened in: its strip alone has it.
+    pub worktree: Option<String>,
+    /// It is the one that shows of its worktree, also while another worktree or environment does.
+    pub front: bool,
     pub(super) env: usize,
     pub(super) request: u64,
 }
@@ -45,14 +49,15 @@ impl PendingTab {
 pub struct PendingTabs(Vec<PendingTab>);
 
 impl PendingTabs {
-    /// A pending tab for `request` in environment `env`, opened while `previous` was visible; returns its key.
-    pub fn open(&mut self, env: usize, request: u64, previous: Option<String>) -> String {
-        self.push(env, request, previous, false, None)
+    /// A pending tab for `request` in `place`, an environment and a worktree of it, opened while `previous` was visible;
+    /// returns its key.
+    pub fn open(&mut self, place: (usize, Option<String>), request: u64, previous: Option<String>) -> String {
+        self.push(place, request, previous, false, None)
     }
 
     /// As [`Self::open`] for a `terminal.reopen` `request`.
-    pub fn open_reopen(&mut self, env: usize, request: u64, previous: Option<String>) -> String {
-        let key = self.open(env, request, previous);
+    pub fn open_reopen(&mut self, place: (usize, Option<String>), request: u64, previous: Option<String>) -> String {
+        let key = self.open(place, request, previous);
         if let Some(pending) = self.0.last_mut() {
             pending.reopen = true;
             pending.beside = None;
@@ -63,17 +68,17 @@ impl PendingTabs {
     /// As [`Self::open`] for an `agent.spawn` `request`, which replaces the failed tab `replaces` when given.
     pub fn open_agent(
         &mut self,
-        env: usize,
+        place: (usize, Option<String>),
         request: u64,
         previous: Option<String>,
         replaces: Option<String>,
     ) -> String {
-        self.push(env, request, previous, true, replaces)
+        self.push(place, request, previous, true, replaces)
     }
 
     fn push(
         &mut self,
-        env: usize,
+        (env, worktree): (usize, Option<String>),
         request: u64,
         previous: Option<String>,
         agent: bool,
@@ -87,6 +92,8 @@ impl PendingTabs {
             agent,
             reopen: false,
             replaces,
+            worktree,
+            front: false,
             env,
             request,
         });
@@ -101,6 +108,18 @@ impl PendingTabs {
     /// The pending tabs of environment `env`, oldest first.
     pub fn of_env(&self, env: usize) -> impl Iterator<Item = &PendingTab> {
         self.0.iter().filter(move |p| p.env == env)
+    }
+
+    /// Those of `worktree` of environment `env`, oldest first. Before the worktrees are known they are of any.
+    pub fn of_worktree(&self, env: usize, worktree: Option<&str>) -> impl Iterator<Item = &PendingTab> {
+        self.of_env(env).filter(move |p| is_in(p, worktree))
+    }
+
+    /// Tab `id` shows in `worktree` of environment `env`.
+    pub fn shown(&mut self, env: usize, worktree: Option<&str>, id: Option<&str>) {
+        for tab in self.0.iter_mut().filter(|p| p.env == env && is_in(p, worktree)) {
+            tab.front = id == Some(tab.key.as_str());
+        }
     }
 
     /// `request` of `env` was answered (created or refused): its pending tab is over.
@@ -137,4 +156,11 @@ impl PendingTabs {
     pub fn clear(&mut self) {
         self.0.clear();
     }
+}
+
+fn is_in(tab: &PendingTab, worktree: Option<&str>) -> bool {
+    tab.worktree
+        .as_deref()
+        .zip(worktree)
+        .is_none_or(|(of, here)| of == here)
 }

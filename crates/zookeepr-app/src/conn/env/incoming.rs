@@ -336,7 +336,7 @@ impl EnvConn {
             }
             Pending::ProjectAdd { .. } | Pending::Clone(_) => self.project_added(value),
             Pending::ClonePlan(question) => vec![self.clone_planned(question, Ok(value))],
-            Pending::CloneEnd(asked) => self.clone_end(asked, Ok(value)),
+            Pending::CloneEnd(_, asked) => self.clone_end(asked, Ok(value)),
             Pending::Branches { project } => match Branches::from_json(value) {
                 Ok(branches) => vec![Update::Branches { project, branches }],
                 Err(err) => {

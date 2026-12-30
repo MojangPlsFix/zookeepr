@@ -63,12 +63,14 @@ impl RootView {
         // The strip was the one of this environment, and not of another one's.
         let same_env = s.strip_place.as_ref().is_some_and(|place| place.env == s.env().spec.id);
         let ids: Vec<String> = s.env().terminals.iter().map(|t| t.id.as_str().to_owned()).collect();
-        let pending = &s.pending;
+        let (pending, envs) = (&s.pending, &s.envs);
+        let attached = |id: &str| envs.iter().any(|env| env.plan.is_attached(id));
         s.mirrors
-            .retain(|id| pending.contains(id) || ids.iter().any(|t| t == id));
-        // The selected environment's pending tabs stand where their terminals will appear.
-        let pending = s.pending.of_env(s.selected);
-        let pending: Vec<(String, Option<String>)> = pending.map(|p| (p.key.clone(), p.beside.clone())).collect();
+            .retain(|id| pending.contains(id) || ids.iter().any(|t| t == id) || attached(id));
+        // The worktree's pending tabs stand where their terminals will appear.
+        let of_worktree = || s.pending.of_worktree(s.selected, s.strip_worktree.as_deref());
+        let begins = of_worktree().find(|p| p.front).map(|p| p.key.clone());
+        let pending: Vec<(String, Option<String>)> = of_worktree().map(|p| (p.key.clone(), p.beside.clone())).collect();
         let keep = s
             .active
             .as_deref()
@@ -93,6 +95,7 @@ impl RootView {
             .map(str::to_owned);
         let active = keep
             .or(neighbour)
+            .or(begins)
             .or(remembered)
             .or_else(|| terminals.first().map(|t| t.id.as_str().to_owned()));
         let changed = active != s.active;
@@ -100,7 +103,9 @@ impl RootView {
         if moved {
             self.leave_settings(window, cx);
         }
-        if (moved && same_env || left && !went) && self.drop_moot(cx) {
+        // Behind the page of a file no tab was in front.
+        let about = moved && same_env || left && !went && !self.files_page_shown();
+        if (about || left && !went) && self.drop_moot(about, moved, cx) {
             self.focus_shown(window, cx);
         }
         if changed && went {
@@ -219,6 +224,8 @@ impl RootView {
         let plan = conn.plan.clone();
         s.mirrors.show(&plan, cx);
         s.active = id.clone();
+        let here = self.projects.read(cx).tree().selected_id();
+        s.pending.shown(s.selected, here, id.as_deref());
         // The worktree's visible tab, for the next start (AC-RAIL-19); a pending tab has no terminal id yet.
         let conn = &s.envs[s.selected];
         let env = conn.spec.id.clone();
@@ -275,6 +282,7 @@ impl RootView {
         cx: &mut Context<Self>,
     ) -> bool {
         let zoom = self.ui.zoom_state().terminal;
+        let worktree = self.projects.read(cx).tree().selected_id().map(str::to_owned);
         let Some(s) = self.session.as_mut() else { return false };
         let grid = s.area_grid(self.font, zoom);
         let env = s.selected;
@@ -282,7 +290,7 @@ impl RootView {
             self.tell_unsent(env, false, "open the terminal", cx);
             return false;
         };
-        let key = s.pending.open(env, request, s.active.clone());
+        let key = s.pending.open((env, worktree), request, s.active.clone());
         self.select_tab(Some(key), window, cx);
         self.refresh_tabs(window, cx);
         true
@@ -556,13 +564,16 @@ impl RootView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        let worktree = self.projects.read(cx).tree().selected_id().map(str::to_owned);
         let Some(s) = self.session.as_mut() else { return false };
         let env = s.selected;
         let Some(request) = s.envs[env].spawn_agent(harness, place) else {
             self.tell_unsent(env, false, "start the agent", cx);
             return false;
         };
-        let key = s.pending.open_agent(env, request, s.active.clone(), replaces);
+        let key = s
+            .pending
+            .open_agent((env, worktree), request, s.active.clone(), replaces);
         self.select_tab(Some(key), window, cx);
         self.refresh_tabs(window, cx);
         true

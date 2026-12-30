@@ -14,6 +14,7 @@ impl RootView {
     /// pending tab as for a new one: keys typed until it exists wait in it, never reaching the previous tab's program.
     pub(super) fn reopen_tab(&mut self, id: Option<TerminalId>, window: &mut Window, cx: &mut Context<Self>) {
         let zoom = self.ui.zoom_state().terminal;
+        let worktree = self.projects.read(cx).tree().selected_id().map(str::to_owned);
         let Some(s) = self.session.as_mut() else { return };
         let grid = s.area_grid(self.font, zoom);
         let env = s.selected;
@@ -21,7 +22,7 @@ impl RootView {
             self.tell_unsent(env, false, "reopen the tab", cx);
             return;
         };
-        let key = s.pending.open_reopen(env, request, s.active.clone());
+        let key = s.pending.open_reopen((env, worktree), request, s.active.clone());
         self.select_tab(Some(key), window, cx);
         self.refresh_tabs(window, cx);
     }
@@ -40,6 +41,10 @@ impl RootView {
         if tabs.is_empty() {
             self.notice = Some(Notice::new(NoticeKind::Info, closed_tabs::NOTHING.to_owned()));
             cx.notify();
+            return;
+        }
+        if self.has_his(window, cx) {
+            // He asked for something else since.
             return;
         }
         let items = closed_tabs::items(tabs, self.clock.unix_ms());
