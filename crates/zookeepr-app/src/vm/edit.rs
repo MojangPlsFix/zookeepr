@@ -28,7 +28,7 @@ mod glyphs;
 mod save;
 
 pub use colour::{Hsv, hex, parse_hex};
-pub use glyphs::{GLYPHS, GlyphTable, Hit, glyph_named, search};
+pub use glyphs::{GLYPHS, GlyphTable, Hit, glyph, search};
 
 /// `copy.*` of the modal.
 pub const EDIT_PROJECT: &str = "Edit project";

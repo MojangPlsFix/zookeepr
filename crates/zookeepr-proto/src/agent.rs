@@ -265,6 +265,10 @@ pub struct SessionReport {
     /// How the session started (`startup`, `resume`, `clear`, `compact`, `fork`, …), as the harness says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
+    /// The options the agent was started with, as it tells them itself: its command line may no longer hold them. Only those
+    /// that a resume repeats.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub options: Option<Vec<String>>,
     /// Increases with every report (the reporter's wall clock in ns): a lower one than the last accepted is stale.
     pub seq: u64,
 }

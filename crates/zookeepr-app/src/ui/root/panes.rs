@@ -61,7 +61,7 @@ pub(super) fn cut(pane: impl IntoElement, edge: Edge, width: f32, seen: f32) -> 
 
 impl RootView {
     /// Before each frame, once it is known which panes are open: they go on, and what depends on their widths follows.
-    pub(super) fn move_panes(&mut self, window: &Window, cx: &mut Context<Self>) {
+    pub(super) fn move_panes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let size = window.viewport_size();
         let (width, height, scale) = (f32::from(size.width), f32::from(size.height), window.scale_factor());
         if self.panes.moving() {
@@ -79,6 +79,12 @@ impl RootView {
         let now = cx.background_executor().now();
         if self.panes.panel.step(now) | self.panes.files.step(now) {
             window.request_animation_frame();
+        }
+        // Who types goes on in what stays, not in a pane on its way out.
+        if self.panes.panel.closing() && self.panel_focus.contains_focused(window, cx)
+            || self.panes.files.closing() && self.files.list.read(cx).is_focused(window, cx)
+        {
+            self.focus_shown(window, cx);
         }
         if !self.panes.moving() {
             self.panes.beside = None;

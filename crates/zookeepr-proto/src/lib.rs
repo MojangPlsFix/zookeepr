@@ -16,6 +16,7 @@ pub mod fit;
 pub mod frame;
 pub mod handshake;
 pub mod ids;
+pub mod json;
 pub mod layout;
 pub mod linger;
 pub mod mgmt;

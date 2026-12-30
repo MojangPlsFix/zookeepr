@@ -11,6 +11,7 @@ use gpui::{
 use image::imageops::{FilterType, resize};
 use image::{Frame, RgbaImage};
 
+use crate::raster;
 use crate::svg::{Art, Fit};
 use crate::vm::far_picture;
 
@@ -248,22 +249,16 @@ fn render(mut pixels: RgbaImage) -> Arc<RenderImage> {
 }
 
 fn read(file: &[u8]) -> Option<RgbaImage> {
-    let open = || {
-        image::ImageReader::new(std::io::Cursor::new(file))
-            .with_guessed_format()
-            .ok()
-    };
-    let (width, height) = open()?.into_dimensions().ok()?;
+    let format = image::guess_format(file).ok()?;
+    let (width, height) = raster::dimensions(file, format).ok()?;
     if u64::from(width) * u64::from(height) > PIXELS_MAX {
         return None;
     }
-    let mut reader = open()?;
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(SIDE_MAX);
     limits.max_image_height = Some(SIDE_MAX);
     limits.max_alloc = Some(ALLOC_MAX);
-    reader.limits(limits);
-    Some(reader.decode().ok()?.into_rgba8())
+    Some(raster::decode(file, format, limits).ok()?.into_rgba8())
 }
 
 #[cfg(test)]
@@ -383,10 +378,7 @@ mod tests {
             file[29..33].copy_from_slice(&(!crc).to_be_bytes());
             file
         };
-        let dimensions = |file: &[u8]| {
-            let reader = image::ImageReader::new(std::io::Cursor::new(file));
-            reader.with_guessed_format().expect("read").into_dimensions().ok()
-        };
+        let dimensions = |file: &[u8]| raster::dimensions(file, image::ImageFormat::Png).ok();
         let big = sized(12_000, 10_000);
         assert_eq!(dimensions(&big), Some((12_000, 10_000)));
         assert!(decode(&big).is_none());

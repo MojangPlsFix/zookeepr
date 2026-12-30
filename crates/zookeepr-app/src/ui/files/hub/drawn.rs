@@ -1,7 +1,6 @@
 //! What is drawn of the file on the page when it is shown as more than its code: a Markdown text is read, an SVG and the
 //! pictures of a text are made, all on background threads.
 
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -22,6 +21,8 @@ use crate::vm::table::{Table, separator};
 const READING_MAX: Duration = Duration::from_secs(5);
 /// The core sends no more than the beginning of it.
 const TOO_LARGE: &str = "it is too large";
+/// What a picture says whose making failed.
+const CANNOT_DRAW: &str = "it cannot be drawn";
 /// A picture is made in another size this long after that last changed: not in every frame of a window that is resized.
 const SETTLED: Duration = Duration::from_millis(150);
 
@@ -38,20 +39,17 @@ pub(in crate::ui::files) struct Drawn {
     again: u64,
 }
 
-/// Reads the Markdown or the diagram `doc`; whatever it does to the reader, the app goes on.
+/// Reads the Markdown or the diagram `doc`.
 fn read(kind: Kind, doc: &Doc) -> Result<Arc<markdown::Page>, String> {
     if doc.more {
         return Err(TOO_LARGE.to_owned());
     }
     let started = Instant::now();
-    let read = || match kind {
+    let page = match kind {
         Kind::Diagram => markdown::diagram(doc.whole()),
         _ => markdown::read(doc.whole(), &|| started.elapsed() > READING_MAX),
     };
-    match catch_unwind(AssertUnwindSafe(read)) {
-        Ok(page) => page.map(Arc::new).map_err(str::to_owned),
-        Err(_) => Err("it cannot be read".to_owned()),
-    }
+    page.map(Arc::new).map_err(str::to_owned)
 }
 
 impl Hub {
@@ -195,7 +193,8 @@ impl Hub {
         let place = self.place.clone();
         cx.spawn(async move |hub, cx| {
             let of = Arc::clone(&doc);
-            let page = cx.background_executor().spawn(async move { read(kind, &of) }).await;
+            let page = aside(cx.background_executor(), "text", move || read(kind, &of)).await;
+            let page = page.unwrap_or_else(|| Err(CANNOT_READ.to_owned()));
             let drawn = page.clone();
             let _ = hub.update(cx, |hub, cx| {
                 let Some(files) = hub.files_of(place.as_ref()) else {
@@ -211,7 +210,8 @@ impl Hub {
             // Its code is plain until then.
             let Ok(page) = page.map_err(drop) else { return };
             let of = Arc::clone(&page);
-            let inks = cx.background_executor().spawn(async move { of.inks() }).await;
+            let inks = aside(cx.background_executor(), "inks", move || of.inks()).await;
+            let Some(inks) = inks else { return };
             let _ = hub.update(cx, |hub, cx| {
                 if let Some(files) = hub.files_of(place.as_ref()) {
                     files.shown.text.dress(&page, inks);
@@ -231,10 +231,13 @@ impl Hub {
         cx.spawn(async move |hub, cx| {
             let of = Arc::clone(&doc);
             let read = move || Table::read(of.whole(), separator(&name, of.whole()), of.more);
-            let table = cx.background_executor().spawn(async move { Arc::new(read()) }).await;
+            let table = aside(cx.background_executor(), "table", read).await;
             let _ = hub.update(cx, |hub, cx| {
                 if let Some(files) = hub.files_of(place.as_ref()) {
-                    files.tabled(&doc, table);
+                    match table {
+                        Some(table) => files.tabled(&doc, Arc::new(table)),
+                        None => files.drawn(&doc, Err(CANNOT_READ.to_owned())),
+                    }
                     hub.settle(cx);
                     cx.notify();
                 }
@@ -270,13 +273,10 @@ impl Hub {
         };
         let place = self.place.clone();
         cx.spawn(async move |hub, cx| {
-            let (job, made) = cx
-                .background_executor()
-                .spawn(async move {
-                    let made = job.run();
-                    (job, made)
-                })
-                .await;
+            let job = Arc::new(job);
+            let of = Arc::clone(&job);
+            let made = aside(cx.background_executor(), "drawing", move || of.run()).await;
+            let made = made.unwrap_or_else(|| Err(CANNOT_DRAW.to_owned()));
             let _ = hub.update(cx, |hub, cx| {
                 let why = made.as_ref().err().cloned();
                 let old = hub.drawn.pictures.made(&job, made);

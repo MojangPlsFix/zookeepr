@@ -117,7 +117,8 @@ fn same_session(a: &TypedAgent, b: &TypedAgent) -> bool {
 /// What the record keeps after the validated report `new`, given the one it holds (`current`): `new` replaces it
 /// (a `/clear` or a fork starts another session), unless it is not newer. The same session reported again (the
 /// resumed agent's own start) stays marked as resumed until its early window has passed. `options` are those of the
-/// process that reports ([`super::options`]); where it was not found, the ones held for this harness stay.
+/// process that reports ([`super::options`]); where they are not known, the ones held for this harness stay, which may be
+/// another process's.
 pub fn accept(
     current: Option<&TypedAgent>,
     new: TypedAgent,
@@ -131,7 +132,7 @@ pub fn accept(
                 .or_else(|| {
                     current
                         .filter(|current| current.harness == new.harness)
-                        .map(|current| current.options.clone())
+                        .map(|current| options::untold(current.options.clone()))
                 })
                 .unwrap_or_default(),
             ..new

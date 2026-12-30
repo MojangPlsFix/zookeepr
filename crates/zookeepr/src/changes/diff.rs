@@ -2,8 +2,6 @@
 //! moved between two of them is known. A second, coloured run says which lines moved.
 
 use std::collections::{HashMap, HashSet};
-use std::fs;
-use std::path::Path;
 
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::files::{ChangeGroup, ChangeId, ChangesDiff, DiffLine, FileDiff, Hunk, LineKind};
@@ -13,6 +11,7 @@ use super::list::is_special;
 use super::parse::{self, Raw, UNMERGED};
 use super::patch::{self, Budget, Section};
 use super::{MAX_CHANGES, New, Range, content_ids, new_stamp, read_new, runs, stamp, untracked, wrong_group};
+use crate::files::here::Entry;
 use crate::files::path;
 use crate::git::view::{View, succeeded};
 
@@ -102,9 +101,9 @@ impl Patch<'_> {
         };
         if !self.range.cached {
             for (record, section) in open {
-                let path = Path::new(self.view.root).join(record.path);
-                if fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file() && meta.len() <= MAX_ENDS)
-                    && let Ok(new) = fs::read(path)
+                let own = Entry::at(self.view.root, record.path).filter(|own| own.meta.len() <= MAX_ENDS);
+                if let Some(file) = own.and_then(Entry::file)
+                    && let Ok(new) = file.bytes()
                 {
                     close(section, &new);
                 }
@@ -396,7 +395,7 @@ pub fn diff(view: &View<'_>, params: &ChangesDiff) -> Result<Vec<FileDiff>, Erro
             for name in &new {
                 let section = added(view, name, &mut budget, &mut bytes);
                 // A link's target is shown, but has no lines to take.
-                let link = fs::symlink_metadata(Path::new(view.root).join(name)).is_ok_and(|meta| meta.is_symlink());
+                let link = Entry::at(view.root, name).is_some_and(|own| own.meta.is_symlink());
                 let stamped = ids.remove(name.as_str()).filter(|_| !link).map(|id| new_stamp(&id));
                 let (id, diff) = file_diff(range.group, name, section, stamped);
                 found.insert(id, diff);

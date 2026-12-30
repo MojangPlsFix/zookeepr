@@ -2,8 +2,6 @@
 //! the core found, and the status refresh after the index changed. Runs off the connection, with no model lock held
 //! while git or the filesystem is asked.
 
-use std::fs;
-use std::path::Path;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -21,6 +19,7 @@ mod notes;
 use crate::changes;
 use crate::core::dispatch::FilesOp;
 use crate::files;
+use crate::files::here::Here;
 use crate::git::view::View;
 
 /// How long the git calls of one request may take together.
@@ -49,7 +48,7 @@ fn place(shared: &Shared, selector: &str, caller: &Caller) -> Result<Place, Erro
         .find(|project| project.id == record.project && project.kind == ProjectKind::Git)
         .map(|project| project.root.as_str().to_owned());
     drop(guard);
-    if !Path::new(record.path.as_str()).is_dir() {
+    if !Here::users(record.path.as_str()).is_dir() {
         return Err(ErrorBody::new(
             ErrorCode::PathNotFound,
             format!("{} is not there any more", record.path),
@@ -157,8 +156,8 @@ pub(crate) fn for_the_app(shared: &Shared, op: AppOp, caller: &Caller) -> Result
             focus,
         } => {
             let at = place(shared, &worktree, caller)?;
-            let full = files::inside(at.root(), &path)?;
-            if !fs::metadata(&full).is_ok_and(|meta| meta.is_file()) {
+            let full = Here::inside(at.root(), &path)?;
+            if !full.is_file() {
                 return Err(ErrorBody::new(
                     ErrorCode::PathNotFound,
                     format!("no file {path} in {}", at.root()),
@@ -182,7 +181,7 @@ pub(crate) fn for_the_app(shared: &Shared, op: AppOp, caller: &Caller) -> Result
             let view = at.need_view(&run)?;
             // A deleted file has changes and is not there: only the path's form is checked.
             if let Some(path) = &path {
-                files::inside(at.root(), path)?;
+                Here::inside(at.root(), path)?;
             }
             match &against {
                 Against::Commit => {}

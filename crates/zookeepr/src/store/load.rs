@@ -31,6 +31,19 @@ pub struct LoadReport {
     pub problems: Vec<String>,
 }
 
+impl LoadReport {
+    /// Logs what was wrong with `file`; the error list has it where nothing usable was left.
+    pub fn log(&self, file: &Path) {
+        for problem in &self.problems {
+            if self.source == Source::Empty {
+                tracing::error!(file = %file.display(), %problem, "state file unusable; starting empty");
+            } else {
+                tracing::warn!(file = %file.display(), %problem, "state file recovered");
+            }
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct Loaded<T> {
     /// `None` exactly when `report.source` is `Source::Empty`.

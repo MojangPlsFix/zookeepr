@@ -53,6 +53,61 @@ With PDF it was 46.57 before the pictures, tables and logs of the same day were 
 zookeepr's own notifications are 0.19 MB of the Windows app: 54.09 against 53.90, over its budget. With what only dates, Markdown pages, PDF,
 diagrams, SVG and screen readers use at `"s"` too, it is 53.91 (2026-12-30); neither terminal output nor drawing goes through those.
 
+**One copy of what is generic** (2026-12-30, the same commit before and after, built here):
+
+| Program | Before | After | Budget |
+|---|---|---|---|
+| `zookeepr-app.exe` | 53.94 | 52.27 | 54 |
+| `zookeepr-app`, Linux | 61.21 | 60.42 | 62 |
+| `zookeepr`, static musl | 10.48 | 10.51 | 11 |
+
+What the bytes of the Windows app are, by the linker's map (`cargo rustc … -- -C link-arg=/MAP:FILE`), code, data and unwind data together:
+
+| | Before | After |
+|---|---|---|
+| Diagrams: merman, its HTML and YAML readers | 12.57 | 12.57 |
+| Our own code and the protocol | 12.08 | 11.17 |
+| GPUI, its Windows platform, layout, accessibility | 6.56 | 6.55 |
+| The fonts | 4.44 | 4.44 |
+| PDF, with its fonts, Asian tables and colour profiles | 3.96 | 3.95 |
+| Picture decoders | 3.61 | 2.63 |
+| JSON, settings, log, dates, Markdown | 2.06 | 2.39 |
+| Colours of code, search patterns with their Unicode tables | 1.95 | 1.95 |
+| Reading and shaping fonts | 1.73 | 1.73 |
+| SVG | 1.22 | 1.21 |
+| Rust's `core`, `alloc` and `std` | 1.14 | 1.13 |
+| The rest: C runtime, jump tables, function table, relocations | 2.62 | 2.56 |
+
+- **Pictures, 0.98 MB.** What `image` reads with is generic, so GPUI, its Windows platform and the app each had every decoder and encoder, compiled for
+  speed whatever `Cargo.toml` says of `image`. The app now decodes in `raster.rs` alone, without OpenEXR, and the platform's copy is gone (`PATCHES.md`).
+- **Messages of a core, 0.51 MB.** They are read and written in `zookeepr-proto` (`json.rs`), which is built for size, once instead of
+  once for each way they come. The core shares that code and grows by 0.02.
+- **0.18 MB**: the records of the crate `log`, which nobody reads (feature `quiet`), and `image`, `simplecss`, `zune-inflate`, `alloc-stdlib` and
+  `color` at `"s"`.
+
+Speed, before and after in turns on a busy PC (load 20 to 35, so times spread by half; the least and the middle one count). The first five
+rows compare the seven crates that got `"s"` on the same day without a measurement, and `image`, at 3 and at `"s"`; Linux where not said otherwise:
+
+| | At 3, or before | At `"s"`, or after |
+|---|---|---|
+| A page of text of a PDF of 500, 893 px wide (`kurbo`, `pxfm`), median of 60, three runs | 13.2, 15.8, 14.0 ms | 15.7, 13.9, 9.4 ms |
+| An SVG of 4,000 curves (`kurbo`), least of 15, three runs | 280, 252, 250 ms | 230, 233, 354 ms |
+| An SVG with 20 embedded pictures (`data-url`, `imagesize`), least of 15, three runs | 88, 82, 87 ms | 84, 77, 98 ms |
+| `docs/DECISIONS.md`, 452 KB, read (`pulldown-cmark`), least of 200, three runs | 5.7, 5.5, 5.9 ms | 5.7, 6.0, 6.0 ms |
+| The time zone, first asked (`jiff-core`), least of three | 0.84 ms | 0.85 ms |
+| A JPEG, a PNG and a WebP of 12 megapixels (`image`), least of 7 | 45, 109, 70 ms | 68, 138, 107 ms |
+| Largest diagram, `docs/ROADMAP.md`, least of 9, three runs | 102, 89, 112 ms | 109, 95, 132 ms |
+| A terminal's new screen, update + draw, median, three runs | 3.0, 3.0, 3.2 ms | 3.5, 3.1, 3.4 ms |
+| The 200 × 60 grid, update + draw, median, three runs | 1.8, 1.7, 1.8 ms | 1.8, 1.8, 1.7 ms |
+| Start to the first frame, Xvfb with a software renderer, median of 40 | 189 ms | 183 ms |
+| Private memory 12 s after that, median of 8 | 43.5 MB | 43.6 MB |
+| Windows: start to first frame and end (`--smoke`), processor time, median of 50 | 359 ms | 359 ms |
+
+`accesskit_windows` runs only while a screen reader or the like asks, and was not measured. A large photo opens 25 to 40 ms later, off the UI thread.
+
+Not done, for whoever looks for more: OpenEXR in GPUI's own copy (0.5 MB, needs a vendored `image` or GPUI), the paths of the builder's
+crates in panic messages (0.09, needs a flag that differs by machine), and no unwinding (5.8, a panic would end the app).
+
 The price of building for size, measured in the review before alpha 7 on Linux, against alpha 6 as released: a flood of 24 MB of output
 costs 3 % more CPU time in the core, at the same throughput, and 300 full redraws cost 3.5 % more in the app (llvmpipe, no GPU).
 

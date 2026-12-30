@@ -649,3 +649,48 @@ fn pins_leave_the_files_the_release_before_reads() {
     drop(svc);
     assert_eq!(pins(open().workspace()), [false, false, true]);
 }
+
+/// AC-PERSIST-40: a `marks.json` or `tabs.json` that a newer build wrote stays as it is until something in it changes; then
+/// it is kept beside the new one, and what the user says from then on is there at the next start.
+#[test]
+fn an_unread_file_beside_the_workspace_is_kept_and_what_comes_after_too() {
+    let fs = Arc::new(MapFs::default());
+    let [file, tabs, marks] = ["workspace.json", "tabs.json", "marks.json"].map(|name| Path::new("/s").join(name));
+    let mut ws = Workspace::new(EnvId::Native, false);
+    ws.terminals = vec![rec(1, TermState::Lost)];
+    fs.files().insert(file.clone(), to_bytes(&ws).unwrap());
+    let newer = |what: &str| format!(r#"{{"version":99,"{what}":[]}}"#).into_bytes();
+    fs.files().insert(tabs.clone(), newer("tabs"));
+    fs.files().insert(marks.clone(), newer("marks"));
+    fs.files().insert(crate::store::bak_path(&marks), newer("before"));
+    let open = || {
+        let env = Env {
+            fs: fs.clone(),
+            clock: Arc::new(Zero),
+            pid: 1,
+        };
+        Service::open(env, file.clone(), EnvId::Native, false, || 1).unwrap().0
+    };
+    let kept = |path: &Path| fs.files().get(&crate::store::quarantine_name(path, 0, 0)).cloned();
+
+    let mut svc = open();
+    let id = TermId::from_u32(1);
+    svc.update_terminal(&id, |rec| rec.size = (90, 30)).unwrap();
+    assert_eq!(
+        (kept(&marks), &fs.files()[&marks]),
+        (None, &newer("marks")),
+        "untouched"
+    );
+    for pinned in [true, false, true] {
+        svc.update_terminal(&id, |rec| rec.pinned = pinned).unwrap();
+    }
+    drop(svc);
+    assert_eq!(kept(&marks), Some(newer("marks")));
+    assert_eq!(kept(&crate::store::bak_path(&marks)), Some(newer("before")));
+    assert_eq!(
+        (kept(&tabs), &fs.files()[&tabs]),
+        (None, &newer("tabs")),
+        "nothing in it changed"
+    );
+    assert!(open().workspace().terminals[0].pinned);
+}

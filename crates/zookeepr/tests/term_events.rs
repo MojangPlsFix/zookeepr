@@ -391,6 +391,8 @@ fn prompt_marks_in_order() {
     let temp = Temp::new();
     let mut term = Term::cat(&temp);
     term.step(b"\x1b]133;A\x1b\\\x1b]133;B\x1b\\\x1b]133;C\x1b\\\x1b]133;D;1\x1b\\\x1b]133;D\x1b\\");
+    // A right prompt of our scripts ends no command.
+    term.step(b"\x1b]133;D;-133\x07right");
     let marks = [
         Mark::PromptStart,
         Mark::InputStart,

@@ -9,6 +9,7 @@
 
 use zookeepr_proto::model::EnvId;
 
+use crate::raster;
 use crate::vm::close::{Action, Dialog};
 use crate::vm::tabs::Harness;
 use crate::vm::wsl_id::DEFAULT_AUTOMOUNT_ROOT;
@@ -397,13 +398,10 @@ pub fn png_bytes(format: ImageFormat, bytes: Vec<u8>, max: usize) -> Result<Vec<
     let png = match decoded {
         None => bytes,
         Some(format) => {
-            let image = image::load_from_memory_with_format(&bytes, format)
-                .map_err(|err| ImageError::Decode(err.to_string()))?;
-            let mut out = Vec::new();
-            image
-                .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
-                .map_err(|err| ImageError::Decode(err.to_string()))?;
-            out
+            let picture = raster::decode(&bytes, format, image::Limits::default());
+            picture
+                .and_then(|picture| raster::png(&picture))
+                .map_err(|err| ImageError::Decode(err.to_string()))?
         }
     };
     if png.len() > max {

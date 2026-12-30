@@ -2,6 +2,7 @@
 //! the skill (alpha 2), whose answers take the same form ([`skill_rows`]).
 
 use serde_json::{Value, json};
+use zookeepr_proto::json::Json as _;
 use zookeepr_proto::setup::{
     Answer, SETUP_ANSWER, SETUP_INSTALL, SETUP_REMOVE, SETUP_STATUS, SetupAnswer, SetupInstall, SetupRemove,
     SetupStatus,
@@ -108,9 +109,9 @@ impl EnvConn {
         let void = id < self.setup_from;
         let result = reply.and_then(|value| {
             if self.sets_up() {
-                serde_json::from_value::<SetupStatus>(value)
+                SetupStatus::from_json(value)
             } else {
-                serde_json::from_value::<SkillStatus>(value).map(|status| skill_rows(&status))
+                SkillStatus::from_json(value).map(|status| skill_rows(&status))
             }
             .map_err(|err| format!("the core's answer cannot be read: {err}"))
         });

@@ -234,6 +234,31 @@ fn a_tabs_launch_is_repeated_with_its_own_options_alone() {
     assert!(restriction_lost(&launch(&["--settings", "sk-ant-api03-AbCdEf"])));
 }
 
+/// AC-RESUME-47: a program that writes its name over its command line, as Node's `process.title` does (Pi until 1.6.1 at
+/// least), says nothing of its options; what it told itself stays known, also when that was none.
+#[test]
+fn an_overwritten_command_line_is_no_command_without_options() {
+    for harness in crate::agent::harness::supported() {
+        let program = harness.program();
+        assert_eq!(arguments(harness, &s(&[program])), Some(&[][..]), "{program}");
+        let installed = format!("/usr/local/bin/{program}");
+        for line in [&[program, "", "", ""][..], &[&installed, ""]] {
+            assert!(overwritten(harness, &s(line)), "{line:?}");
+            assert_eq!(arguments(harness, &s(line)), None, "{line:?}");
+        }
+        for line in [&[program][..], &[program, "", "-x"], &["vim", "", ""], &[]] {
+            assert!(!overwritten(harness, &s(line)), "{line:?}");
+        }
+        // Its own word is no option: neither repeated nor in the way of a lost restriction.
+        for options in [&[][..], &[RESTRICTION_LOST]] {
+            let word = told(s(options));
+            assert!(are_told(&word) && !are_told(&s(options)));
+            assert_eq!(keep(harness, &word, &folders), s(options));
+            assert_eq!(unrepeatable(Some(&word)).is_some(), !options.is_empty());
+        }
+    }
+}
+
 /// AC-RESUME-47: npm's shim on Windows is the harness; a command that cannot be read restricts nobody knows what, and an
 /// argument of it named like the harness does not make it readable.
 #[test]

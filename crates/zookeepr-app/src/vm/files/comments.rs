@@ -196,6 +196,11 @@ impl Comments {
         self.notes.is_empty() && self.writings.is_empty()
     }
 
+    /// He wrote something that the core does not have, in the open box or in one he left.
+    pub fn has_unsaved(&self) -> bool {
+        self.writings.iter().any(|writing| !writing.text.trim().is_empty())
+    }
+
     /// The core's comments are `notes` now.
     pub(super) fn set(&mut self, notes: Vec<PlacedNote>) {
         // One whose saving was not heard of is here all the same.

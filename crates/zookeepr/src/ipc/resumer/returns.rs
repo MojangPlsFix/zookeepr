@@ -3,6 +3,7 @@
 use std::io::ErrorKind;
 use std::path::Path;
 
+use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::{TermKind, TermState, TerminalRec};
 use zookeepr_proto::terminal::{restriction_note, unsupported_note};
@@ -94,12 +95,45 @@ pub(super) fn under(shared: &Shared, running: &[TerminalRec], gate: Gate) -> Vec
                 cwd,
                 in_shell: true,
                 ..
-            } => inside(argv, cwd),
-            _ => true,
+            } => program_there(shared, respawn) && inside(argv, cwd),
+            _ => program_there(shared, respawn),
         };
         starts && freer(shared, rec, respawn).is_none()
     };
     returns::returning(running, gate, &Running(Real::of(shared)), &on_disk, &starts)
+}
+
+/// Whether the program that `respawn` runs is there; a reported command of another name than its harness's counts as it.
+fn program_there(shared: &Shared, respawn: &Respawn) -> bool {
+    if let Respawn::Reported { argv, .. } = respawn {
+        let program = argv.first().map_or("", String::as_str);
+        if Path::new(program).is_absolute() {
+            return crate::pty::executable(Path::new(program));
+        }
+        if respawn.harness().is_none_or(|harness| harness.program() != program) {
+            return true;
+        }
+    }
+    let harness = respawn.harness();
+    harness.is_none_or(|harness| shared.agents.locate(harness).is_some())
+}
+
+/// Why the agent of `rec` cannot start again: its program is gone.
+pub(super) fn uninstalled(shared: &Shared, rec: &TerminalRec) -> Option<ErrorBody> {
+    let Decision::Respawn(respawn) = plan::decide(&returns::lost(rec), &Running(Real::of(shared))) else {
+        return None;
+    };
+    if program_there(shared, &respawn) {
+        return None;
+    }
+    let program = match &respawn {
+        Respawn::Reported { argv, .. } => argv.first()?,
+        _ => respawn.harness()?.program(),
+    };
+    Some(ErrorBody::new(
+        ErrorCode::HarnessNotFound,
+        format!("{program} was not found on this environment's PATH, so the agent keeps running"),
+    ))
 }
 
 /// Why the running agent of `rec` would have more access than now when it came back as `respawn`. An agent tab's options are

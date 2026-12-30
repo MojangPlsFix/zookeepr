@@ -103,6 +103,16 @@ impl Pane {
         self.way.is_some()
     }
 
+    /// It is on its way out.
+    pub fn closing(&self) -> bool {
+        self.moving() && !self.open
+    }
+
+    /// Whether it is drawn: also on its way with nothing of it in yet, else the focus it was opened with would be lost.
+    pub fn drawn(&self) -> bool {
+        self.open || self.moving()
+    }
+
     /// How much of it is in, 0 to 1.
     pub fn part(&self) -> f32 {
         self.part

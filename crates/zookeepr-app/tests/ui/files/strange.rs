@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{AppContext as _, Bounds, Context, IntoElement, Render, Styled as _, Window, canvas};
-use zookeepr_app::ui::guard::{caught, held, masked, work};
+use zookeepr_app::ui::guard::{caught, fault, held, masked, work};
 use zookeepr_app::vm::files::doc::Row;
 use zookeepr_app::vm::files::state::Files;
 use zookeepr_app::vm::files::state::shown::Look;
@@ -95,6 +95,55 @@ fn a_page_that_breaks_the_painter_is_its_code() {
     assert!(shot.has_id("page.note:b.rs:0"), "a line in its place");
     open(&mut repo, "a.md");
     assert!(repo.app.driver.text_dump().has("Mended"));
+}
+
+/// AC-FILES-49: what reads a file on another thread fails the same way: the file is its code or a line that says so, nothing is
+/// asked for ever, and the next look at it is whole.
+#[test]
+fn a_reader_that_breaks_leaves_the_code_or_a_line() {
+    const DOT: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><path d="M0 0H9V9"/></svg>"#;
+    let mut repo = with(&[
+        ("a.rs", "let a = 1;\n"),
+        ("b.md", "# B\n```rust\nlet b = 1;\n```\n"),
+        ("c.csv", "a,b\n1,2\n"),
+        ("d.svg", DOT),
+        ("e.png", ""),
+        ("f.pdf", ""),
+        ("z.txt", "z\n"),
+    ]);
+    image::RgbaImage::new(4, 4)
+        .save(repo.dir.join("e.png"))
+        .expect("a picture");
+    std::fs::write(repo.dir.join("f.pdf"), super::papers::long(2)).expect("a PDF");
+    let note = |name: &str| format!("page.note:{name}:0");
+    for (what, name, broken, whole) in [
+        ("answer", "a.rs", note("a.rs"), "page.code".to_owned()),
+        ("colours", "a.rs", "page.code".to_owned(), "page.code".to_owned()),
+        ("text", "b.md", note("b.md"), "page.text".to_owned()),
+        ("inks", "b.md", "page.text".to_owned(), "page.text".to_owned()),
+        ("table", "c.csv", note("c.csv"), "page.table".to_owned()),
+        ("drawing", "d.svg", note("d.svg"), "page.picture".to_owned()),
+        ("picture", "e.png", String::new(), "page.picture".to_owned()),
+        ("pages", "f.pdf", note("f.pdf"), "page.sheets".to_owned()),
+    ] {
+        fault::set(Some(what));
+        repo.app.driver.click(&format!("files.tree.row:{name}"));
+        repo.wait(&format!("{name} without its {what}"), |a| {
+            let says = match what {
+                "picture" => a.driver.text_dump().has("This picture cannot be shown"),
+                _ => a.driver.layout().has_id(&broken),
+            };
+            shown(a).0 == name && says && files(a, |files| files.at_rest())
+        });
+        fault::set(None);
+        open(&mut repo, "z.txt");
+        open(&mut repo, name);
+        repo.wait(&format!("{name} with its {what}"), |a| {
+            let shot = a.driver.layout();
+            shot.has_id(&whole) && !shot.has_id(&note(name))
+        });
+        open(&mut repo, "z.txt");
+    }
 }
 
 /// What draws within masks or changes an entity leaves both in order when it panics.

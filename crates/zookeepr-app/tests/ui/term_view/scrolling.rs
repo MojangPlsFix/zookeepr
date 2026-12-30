@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use gpui::{Modifiers, MouseButton, PlatformInput, Point, ScrollDelta, ScrollEvent, point, px};
 use zookeepr_app::ui::root::UiZoom;
-use zookeepr_app::ui::{motion, theme};
+use zookeepr_app::ui::theme;
 use zookeepr_app::vm::glide::WHEEL_MS;
 use zookeepr_app::vm::metrics::{TerminalFont, ZoomStep};
 use zookeepr_vt::text::Scrollbar;
@@ -31,7 +31,7 @@ fn history(t: &mut Term) {
 
 pub(super) fn smooth() -> Term {
     let mut t = open();
-    t.driver.cx.update(|cx| motion::set_test_slides(cx, true));
+    t.driver.slides(true);
     history(&mut t);
     t
 }
@@ -123,7 +123,7 @@ fn ac_term_31_a_finger_leaves_the_terminal_between_two_rows() {
         || {
             for scale in [1.0, 1.5] {
                 let mut t = Term::open(scale, SMALL, zookeepr_app::vm::keymap::Keymap::defaults(), false);
-                t.driver.cx.update(|cx| motion::set_test_slides(cx, true));
+                t.driver.slides(true);
                 let blocks: String = (0..60).map(|_| "\x1b[31m█████\x1b[0m\r\n").collect();
                 t.feed(&format!("{}\x1b[?25l", blocks.trim_end()));
                 t.driver.capture();
@@ -389,4 +389,29 @@ fn ac_term_15_an_address_that_is_cut_tells_itself() {
             assert_eq!(tells(&mut t, "https://a.example/"), under, "row {row} at {zoom:?}");
         }
     }
+}
+
+/// AC-TERM-29: a zoom that gives the grid more rows, or the last bit of a turn of the wheel, brings the view to the output while
+/// a frame is drawn. The next one takes the button away, and none follows that.
+#[test]
+fn ac_term_29_the_button_goes_when_a_frame_reaches_the_output() {
+    let mut t = open();
+    history(&mut t);
+    t.wheel(1.0);
+    assert!(t.driver.capture().id("term.newest").is_some());
+    t.update(|v, cx| v.set_font(TerminalFont::DEFAULT, ZoomStep::MIN, cx));
+    // It is drawn as soon as it changes, and that frame had the button.
+    assert!(bar(&mut t).at_bottom());
+    let next = |t: &mut Term| {
+        let before = t.notifies[0].get();
+        t.driver
+            .cx
+            .update_window(t.driver.window, |_, window, cx| window.simulate_next_frame(cx))
+            .expect("window");
+        t.driver.cx.run_until_parked();
+        t.notifies[0].get() - before
+    };
+    assert_eq!(next(&mut t), 1, "a frame is asked for");
+    assert_eq!(next(&mut t), 0);
+    assert!(t.driver.capture().id("term.newest").is_none());
 }

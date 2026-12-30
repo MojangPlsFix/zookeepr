@@ -212,3 +212,28 @@ fn ac_term_36_copied_text_has_no_breaks_from_the_edge() {
     assert_eq!(t.clipboard(), Some(text));
     assert_eq!(*t.events.borrow(), [TerminalEvent::Copied(true)]);
 }
+
+/// The button came up over another tab: back here a pointer without a button selects nothing, and a program that had the press
+/// hears that it is over.
+#[test]
+fn a_press_that_ended_elsewhere_is_over() {
+    let mut t = open();
+    t.feed("one two three");
+    let (from, to) = (t.at(1, 0), t.at(6, 0));
+    let away = |t: &mut Term| {
+        t.press(MouseButton::Left, from, 1, Modifiers::default());
+        t.update(|v, cx| v.set_visible(false, cx));
+        t.update(|v, cx| v.set_visible(true, cx));
+        t.driver.capture();
+        super::links::hover(t, (6, 0), Modifiers::default());
+    };
+    away(&mut t);
+    assert_eq!(selected(&mut t), None);
+    t.release(MouseButton::Left, to, 1);
+    assert_eq!(selected(&mut t), None);
+
+    t.feed("\x1b[?1002h\x1b[?1006h");
+    t.take_sent();
+    away(&mut t);
+    assert_eq!(t.take_sent().concat(), b"\x1b[<0;2;1M\x1b[<0;7;1m");
+}

@@ -62,6 +62,8 @@ pub struct WindowsWindowState {
     pub(crate) frame_request: Arc<FrameRequest>,
     pub input_handler: Cell<Option<PlatformInputHandler>>,
     pub ime_enabled: Cell<bool>,
+    /// zookeepr patch: where the system caret stands, in the client area's pixels; none while this window has none.
+    pub(crate) caret: Cell<Option<RECT>>,
     pub pending_surrogate: Cell<Option<u16>>,
     pub last_reported_modifiers: Cell<Option<Modifiers>>,
     pub last_reported_capslock: Cell<Option<Capslock>>,
@@ -182,6 +184,7 @@ impl WindowsWindowState {
             frame_request: FrameRequest::new(frame_wake),
             input_handler: Cell::new(input_handler),
             ime_enabled: Cell::new(true),
+            caret: Cell::new(None),
             pending_surrogate: Cell::new(pending_surrogate),
             last_reported_modifiers: Cell::new(last_reported_modifiers),
             last_reported_capslock: Cell::new(last_reported_capslock),

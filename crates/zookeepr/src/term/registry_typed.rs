@@ -130,17 +130,21 @@ fn wrap(
     })
 }
 
-/// The options of the process in front of `session`, when it runs `harness`: those its resume repeats ([`options`]).
-fn front_options(session: &Session, harness: Harness) -> Option<Vec<String>> {
-    options_of(&session.front(Path::new(PROC))?, harness)
+/// The options of the process in front of `session`, when it runs `harness` ([`options_of`]).
+fn front_options(session: &Session, harness: Harness, told: Option<&[String]>) -> Option<Vec<String>> {
+    options_of(&session.front(Path::new(PROC))?, harness, told)
 }
 
-/// The options of the process `front`, when it runs `harness`.
-pub(super) fn options_of(front: &Foreground, harness: Harness) -> Option<Vec<String>> {
-    let args = options::arguments(harness, &front.cmdline)?;
+/// The options of the process `front`, when it runs `harness`: those its resume repeats ([`options`]). What it `told` itself
+/// counts where its command line does not hold them any more.
+pub(super) fn options_of(front: &Foreground, harness: Harness, told: Option<&[String]>) -> Option<Vec<String>> {
     let cwd = front.cwd.to_string_lossy();
     let is_dir = |folder: &str| Path::new(&typed::from_cwd(&cwd, folder)).is_dir();
-    Some(options::keep(harness, args, &is_dir))
+    if let Some(args) = options::arguments(harness, &front.cmdline) {
+        return Some(options::keep(harness, args, &is_dir));
+    }
+    let told = told.filter(|_| options::overwritten(harness, &front.cmdline))?;
+    Some(options::told(options::keep(harness, told, &is_dir)))
 }
 
 /// How a terminal's program starts: its argv and environment, shell integration applied, and the environment before that.
@@ -154,7 +158,11 @@ pub(super) struct Launched {
 impl Terminals {
     /// The options of the agent of `harness` that runs in the shell of terminal `id` now; `None` when they cannot be read.
     pub fn front_options(&self, id: &TerminalId, harness: Harness) -> Option<Vec<String>> {
-        front_options(&self.find(id).ok()?.session, harness)
+        let entry = self.find(id).ok()?;
+        // From the record: a suspend asks with the terminal's lock held.
+        let told = self.rec(id).and_then(|rec| rec.typed_agent);
+        let told = told.filter(|typed| typed.harness == harness.key() && options::are_told(&typed.options));
+        front_options(&entry.session, harness, told.as_ref().map(|typed| &typed.options[..]))
     }
 
     /// How `program` starts in terminal `id` under `settings`, with the user's variables of the worktree that holds `folder`.
@@ -249,7 +257,13 @@ impl Terminals {
         let entry = self.find(&report.terminal)?;
         // An agent tab comes back with the arguments it was spawned with; a typed agent with those of its process.
         let found = (lock(&entry.info).kind == TerminalKind::Shell)
-            .then(|| front_options(&entry.session, Harness::from_key(&new.harness)?))
+            .then(|| {
+                front_options(
+                    &entry.session,
+                    Harness::from_key(&new.harness)?,
+                    report.options.as_deref(),
+                )
+            })
             .flatten();
         let mut info = lock(&entry.info);
         let own = self.rec(&report.terminal).and_then(|rec| match rec.kind {

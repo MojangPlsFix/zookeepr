@@ -1,8 +1,8 @@
 //! `agent.versions` and `agent.update` (User decisions 2026-12-22): asked only of a core that lists the feature; an
 //! alpha 2 core does not, and the page then shows no versions.
 
-use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
+use zookeepr_proto::json::Json;
 use zookeepr_proto::update::{
     AGENT_SESSION_UPDATE, AGENT_UPDATE, AGENT_VERSIONS, SessionUpdate, SessionUpdateOf, SessionUpdateOp,
     SessionUpdateParams,
@@ -128,8 +128,8 @@ impl EnvConn {
     }
 }
 
-fn read<T: DeserializeOwned>(answer: Result<Value, String>) -> Result<T, String> {
-    serde_json::from_value(answer?).map_err(|err| format!("the core's answer: {err}"))
+fn read<T: Json>(answer: Result<Value, String>) -> Result<T, String> {
+    T::from_json(answer?).map_err(|err| format!("the core's answer: {err}"))
 }
 
 #[cfg(test)]

@@ -290,6 +290,8 @@ pub struct Driver {
     pub root_notifies: Rc<Cell<u64>>,
     /// The FakeCore the root is connected to (scenarios on `app-root` with a data base).
     pub core: Option<super::fake_core::Connected>,
+    /// What moves is seen frame by frame, not at its end ([`Driver::slides`]).
+    pub by_frame: bool,
 }
 
 /// The fixtures' `[clock] now`: 2026-12-13T14:32:00Z.
@@ -452,8 +454,6 @@ pub fn new_context(backend: Backend) -> (HeadlessAppContext, Rc<RefCell<Vec<Stri
                 system: zookeepr_app::vm::about::windows(Some("26100")),
             },
         );
-        // A capture right after an open or a toggle reads the end state; the motion tests turn slides on.
-        zookeepr_app::ui::motion::set_test_slides(cx, false);
         cx.on_missing_glyphs(move |glyphs, _| {
             sink.borrow_mut()
                 .extend(glyphs.iter().map(|g| g.grapheme().to_string()));
@@ -498,6 +498,7 @@ impl Driver {
             missing,
             root_notifies,
             core: None,
+            by_frame: false,
         }
     }
 
@@ -622,7 +623,7 @@ impl Driver {
     /// The elements of a frame drawn now, none of its pixels: a [`Shot`] without an image. The software renderer
     /// takes tens of milliseconds of a case's budget for a frame nobody looks at.
     pub fn layout(&mut self) -> Shot {
-        self.cx.run_until_parked();
+        self.rest();
         let (records, icons, _) = self.draw(false);
         self.cx.run_until_parked();
         self.shot(records, icons, None, String::new())
@@ -631,7 +632,7 @@ impl Driver {
     /// [`Driver::layout`] with nothing run after the frame: what the app knows is what is drawn, whatever a real core sends
     /// meanwhile.
     pub fn layout_as_known(&mut self) -> Shot {
-        self.cx.run_until_parked();
+        self.rest();
         let (records, icons, _) = self.draw(false);
         self.shot(records, icons, None, String::new())
     }
@@ -643,7 +644,7 @@ impl Driver {
 
     /// Runs until parked, draws one frame and reads it back (TEST-PLAN §2.5 steps 3-6).
     pub fn capture(&mut self) -> Shot {
-        self.cx.run_until_parked();
+        self.rest();
         let want = self.device_size();
         let (mut records, mut icons, mut image) = self.draw(true);
         // 0.3.0 has no rendered-frame-size guard: redraw once if the readback has a stale size.

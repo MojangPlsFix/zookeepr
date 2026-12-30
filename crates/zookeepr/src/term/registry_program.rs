@@ -475,7 +475,8 @@ fn apply(programs: &mut Programs, report: Reported, now: u64) -> bool {
 fn own_options(record: &program::Record) -> Option<Vec<String>> {
     let harness = program_harness(&record.argv)?;
     let front = crate::pty::sys_process_command(record.owner.pid)?;
-    super::typed::options_of(&front, harness)
+    // What it told itself is on the record, which counts where nothing is known here.
+    super::typed::options_of(&front, harness, None)
 }
 
 fn write(file: &Path, text: &[u8]) -> std::io::Result<()> {

@@ -278,7 +278,7 @@ What a server can and cannot do to your PC: [Security](docs/security.md#servers-
 
 ## Keyboard
 
-Only `Ctrl+Shift+<key>`, `Ctrl+Tab` / `Ctrl+Shift+Tab` and the zoom keys are taken by zookeepr. Everything else, including bare `Ctrl+<key>`, `Alt+<key>`, `Esc` and the function keys but `F11`, goes to the program in the terminal. Letters match the character on the key, so shortcuts work on any layout; `Ctrl+Shift+` with a digit or punctuation key means the key at that place on a US keyboard.
+Only `Ctrl+Shift+<key>`, `Ctrl+Tab` / `Ctrl+Shift+Tab`, the zoom keys, `Ctrl+V` and `F11` are taken by zookeepr. Everything else, including other bare `Ctrl+<key>`, `Alt+<key>`, `Esc` and the other function keys, goes to the program in the terminal. Letters match the character on the key, so shortcuts work on any layout; `Ctrl+Shift+` with a digit or punctuation key means the key at that place on a US keyboard.
 
 | Keys | Action |
 |---|---|
@@ -294,6 +294,7 @@ Only `Ctrl+Shift+<key>`, `Ctrl+Tab` / `Ctrl+Shift+Tab` and the zoom keys are tak
 | `Ctrl+Shift+N` | New worktree |
 | `Ctrl+Shift+O` | Search everything: open tabs, projects and worktrees of all environments |
 | `Ctrl+Shift+F` | Find in the terminal, its history included (Enter and the arrow keys step, Esc closes) |
+| `Ctrl+Shift+L` | Clear the terminal, its history too |
 | `Ctrl`+click | Open a link in the terminal |
 | `Ctrl+Shift+S` | Filter the projects list |
 | `Ctrl+Shift+E`, `Ctrl+Shift+A` | Focus the projects list, the agents list |
@@ -319,7 +320,7 @@ Some programs use the same chords. Pi on Linux uses `Ctrl+Shift+P` and `Ctrl+Shi
 "edit.paste"   = "Ctrl+Shift+V"  # gives Ctrl+V (^V) back to the program, keeps Ctrl+Shift+V
 ```
 
-The left side is the action id; the right side is a chord such as `Ctrl+Shift+K`, or `"none"` to unbind. The ids of the keys above are `palette.open`, `tab.new`, `tab.new_shell`, `tab.new_claude`, `tab.new_codex`, `tab.new_omp`, `tab.new_pi`, `tab.new_opencode`, `tab.new_copilot`, `tab.close`, `tab.next`, `tab.prev`, `worktree.next`, `worktree.prev`, `worktree.create`, `session.goto`, `panel.search`, `sidebar.focus`, `agents.focus`, `sidebar.toggle`, `files.toggle`, `change.next`, `change.prev`, `edit.copy`, `edit.paste`, `edit.find`, `scroll.page_up`, `scroll.page_down`, `scroll.top`, `scroll.bottom`, `zoom.in`, `zoom.out` and `zoom.reset`; the palette actions without a key (`project.add`, `tab.rename`, `scroll.prompt_prev`, `config.reload`, …) can be given one the same way. A chord other than `Ctrl+Shift+<key>`, `Ctrl+Tab`, `Ctrl+Shift+Tab`, a zoom key or `Ctrl+V` is ignored with a warning in `app.log` and the action keeps its key, because those chords belong to the terminal. `Ctrl+Shift+2` types `Ctrl+@` (NUL) with the old key encoding; it is taken by `New Claude Code tab`, so rebind `tab.new_claude` if you need it.
+The left side is the action id; the right side is a chord such as `Ctrl+Shift+K`, or `"none"` to unbind. The ids of the keys above are `palette.open`, `tab.new`, `tab.new_shell`, `tab.new_claude`, `tab.new_codex`, `tab.new_omp`, `tab.new_pi`, `tab.new_opencode`, `tab.new_copilot`, `tab.close`, `tab.reopen`, `tab.next`, `tab.prev`, `worktree.next`, `worktree.prev`, `worktree.create`, `session.goto`, `panel.search`, `sidebar.focus`, `agents.focus`, `sidebar.toggle`, `files.toggle`, `change.next`, `change.prev`, `edit.copy`, `edit.paste`, `edit.find`, `terminal.clear`, `agent.next_blocked`, `window.full_screen`, `scroll.page_up`, `scroll.page_down`, `scroll.top`, `scroll.bottom`, `zoom.in`, `zoom.out` and `zoom.reset`; the palette actions without a key (`project.add`, `tab.rename`, `scroll.prompt_prev`, `config.reload`, …) can be given one the same way. A chord other than `Ctrl+Shift+<key>`, `Ctrl+Tab`, `Ctrl+Shift+Tab`, a zoom key or `Ctrl+V` is ignored with a warning in `app.log` and the action keeps its key, because those chords belong to the terminal. `Ctrl+Shift+2` types `Ctrl+@` (NUL) with the old key encoding; it is taken by `New Claude Code tab`, so rebind `tab.new_claude` if you need it.
 
 ### Your own programs in the `+` menu
 

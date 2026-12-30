@@ -39,14 +39,20 @@ pub(super) fn bar(window: &Window) -> gpui::Div {
         .hairlines(theme::Sides::BOTTOM, theme::LINE, window)
 }
 
-/// What the bar says: a sentence with its stop, or work that goes on with its `…`.
-pub(super) fn bar_text(text: impl Into<SharedString>) -> gpui::Div {
+/// What the bar says: a sentence with its stop, or work that goes on with its `…`. While a side pane is on its way it is
+/// wrapped `hold` px wider than its place (`vm::panes`): the bar gets its height once, and so does the terminal below.
+pub(super) fn bar_text(text: impl Into<SharedString>, hold: f32) -> gpui::Div {
     let text = text.into();
     debug_assert!(
         text.ends_with(['.', '…', '?', '!']),
         "a bar says whole sentences: {text}"
     );
-    div().flex_1().min_w_0().text_color(theme::FG).child(text)
+    div()
+        .flex_1()
+        .min_w_0()
+        .overflow_hidden()
+        .text_color(theme::FG)
+        .child(div().mr(px(-hold)).child(text))
 }
 
 /// The sign at the start of the bar `of`.

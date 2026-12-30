@@ -332,7 +332,9 @@ impl RootView {
                 }),
             )
         });
-        let row = bar(window).child(bar_text(text)).children(actions);
+        let row = bar(window)
+            .child(bar_text(text, self.panes.sides.hold))
+            .children(actions);
         Some(ui_id(row, "term.setup").into_any_element())
     }
 

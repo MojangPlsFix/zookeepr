@@ -414,9 +414,9 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 - **Milestone:** M1
 
 #### AC-VT-15 · OSC 7 and friends become the terminal's cwd
-- **Statement:** Writing `ESC]7;file://<hostname>/tmp/a%20b ESC\` sets the terminal's cwd (event `upsert` terminal `cwd`) to `/tmp/a b`, and `file://<hostname>/tmp/zk-%C3%BC` sets `/tmp/zk-ü`. `ESC]9;9;C:\x ESC\` sets `C:\x`, and `ESC]1337;CurrentDir=/srv ESC\` sets `/srv`. A malformed OSC 7 (`ESC]7;not a url ESC\`) leaves the cwd unchanged.
-- **Verify:** unit (`zookeepr-vt` hooks), secondary integration (daemon event)
-- **Test:** `crates/zookeepr-vt/tests/hooks.rs::osc7_9_9_1337_cwd_decoding`, `crates/zookeepr/tests/term_events.rs::cwd_event_from_osc7`
+- **Statement:** Writing `ESC]7;file://<hostname>/tmp/a%20b ESC\` sets the terminal's cwd (event `upsert` terminal `cwd`) to `/tmp/a b`, and `file://<hostname>/tmp/zk-%C3%BC` sets `/tmp/zk-ü`. `ESC]9;9;C:\x ESC\` sets `C:\x`, and `ESC]1337;CurrentDir=/srv ESC\` sets `/srv`. A malformed OSC 7 (`ESC]7;not a url ESC\`) leaves the cwd unchanged. On Windows a reported share (`\\server\share`, with either slash) is not taken: the cwd is then that of the program in front, as the system tells it.
+- **Verify:** unit (`zookeepr-vt` hooks), secondary integration (daemon event); windows
+- **Test:** `crates/zookeepr-vt/tests/hooks.rs::osc7_9_9_1337_cwd_decoding`, `crates/zookeepr/tests/term_events.rs::cwd_event_from_osc7`, `crates/zookeepr/tests/shell_integration_windows.rs::a_share_that_a_text_reports_is_no_folder_of_the_terminal`
 - **Source:** D21, D36; PLAN §`zookeepr-vt` usage
 - **Milestone:** M1
 
@@ -556,9 +556,9 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 - **Milestone:** M5
 
 #### AC-VT-35 · Clearing leaves the prompt and the program
-- **Statement:** Clearing a terminal takes its history and the rows above the prompt; a prompt of several rows and what is typed there go to the top, with the cursor at its place in them. Without a shell's marks the row of the cursor stays. On Windows what is typed next at the prompt of Windows PowerShell 5.1, PowerShell 7 and cmd stands behind it there, over several rows too. A right prompt in the last row of a prompt does not cut off the rows before. A terminal that an older holder runs is cleared as any other. What was selected in the rows that go is not selected any more. A program on the alternate screen, its hidden screen, and a program that has set margins, origin mode or a coloured pen keep their screen, and only the history goes. A mirror fed with the same bytes shows the same.
+- **Statement:** Clearing a terminal takes its history and the rows above the prompt; a prompt of several rows and what is typed there go to the top, with the cursor at its place in them. Without a shell's marks the row of the cursor stays. On Windows what is typed next at the prompt of Windows PowerShell 5.1, PowerShell 7 and cmd stands behind it there, over several rows too. A right prompt in the last row of a prompt does not cut off the rows before, also when a command prints the prompt; the user's prompt runs no more often than without zookeepr. A window whose size changes while a clear is on its way shows the same as the core afterwards. A terminal that an older holder runs is cleared as any other. What was selected in the rows that go is not selected any more. A program on the alternate screen, its hidden screen, and a program that has set margins, origin mode or a coloured pen keep their screen, and only the history goes. A mirror fed with the same bytes shows the same.
 - **Verify:** unit, e2e
-- **Test:** `crates/zookeepr-vt/tests/clear.rs`, `crates/zookeepr/tests/attach_e2e.rs::a_cleared_terminal_is_clear_for_everyone_and_runs_on`, `crates/zookeepr/tests/shell_integration_windows.rs::windows_powershell_goes_on_typing_behind_a_clear`, `crates/zookeepr/tests/shell_integration.rs::a_right_prompt_begins_no_prompt`, `crates/zookeepr/src/term/session/clear_tests.rs::a_terminal_of_an_older_holder_is_cleared_too`
+- **Test:** `crates/zookeepr-vt/tests/clear.rs`, `crates/zookeepr/tests/attach_e2e.rs::a_cleared_terminal_is_clear_for_everyone_and_runs_on`, `crates/zookeepr/tests/shell_integration_windows.rs::windows_powershell_goes_on_typing_behind_a_clear`, `crates/zookeepr/tests/shell_integration.rs::a_right_prompt_begins_no_prompt`, `crates/zookeepr/tests/shell_integration.rs::zsh_runs_the_users_prompt_once`, `crates/zookeepr/tests/fast_attach_streams.rs::a_clear_that_meets_a_resize_leaves_the_mirror_equal`, `crates/zookeepr/src/term/session/clear_tests.rs::a_terminal_of_an_older_holder_is_cleared_too`
 - **Source:** DECISIONS "The hands on the terminal" (2026-12-29)
 - **Milestone:** M5
 

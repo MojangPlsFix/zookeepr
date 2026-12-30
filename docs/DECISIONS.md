@@ -3001,6 +3001,9 @@ before Windows PCs as servers are released, together with what alpha 7 had alrea
 - **New budgets (user, 2026-12-27, "yes"):** the musl core 11 MB (was 10), the Linux app 42 (was 40), the Windows app 32 (was 25). Amends
   2026-12-18. With the sidebar and its comments in them the three have 9.98, 39.97 and 29.98 MB. Building the app's own crate for size too
   takes 3.3 MB off it, for 4 % more work per full redraw of a terminal: not done, speed comes first.
+- (agent, 2026-12-30) **One copy of what is generic**: pictures are decoded in one place of the app (`raster.rs`), the messages of a core
+  read in the protocol's crate (`json.rs`), which is built for size. Before, three crates each had every decoder and encoder of `image`.
+  OpenEXR, which only GPUI asks for, is no longer among what the file page shows; no browser shows it either.
 
 ## An agent typed by hand comes back with its options (agent, 2026-12-27)
 
@@ -3584,6 +3587,9 @@ From the user: "File Viewer should be able to show: Markdown rendered and SVGs r
   - **A panic while it is laid out or drawn ends there** (`ui/guard.rs`, called once around the page and once around each painter): from the
     next frame on the file is its code, a log its plain lines, with `Shown as code: it cannot be laid out` over it. Where the code is what
     failed there is a line and no file. It stays so until the file is another.
+  - **So does one on a background thread** (round 2 of that review): whatever reads, colours or tables a file, or decodes, draws or pages a
+    picture, is started by one function (`aside`). An uncaught panic there ends the app; on Windows it would leave a callback of the system.
+    The file is then its code without colours, or a line that says it cannot be read or shown, and its next version is read as ever.
   - **A frame costs what is in sight.** Whatever is laid out as a whole has a bound: a paragraph and a piece of code are cut, a row of a table has
     64 KB and a diagram 5,000 lines, past which it is code. Marks (code, keys, links, matches, the selection) are looked up, never
     gone through once for each other. The UI suite counts that work for the worst files known and draws random ones; it measures no time.
@@ -3906,7 +3912,7 @@ should stay so"). What is not marked is by the agent.
     OSC 7577 command. That command is run as reported, with the options of the tab's launch behind it that it does not name itself; its own word on one counts, unless it allows more. A command of another program cannot take them: with a restriction among them the tab
     comes back by its harness's own resume.
   - **A command that cannot be read counts as a restriction that cannot be repeated**: nobody knows what it held. npm's `.cmd` and `.bat` on Windows are read. One typed by hand is read from its process, also behind an OSC 7577
-    command, which gets the restrictions it leaves out from there.
+    command, which gets the restrictions it leaves out from there. Where the command line holds nothing any more, what the agent told of itself counts in the same way.
   - `Update and resume` ends such an agent as little as one without a session, and the Agents page says that it keeps running as it is because its limits cannot be set again.
 - **A command ended** **[user]**: a notification with the command, how long it ran and whether it worked. On at first, since he picked it, with rules that keep it rare: only a command he typed himself, that ran
   for 30 s or longer, in a tab he is not looking at (the rule of D30); none for one he stopped with `Ctrl+C`, for what an agent or a program started, or in a shell without the integration. The core decides, and says it
@@ -4096,3 +4102,49 @@ repeat; then all were left out in silence. Amends "An agent typed by hand comes 
 - **One typed by hand keeps them behind the command it reports** (OSC 7577). zookeepr reads the options of the program that reports, once, when it does, and keeps them beside that command in the same private file; so it needs no hook. Where they cannot be repeated the shell comes back alone and says so.
 - **What a reported command allows beyond that was for one session** and is taken out: `--allow-…`, `--yolo` and the like, added folders, and a sandbox, an approval or a permission mode looser than the one the agent was started with. What its user typed at the start comes back as before, where the table lists it.
 - **Not seen**: what stands in environment variables or in a program's own settings, as before.
+## Windows finds the text cursor (user, 2026-12-30)
+
+"When I openup windows + v for clipboard manager the manager opens on some other monitor. In windows terminal this works just fine." zookeepr draws its cursor itself and told Windows of it only while an input method composed. How is by the agent.
+
+- **A system caret stands where our cursor is**, in the terminal and in every field, never shown. Which source the clipboard history reads is written down nowhere, and it cannot be watched on a desktop nobody sees. What speaks for this one: Windows' `InputService.dll` and
+  `msctf.dll` call `GetGUIThreadInfo`, which gives that caret, and Uno does the same for `Win+.` and `Win+V` in a text box it draws itself (`Win32ImeCaretManager.cs`). Accessibility gets it from Windows without more, and the Magnifier can follow it.
+- **The input method's place moves along**, as Uno has it, but for the time something is composed: then its windows stay where the text began.
+- **It moves with the frame that moved the cursor, and only then.** After each frame the place is compared; output that leaves the cursor and one that blinks cost no call to Windows, and nothing runs at rest.
+- **A hidden cursor has its place too**, since agents hide it. In a terminal scrolled back it is the cell on the screen the program writes to, where the next text goes.
+- **No text provider of UI Automation**: much more code, and nothing says that these panels need it.
+## What the second review of alpha 8 changed (agent, 2026-12-30)
+
+- **An agent tells its own arguments where its command line no longer does.** Pi writes `pi` over it (Node's `process.title`), which read like a Pi without options: `Restart agent` gave it the tools back that `--no-tools` had taken. Now a command line
+  whose words are all gone counts as one that cannot be read, for every harness, and the restart is refused. So that no Pi is refused for nothing, our extension for Pi and omp tells `process.argv`; only the options that a resume repeats leave the
+  reporting command, in a variable and not in an argument, since the `zookeepr` of alpha 7 refuses an argument it does not know. What the process shows still comes first. It is noted that the agent said it itself, also when it had none.
+- **Whose program is gone keeps running.** `Restart agent` looks for the program before it ends anything, also for an agent typed by hand and for the command one reported, and says `harness_not_found`. `Update and resume` ends such an agent as little.
+- **What is said of a tab while its program starts is kept**: a change of its name, pin, icon, colour or worktree waits for a start under way, also where the tab of the run before still stands there.
+- **The command asks an older core for nothing it cannot do.** After an update the app's rule (`zookeepr_proto::since`) holds for the command too: every method and every parameter that came later has a feature, and where the core does not list it the
+  answer is `not_available` with `zookeepr core restart`. Before, `terminal pin` on the core of alpha 7 answered ok and did nothing.
+- **An unread `tabs.json`, `marks.json` or `notes.json` stops nothing and loses nothing.** Until now the core started without it and never wrote it, so a pin set afterwards answered ok and was gone at the next start. Now the file waits untouched for
+  the first change to what it holds and is then kept beside the new one; the error list says once what is missing. `workspace.json` still stops the start: without it nothing would be right.
+- **A tab closed while its resume is being watched is no error**, so the error list has none.
+## Nothing in a repository makes Windows ask another computer (agent, 2026-12-30)
+
+Windows opens `\\server\share` like any other path and signs the user in there by itself, so whoever wrote a repository with a link to his own server learns who opened it and gets something to guess the password from. Folder lists and
+files were checked first; the review after it asked for the rest of the core.
+
+- **One way to such a path**: `files::here`. `Here` is a path whose links were all followed by their text and end on this computer, `Entry` what stands at a path itself, a link included, with the folders above it checked. Only they look at the
+  disk, so a path that was not checked cannot be opened by mistake. The rule `whose-path` of `just test-policy` holds the core to it: every other file that looks at the disk says whose paths those are.
+- **It covers** the files and changes of a worktree, taking lines into the index (git is never given a link to read), notes, names in a terminal, icons, prompt files, a project's `.claude` settings, and the `.git` of a folder where no git
+  is installed.
+- **A folder that a text reports is not taken when it is on a share.** Any printed file can report one (OSC 9;9), without a link, and the next terminal would have started in it. zookeepr then asks the system where the program is. A shell that
+  goes to a share itself starts its next terminal in the last folder on this computer.
+- **What the user names himself is his**: a project, an icon or a prompt file on a share works by its own path. An icon or a prompt file behind a link to a share does not, his own link too: whose it is cannot be told.
+- **Not covered**: what git, an agent or another program does with the repository by itself, and what the app opens on this computer, such as an icon that became a link after it was chosen.
+
+## What he wrote and what he takes stay as he meant them (agent, 2026-12-30)
+
+The second round of the review of alpha 8 found words lost and files left behind on the page of the changes.
+
+- **Text of a comment that is not saved is dropped by no limit**, neither in an open box nor `Not saved`, for as long as the app runs. The files of eight worktrees are kept beside the current one; one with such text is kept beyond that, and
+  also while its environment does not list it.
+- **An answer nobody waits for is asked again.** Opening unchanged lines puts the question about that file first; the files of the comparison it overtook are asked for after it. A seeded walk over the state of the page, with answers that
+  cross, fail and get lost, holds that every file ends up as it is on disk.
+- **A last line that differs in its newline alone is one line for `+` and `−` too.** git has it as removed and as added, all removed lines first, so that a line taken alone landed behind it in the index and not before it, and one of several
+  lines with the same text could be taken for it. The lines around it are now put in the order of the view first; its newline is a change of its own.

@@ -18,6 +18,8 @@ const METHODS: [&str; 17] = [
 
 /// The runtime values a spacing may depend on: tree levels.
 const LEVELS: &[&str] = &["row.level"];
+/// No spacing: how much wider something is laid out while a side pane is on its way, 0 at rest.
+const ON_THE_WAY: &[&str] = &["hold"];
 
 /// Every `const NAME: f32` by name, with the file that defines it.
 type Consts = BTreeMap<String, Vec<(String, String)>>;
@@ -233,6 +235,8 @@ fn atom(t: &[String], pos: &mut usize, file: &str, c: &Consts, assume: Assume) -
                 eval(expr, at, c, assume)
             } else if LEVELS.contains(&token.as_str()) {
                 Ok(assume.level)
+            } else if ON_THE_WAY.contains(&token.as_str()) {
+                Ok(0.0)
             } else {
                 Err(format!("unresolved name {token:?}"))
             }

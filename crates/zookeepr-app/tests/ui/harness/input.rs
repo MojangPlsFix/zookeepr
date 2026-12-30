@@ -21,11 +21,13 @@ fn host_os() -> OperatingSystem {
 }
 
 impl Driver {
-    /// `keys("ctrl-shift-p")`, or several space-separated keystrokes (`"ctrl-k down enter"`).
+    /// `keys("ctrl-shift-p")`, or several space-separated keystrokes (`"ctrl-k down enter"`): each once what the one before
+    /// moved has come to rest. What [`Driver::type_text`] types comes at once, while that still moves.
     pub fn keys(&mut self, chords: &str) -> &mut Self {
         for chord in chords.split_whitespace() {
             let keystroke =
                 Keystroke::parse_with_os(chord, host_os()).unwrap_or_else(|e| panic!("keystroke {chord:?}: {e}"));
+            self.rest();
             self.press(keystroke, chord);
             self.cx.run_until_parked();
         }

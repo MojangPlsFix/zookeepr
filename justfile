@@ -701,7 +701,7 @@ ui-frames:
         sed -i 's/backends: wgpu::Backends::VULKAN | wgpu::Backends::GL,/backends: wgpu::Backends::VULKAN | wgpu::Backends::GL | wgpu::Backends::DX12,/' "$warp/src/wgpu_context.rs"
         grep -q 'Backends::GL | wgpu::Backends::DX12' "$warp/src/wgpu_context.rs" || { echo "ui-frames: the wgpu instance line moved" >&2; exit 1; }
         trap 'git checkout -q -- Cargo.lock; rm -rf "$warp"' EXIT
-        ZOOKEEPR_TEST_UI_BACKEND=gpu-headless cargo test --release -p zookeepr-app --features ui-test --test ui \
+        ZOOKEEPR_TEST_UI_BACKEND=gpu-headless cargo test --release -p zookeepr-app --no-default-features --features ui-test --test ui \
             --config "patch.crates-io.gpui_renderer_wgpu.path='$(cygpath -m "$warp")'" \
             -- --ignored --exact frames::ui_frames --nocapture
         exit
@@ -710,7 +710,9 @@ ui-frames:
         [[ -n $icd ]] || { echo "lavapipe ICD not found: install mesa-vulkan-drivers" >&2; exit 1; }
         export VK_DRIVER_FILES=$icd ZOOKEEPR_TEST_UI_ADAPTER='llvmpipe,(vulkan)'
     fi
-    ZOOKEEPR_TEST_UI_BACKEND=gpu-headless "${ui_cargo[@]}" --release -- --ignored --exact frames::ui_frames --nocapture
+    # Without the feature `quiet`, which leaves out the line that names the adapter.
+    ZOOKEEPR_TEST_UI_BACKEND=gpu-headless cargo test --locked --release -p zookeepr-app --no-default-features --features test-hooks --test ui \
+        -- --ignored --exact frames::ui_frames --nocapture
 
 # Render UI scenarios (default: all) at every fixture scale to target/ui-shots/<platform>/ without asserting.
 [group('ui')]

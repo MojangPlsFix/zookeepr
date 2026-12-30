@@ -42,7 +42,7 @@ use crate::term::{Records, Watch};
 
 mod reopen;
 mod restart;
-use restart::options_again;
+use restart::{no_terminal, options_again};
 mod returns;
 pub(crate) use returns::{refusal, returning};
 mod rounds;
@@ -102,10 +102,6 @@ enum By {
     Loss,
     /// `core.resume_all`.
     User,
-}
-
-fn no_terminal(id: &TerminalId) -> ErrorBody {
-    ErrorBody::new(ErrorCode::TerminalNotFound, format!("no terminal {id}"))
 }
 
 /// Whether a failed start means the terminal is no longer to be launched (stopped, closed or started meanwhile, or
@@ -344,6 +340,7 @@ impl Resumer {
                 });
                 match stopped {
                     Ok(()) => terminals.state_changed(id),
+                    Err(err) if err.code == ErrorCode::TerminalNotFound => {}
                     Err(err) => tracing::error!(terminal = %id, error = %err.message, "cannot record a stopped resume"),
                 }
                 return;
@@ -449,7 +446,9 @@ impl Resumer {
             }
             Ok(()) => self.change(|sched| sched.cancel(id)),
             Err(err) => {
-                tracing::error!(terminal = %id, error = %err.message, "cannot record a resume failure");
+                if err.code != ErrorCode::TerminalNotFound {
+                    tracing::error!(terminal = %id, error = %err.message, "cannot record a resume failure");
+                }
                 self.change(|sched| sched.cancel(id));
             }
         }
@@ -675,7 +674,10 @@ fn recovered(shared: &Shared, id: &TerminalId) {
             stored.retry = None;
         }
     });
-    if let Err(err) = cleared {
+    // It may have been closed meanwhile.
+    if let Err(err) = cleared
+        && err.code != ErrorCode::TerminalNotFound
+    {
         tracing::error!(terminal = %id, error = %err.message, "cannot record a recovered resume");
     }
 }

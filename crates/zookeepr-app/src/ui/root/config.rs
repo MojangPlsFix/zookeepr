@@ -31,7 +31,7 @@ impl RootView {
         let open = actions::find(CONFIG_OPEN).map_or(CONFIG_OPEN, |a| a.title);
         let row = bar(window)
             .child(sign(Sign::Failed, "term.config.sign", cx))
-            .child(bar_text(text))
+            .child(bar_text(text, self.panes.sides.hold))
             .child(bar_action(
                 format!("term.banner.action:{open}"),
                 open.to_owned(),
