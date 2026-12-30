@@ -17,19 +17,24 @@ if [[ -o interactive ]]; then
     typeset -g __zk_pwd=
     typeset -g __zk_cwd_url=
 
-    # The cwd (OSC 7), percent-encoded bytewise.
+    # Percent-encodes $1 (bytewise) into REPLY.
+    __zk_urlencode() {
+        local LC_ALL=C c i
+        REPLY=
+        for ((i = 1; i <= ${#1}; i++)); do
+            c=${1[i]}
+            [[ $c == [a-zA-Z0-9/._~-] ]] || printf -v c '%%%02X' "'$c"
+            REPLY+=$c
+        done
+    }
+
+    # The cwd (OSC 7).
     __zk_report_cwd() {
         if [[ $PWD != $__zk_pwd ]]; then
+            local REPLY
             __zk_pwd=$PWD
-            local LC_ALL=C bytes=$PWD out= c i
-            for ((i = 1; i <= ${#bytes}; i++)); do
-                c=${bytes[i]}
-                case $c in
-                    [a-zA-Z0-9/._~-]) out+=$c ;;
-                    *) out+=$(printf '%%%02X' "'$c") ;;
-                esac
-            done
-            __zk_cwd_url=$out
+            __zk_urlencode "$PWD"
+            __zk_cwd_url=$REPLY
         fi
         printf '\e]7;file://%s%s\a' "$HOST" "$__zk_cwd_url"
     }
@@ -68,7 +73,10 @@ if [[ -o interactive ]]; then
 
     __zk_preexec() {
         __zk_ran=1
-        printf '\e]133;C\a'
+        # What was typed, as it was: a theme may draw the prompt anew, so the screen does not tell. A notice shows its begin.
+        local REPLY
+        __zk_urlencode "${1[1,400]}"
+        printf '\e]133;C;cmdline_url=%s\a' "$REPLY"
     }
 
     __zk_chpwd() {

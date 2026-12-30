@@ -20,6 +20,8 @@ pub struct Runs {
     since: u64,
     /// `None` until the screen was looked at.
     command: Option<Option<String>>,
+    /// The shell said the command itself.
+    said: bool,
 }
 
 /// One that ran for long and ended.
@@ -35,6 +37,16 @@ impl Runs {
         Runs {
             since: now,
             command: None,
+            said: false,
+        }
+    }
+
+    /// The shell says which command it runs. That counts before what the screen shows, where a prompt may be drawn anew or
+    /// stand on the right.
+    pub fn says(&mut self, line: &str) {
+        if !self.said {
+            self.command = Some(told(line));
+            self.said = true;
         }
     }
 

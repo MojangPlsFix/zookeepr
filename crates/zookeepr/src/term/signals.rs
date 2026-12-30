@@ -349,11 +349,21 @@ impl Signals {
         let told = state.commands.mark(mark, now);
         match told {
             // One that another agent had typed there is waited for by that agent.
-            Some(CommandState::Running) => state.runs = (!state.typed_for).then(|| Runs::since(now)),
+            // A second mark of the same start (a prompt theme writes its own) begins none.
+            Some(CommandState::Running) => {
+                state.runs = (!state.typed_for).then(|| state.runs.take().unwrap_or_else(|| Runs::since(now)));
+            }
             Some(CommandState::Ended { code }) => state.ran = state.runs.take().and_then(|runs| runs.ended(code, now)),
             _ => {}
         }
         told
+    }
+
+    /// The shell said with its last mark that it runs `line`.
+    pub(crate) fn runs(&self, line: &str) {
+        if let Some(runs) = &mut self.lock().runs {
+            runs.says(line);
+        }
     }
 
     /// The long command that the last mark ended.

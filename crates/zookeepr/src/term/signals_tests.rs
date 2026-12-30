@@ -528,3 +528,23 @@ fn the_user_says_that_nothing_is_there() {
     assert!(signals.lock().line_empty(&vt, T0).is_some());
     assert!(!held(&signals, &vt, T0), "whatever the screen shows");
 }
+
+/// AC-NOTIF-23: a prompt drawn anew behind its mark, or one on the right, is no part of what the shell says it runs; nor
+/// does the mark that a prompt theme writes beside it begin another command.
+#[test]
+fn a_shell_that_says_its_command_is_believed() {
+    let drawn = "\x1b]133;A\x07\x1b]133;B\x07T> KEY=hidden make  12:00\r\n\x1b]133;C\x07";
+    let (signals, mut vt) = (Arc::new(Signals::default()), screen(drawn));
+    let mark = |mark, at| signals.mark(mark, at);
+    mark(Mark::PromptStart, T0);
+    mark(Mark::InputStart, T0);
+    mark(Mark::OutputStart, T0);
+    draws(&signals, &mut vt, "a\r\n", T0);
+    mark(Mark::OutputStart, T0 + 1);
+    signals.runs("KEY=hidden make");
+    draws(&signals, &mut vt, "b\r\n", T0);
+    mark(Mark::OutputStart, T0 + 2);
+    mark(Mark::CommandEnd { exit_code: Some(0) }, T0 + 60_000);
+    let ran = signals.ran().unwrap();
+    assert_eq!((ran.command.as_deref(), ran.ms), (Some("make"), 60_000));
+}

@@ -3159,6 +3159,8 @@ it does not know, at an unchanged version, and it refuses such a file.
   alpha 6, or whatever was released last, cannot read fails there.
 - A home written by an unreleased build of 2026-12-27 that has closed tabs inside `workspace.json` is refused; it was
   never released.
+- **From alpha 8 to alpha 7 with a zsh or fish that runs on and has a right prompt**: alpha 7 takes the mark before that
+  prompt (`133;D;-133`) for the end of a command, so `terminal wait` there may report exit code -133. A new shell ends it.
 
 ## What a terminal shows back is no answer, and the wheel is no typing (agent, 2026-12-27)
 
@@ -4139,7 +4141,7 @@ files were checked first; the review after it asked for the rest of the core.
   disk, so a path that was not checked cannot be opened by mistake. The rule `whose-path` of `just test-policy` holds the core to it: every other file that looks at the disk says whose paths those are.
 - **It covers** the files and changes of a worktree, taking lines into the index (git is never given a link to read), notes, names in a terminal, icons, prompt files, a project's `.claude` settings, and the `.git` of a folder where no git
   is installed.
-- **A folder that a text reports is not taken when it is on a share.** Any printed file can report one (OSC 9;9), without a link, and the next terminal would have started in it. zookeepr then asks the system where the program is. A shell that
+- **A folder that a text reports is not taken when it is on a share.** Any printed file can report one (OSC 9;9), without a link or by one, and the next terminal would have started in it. zookeepr then asks the system where the program is. A shell that
   goes to a share itself starts its next terminal in the last folder on this computer.
 - **What the user names himself is his**: a project, an icon or a prompt file on a share works by its own path. An icon or a prompt file behind a link to a share does not, his own link too: whose it is cannot be told.
 - **Not covered**: what git, an agent or another program does with the repository by itself, and what the app opens on this computer, such as an icon that became a link after it was chosen.
