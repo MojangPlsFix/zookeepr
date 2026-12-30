@@ -7,8 +7,8 @@ use std::panic::Location;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, AnyView, App, Bounds, ContentMask, Element, ElementId, Entity, Global, GlobalElementId,
-    InspectorElementId, IntoElement, LayoutId, Pixels, Render, Styled, Window, px,
+    AnyElement, AnyView, App, Bounds, ContentMask, Element, ElementId, Entity, GlobalElementId, InspectorElementId,
+    IntoElement, LayoutId, Pixels, Render, Styled, Window, px,
 };
 
 use crate::{
@@ -29,7 +29,7 @@ pub fn reduced(cx: &App) -> bool {
 struct TestSlides(bool);
 
 #[cfg(feature = "ui-test")]
-impl Global for TestSlides {}
+impl gpui::Global for TestSlides {}
 
 /// Under the UI harness: whether slides start (they do unless turned off here).
 #[cfg(feature = "ui-test")]
