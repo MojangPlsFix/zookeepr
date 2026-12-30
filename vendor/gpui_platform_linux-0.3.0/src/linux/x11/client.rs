@@ -389,6 +389,12 @@ impl X11Connection {
         xcb_connection.prefetch_extension_information(render::X11_EXTENSION_NAME)?;
         xcb_connection.prefetch_extension_information(xinput::X11_EXTENSION_NAME)?;
 
+        // zookeepr patch: asks to be told of a changed screen.
+        let root = xcb_connection.setup().roots[x_root_index].root;
+        xcb_connection
+            .randr_select_input(root, randr::NotifyMask::SCREEN_CHANGE)?
+            .ignore_error();
+
         // Announce to X server that XInput up to 2.4 is supported.
         // Version 2.4 is needed for gesture events (GesturePinchBegin/Update/End).
         // The server responds with the highest version it supports; if < 2.4,
@@ -932,6 +938,19 @@ impl X11Client {
 
     fn handle_event(&self, event: Event) -> Option<()> {
         match event {
+            // zookeepr patch: monitors came, went or changed.
+            Event::RandrScreenChangeNotify(_) => {
+                let common = self.0.borrow().common.clone();
+                let callback = common.borrow_mut().callbacks.displays_changed.take();
+                if let Some(mut callback) = callback {
+                    callback();
+                    common
+                        .borrow_mut()
+                        .callbacks
+                        .displays_changed
+                        .get_or_insert(callback);
+                }
+            }
             Event::UnmapNotify(event) => {
                 let mut state = self.0.borrow_mut();
                 if let Some(window_ref) = state.windows.get_mut(&event.window) {

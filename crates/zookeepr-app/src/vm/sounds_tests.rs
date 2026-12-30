@@ -70,8 +70,8 @@ fn sounds_keep_apart() {
 fn nothing_is_heard_in_a_game_a_presentation_or_do_not_disturb() {
     let hears = |state, ours, quiet| Presence::of(state).free(ours, quiet);
     let heard: Vec<i32> = (0..=8).filter(|&state| hears(state, false, false)).collect();
-    // Not there (locked), and accepting; what a later Windows says is no reason.
-    assert_eq!(heard, [0, 1, 5, 8]);
+    // Not there (locked), accepting, and an app of the Store or the Start menu; what a later Windows says is no reason.
+    assert_eq!(heard, [0, 1, 5, 7, 8]);
     assert!(hears(2, true, false), "zookeepr itself fills the screen");
     assert!(!hears(3, true, false) && !hears(4, true, false));
     assert!((0..=8).all(|state| !hears(state, true, true)));

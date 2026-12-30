@@ -715,9 +715,7 @@ pub fn run(background: bool, discover: fn() -> DistroList) {
         if let Err(e) = fonts::register(cx) {
             tracing::error!(error = %format_args!("{e:#}"), "the embedded fonts did not load");
         }
-        if let Some(toasts) = toasts {
-            Toasts::install_platform(cx, toasts);
-        }
+        Toasts::install_platform(cx, toasts);
         notices::install(
             cx,
             Desk {

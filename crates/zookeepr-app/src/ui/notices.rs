@@ -13,7 +13,7 @@ use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, ClickEvent, Context, Entity, EventEmitter, Global,
     InteractiveElement as _, IntoElement, LineFragment, ParentElement as _, Pixels, PlatformDisplay, Render, Role,
     SharedString, Size, StatefulInteractiveElement as _, Styled as _, Task, Window, WindowBackgroundAppearance,
-    WindowBounds, WindowKind, WindowOptions, div, point, prelude::FluentBuilder as _, px, size,
+    WindowBounds, WindowId, WindowKind, WindowOptions, div, point, prelude::FluentBuilder as _, px, size,
 };
 
 use crate::icons::Icon;
@@ -48,9 +48,11 @@ pub struct Desk {
     pub click: Sink,
 }
 
-/// Asks for the window.
 pub enum NoticesEvent {
+    /// Asks for the window.
     Open,
+    /// None came of it.
+    NoWindow,
 }
 
 #[derive(Default)]
@@ -58,8 +60,17 @@ enum Place {
     #[default]
     None,
     Opening,
-    Open(AnyWindowHandle),
+    /// Since when.
+    Open(AnyWindowHandle, u64),
+    /// The system took it while some stand: a display that is gone took it along.
+    Lost,
 }
+
+/// A window that the system takes sooner than that says that there is no place for one; after so many the desktop shows them.
+const SHORT_MS: u64 = 5_000;
+const TRIES: u8 = 3;
+/// How long after its window was taken the next one is tried, and after which what the system says of its displays is final.
+const SETTLED: Duration = Duration::from_secs(1);
 
 pub struct Notices {
     stack: Stack,
@@ -74,6 +85,10 @@ pub struct Notices {
     refused: bool,
     /// The window was the one under the pointer when it was drawn last.
     under: bool,
+    /// How many windows in a row the system took at once.
+    taken: u8,
+    /// Waits to open the next one.
+    again: Option<Task<()>>,
     /// Runs while the time of one passes.
     clock: Option<Task<()>>,
 }
@@ -99,8 +114,20 @@ pub fn install(cx: &mut App, desk: Desk) {
         desk,
         refused: false,
         under: false,
+        taken: 0,
+        again: None,
         clock: None,
     });
+    let weak = notices.downgrade();
+    cx.on_window_closed(move |cx, id| {
+        let _ = weak.update(cx, |this, cx| this.closed(id, cx));
+    })
+    .detach();
+    let weak = notices.downgrade();
+    cx.observe_displays(move |_, cx| {
+        let _ = weak.update(cx, |this, cx| this.displays_changed(cx));
+    })
+    .detach();
     cx.set_global(Installed(notices));
 }
 
@@ -151,7 +178,7 @@ impl Notices {
     /// The window, while there is one.
     pub fn window(&self) -> Option<AnyWindowHandle> {
         match self.place {
-            Place::Open(window) => Some(window),
+            Place::Open(window, _) => Some(window),
             _ => None,
         }
     }
@@ -208,7 +235,7 @@ impl Notices {
                 self.place = Place::Opening;
                 cx.emit(NoticesEvent::Open);
             }
-            Place::Open(window) if !self.stack.is_empty() && self.here != self.opened => {
+            Place::Open(window, _) if !self.stack.is_empty() && self.here != self.opened => {
                 // Opened anew there, it has that display's scale and work area from its first frame.
                 cx.defer(move |cx| {
                     let _ = cx.update_window(window, |_, window, _| window.remove_window());
@@ -218,7 +245,8 @@ impl Notices {
                 self.place = Place::Opening;
                 cx.emit(NoticesEvent::Open);
             }
-            Place::Open(window) => {
+            Place::Lost if self.stack.is_empty() => self.no_window(cx),
+            Place::Open(window, _) => {
                 let size = (!self.stack.is_empty()).then(|| self.size(cx));
                 if size.is_none() {
                     self.place = Place::None;
@@ -237,8 +265,78 @@ impl Notices {
         cx.notify();
     }
 
+    /// Window `id` closed. One of ours that still has some to show was taken by the system: they come back in another.
+    fn closed(&mut self, id: WindowId, cx: &mut Context<Self>) {
+        let now = now_ms(cx);
+        let Place::Open(window, since) = self.place else { return };
+        if window.window_id() != id {
+            return;
+        }
+        self.place = Place::Lost;
+        self.under = false;
+        self.stack.hide(true, now);
+        self.run_clock(cx);
+        self.taken = if now.saturating_sub(since) < SHORT_MS {
+            self.taken + 1
+        } else {
+            0
+        };
+        if self.taken == TRIES {
+            self.give_up(cx);
+        } else if !cx.displays().is_empty() {
+            self.again = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(SETTLED).await;
+                let _ = this.update(cx, |this, cx| this.reopen(cx));
+            }));
+        }
+        // Without a display the next one says when ([`Self::displays_changed`]).
+    }
+
+    fn reopen(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.place, Place::Lost) {
+            self.place = Place::None;
+            self.follow(cx);
+        }
+    }
+
+    /// A display came, went or changed. Those that stand on one that is as it was stay there.
+    pub fn displays_changed(&mut self, cx: &mut Context<Self>) {
+        if !self.has_window() {
+            return;
+        }
+        let desktop = self.desk.desktop.clone();
+        self.again = Some(cx.spawn(async move |this, cx| {
+            // Panels follow a moment later.
+            for wait in [Duration::ZERO, SETTLED] {
+                cx.background_executor().timer(wait).await;
+                let desktop = desktop.clone();
+                let now = cx.background_spawn(async move { desktop() }).await;
+                let _ = this.update(cx, |this, cx| {
+                    if let Some(now) = now
+                        && !this.opened.as_ref().is_some_and(|opened| now.has(opened))
+                    {
+                        this.here = now.current().cloned();
+                        if matches!(this.place, Place::Open(..)) {
+                            this.follow(cx);
+                        }
+                    }
+                    this.reopen(cx);
+                });
+            }
+        }));
+    }
+
+    /// No window comes: nothing holds the display for one.
+    fn no_window(&mut self, cx: &mut Context<Self>) {
+        self.place = Place::None;
+        self.again = None;
+        self.stack.hide(false, now_ms(cx));
+        cx.emit(NoticesEvent::NoWindow);
+    }
+
     /// Looks again when the first is over; every second while the user is away. Nothing runs without one.
     fn run_clock(&mut self, cx: &mut Context<Self>) {
+        let before = now_ms(cx);
         self.clock = self.stack.next_look().map(|wait| {
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(Duration::from_millis(wait)).await;
@@ -247,8 +345,17 @@ impl Notices {
                 };
                 let away = cx.background_spawn(async move { away() }).await;
                 let _ = this.update(cx, |this, cx| {
-                    this.stack.look(away, now_ms(cx));
-                    this.follow(cx);
+                    let now = now_ms(cx);
+                    let gone = this.stack.look(away, now);
+                    let aged = |notice: &Notice| age(now, notice.came_ms) != age(before, notice.came_ms);
+                    if gone {
+                        this.follow(cx);
+                    } else {
+                        if this.stack.notices().iter().any(aged) {
+                            cx.notify();
+                        }
+                        this.run_clock(cx);
+                    }
                 });
             })
         });
@@ -266,7 +373,7 @@ impl Notices {
     /// Opens the window on the display he works on.
     pub fn open(&mut self, cx: &mut Context<Self>) {
         if self.stack.is_empty() {
-            self.place = Place::None;
+            self.no_window(cx);
             return;
         }
         self.opened = self.here.clone();
@@ -297,7 +404,9 @@ impl Notices {
             let opened = opening.await;
             let _ = this.update(cx, |this, cx| match opened {
                 Ok(window) => {
-                    this.place = Place::Open(window.into());
+                    let now = now_ms(cx);
+                    this.place = Place::Open(window.into(), now);
+                    this.stack.hide(false, now);
                     this.follow(cx);
                 }
                 Err(error) => {
@@ -314,13 +423,14 @@ impl Notices {
     }
 
     /// No window came: the desktop shows them.
-    fn give_up(&mut self, cx: &mut Context<Self>) {
-        self.place = Place::None;
+    pub fn give_up(&mut self, cx: &mut Context<Self>) {
+        self.taken = 0;
         for notice in self.stack.notices() {
             Toasts::by_desktop(notice.toast.clone(), cx);
         }
         self.stack.clear();
         self.clock = None;
+        self.no_window(cx);
     }
 
     /// The pointer is on the window, or left it.

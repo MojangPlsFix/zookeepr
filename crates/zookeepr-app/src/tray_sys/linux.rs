@@ -10,6 +10,7 @@
 use std::collections::HashMap;
 use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use futures_lite::StreamExt as _;
 use zbus::message::Type as MessageType;
@@ -24,6 +25,8 @@ use crate::vm::tray::TITLE;
 use crate::vm::tray::icon::{ICON_SIZE, Raster, Variant, raster};
 use crate::vm::tray::menu::{Kind, Menu as Content, Row, View, literal};
 
+/// How long a tray that hangs holds up the start of the app, or a thread that follows it.
+pub(super) const ANSWER: Duration = Duration::from_secs(2);
 const WATCHER: &str = "org.kde.StatusNotifierWatcher";
 const WATCHER_PATH: &str = "/StatusNotifierWatcher";
 const ITEM_PATH: &str = "/StatusNotifierItem";
@@ -429,6 +432,7 @@ pub fn start(address: Option<&str>, mark: DevMark, sink: Sink) -> Result<Option<
     };
     let conn = zbus::block_on(async {
         let conn = builder
+            .method_timeout(ANSWER)
             .serve_at(ITEM_PATH, item)
             .serve_at(MENU_PATH, menu)
             .build()

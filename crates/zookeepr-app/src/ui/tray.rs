@@ -233,6 +233,7 @@ impl TrayApp {
                     &notices,
                     |this: &mut TrayApp, _, event: &NoticesEvent, cx| match event {
                         NoticesEvent::Open => this.open(Opens::Notices, cx),
+                        NoticesEvent::NoWindow => this.release_gpu(cx),
                     },
                 ));
             }
@@ -421,6 +422,21 @@ impl TrayApp {
         }
     }
 
+    /// The display could not be reached: what waited for it does without, and the next one tries again.
+    fn unreachable(&mut self, cx: &mut Context<Self>) {
+        let Display::Switching(waiting) = std::mem::replace(&mut self.display, Display::None) else {
+            return;
+        };
+        if waiting.contains(&Opens::Notices)
+            && let Some(notices) = notices::get(cx)
+        {
+            notices.update(cx, |notices, cx| notices.give_up(cx));
+        }
+        if waiting.contains(&Opens::Main) {
+            self.handle(Event::WindowClosed, cx);
+        }
+    }
+
     /// Opens a window. From headless, GPUI first reconnects to the display (and creates the GPU device).
     fn open(&mut self, opens: Opens, cx: &mut Context<Self>) {
         match &mut self.display {
@@ -439,12 +455,21 @@ impl TrayApp {
                 self.display = Display::Switching(vec![opens]);
                 let windowed = cx.request_windowing(WindowingRequest::Windowed(GraphicalEnvironment::detect()));
                 cx.spawn(async move |this, cx| {
-                    if let Err(e) = windowed.await {
-                        // The test platform cannot switch and opens windows anyway; a real one reports the failure
-                        // when the window cannot open.
-                        tracing::debug!("cannot switch to windowed: {e:#}");
-                    }
-                    let _ = this.update(cx, |this, cx| this.switched(Display::Connected, cx));
+                    let switched = windowed.await;
+                    let _ = this.update(cx, |this, cx| match switched {
+                        // Still without a display server, where GPUI opens windows nobody sees.
+                        Err(e) if cx.displays().is_empty() => {
+                            tracing::error!("no display to open a window on: {e:#}");
+                            this.unreachable(cx);
+                        }
+                        // The test platform cannot switch and opens windows anyway; Windows reports the failure when the
+                        // window cannot open.
+                        Err(e) => {
+                            tracing::debug!("cannot switch to windowed: {e:#}");
+                            this.switched(Display::Connected, cx);
+                        }
+                        Ok(()) => this.switched(Display::Connected, cx),
+                    });
                 })
                 .detach();
             }

@@ -2,7 +2,7 @@
 //! nothing is shown, and the window: how it comes, what a click does, and that nothing is left once it went. What decides is
 //! tested in `vm/notices_tests.rs`; from the tray, with a real core, in `tray/notices.rs`.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -12,7 +12,7 @@ use gpui::{Entity, Modifiers};
 use serde_json::json;
 use zookeepr_app::conn::Item;
 use zookeepr_app::tray_sys::TrayEvent;
-use zookeepr_app::ui::notices::{self, Desk, Notices};
+use zookeepr_app::ui::notices::{self, Desk, Notices, NoticesEvent};
 use zookeepr_app::ui::root::{RootView, Sounds, Toasts};
 use zookeepr_app::vm::attention::{Order, Route, Toast};
 use zookeepr_app::vm::display::{Desktop, Display};
@@ -67,8 +67,11 @@ fn world(d: &mut Driver) -> World {
         notices::install(cx, desk);
         let own = notices::get(cx).expect("just installed");
         // As the app's owner does.
-        cx.subscribe(&own, |own, _, cx| own.update(cx, |own, cx| own.open(cx)))
-            .detach();
+        cx.subscribe(&own, |own, event, cx| match event {
+            NoticesEvent::Open => own.update(cx, |own, cx| own.open(cx)),
+            NoticesEvent::NoWindow => {}
+        })
+        .detach();
         own
     });
     World {
@@ -398,6 +401,152 @@ fn it_waits_until_he_is_back() {
             assert_eq!(w.since(&mut d).0, 1);
             seconds(&mut d, 1);
             assert_eq!((w.since(&mut d).0, w.runs(&mut d)), (0, false));
+        },
+    );
+}
+
+/// The system takes the notifications' window, as a compositor does with the display it stood on.
+fn take_window(d: &mut Driver, w: &World) {
+    d.cx.run_until_parked();
+    let window = d.cx.update(|cx| w.own.read(cx).window()).expect("a window");
+    d.cx.update_window(window, |_, window, _| window.remove_window())
+        .expect("it is open");
+    d.cx.run_until_parked();
+}
+
+/// AC-NOTIF-28: a window the system took comes back with all that stood in it, whether he was away or pointed at one, and
+/// their time goes on only then. Where no window lasts, the desktop shows them, and the next one is tried anew.
+#[test]
+fn a_window_that_was_taken_comes_back() {
+    case(
+        "a_window_that_was_taken_comes_back",
+        Some("AC-NOTIF-28"),
+        "c3-main",
+        "interact",
+        || {
+            let mut d = Scenario::new("c3-main").open();
+            let w = world(&mut d);
+            w.away.store(true, Ordering::SeqCst);
+            say(&mut d, "t_update_ui_plan", "one");
+            seconds(&mut d, 60);
+            take_window(&mut d, &w);
+            say(&mut d, "t_herdr_omp", "two");
+            assert_eq!((d.window_count(), w.since(&mut d).0), (1, 2), "not at once");
+            seconds(&mut d, 1);
+            assert_eq!((d.window_count(), w.since(&mut d).0), (2, 2));
+            w.away.store(false, Ordering::SeqCst);
+            seconds(&mut d, 1);
+            w.look(&mut d, |d| {
+                d.hover("notice:1");
+            });
+            seconds(&mut d, 60);
+            take_window(&mut d, &w);
+            seconds(&mut d, 1);
+            assert_eq!(d.window_count(), 2, "with the pointer on it");
+            seconds(&mut d, 8);
+            assert_eq!((w.since(&mut d).0, w.runs(&mut d)), (0, false), "their time goes on");
+            assert_eq!(w.desktop.borrow().len(), 0);
+
+            say(&mut d, "t_login_codex", "three");
+            for _ in 0..3 {
+                take_window(&mut d, &w);
+                seconds(&mut d, 1);
+            }
+            assert_eq!((w.since(&mut d).0, w.runs(&mut d)), (0, false));
+            say(&mut d, "t_nvim", "four");
+            assert_eq!((d.window_count(), w.since(&mut d).0), (2, 1));
+        },
+    );
+}
+
+/// AC-NOTIF-27: when displays change, those that stand are placed anew without a new one, unless theirs is as it was.
+#[test]
+fn they_leave_a_display_that_is_gone() {
+    case(
+        "they_leave_a_display_that_is_gone",
+        Some("AC-NOTIF-27"),
+        "c3-main",
+        "interact, layout",
+        || {
+            let mut d = Scenario::new("c3-main").open();
+            let w = world(&mut d);
+            let display = |id, left| Display {
+                id,
+                bounds: [left, 0, left + 1_920, 1_080],
+                work: [left, 0, left + 1_920, 1_032],
+                primary: left == 0,
+                whole: 1_920,
+            };
+            let set = |d: &mut Driver, displays: Vec<Display>, x: i32| {
+                *w.displays.lock().expect("the displays") = Some(Desktop {
+                    displays,
+                    front: None,
+                    pointer: Some((x, 5)),
+                });
+                d.cx.update(|cx| w.own.update(cx, |own, cx| own.displays_changed(cx)));
+                seconds(d, 1);
+            };
+            let ends = |d: &mut Driver| {
+                let window = d.cx.update(|cx| w.own.read(cx).window()).expect("a window");
+                let at = d.cx.update_window(window, |_, window, _| window.bounds());
+                (window, f32::from(at.expect("it is open").right()))
+            };
+            set(&mut d, vec![display(7, -1_920), display(8, 0)], -5);
+            say(&mut d, "t_herdr_omp", "one");
+            d.cx.run_until_parked();
+            let first = ends(&mut d);
+            assert_eq!(first.1, -16.0);
+            set(&mut d, vec![display(7, -1_920), display(8, 0), display(9, 1_920)], 5);
+            assert_eq!(ends(&mut d), first, "its display is as it was");
+            set(&mut d, vec![display(8, 0)], 5);
+            assert_eq!(ends(&mut d).1, 1_904.0);
+            assert_eq!((d.window_count(), w.since(&mut d).0), (2, 1));
+        },
+    );
+}
+
+/// AC-NOTIF-28 (D15): while one waits for him nothing is drawn but its new age, and one that was taken back before its window
+/// came leaves none, and says so.
+#[test]
+fn one_that_waits_is_drawn_only_with_its_age() {
+    case(
+        "one_that_waits_is_drawn_only_with_its_age",
+        Some("AC-NOTIF-28"),
+        "c3-main",
+        "interact",
+        || {
+            let mut d = Scenario::new("c3-main").open();
+            let w = world(&mut d);
+            w.away.store(true, Ordering::SeqCst);
+            say(&mut d, "t_herdr_omp", "one");
+            d.cx.run_until_parked();
+            let (drawn, none) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+            d.cx.update(|cx| {
+                let (drawn, none) = (drawn.clone(), none.clone());
+                cx.observe(&w.own, move |_, _| drawn.set(drawn.get() + 1)).detach();
+                cx.subscribe(&w.own, move |_, event, _| {
+                    if matches!(event, NoticesEvent::NoWindow) {
+                        none.set(none.get() + 1);
+                    }
+                })
+                .detach();
+            });
+            for _ in 0..50 {
+                seconds(&mut d, 1);
+            }
+            assert_eq!(drawn.get(), 0);
+            for _ in 0..20 {
+                seconds(&mut d, 1);
+            }
+            assert_eq!(drawn.get(), 1, "a minute old");
+            d.cx.update(|cx| {
+                w.own.update(cx, |own, cx| {
+                    own.clear(cx);
+                    own.open(cx);
+                })
+            });
+            d.cx.run_until_parked();
+            assert_eq!((none.get(), w.runs(&mut d)), (1, false));
         },
     );
 }
