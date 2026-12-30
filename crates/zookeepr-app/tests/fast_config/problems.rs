@@ -156,11 +156,6 @@ fn bad_and_clashing_shortcuts() {
             "there is no action \"tab.nwe\". It is ignored.",
             Some("Ctrl+Shift+Y"),
         ),
-        (
-            "\"tab.new\" = \"Ctrl+Shift+W\"",
-            "Ctrl+Shift+W is wanted by both \"tab.new\" and \"tab.close\". \"tab.new\" has it.",
-            Some("Ctrl+Shift+W"),
-        ),
     ] {
         let (config, problems) = read_over(&before, &format!("[keys]\n{line}\n"));
         assert_eq!(problems, [format!("config.toml, line 2: {shown}")]);
@@ -173,8 +168,9 @@ fn bad_and_clashing_shortcuts() {
         problems,
         ["config.toml, line 3: Ctrl+Shift+Y is wanted by both \"tab.close\" and \"tab.new\". \"tab.close\" has it."]
     );
-    // Freed first, the default's chord is no clash; unbinding is no problem.
-    good("[keys]\n\"tab.new\" = \"Ctrl+Shift+W\"\n\"tab.close\" = \"none\"\n");
+    // A default that gives way to the user's own shortcut is no clash; unbinding is no problem.
+    good("[keys]\n\"tab.new\" = \"Ctrl+Shift+W\"\n");
+    good("[keys]\n\"tab.close\" = \"none\"\n");
 }
 
 /// The keys a file sets and the key each problem is about, by dotted path.

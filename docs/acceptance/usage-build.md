@@ -1413,6 +1413,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   - Symbols Nerd Font Mono (the audited licence set of the exact file);
   - libghostty-vt (MIT) and each Zig dependency listed in `deps/libghostty-vt.txt`;
   - ConPTY (MIT plus `NOTICE`).
+  It also covers the licence and notice files that shipped crates carry beside their own licence (code from other projects inside them): each text is in `THIRD-PARTY-NOTICES` or `licenses/`, or `ci/licence-files-skipped.txt` says why not (rule `nested-texts`).
 - **Verify:** integration (CI)
 - **Test:** `justfile::licenses-check` (rule `licenses-folder`)
 - **Source:** D19, D28; PLAN §Repository layout; M0.B7, M5.B3

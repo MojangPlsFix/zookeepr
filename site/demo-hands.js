@@ -137,9 +137,11 @@ Demo.hands = (frame, get) => {
     const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
     const list = e.target.closest("button")?.closest(".rail, .panel, .strip, .code, .list, .dialog, .ask");
     if (!step || !list) return;
+    const all = Demo.stops(list);
+    const at = all.indexOf(e.target.closest("button"));
+    if (at < 0) return;
     e.preventDefault();
-    const all = [...list.querySelectorAll("button:not(:disabled, .dots, .pl)")];
-    const to = all[(all.indexOf(e.target.closest("button")) + step + all.length) % all.length];
+    const to = all[(at + step + all.length) % all.length];
     list._at = to;
     for (const b of all) if (!b.closest(".dialog, .ask")) b.tabIndex = b === to ? 0 : -1;
     to.focus();

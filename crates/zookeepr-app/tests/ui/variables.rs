@@ -2,6 +2,7 @@
 
 use crate::conn::{App, Home};
 use crate::harness::{config::MemConfig, report::untimed};
+use crate::narrow::resize_to;
 use crate::root_wiring::through_root::config;
 
 /// Chooses the row `id` of the open palette.
@@ -27,6 +28,18 @@ fn ac_pal_29_a_variable_is_set_for_a_project_and_new_terminals_have_it() {
     open(&mut app);
     assert!(shown(&mut app, "GREETING") && shown(&mut app, "hello") && shown(&mut app, "all terminals"));
     assert!(shown(&mut app, "MY_TOKEN") && shown(&mut app, "hidden") && !shown(&mut app, "hunter2"));
+
+    // In the narrowest window the note on where values are kept still says all of it, above the rows.
+    let wide = app.driver.layout().window_rect();
+    resize_to(&mut app.driver, (460.0, 360.0));
+    let layout = app.driver.layout();
+    layout.assert_inside("palette.note", "window");
+    let (note, row) = (
+        layout.bounds_of("palette.note"),
+        layout.bounds_of("palette.row:var:everywhere:GREETING"),
+    );
+    assert!(note.y + note.h <= row.y + layout.layout_tolerance(), "{note:?} {row:?}");
+    resize_to(&mut app.driver, (wide.w, wide.h));
 
     // One that is zookeepr's own is refused where it is typed.
     choose(&mut app, "varadd:project:");

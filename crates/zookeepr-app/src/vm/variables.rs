@@ -13,7 +13,7 @@ pub const OPEN: &str = "variables.open";
 /// `copy.variables_placeholder`.
 pub const PICK: &str = "Variables of new terminals and agents";
 /// `copy.variables_note`.
-pub const NOTE: &str = "For new terminals and agents. It is kept as plain text in config.toml on this computer.";
+pub const NOTE: &str = "For new terminals and agents. Kept as plain text in config.toml here, and by zookeepr on every connected distro and server.";
 
 const ADD: &str = "varadd:";
 const ONE: &str = "var:";

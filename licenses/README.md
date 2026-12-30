@@ -11,6 +11,8 @@ the Windows zip) next to `LICENSE` and `THIRD-PARTY-NOTICES`. Audit and hashes: 
 | `AWS-LC-LICENSE.txt` | AWS-LC, the C and assembly source in the crate `aws-lc-sys` 0.48.0 | `LICENSE` of that crate (`Cargo.lock` pins its hash) |
 | `Foxit-fonts-PDFium-BSD-3-Clause.txt` | The 14 standard fonts of a PDF, from PDFium, embedded by the crate `hayro-font` 0.6.0 | `assets/LICENSE_FOXIT` of that crate (`Cargo.lock` pins its hash) |
 | `Adobe-CMaps-BSD-3-Clause.txt` | Adobe's tables of the Chinese, Japanese and Korean encodings of a PDF, embedded by the crate `hayro-cmap` 0.1.2 | `assets/LICENSE.txt` of that crate |
+| `merman/` | Code from other projects inside the `merman` crates 0.13.1, those parts that our features build | the crates' `THIRD_PARTY_LICENSES/` (`Cargo.lock` pins their hashes); their `THIRD_PARTY_NOTICES.md` name each upstream's commit |
+| `crates/` | Notices that other crates ship beside their own licence: htmlize's entity list, third-party code of atomic-waker (the same text in futures-lite), parking and uds_windows, the Unicode data of regex-syntax | the file of that name in the crate (`Cargo.lock` pins its hash) |
 | `ConPTY-MIT.txt` | Microsoft.Windows.Console.ConPTY 1.25.261221001 (`conpty.dll`, `OpenConsole.exe`) | https://github.com/microsoft/terminal/blob/b0ed9a1e1dbf715edf6f9188882cea3901037a51/LICENSE (tag `v1.25.3551.0`) |
 | `ConPTY-NOTICE.md` | same; third-party notices of the Terminal repository that OpenConsole is built from | https://github.com/microsoft/terminal/blob/b0ed9a1e1dbf715edf6f9188882cea3901037a51/NOTICE.md |
 | `Geist-OFL-1.1.txt` | Geist static fonts 1.900 (Regular, Medium, SemiBold; release v1.10.0) | `OFL.txt` inside https://github.com/vercel/geist-font/releases/download/v1.10.0/geist-font-v1.10.0.zip |

@@ -1192,7 +1192,8 @@ job blocks the release.
   - A saved change applies while the window has focus: the file's folders are watched while a window is open (inotify,
     `FindFirstChangeNotificationW`), no timer runs while the file rests (D15). Tray-only nothing is watched, as before.
   - `[log] level` works, for `app.log` and also on a reload; `ZOOKEEPR_LOG` wins over it.
-  - Details (agent): a clash of shortcuts is a problem too, also of an own one with another action's default; numbers have
+  - Details (agent): a clash of two shortcuts the user wrote is a problem too; one of his own that takes another action's
+    default is none (his has it, and lines we show as examples stay quiet; 2026-12-30). Numbers have
     limits (`font_size` 6 to 96), `line_height` stays clamped; the folder rests 100 ms before the file is read; a file that
     is gone or empty counts only on a focus or `Reload config`, since an editor may be saving; the banner's text wraps
     instead of being cut; `core.log` does not follow `[log] level`.
@@ -3548,12 +3549,7 @@ D22 stands: inside zookeepr's terminals `<state>/terminal-bin` is first on `PATH
   files in use. An install then names it and changes nothing, as before; it is only likelier now. A core is no obstacle, it runs from its own copy. (agent)
 - **Not on a Windows PC used as a server.** `ssh-connect.ps1` promises to change no setting there, its program lies in a folder of each version, and `Path` is a
   setting of that user's whole desktop. Who wants the command there installs zookeepr. (agent)
-- **`zookeepr` in every terminal of the distro:** the deploy links `~/.local/bin/zookeepr` to `~/.local/share/zookeepr/bin/zookeepr` where that folder
-  exists, else where the login shell's `PATH` names it (Fedora). The shell is asked only when a version is deployed, since starting one takes time. Whatever
-  has the name already stays, and beside a zookeepr installed in the distro itself nothing is linked: its installer has `--global`
-  for that. Uninstalling the Windows app takes the link away, without `-Purge` too.
-- **Not on servers.** Their deploy is another script, which promises to write only below `~/.local/share/zookeepr` ("Linux servers"), on computers that are
-  often not the user's alone. Extending it there is his to decide.
+
 ## Markdown and SVG in the file page (user, 2026-12-28)
 
 From the user: "File Viewer should be able to show: Markdown rendered and SVGs rendered". Chosen for him by the agent:
@@ -3757,8 +3753,8 @@ top???"). Amends "Files and changes in a sidebar", "Pinned tabs" and "Tabs out o
 - **Worktree over project over all** **[user]**, for new terminals and agents. What runs keeps what it began with, as every program does.
 - **They are the app's, in `config.toml`**, as every setting: one place for all environments, to read and to change by hand. Never in the repository: a file there would be shared with
   others, and an opened project could set variables for the user's programs without being asked. A project is known by its environment and its folder, not by an id only we know.
-- **Values may be secrets.** They are plain text in `config.toml` and, for terminals opened while no app runs, in the core's own folder, which only the user can read; the app
-  says so where one is set and takes other users' right to read the file. A keyring was not taken: none is there in WSL and on servers. No log, error or banner has a value, and the list
+- **Values may be secrets.** They are plain text in `config.toml` and, for terminals opened while no app runs, in the own folder of every core that was given them (this
+  computer's, and those of the distros and servers that are connected), which only the user can read; the app says both where one is set, and takes other users' right to read the file. A keyring was not taken: none is there in WSL and on servers. No log, error or banner has a value, and the list
   hides those whose name says that they are secret.
 - **`PATH` is refused** beside zookeepr's own names. It would replace the one of the user's shell and nothing would be found; no `$NAME` in a value is replaced either.
 - **No command for agents:** they see their own variables, and the others are none of their business.

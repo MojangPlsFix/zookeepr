@@ -17,6 +17,9 @@
   const icon = (name, cls = "") => ({ tag: "svg", cls: `i ${cls}`, props: { name }, kids: [] });
   // Everything that can be pressed is a button, and nothing else has the pointer.
   const press = (cls, label, does, ...kids) => h(`button.${cls}`, { does, "aria-label": label }, ...kids);
+  // The buttons of a list that the arrow keys go to: one that is off or not to be seen is none. A comment's box has its own
+  // stops for Tab.
+  Demo.stops = (list) => [...list.querySelectorAll("button:not(:disabled, .dots, .pl, .tab:not(.on) .x, .note.write button)")];
   const named = (key, node, more) => ((node.props = { ...node.props, key, ...more }), node);
 
   const SVG = "http://www.w3.org/2000/svg";

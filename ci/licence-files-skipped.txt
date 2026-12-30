@@ -1,0 +1,37 @@
+# Licence files that crates of THIRD-PARTY-NOTICES ship beside their own licence and that need no copy in licenses/
+# (`just licenses-check`, rule nested-texts). `<crate>/<path in the crate> <why>`; `*` matches any text, no version is
+# named. A new such file fails the check: copy its text to licenses/ and name it in about.hbs, or list it here.
+
+# merman's index of the texts beside it.
+merman-*/THIRD_PARTY_NOTICES.md  index of the files in THIRD_PARTY_LICENSES/
+# merman: parts of diagrams and styles that our features do not build (Cargo.toml of zookeepr-app).
+merman-*/THIRD_PARTY_LICENSES/rough-rs/LICENSE  the hand-drawn look (feature rough-svg) is off
+merman-*/THIRD_PARTY_LICENSES/roughjs/LICENSE  the hand-drawn look (feature rough-svg) is off
+merman-*/THIRD_PARTY_LICENSES/venn-js/LICENSE  no Venn diagrams
+merman-*/THIRD_PARTY_LICENSES/fmin/LICENSE  no Venn diagrams
+merman-*/THIRD_PARTY_LICENSES/d3-sankey/LICENSE  no Sankey diagrams
+merman-*/THIRD_PARTY_LICENSES/d3-hierarchy/LICENSE  no treemaps
+merman-*/THIRD_PARTY_LICENSES/cytoscape/LICENSE  no architecture diagrams
+merman-*/THIRD_PARTY_LICENSES/cytoscape-fcose/LICENSE  no architecture diagrams
+merman-*/THIRD_PARTY_LICENSES/non-layered-tidy-tree-layout/LICENSE  no mind maps
+merman-*/THIRD_PARTY_LICENSES/zenuml-core/LICENSE  no ZenUML diagrams
+merman-render-sequence/assets/zenuml/LICENSE  no ZenUML diagrams
+# Plain Apache-2.0 of a fork that THIRD-PARTY-NOTICES lists as a crate of its own.
+merman-*/THIRD_PARTY_LICENSES/unicode-linebreak/LICENSE  the licence of the crate merman-unicode-linebreak
+
+# Not in what we build.
+cosmic-text/fonts/*-LICENSE  fonts of its examples and tests; none is embedded
+fontdb/tests/*  fonts of its tests
+ttf-parser/tests/*  fonts of its tests
+tiff/tests/*  images of its tests
+gpui/examples/*  a picture of an example
+freetype-sys/freetype2/*  FreeType is not linked into the app
+self_cell/LICENSE-GPLv2  the other licence; taken under Apache-2.0
+# CC0 asks for no notice.
+hayro-interpret/assets/CGATS_LICENSE.txt  CC0
+hayro-jpeg2000/assets/LICENSE.txt  CC0
+# Named above with its twin, or in another copy.
+futures-lite/LICENSE-THIRD-PARTY  the text of licenses/crates/atomic-waker-third-party.txt
+# Open (2026-12-30): the KDE protocol files are under several licences, blur.xml, which the app's Linux build is
+# generated from, under LGPL-2.1-or-later. Whether that needs more than the crate's MIT notice is the user's decision.
+wayland-protocols-plasma/plasma-wayland-protocols/COPYING.LIB  open, see above
