@@ -146,11 +146,7 @@ fn a_link_to_a_share_is_refused_behind_other_links_too() {
     let repo = Repo::with(&[("a.txt", "a\n"), ("old/x", "x\n")]);
     let at = |name: &str| std::path::Path::new(&repo.root).join(name);
     let share = r"\\localhost\zk-no-share\x";
-    if let Err(err) = symlink_file(share, at("far")) {
-        // Without developer mode a user may make none.
-        zookeepr_testkit::skip_without("symlinks", &err.to_string());
-        return;
-    }
+    symlink_file(share, at("far")).expect("a link: it needs an administrator, as the runners are, or developer mode");
     symlink_file("far", at("near")).unwrap();
     symlink_file("a.txt", at("own")).unwrap();
     fs::remove_dir_all(at("old")).unwrap();
