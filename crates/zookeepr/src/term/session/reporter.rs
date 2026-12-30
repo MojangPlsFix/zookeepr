@@ -9,6 +9,7 @@ use zookeepr_proto::notify::Notify;
 use zookeepr_vt::{Hooks, Notification, PromptKind, ReportedCwd, SemanticPrompt};
 
 use super::{Clock, Mark, Sink, VtEvent};
+use crate::files::path::is_share;
 use crate::term::coalesce::{self, Coalescer, Copy};
 use crate::term::signals::Signals;
 
@@ -105,6 +106,12 @@ impl Reporter {
 
     fn cwd(&self, cwd: ReportedCwd) {
         if !coalesce::is_local_host(cwd.host.as_deref(), &HOSTNAME) {
+            return;
+        }
+        // Any text in a terminal can report a folder, and a new terminal is started in it: for one on a share Windows would
+        // sign in to whatever computer a printed file names. Where the program is, is then asked of the system.
+        if cfg!(windows) && is_share(&cwd.path) {
+            self.lock().cwd = None;
             return;
         }
         let now = self.clock.now();

@@ -1,12 +1,11 @@
 //! The text of one side of a changed file as its diff has it: what the lines of a note are read from.
 
-use std::fs;
-
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::files::{Against, ChangeGroup, ChangesFile, FileContent};
 
 use super::{Range, base, parse, unknown_against, wrong_group};
 use crate::files;
+use crate::files::here::Here;
 use crate::git::view::View;
 
 /// The largest worktree file notes are placed in.
@@ -133,11 +132,11 @@ pub fn content(view: &View<'_>, sides: &Sides, old: bool, path: &str) -> Result<
     if range.group == ChangeGroup::Staged {
         return Ok((blob(view, "", path)?, None));
     }
-    let full = files::inside(view.root, path)?;
-    if !fs::metadata(&full).is_ok_and(|meta| meta.is_file() && meta.len() <= MAX_FILE) {
+    let full = Here::inside(view.root, path)?;
+    if !full.meta().is_ok_and(|meta| meta.is_file() && meta.len() <= MAX_FILE) {
         return Err(no_file(path));
     }
-    let bytes = fs::read(full).map_err(|_| no_file(path))?;
+    let bytes = full.bytes().map_err(|_| no_file(path))?;
     Ok((String::from_utf8_lossy(&bytes).into_owned(), None))
 }
 

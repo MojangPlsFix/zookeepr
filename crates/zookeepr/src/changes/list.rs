@@ -11,6 +11,7 @@ use zookeepr_proto::model::LineCount;
 
 use super::parse::{self, Num, Raw, Records, UNMERGED};
 use super::{MAX_CHANGES, Range, content_ids, new_lines, patch, runs, untracked};
+use crate::files::here::Entry;
 use crate::git::view::View;
 
 /// The largest new file whose lines are counted, and what is read of all of them together.
@@ -155,8 +156,7 @@ fn passes(view: &View<'_>, range: &Range, ignore_spacing: bool, paths: &[&str]) 
 
 /// Whether what stands at `path` is something whose content cannot be read as a file's.
 pub(super) fn is_special(view: &View<'_>, path: &str) -> bool {
-    std::fs::symlink_metadata(std::path::Path::new(view.root).join(path))
-        .is_ok_and(|meta| !(meta.is_file() || meta.is_dir() || meta.is_symlink()))
+    Entry::at(view.root, path).is_some_and(|Entry { meta, .. }| !(meta.is_file() || meta.is_dir() || meta.is_symlink()))
 }
 
 /// Adds what `range` finds to `into`; `true` where git's list was cut.

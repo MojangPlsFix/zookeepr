@@ -61,10 +61,12 @@ pub fn below(windows: bool, path: &str) -> Result<&str, ErrorBody> {
 /// Whether a link's target is a network share or a device, which following it would have Windows sign in to or open.
 #[must_use]
 pub fn is_share(target: &str) -> bool {
-    let Some(rest) = target.strip_prefix(r"\\").or_else(|| target.strip_prefix("//")) else {
+    // Windows takes either slash for the other.
+    let target = target.replace('/', r"\");
+    let Some(rest) = target.strip_prefix(r"\\").or_else(|| target.strip_prefix(r"\?")) else {
         return false;
     };
-    // `\\?\C:\…` is the long form of a local path.
+    // `\\?\C:\…` is the long form of a local path, and `\??\C:\…` what the system makes of one.
     !rest
         .strip_prefix(r"?\")
         .is_some_and(|local| local.as_bytes().get(1) == Some(&b':'))
@@ -241,10 +243,13 @@ mod tests {
             "//server/share",
             r"\\?\UNC\server\share",
             r"\\.\pipe\x",
+            r"/\server\share",
+            r"\/server/share",
+            r"\??\UNC\server\share",
         ] {
             assert!(is_share(target), "{target}");
         }
-        for target in [r"\\?\C:\x", r"C:\x", "../x", "/home/x"] {
+        for target in [r"\\?\C:\x", "//?/C:/x", r"\??\C:\x", r"C:\x", "../x", "/home/x"] {
             assert!(!is_share(target), "{target}");
         }
     }

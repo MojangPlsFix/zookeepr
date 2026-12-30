@@ -4063,3 +4063,17 @@ and the sidebar of the files had no movement at all. Amends "Minimal slides" and
 - **Where the window has room for only one of them** the sidebar goes as the panel comes, and comes as it goes, in step; that is one new size for the terminal too.
 - **In the strip the worktree's name grows as the panel goes**, and the button of the files goes from the sidebar's edge to its place beside the caption buttons, which stand still.
 - **In the rail the search button comes down from the top as the panel goes**, and the environments move along with it by the panel's own progress; before, they dropped at once. A click hits what is seen there in every frame.
+
+## Nothing in a repository makes Windows ask another computer (agent, 2026-12-30)
+
+Windows opens `\\server\share` like any other path and signs the user in there by itself, so whoever wrote a repository with a link to his own server learns who opened it and gets something to guess the password from. Folder lists and
+files were checked first; the review after it asked for the rest of the core.
+
+- **One way to such a path**: `files::here`. `Here` is a path whose links were all followed by their text and end on this computer, `Entry` what stands at a path itself, a link included, with the folders above it checked. Only they look at the
+  disk, so a path that was not checked cannot be opened by mistake. The rule `whose-path` of `just test-policy` holds the core to it: every other file that looks at the disk says whose paths those are.
+- **It covers** the files and changes of a worktree, taking lines into the index (git is never given a link to read), notes, names in a terminal, icons, prompt files, a project's `.claude` settings, and the `.git` of a folder where no git
+  is installed.
+- **A folder that a text reports is not taken when it is on a share.** Any printed file can report one (OSC 9;9), without a link, and the next terminal would have started in it. zookeepr then asks the system where the program is. A shell that
+  goes to a share itself starts its next terminal in the last folder on this computer.
+- **What the user names himself is his**: a project, an icon or a prompt file on a share works by its own path. An icon or a prompt file behind a link to a share does not, his own link too: whose it is cannot be told.
+- **Not covered**: what git, an agent or another program does with the repository by itself, and what the app opens on this computer, such as an icon that became a link after it was chosen.

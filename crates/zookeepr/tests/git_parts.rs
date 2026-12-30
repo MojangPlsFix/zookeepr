@@ -183,6 +183,13 @@ fn an_outdated_diff_moves_nothing() {
     let asked = part(&new, false, lines(&new, |_| true));
     repo.write("n", "1\n2\n");
     stale(changes::stage_part(&view, "n", &asked, true));
+    // A link in its place, which nobody follows: where it leads, nothing is.
+    fs::remove_file(repo.path("n")).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("gone", repo.path("n")).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_file(r"\\localhost\zk-no-share\x", repo.path("n")).unwrap();
+    stale(changes::stage_part(&view, "n", &asked, true));
 }
 
 /// What a view left out is never moved unseen.
