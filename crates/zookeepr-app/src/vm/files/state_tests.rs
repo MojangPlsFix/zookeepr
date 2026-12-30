@@ -32,6 +32,7 @@ fn status(checked_at_ms: u64, working: bool) -> Status {
         working,
         comments: false,
         versions: false,
+        gone: false,
     }
 }
 
@@ -494,6 +495,52 @@ fn the_same_lines_are_staged_once() {
         .expect("it");
     files.answer(stage, Reply::of(stage, Err("busy".to_owned())), 1);
     assert_eq!(press(&mut files).0, 1, "refused");
+
+    // The answer comes while he is elsewhere, and he may be back before it: the same.
+    for (back, reply, again) in [
+        (false, Err("busy".to_owned()), 1),
+        (true, Err("busy".to_owned()), 1),
+        (false, Ok(json!({})), 0),
+        (true, Ok(json!({})), 0),
+    ] {
+        let mut files = files_of_taken();
+        let (_, asks) = press(&mut files);
+        let stage = asks
+            .iter()
+            .find(|ask| matches!(ask.call, Call::Stage { .. }))
+            .expect("it");
+        files.leave();
+        if back {
+            files.set_live(true, 2);
+            assert_eq!(press(&mut files).0, 0, "it is still on its way");
+            files.answer(stage, Reply::of(stage, reply), 3);
+        } else {
+            files.answer_away(stage, Reply::of(stage, reply));
+            files.set_live(true, 3);
+        }
+        assert_eq!(press(&mut files).0, again, "back {back}");
+    }
+
+    // The connection ends before the answer, here or while he is elsewhere.
+    for elsewhere in [false, true] {
+        let mut files = files_of_taken();
+        assert_eq!(press(&mut files).0, 1);
+        if elsewhere {
+            files.leave();
+            files.lose_message();
+        } else {
+            files.set_live(false, 2);
+        }
+        files.set_live(true, 3);
+        assert_eq!(press(&mut files).0, 1, "elsewhere {elsewhere}");
+    }
+}
+
+/// The changes in front, with nothing on its way.
+fn files_of_taken() -> Files {
+    let mut files = files(PAGE);
+    sent(&mut files);
+    files
 }
 
 #[test]

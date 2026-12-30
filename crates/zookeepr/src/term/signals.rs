@@ -20,6 +20,9 @@ use crate::pty::Exit;
 /// How long no key (and, where no agent reads, no output either) must have come until an input that the screen shows
 /// empty is believed.
 pub const QUIET_MS: u64 = 2_000;
+/// How long an agent whose composer zookeepr does not know must have been still until it counts as started: before that it
+/// may be about to ask something. The slowest needs 2 s for its first screen.
+const START_MS: u64 = 5_000;
 /// How soon after Enter an agent's turn has to begin to be taken for its answer to it.
 const TURN_MS: u64 = 5_000;
 
@@ -73,6 +76,10 @@ pub struct State {
     reads: Reads,
     /// The agent there was seen to show its composer as zookeepr knows it: where it shows none, something else reads.
     known: bool,
+    /// It is past its start: it showed its composer, took a turn, or was there before this core.
+    started: bool,
+    /// When a message came first while it had drawn nothing.
+    awaited_ms: Option<u64>,
     /// The prompt that stands marked where its input starts (`OSC 133;B`), so the screen shows what is in the line. A
     /// screen rebuilt from history does not.
     input_marked: bool,
@@ -138,6 +145,7 @@ impl State {
                 let look = composer.and_then(|composer| Some(composer(&Around::of(vt)?)));
                 let look = look.unwrap_or_default();
                 self.known |= look != Look::Unknown;
+                self.started |= self.known;
                 look
             }
             Reads::Program => match (self.marked(vt), self.at_place(vt)) {
@@ -207,9 +215,36 @@ impl State {
         !over
     }
 
-    /// When a line that stands in the way may be found gone without another key or output. It may be past: then what
-    /// was asked a moment ago is to be asked again.
+    /// Whether the agent has a question for the user on `vt` before it ever showed its composer: a message would answer it.
+    pub fn asks(&mut self, vt: &Terminal) -> bool {
+        matches!(self.reads, Reads::Agent(_)) && self.look(vt) == Look::Unknown && !self.known && look::asks(vt)
+    }
+
+    /// Whether the agent is still starting at `now`: what is typed may answer a question it has yet to draw, as whether it
+    /// may trust the folder.
+    pub fn starts(&mut self, vt: &Terminal, now: u64) -> bool {
+        if !matches!(self.reads, Reads::Agent(Some(_))) || self.look(vt) != Look::Unknown {
+            return false;
+        }
+        if self.output_ms == 0 {
+            self.awaited_ms.get_or_insert(now);
+        }
+        self.started |= self.started_at().is_some_and(|at| now >= at);
+        !self.started
+    }
+
+    /// When an agent that is still from its last output on counts as started.
+    fn started_at(&self) -> Option<u64> {
+        let still = (self.output_ms > 0).then_some(self.output_ms).or(self.awaited_ms)?;
+        Some(still.saturating_add(START_MS))
+    }
+
+    /// When a line that stands in the way may be found gone, or an agent started, without another key or output. It may be
+    /// past: then what was asked a moment ago is to be asked again.
     pub fn line_due(&mut self, vt: &Terminal) -> Option<u64> {
+        if !self.started && matches!(self.reads, Reads::Agent(Some(_))) {
+            return self.started_at();
+        }
         self.line.begun().then(|| self.over_at(vt)).flatten()
     }
 
@@ -270,6 +305,7 @@ impl State {
         self.typed_for = true;
         // Also where a menu stands: he says that a message may go there.
         self.known = false;
+        self.started = true;
         Some(b"")
     }
 
@@ -314,6 +350,7 @@ impl Signals {
         let marked = at_prompt || vt.has_prompts().unwrap_or(false);
         let mut state = self.lock();
         state.reads(reads);
+        state.started = true;
         let look = state.look(vt);
         let agent = matches!(reads, Reads::Agent(_));
         let left = if agent {
@@ -343,6 +380,7 @@ impl Signals {
             Mark::OutputStart => {
                 state.line.sent();
                 state.known = false;
+                state.started = false;
             }
             Mark::CommandEnd { .. } => {}
         }
@@ -376,6 +414,7 @@ impl Signals {
         let mut state = self.lock();
         let message = state.message.as_mut().map(|message| *message = Message::Taken);
         state.typed_for = false;
+        state.started = true;
         let line = state.line.entered(now, TURN_MS);
         if line {
             state.line.clear();

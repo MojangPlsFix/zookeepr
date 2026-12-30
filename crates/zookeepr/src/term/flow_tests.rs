@@ -325,3 +325,20 @@ fn a_clear_behind_a_paint_is_not_over_with_earlier_credit() {
     assert!(flow.resized(SIZE).is_empty());
     assert_eq!(flow.phase(), Phase::Waiting { recovery: false });
 }
+
+/// Cleared and resized while a paint is on its way: what it shows would be cleared in a window of another size.
+#[test]
+fn a_clear_and_a_resize_behind_a_paint_are_followed_by_another() {
+    let mut flow = Flow::new();
+    let paint = flow.painted();
+    flow.output(b"clear");
+    flow.cleared();
+    assert!(flow.resized(SIZE).is_empty());
+    flow.output(b"more");
+    assert!(flow.paint_written(paint).is_empty());
+    assert!(flow.due_paint().is_some());
+    // That covers all of it.
+    let paint = flow.painted();
+    assert!(flow.paint_written(paint).is_empty());
+    assert_eq!(flow.held(), 0);
+}

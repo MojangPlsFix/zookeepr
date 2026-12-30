@@ -67,8 +67,8 @@ fn until<T>(
     waited
 }
 
-/// `attempt`, again each time the user sends or clears the line that held it back ([`control::held_refusal`]),
-/// for [`SEND_HOLD_S`]; then that refusal.
+/// `attempt`, again each time the user sends or clears the line that held it back ([`control::held_refusal`]), and while
+/// the agent still starts ([`control::starting_refusal`]), for [`SEND_HOLD_S`]; then that refusal.
 pub fn deliver<T>(
     shared: &Shared,
     client: ClientId,
@@ -76,16 +76,18 @@ pub fn deliver<T>(
     from: Option<&TerminalId>,
     mut attempt: impl FnMut() -> Result<T, ErrorBody>,
 ) -> Result<T, ErrorBody> {
-    let held = control::held_refusal();
+    let (held, starting) = (control::held_refusal(), control::starting_refusal());
     let is_held = |result: &Result<T, ErrorBody>| matches!(result, Err(err) if *err == held);
+    let waits = |result: &Result<T, ErrorBody>| is_held(result) || matches!(result, Err(err) if *err == starting);
     let first = attempt();
-    if !is_held(&first) {
+    if !waits(&first) {
         return first;
     }
     let signals = shared.terminals.signals(id)?;
     let _watching = signals.watch_line();
-    // Shown in the app while it waits.
-    let _named = shared.terminals.holding(id, from)?;
+    // Shown in the app while it waits for his line.
+    let name = || shared.terminals.holding(id, from);
+    let mut named = is_held(&first).then(name).transpose()?;
     tracing::debug!(terminal = %id, "{HELD}");
     until(shared, client, id, SEND_HOLD_S, |timed_out| {
         if !shared.terminals.begun_line(id) {
@@ -93,7 +95,10 @@ pub fn deliver<T>(
             thread::sleep(control::ENTER_DELAY);
         }
         let result = attempt();
-        if timed_out || !is_held(&result) {
+        if is_held(&result) && named.is_none() {
+            named = name().ok();
+        }
+        if timed_out || !waits(&result) {
             Ok(result)
         } else {
             Err(shared.terminals.line_due(id))

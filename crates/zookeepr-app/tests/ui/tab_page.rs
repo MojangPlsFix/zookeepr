@@ -26,8 +26,18 @@ fn read(app: &mut App) {
 fn opened(home: &mut Home) -> (App, [String; 3]) {
     let mut app = wide(home);
     app.connected(home);
-    for name in ["one", "two", "three"] {
-        app.new_tab_and_run(&format!("echo {name} > {name}.txt; echo {name}"), name);
+    app.in_project();
+    for name in ["one", "two"] {
+        let file = home.root.join("fakehome/work").join(name).with_extension("txt");
+        std::fs::write(file, name).expect("a file");
+    }
+    // Nothing runs in them: the sign of a command that ended would widen a tab in the middle of a drag.
+    for count in 1..=3 {
+        app.driver.keys("ctrl-shift-t");
+        app.wait("the tab", |x| {
+            let tabs = strip(x);
+            tabs.len() == count && tabs.iter().all(|id| id.starts_with("t_"))
+        });
     }
     let ids = strip(&mut app);
     let [a, b, c] = [0, 1, 2].map(|at| ids[at].clone());

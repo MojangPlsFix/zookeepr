@@ -477,8 +477,9 @@ impl Files {
 
     /// The core is gone with what was on its way; whether that was a message still waiting for the end of the agent's turn.
     pub fn lose_message(&mut self) -> bool {
-        self.comments.dropped();
-        matches!(self.sending.take(), Some((_, _, SendWhen::Idle)))
+        let waited = matches!(self.sending, Some((_, _, SendWhen::Idle)));
+        self.lose_asked();
+        waited
     }
 
     /// The core made a comment of box `of`, or changed one, or refused to; what he wrote since goes there next, or stays.
@@ -514,6 +515,7 @@ impl Files {
     pub fn answer_away(&mut self, ask: &Ask, reply: Result<Reply, String>) {
         match (&ask.call, reply) {
             (Call::Send { .. }, _) => self.sent(ask.serial),
+            (Call::Stage { part, .. }, reply) => self.staged(part.as_ref(), reply.is_ok()),
             (Call::AddComment { of, .. } | Call::EditComment { of, .. }, reply) => {
                 self.saved(*of, reply.map(Reply::comment));
             }
@@ -527,6 +529,8 @@ impl Files {
             (Call::Comments, reply) => {
                 let heard = self.commenting.answered(ask.serial, now);
                 if let (super::Heard::Fresh { again }, reply) = (heard, reply) {
+                    // One that is refused decides nothing, and he is not to wait for the next.
+                    self.comments.set_untold(reply.is_err());
                     if let Ok(Reply::Comments(notes)) = reply {
                         for of in self.comments.set(notes) {
                             self.save_box(of);

@@ -234,6 +234,9 @@ impl RootView {
         let place = place.filter(|place| conn.shows_files() || away(place));
         let project = self.projects.read(cx).tree().selected_project();
         let of_git = project.is_some_and(|view| view.project.kind == ProjectKind::Git);
+        // A core that keeps no comments tells nothing of them either.
+        let connected = conn.state.phase() == Phase::Connected;
+        let gone = conn.state.given_up(self.now_ms(cx)) || connected && !conn.has_comments();
         let status = worktree
             .filter(|_| place.is_some())
             .map_or(Status::default(), |worktree| {
@@ -249,6 +252,7 @@ impl RootView {
                     counts: worktree.status.as_ref().and_then(counts),
                     comments: conn.has_comments(),
                     versions: conn.has_versions(),
+                    gone,
                     focused: window.is_window_active(),
                     working: conn.terminals.iter().any(|t| works(&t)),
                 }

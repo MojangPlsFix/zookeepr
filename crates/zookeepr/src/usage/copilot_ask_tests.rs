@@ -38,6 +38,9 @@ fn every_other_answer_says_what_is_missing() {
     };
     assert_eq!(refused("401"), Some(Answer::Refused(401)));
     assert_eq!(refused("500"), Some(Answer::Refused(500)));
+    // GitHub's rate limit comes as 403 as well as 429.
+    let limited = "Failed to fetch OAuth user login (403): GitHub returned: API rate limit exceeded for user ID 1.";
+    assert_eq!(error(limited), Some(Answer::Refused(429)));
     assert_eq!(
         error(
             "Saved sign-in could not be read from credential storage. Once storage is accessible, retry /user switch or \

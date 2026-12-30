@@ -166,6 +166,54 @@ fn what_took_the_place_of_a_known_composer_holds() {
     assert!(!held(&signals, &vt, T0));
 }
 
+/// A question before the first composer is the user's: a message would answer it. A menu he opened later holds as before.
+#[test]
+fn a_question_of_a_starting_agent_takes_no_message() {
+    let question = "Trust this folder?\r\n\u{276f} 1. Yes\r\n  2. No\r\nenter to select, esc to cancel";
+    let (signals, mut vt) = (Signals::default(), screen(question));
+    assert!(!signals.lock().asks(&vt), "no agent reads there");
+    signals.lock().reads(AGENT);
+    assert!(signals.lock().asks(&vt));
+    signals.lock().reads(Reads::Agent(None));
+    assert!(signals.lock().asks(&vt));
+    signals.lock().reads(AGENT);
+    draws(&signals, &mut vt, "\x1b[2J\x1b[H> ", T0);
+    assert!(!signals.lock().asks(&vt));
+    draws(&signals, &mut vt, &format!("\x1b[2J\x1b[H{question}"), T0);
+    assert!(!signals.lock().asks(&vt) && held(&signals, &vt, T0));
+}
+
+/// Pi trusted a folder by what was typed before it asked, and Claude ended (tried, 2026-12-30).
+#[test]
+fn a_message_waits_until_the_agent_has_started() {
+    let starts = |signals: &Signals, vt: &Terminal, now| signals.lock().starts(vt, now);
+    let (signals, mut vt) = (Signals::default(), screen(""));
+    signals.lock().reads(AGENT);
+    assert!(starts(&signals, &vt, T0), "it has drawn nothing yet");
+    assert_eq!(signals.lock().line_due(&vt), Some(T0 + START_MS));
+    draws(&signals, &mut vt, "Loading", T0);
+    assert!(starts(&signals, &vt, T0 + START_MS - 1));
+    assert_eq!(signals.lock().line_due(&vt), Some(T0 + START_MS));
+    draws(&signals, &mut vt, "\r\n> ", T0 + 10);
+    assert!(!starts(&signals, &vt, T0 + 10), "its composer");
+    // Of one with a composer that zookeepr does not know, that it is still, or takes a turn.
+    let (signals, mut vt) = (Signals::default(), screen(""));
+    signals.lock().reads(AGENT);
+    draws(&signals, &mut vt, "Ask me", T0);
+    assert!(!starts(&signals, &vt, T0 + START_MS));
+    draws(&signals, &mut vt, "Working", T0 + START_MS);
+    assert!(!starts(&signals, &vt, T0 + START_MS), "it stays started");
+    signals.mark(Mark::OutputStart, T0 + START_MS);
+    assert!(starts(&signals, &vt, T0 + START_MS), "another one");
+    signals.turn_began(T0 + START_MS);
+    assert!(!starts(&signals, &vt, T0 + START_MS));
+    // Those before this core, and programs that are none.
+    let signals = Signals::default();
+    signals.restore(&vt, AGENT, Some(false), false);
+    assert!(!starts(&signals, &vt, T0));
+    assert!(!starts(&Signals::default(), &vt, T0));
+}
+
 /// Between the start and the end of a frame the screen shows neither the last one nor the next.
 #[test]
 fn half_a_frame_proves_nothing() {

@@ -148,3 +148,36 @@ fn a_longer_text_is_one_input() {
     assert!(!below("› \r\n\r\n status\r\n  more\x1b[1;3H"));
     assert!(!below("› "));
 }
+
+/// What the real programs ask before they show their composer (`tests/fixtures/questions.json`, each with its version).
+#[test]
+fn the_first_questions_of_the_real_programs_are_seen() {
+    let recorded = include_str!("../../tests/fixtures/questions.json");
+    let recorded: std::collections::BTreeMap<String, serde_json::Value> = serde_json::from_str(recorded).unwrap();
+    assert!(recorded.len() >= 13);
+    let shown = |screen: &str, cols: &serde_json::Value, rows: &serde_json::Value| {
+        let size = |n: &serde_json::Value| u16::try_from(n.as_u64().unwrap()).unwrap();
+        let mut vt = Terminal::new(size(cols), size(rows), zookeepr_vt::Hooks::new()).unwrap();
+        vt.write(screen.as_bytes());
+        vt
+    };
+    for (what, question) in &recorded {
+        let vt = shown(
+            question["screen"].as_str().unwrap(),
+            &question["cols"],
+            &question["rows"],
+        );
+        assert!(asks(&vt), "{what}");
+    }
+    // Text that has either is none, nor are its rows the other way round.
+    for screen in [
+        "\u{276f} hello\r\nworking",
+        "press enter or esc",
+        "\u{276f} hello\r\nworking, esc to interrupt",
+        "\u{276f} hello\r\npress enter",
+        "enter to select, esc to cancel\r\n\u{276f} hello",
+        "> hello\r\nenter to send, esc to stop",
+    ] {
+        assert!(!asks(&shown(screen, &64.into(), &24.into())), "{screen}");
+    }
+}

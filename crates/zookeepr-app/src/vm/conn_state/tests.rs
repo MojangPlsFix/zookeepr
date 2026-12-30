@@ -62,6 +62,7 @@ fn disconnect_banner_fallback_and_recovery() {
     assert!(c.accepts_input() && !c.frozen());
     assert_eq!(c.title(0), WINDOW_TITLE);
     assert_eq!(c.banner(5, "Linux"), None);
+    assert!(!c.given_up(1_000 * S));
 
     c.lost(100 * S);
     assert!(c.frozen() && !c.accepts_input());
@@ -80,6 +81,11 @@ fn disconnect_banner_fallback_and_recovery() {
     assert_eq!(c.banner(130 * S - 1, "Linux"), Some(Banner::Disconnected));
     assert_eq!(c.banner(130 * S, "Linux"), Some(Banner::NotRunning));
     assert_eq!(c.banner_changes_at(130 * S), None);
+    assert_eq!(
+        [130 * S - 1, 130 * S].map(|now| c.given_up(now)),
+        [false, true],
+        "as the banner says"
+    );
 
     c.restart();
     assert_eq!(c.retry_at(131 * S), Some(131 * S), "Restart core retries at once");
@@ -724,4 +730,21 @@ fn copy_about_another_app_matches_the_spec() {
     ] {
         assert_eq!(spec["copy"][key], ours, "copy.{key}");
     }
+}
+
+/// A core that another app stopped, one of another build and one that was never there are not waited for.
+#[test]
+fn a_core_that_is_not_tried_again_is_given_up_at_once() {
+    let mut stopped = ConnState::new(true);
+    stopped.attempt(0);
+    stopped.welcomed(false);
+    stopped.stop_elsewhere(false);
+    assert!(!stopped.given_up(S));
+    stopped.lost(S);
+    assert!(stopped.given_up(S));
+    let mut refused = ConnState::new(true);
+    refused.attempt(0);
+    assert!(!refused.given_up(S), "it may answer yet");
+    refused.refused(0);
+    assert!(refused.given_up(S) && ConnState::new(false).given_up(S));
 }

@@ -8,6 +8,7 @@
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Condvar, Mutex};
@@ -502,16 +503,31 @@ fn a_share_that_a_text_reports_is_no_folder_of_the_terminal() {
     let link = shown._temp.0.join("link");
     std::os::windows::fs::symlink_dir(far, &link).unwrap();
     let link = link.to_str().unwrap();
-    for (at, report) in [r"C:\Windows", far, r"/\localhost\zk-no-share", link]
-        .iter()
-        .enumerate()
-    {
+    // A folder that leads to a disk of this computer by the name it has without a letter, as one it is mounted in does.
+    let volume = Command::new("mountvol").args([r"C:\", "/L"]).output().unwrap().stdout;
+    let volume = String::from_utf8(volume).unwrap();
+    let target = shown._temp.0.join("target");
+    fs::create_dir(&target).unwrap();
+    let on_disk = target.to_str().unwrap().replace(r"C:\", volume.trim());
+    let mounted = shown._temp.0.join("mounted");
+    let mut makes = Command::new("cmd");
+    let made = makes
+        .args(["/C", "mklink", "/J"])
+        .arg(&mounted)
+        .arg(&on_disk)
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{on_disk}: {made:?}");
+    let mounted = mounted.to_str().unwrap();
+    assert!(fs::read_link(mounted).unwrap().to_str().unwrap().contains("Volume{"));
+    let reports = [r"C:\Windows", mounted, far, r"/\localhost\zk-no-share", link];
+    for (at, report) in reports.iter().enumerate() {
         let text = format!("\x1b]9;9;{report}\x07printed {at}\r\n");
         fs::write(shown._temp.0.join("text"), text).unwrap();
         // No prompt behind it, which would report a folder itself. Not `pause`: it drops what was typed before it reads.
         shown.types("type text & set /p x=\r");
         shown.until("the text", |text| text.contains(&format!("\nprinted {at}")));
-        let expected = if at == 0 { report } else { &*own };
+        let expected = if at < 2 { report } else { &*own };
         assert_eq!(Path::new(&shown.cwd()), Path::new(expected), "{report}");
         shown.types("\r");
         shown.until("prompt", |text| text.ends_with('>'));
@@ -571,23 +587,23 @@ fn a_program_in_cmd_is_cleared_and_goes_on() {
     shown.until("prompt", |text| text.ends_with('>'));
     for (rows, line) in [
         // One of its own commands, and a program; fewer rows than the window has, and more.
-        (10, "(for /l %i in (1,1,10) do @echo row %i) & pause & echo done"),
+        (
+            10,
+            "(for /l %i in (1,1,10) do @echo row %i) & set /p x=ready? & echo done",
+        ),
         (
             45,
-            "cmd /c \"(for /l %i in (1,1,45) do @echo row %i) & pause & echo done\"",
+            "cmd /c \"(for /l %i in (1,1,45) do @echo row %i) & set /p x=ready? & echo done\"",
         ),
     ] {
         shown.types(&format!("{line}\r"));
-        // It says that it waits for a key, in the language of Windows.
-        let last = format!("\nrow {rows}");
-        shown.until("the question", |text| {
-            text.contains(&last) && !text.trim_end().ends_with(&last)
-        });
+        // Not `pause`: it drops what was typed before it reads.
+        let last = format!("\nrow {rows}\nready?");
+        shown.until("the question", |text| text.contains(&last));
         shown.session.clear(Drawer::Cmd).unwrap();
         let text = shown.text();
-        let question = !text.is_empty() && !text.contains(['\n', '>']) && !text.contains("row");
-        assert!(question, "{rows}:\n{text}");
-        shown.types(" ");
+        assert_eq!(text.trim(), "ready?", "{rows}");
+        shown.types("\r");
         let text = shown.until("its end", |text| text.contains("\ndone") && text.ends_with('>'));
         assert!(!text.contains("row"), "{rows}:\n{text}");
     }

@@ -314,6 +314,9 @@ fn agent_send_and_output_only_for_agents() {
     let out = ok(&inst, &["agent", "output", &a, "--lines", "5"]);
     assert_eq!(out["terminal"], a.as_str());
     assert!(out["cols"].is_u64() && out["text"].is_string(), "{out}");
+    // It has taken a turn, so it is past its start.
+    let turn = ["emit 7501 state=working", "emit 7501 state=done"];
+    report(&inst, &a, &ctl, &turn, "done");
     let sent = ok(&inst, &["agent", "send", &a, "hello"]);
     assert!(sent["sent"].as_u64().unwrap() >= 6, "{sent}");
     report(&inst, &a, &ctl, &["emit 7501 state=blocked kind=permission"], "blocked");

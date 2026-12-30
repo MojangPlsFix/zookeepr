@@ -3,62 +3,68 @@
  "cols": 64,
  "rows": 24,
  "screens": [
-  "\u001b[19;1H\u001b[0m /work\u001b[0m\u001b[20;1H\u001b[0m [⎇ master%]    Run on: This computer ctrl+e change environment\u001b[0m\u001b[21;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[22;1H\u001b[0m❯\u001b[0m\u001b[23;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval · / commands             gpt-4.1\u001b[0m\u001b[22;3H",
-  "\u001b[19;1H\u001b[0m /work\u001b[0m\u001b[20;1H\u001b[0m [⎇ master%]    Run on: This computer ctrl+e change environment\u001b[0m\u001b[21;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[22;1H\u001b[0m❯ half text\u001b[0m\u001b[23;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval · @ files/sessions · # … gpt-4.1\u001b[0m\u001b[22;12H",
-  "\u001b[19;1H\u001b[0m /work\u001b[0m\u001b[20;1H\u001b[0m [⎇ master%]    Run on: This computer ctrl+e change environment\u001b[0m\u001b[21;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[22;1H\u001b[0m❯\u001b[0m\u001b[23;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[24;1H\u001b[0m ctrl+c again to exit\u001b[0m\u001b[22;3H",
-  "\u001b[19;1H\u001b[0m /work\u001b[0m\u001b[20;1H\u001b[0m [⎇ master%]    Run on: This computer\u001b[0m\u001b[21;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[22;1H\u001b[0m❯ half text\u001b[0m\u001b[23;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval · @ files/sessions · # … gpt-4.1\u001b[0m\u001b[22;3H",
-  "\u001b[19;1H\u001b[0m /work\u001b[0m\u001b[20;1H\u001b[0m [⎇ master%]    Run on: This computer\u001b[0m\u001b[21;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[22;1H\u001b[0m❯ half text\u001b[0m\u001b[23;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval · @ files/sessions · # … gpt-4.1\u001b[0m\u001b[22;8H",
-  "\u001b[19;1H\u001b[0m /work\u001b[0m\u001b[20;1H\u001b[0m [⎇ master%]    Run on: This computer\u001b[0m\u001b[21;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[22;1H\u001b[0m❯ text\u001b[0m\u001b[23;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval · @ files/sessions · # … gpt-4.1\u001b[0m\u001b[22;3H",
-  "\u001b[19;1H\u001b[0m /work\u001b[0m\u001b[20;1H\u001b[0m [⎇ master%]    Run on: This computer ctrl+e change environment\u001b[0m\u001b[21;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[22;1H\u001b[0m❯ abc\u001b[0m\u001b[23;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval · @ files/sessions · # … gpt-4.1\u001b[0m\u001b[22;6H",
-  "\u001b[19;1H\u001b[0m /work\u001b[0m\u001b[20;1H\u001b[0m [⎇ master%]    Run on: This computer ctrl+e change environment\u001b[0m\u001b[21;1H\u001b[0;34m────────────────────────────────────────────────────────────────\u001b[0m\u001b[22;1H\u001b[0;34m❯ \u001b[0m\u001b[0m\u001b[23;1H\u001b[0;34m────────────────────────────────────────────────────────────────\u001b[0m\u001b[24;1H\u001b[0m \u001b[0;34mPlan\u001b[0m \u001b[0;34m· Manual Approval\u001b[0m · / commands · tab next tab     gpt-4.1\u001b[0m\u001b[22;3H",
-  "\u001b[19;1H\u001b[0m\u001b[0m\u001b[20;1H\u001b[0m /work [⎇ master%]\u001b[0m\u001b[21;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[22;1H\u001b[0m❯\u001b[0m\u001b[23;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval · / commands             gpt-4.1\u001b[0m\u001b[22;3H",
-  "\u001b[19;1H\u001b[0m\u001b[0m\u001b[20;1H\u001b[0m /work [⎇ master%]\u001b[0m\u001b[21;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[22;1H\u001b[0m❯ earlier\u001b[0m\u001b[23;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval · @ files/sessions · # … gpt-4.1\u001b[0m\u001b[22;10H",
-  "\u001b[19;1H\u001b[0m┃   /context                            Show context window tok…\u001b[0m\u001b[20;1H\u001b[0m┃   /every                              Schedule a recurring pr…\u001b[0m\u001b[21;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[22;1H\u001b[0m❯ /model\u001b[0m\u001b[23;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval · /help show help        gpt-4.1\u001b[0m\u001b[22;7H",
-  "\u001b[19;1H\u001b[0m\u001b[0m\u001b[20;1H\u001b[0m\u001b[0m\u001b[21;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[22;1H\u001b[0m❯ look at @main_f\u001b[0m\u001b[23;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval · @ files/sessions · # … gpt-4.1\u001b[0m\u001b[22;18H",
-  "\u001b[19;1H\u001b[0m /work\u001b[0m\u001b[20;1H\u001b[0m [⎇ master%]    Run on: This computer ctrl+e change environment\u001b[0m\u001b[21;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[22;1H\u001b[0m❯ look at @main_file.txt\u001b[0m\u001b[23;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval · @ files/sessions · # … gpt-4.1\u001b[0m\u001b[22;26H",
-  "\u001b[19;1H\u001b[0m /work\u001b[0m\u001b[20;1H\u001b[0m [⎇ master%]    Run on: This computer ctrl+e change environment\u001b[0m\u001b[21;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[22;1H\u001b[0m❯ half\u001b[0m\u001b[23;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval · @ files/sessions · # … gpt-4.1\u001b[0m\u001b[22;8H",
-  "\u001b[19;1H\u001b[0m /work\u001b[0m\u001b[20;1H\u001b[0m [⎇ master%]    Run on: This computer\u001b[0m\u001b[21;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[22;1H\u001b[0m(reverse-i-search)`':\u001b[0m\u001b[23;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval · @ files/sessions · # … gpt-4.1\u001b[0m\u001b[22;20H",
-  "\u001b[19;1H\u001b[0m /work\u001b[0m\u001b[20;1H\u001b[0m [⎇ master%]    Run on: This computer\u001b[0m\u001b[21;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[22;1H\u001b[0m❯ half\u001b[0m\u001b[23;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval · @ files/sessions · # … gpt-4.1\u001b[0m\u001b[22;8H",
-  "\u001b[19;1H\u001b[0m /work\u001b[0m\u001b[20;1H\u001b[0m [⎇ master%]    Run on: This computer ctrl+e change environment\u001b[0m\u001b[21;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[22;1H\u001b[0m❯ one\u001b[0m\u001b[23;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval · @ files/sessions · # … gpt-4.1\u001b[0m\u001b[22;6H",
-  "\u001b[18;1H\u001b[0m /work\u001b[0m\u001b[19;1H\u001b[0m [⎇ master%]    Run on: This computer ctrl+e change environment\u001b[0m\u001b[20;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[21;1H\u001b[0m❯ one\u001b[0m\u001b[22;1H\u001b[0m\u001b[0m\u001b[23;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval · @ files/sessions · # … gpt-4.1\u001b[0m\u001b[22;3H",
-  "\u001b[18;1H\u001b[0m /work\u001b[0m\u001b[19;1H\u001b[0m [⎇ master%]    Run on: This computer ctrl+e change environment\u001b[0m\u001b[20;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[21;1H\u001b[0m❯ one\u001b[0m\u001b[22;1H\u001b[0m  two\u001b[0m\u001b[23;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval · @ files/sessions · # … gpt-4.1\u001b[0m\u001b[22;6H",
-  "\u001b[19;1H\u001b[0m /work\u001b[0m\u001b[20;1H\u001b[0m [⎇ master%]    Run on: This computer ctrl+e change environment\u001b[0m\u001b[21;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[22;1H\u001b[0m❯ hi there\u001b[0m\u001b[23;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval · @ files/sessions · # … gpt-4.1\u001b[0m\u001b[22;11H",
-  "\u001b[18;1H\u001b[0m┃   /model --global  Set the default model for future sessions\u001b[0m\u001b[19;1H\u001b[0m┃   /model --repo  Set the model default for this repository\u001b[0m\u001b[20;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[21;1H\u001b[0m❯ /model [plan|auto|--session|--global|--repo|--local|--plan|<m\u001b[0m\u001b[22;1H\u001b[0m  odel-id>]\u001b[0m\u001b[23;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval · @ files/sessions · # … gpt-4.1\u001b[0m\u001b[21;9H",
-  "\u001b[19;1H\u001b[0m \u001b[0;2m──────────────────────────────────────────────────────────────\u001b[0m\u001b[0m\u001b[20;1H\u001b[0m ❯ \u001b[0;7m \u001b[0mSearch models…\u001b[0m\u001b[21;1H\u001b[0m \u001b[0;2m──────────────────────────────────────────────────────────────\u001b[0m\u001b[0m\u001b[22;1H\u001b[0m ↑/↓ to navigate · shift+tab group: recommended · ctrl+r rescan\u001b[0m\u001b[23;1H\u001b[0m providers · ctrl+x → a add · ctrl+x → m manage · enter to\u001b[0m\u001b[24;1H\u001b[0m select · esc to cancel\u001b[0m\u001b[23;59H\u001b[?25l",
-  "\u001b[19;1H\u001b[0m \u001b[0;2m──────────────────────────────────────────────────────────────\u001b[0m\u001b[0m\u001b[20;1H\u001b[0m ❯ \u001b[0;7m \u001b[0mSearch models…\u001b[0m\u001b[21;1H\u001b[0m \u001b[0;2m──────────────────────────────────────────────────────────────\u001b[0m\u001b[0m\u001b[22;1H\u001b[0m ↑/↓ to navigate · shift+tab group: recommended · ctrl+r rescan\u001b[0m\u001b[23;1H\u001b[0m providers · ctrl+x → a add · ctrl+x → m manage · esc to cancel\u001b[0m\u001b[24;1H\u001b[0m\u001b[0m\u001b[23;64H\u001b[?25l",
-  "\u001b[19;1H\u001b[0m\u001b[0m\u001b[20;1H\u001b[0m /work [⎇ master%]\u001b[0m\u001b[21;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[22;1H\u001b[0m❯\u001b[0m\u001b[23;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[24;1H\u001b[0m ◎ \u001b[0;34mWorking\u001b[0m ctrl+c interrupt\u001b[0m\u001b[22;3H",
-  "\u001b[19;1H\u001b[0m\u001b[0m\u001b[20;1H\u001b[0m /work [⎇ master%]\u001b[0m\u001b[21;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[22;1H\u001b[0m❯ half text\u001b[0m\u001b[23;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[24;1H\u001b[0m ● W\u001b[0;34morki\u001b[0mng ctrl+c interrupt · ctrl+q enqueue\u001b[0m\u001b[22;12H",
-  "\u001b[19;1H\u001b[0m\u001b[0m\u001b[20;1H\u001b[0m /work [⎇ master%]\u001b[0m\u001b[21;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[22;1H\u001b[0m❯\u001b[0m\u001b[23;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[24;1H\u001b[0m ○ \u001b[0;34mWorking\u001b[0m ctrl+c interrupt\u001b[0m\u001b[22;3H",
-  "\u001b[19;1H\u001b[0m\u001b[0m\u001b[20;1H\u001b[0m /work [⎇ master%]\u001b[0m\u001b[21;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[22;1H\u001b[0m❯ half text\u001b[0m\u001b[23;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[24;1H\u001b[0m ◉ \u001b[0;34mWo\u001b[0mrk\u001b[0;34ming\u001b[0m ctrl+c interrupt · ctrl+q enqueue\u001b[0m\u001b[22;12H",
-  "\u001b[19;1H\u001b[0m\u001b[0m\u001b[20;1H\u001b[0m /work [⎇ master%]\u001b[0m\u001b[21;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[22;1H\u001b[0m❯ half text\u001b[0m\u001b[23;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval · @ files/sessions · # … gpt-4.1\u001b[0m\u001b[22;12H",
-  "\u001b[19;1H\u001b[0m\u001b[0m\u001b[20;1H\u001b[0m /work [⎇ master%]\u001b[0m\u001b[21;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[22;1H\u001b[0m❯ half text\u001b[0m\u001b[23;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[24;1H\u001b[0m \u001b[0;34m◎\u001b[0m W\u001b[0;34morki\u001b[0mng ctrl+c interrupt · ctrl+q enqueue\u001b[0m\u001b[22;12H",
-  "\u001b[19;1H\u001b[0m\u001b[0m\u001b[20;1H\u001b[0m /work [⎇ master%]\u001b[0m\u001b[21;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[22;1H\u001b[0m❯ half text\u001b[0m\u001b[23;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[24;1H\u001b[0m \u001b[0;34m○\u001b[0m \u001b[0;34mWo\u001b[0mrk\u001b[0;34ming\u001b[0m ctrl+c interrupt · ctrl+q enqueue\u001b[0m\u001b[22;12H",
-  "\u001b[19;1H\u001b[0m\u001b[0m\u001b[20;1H\u001b[0m /work [⎇ master%]\u001b[0m\u001b[21;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[22;1H\u001b[0m❯ queued\u001b[0m\u001b[23;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[24;1H\u001b[0m \u001b[0;34m◎\u001b[0m W\u001b[0;34morking\u001b[0m ctrl+c interrupt · ctrl+q enqueue\u001b[0m\u001b[22;9H",
-  "\u001b[19;1H\u001b[0m\u001b[0m\u001b[20;1H\u001b[0m /work [⎇ master%]\u001b[0m\u001b[21;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[22;1H\u001b[0m❯\u001b[0m\u001b[23;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[24;1H\u001b[0m \u001b[0;34m◎\u001b[0m W\u001b[0;34morki\u001b[0mng ctrl+c interrupt\u001b[0m\u001b[22;3H",
-  "\u001b[19;1H\u001b[0m\u001b[0m\u001b[20;1H\u001b[0m /work [⎇ master%]\u001b[0m\u001b[21;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[22;1H\u001b[0m❯ queued\u001b[0m\u001b[23;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[24;1H\u001b[0m ● W\u001b[0;34morki\u001b[0mng ctrl+c interrupt · ctrl+q enqueue\u001b[0m\u001b[22;9H",
-  "\u001b[19;1H\u001b[0m\u001b[0m\u001b[20;1H\u001b[0m /work [⎇ master%]\u001b[0m\u001b[21;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[22;1H\u001b[0m❯\u001b[0m\u001b[23;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[24;1H\u001b[0m \u001b[0;34m◉\u001b[0m \u001b[0;34mWo\u001b[0mrk\u001b[0;34ming\u001b[0m ctrl+c interrupt\u001b[0m\u001b[22;3H",
-  "\u001b[19;1H\u001b[0m\u001b[0m\u001b[20;1H\u001b[0m /work [⎇ master%]\u001b[0m\u001b[21;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[22;1H\u001b[0m❯\u001b[0m\u001b[23;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[24;1H\u001b[0m ◎ \u001b[0;34mWorki\u001b[0mng ctrl+c interrupt\u001b[0m\u001b[22;3H",
-  "\u001b[17;1H\u001b[0m /work\u001b[0m\u001b[18;1H\u001b[0m [⎇ master%]    Run on: This computer ctrl+e change environment\u001b[0m\u001b[19;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[20;1H\u001b[0m❯ some words words words words words words words words words\u001b[0m\u001b[21;1H\u001b[0m  words words words words words words words words words words\u001b[0m\u001b[22;1H\u001b[0m  words words words words words words words words words\u001b[0m\u001b[23;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval · @ files/sessions · # … gpt-4.1\u001b[0m\u001b[22;57H",
-  "\u001b[17;1H\u001b[0m /work\u001b[0m\u001b[18;1H\u001b[0m [⎇ master%]    Run on: This computer\u001b[0m\u001b[19;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[20;1H\u001b[0m❯ some words words words words words words words words words\u001b[0m\u001b[21;1H\u001b[0m  words words words words words words words words words words\u001b[0m\u001b[22;1H\u001b[0m  words words words words words words words words words\u001b[0m\u001b[23;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval · @ files/sessions · # … gpt-4.1\u001b[0m\u001b[22;3H",
-  "\u001b[18;1H\u001b[0m /work\u001b[0m\u001b[19;1H\u001b[0m [⎇ master%]    Run on: This computer ctrl+e change environment\u001b[0m\u001b[20;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[21;1H\u001b[0m❯\u001b[0m\u001b[22;1H\u001b[0m\u001b[0m\u001b[23;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval · @ files/sessions · # … gpt-4.1\u001b[0m\u001b[22;3H",
-  "\u001b[17;1H\u001b[0m /work\u001b[0m\u001b[18;1H\u001b[0m [⎇ master%]    Run on: This computer ctrl+e change environment\u001b[0m\u001b[19;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[20;1H\u001b[0m❯\u001b[0m\u001b[21;1H\u001b[0m\u001b[0m\u001b[22;1H\u001b[0m\u001b[0m\u001b[23;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval · @ files/sessions · # … gpt-4.1\u001b[0m\u001b[22;3H",
-  "\u001b[17;1H\u001b[0m /work\u001b[0m\u001b[18;1H\u001b[0m [⎇ master%]    Run on: This computer ctrl+e change environment\u001b[0m\u001b[19;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[20;1H\u001b[0m❯\u001b[0m\u001b[21;1H\u001b[0m\u001b[0m\u001b[22;1H\u001b[0m  text\u001b[0m\u001b[23;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval · @ files/sessions · # … gpt-4.1\u001b[0m\u001b[22;7H",
-  "\u001b[17;1H\u001b[0m /work\u001b[0m\u001b[18;1H\u001b[0m [⎇ master%]    Run on: This computer\u001b[0m\u001b[19;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[20;1H\u001b[0m❯\u001b[0m\u001b[21;1H\u001b[0m\u001b[0m\u001b[22;1H\u001b[0m  text\u001b[0m\u001b[23;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval · @ files/sessions · # … gpt-4.1\u001b[0m\u001b[20;3H",
-  "\u001b[17;1H\u001b[0m /work\u001b[0m\u001b[18;1H\u001b[0m [⎇ master%]    Run on: This computer ctrl+e change environment\u001b[0m\u001b[19;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[20;1H\u001b[0m❯ one\u001b[0m\u001b[21;1H\u001b[0m\u001b[0m\u001b[22;1H\u001b[0m\u001b[0m\u001b[23;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval · @ files/sessions · # … gpt-4.1\u001b[0m\u001b[22;3H",
-  "\u001b[17;1H\u001b[0m /work\u001b[0m\u001b[18;1H\u001b[0m [⎇ master%]    Run on: This computer ctrl+e change environment\u001b[0m\u001b[19;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[20;1H\u001b[0m❯ one\u001b[0m\u001b[21;1H\u001b[0m\u001b[0m\u001b[22;1H\u001b[0m  three\u001b[0m\u001b[23;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval · @ files/sessions · # … gpt-4.1\u001b[0m\u001b[22;8H",
-  "\u001b[17;1H\u001b[0m /work\u001b[0m\u001b[18;1H\u001b[0m [⎇ master%]    Run on: This computer\u001b[0m\u001b[19;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[20;1H\u001b[0m❯ one\u001b[0m\u001b[21;1H\u001b[0m\u001b[0m\u001b[22;1H\u001b[0m  three\u001b[0m\u001b[23;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval · @ files/sessions · # … gpt-4.1\u001b[0m\u001b[21;3H",
-  "\u001b[19;1H\u001b[0m /work\u001b[0m\u001b[20;1H\u001b[0m [⎇ master%]    Run on: This computer ctrl+e change environment\u001b[0m\u001b[21;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[22;1H\u001b[0m❯ [Paste #1 - 30 lines]\u001b[0m\u001b[23;1H\u001b[0;2m────────────────────────────────────────────────────────────────\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval · @ files/sessions · # … gpt-4.1\u001b[0m\u001b[22;24H"
+  "\u001b[14;1H\u001b[0m   \u001b[0;38;2;182;182;182m(COPILOT_PROVIDER_MAX_OUTPUT_TOKENS). Run \u001b[0;38;2;255;255;255;48;2;38;44;54m copilot help \u001b[0m\u001b[15;1H\u001b[0m   \u001b[0;38;2;255;255;255;48;2;38;44;54mproviders \u001b[0;38;2;182;182;182m for configuration details.\u001b[0m\u001b[17;1H\u001b[0m \u001b[0;38;2;97;175;239m●\u001b[0m \u001b[0;38;2;182;182;182mMCP Servers reloaded: 0 servers connected\u001b[0m\u001b[19;1H\u001b[0m \u001b[0;38;2;145;152;161m~/work\u001b[0m\u001b[20;1H\u001b[0m \u001b[0;38;2;145;152;161m[⎇ master%]\u001b[0m    \u001b[0;38;2;145;152;161mRun on: \u001b[0;38;2;240;246;252mThis computer\u001b[0;38;2;145;152;161m ctrl+e change environment\u001b[0m\u001b[21;1H\u001b[0;38;2;129;139;152m╻\u001b[0;38;2;20;27;34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m\u001b[22;1H\u001b[0;38;2;129;139;152m┃\u001b[0;48;2;20;27;34m  \u001b[0m\u001b[23;1H\u001b[0;38;2;129;139;152m╹\u001b[0;38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval \u001b[0;38;2;145;152;161m· / commands\u001b[0m          \u001b[0;38;2;145;152;161mfake-model\u001b[0m\u001b[22;3H",
+  "\u001b[14;1H\u001b[0m   \u001b[0;38;2;182;182;182m(COPILOT_PROVIDER_MAX_OUTPUT_TOKENS). Run \u001b[0;38;2;255;255;255;48;2;38;44;54m copilot help \u001b[0m\u001b[15;1H\u001b[0m   \u001b[0;38;2;255;255;255;48;2;38;44;54mproviders \u001b[0;38;2;182;182;182m for configuration details.\u001b[0m\u001b[17;1H\u001b[0m \u001b[0;38;2;97;175;239m●\u001b[0m \u001b[0;38;2;182;182;182mMCP Servers reloaded: 0 servers connected\u001b[0m\u001b[19;1H\u001b[0m \u001b[0;38;2;145;152;161m~/work\u001b[0m\u001b[20;1H\u001b[0m \u001b[0;38;2;145;152;161m[⎇ master%]\u001b[0m    \u001b[0;38;2;145;152;161mRun on: \u001b[0;38;2;240;246;252mThis computer\u001b[0;38;2;145;152;161m ctrl+e change environment\u001b[0m\u001b[21;1H\u001b[0;38;2;129;139;152m╻\u001b[0;38;2;20;27;34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m\u001b[22;1H\u001b[0;38;2;129;139;152m┃\u001b[0;48;2;20;27;34m half text\u001b[0m\u001b[23;1H\u001b[0;38;2;129;139;152m╹\u001b[0;38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval \u001b[0;38;2;145;152;161m· @ files/sessions ·…\u001b[0m \u001b[0;38;2;145;152;161mfake-model\u001b[0m\u001b[22;12H",
+  "\u001b[14;1H\u001b[0m   \u001b[0;38;2;182;182;182m(COPILOT_PROVIDER_MAX_OUTPUT_TOKENS). Run \u001b[0;38;2;255;255;255;48;2;38;44;54m copilot help \u001b[0m\u001b[15;1H\u001b[0m   \u001b[0;38;2;255;255;255;48;2;38;44;54mproviders \u001b[0;38;2;182;182;182m for configuration details.\u001b[0m\u001b[17;1H\u001b[0m \u001b[0;38;2;97;175;239m●\u001b[0m \u001b[0;38;2;182;182;182mMCP Servers reloaded: 0 servers connected\u001b[0m\u001b[19;1H\u001b[0m \u001b[0;38;2;145;152;161m~/work\u001b[0m\u001b[20;1H\u001b[0m \u001b[0;38;2;145;152;161m[⎇ master%]\u001b[0m    \u001b[0;38;2;145;152;161mRun on: \u001b[0;38;2;240;246;252mThis computer\u001b[0;38;2;145;152;161m ctrl+e change environment\u001b[0m\u001b[21;1H\u001b[0;38;2;129;139;152m╻\u001b[0;38;2;20;27;34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m\u001b[22;1H\u001b[0;38;2;129;139;152m┃\u001b[0;48;2;20;27;34m  \u001b[0m\u001b[23;1H\u001b[0;38;2;129;139;152m╹\u001b[0;38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m\u001b[24;1H\u001b[0m \u001b[0;38;2;145;152;161mctrl+c again to exit\u001b[0m\u001b[22;3H",
+  "\u001b[14;1H\u001b[0m   \u001b[0;38;2;182;182;182m(COPILOT_PROVIDER_MAX_OUTPUT_TOKENS). Run \u001b[0;38;2;255;255;255;48;2;38;44;54m copilot help \u001b[0m\u001b[15;1H\u001b[0m   \u001b[0;38;2;255;255;255;48;2;38;44;54mproviders \u001b[0;38;2;182;182;182m for configuration details.\u001b[0m\u001b[17;1H\u001b[0m \u001b[0;38;2;97;175;239m●\u001b[0m \u001b[0;38;2;182;182;182mMCP Servers reloaded: 0 servers connected\u001b[0m\u001b[19;1H\u001b[0m \u001b[0;38;2;145;152;161m~/work\u001b[0m\u001b[20;1H\u001b[0m \u001b[0;38;2;145;152;161m[⎇ master%]\u001b[0m    \u001b[0;38;2;145;152;161mRun on: \u001b[0;38;2;240;246;252mThis computer\u001b[0m\u001b[21;1H\u001b[0;38;2;129;139;152m╻\u001b[0;38;2;20;27;34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m\u001b[22;1H\u001b[0;38;2;129;139;152m┃\u001b[0;48;2;20;27;34m half text\u001b[0m\u001b[23;1H\u001b[0;38;2;129;139;152m╹\u001b[0;38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval \u001b[0;38;2;145;152;161m· @ files/sessions ·…\u001b[0m \u001b[0;38;2;145;152;161mfake-model\u001b[0m\u001b[22;3H",
+  "\u001b[14;1H\u001b[0m   \u001b[0;38;2;182;182;182m(COPILOT_PROVIDER_MAX_OUTPUT_TOKENS). Run \u001b[0;38;2;255;255;255;48;2;38;44;54m copilot help \u001b[0m\u001b[15;1H\u001b[0m   \u001b[0;38;2;255;255;255;48;2;38;44;54mproviders \u001b[0;38;2;182;182;182m for configuration details.\u001b[0m\u001b[17;1H\u001b[0m \u001b[0;38;2;97;175;239m●\u001b[0m \u001b[0;38;2;182;182;182mMCP Servers reloaded: 0 servers connected\u001b[0m\u001b[19;1H\u001b[0m \u001b[0;38;2;145;152;161m~/work\u001b[0m\u001b[20;1H\u001b[0m \u001b[0;38;2;145;152;161m[⎇ master%]\u001b[0m    \u001b[0;38;2;145;152;161mRun on: \u001b[0;38;2;240;246;252mThis computer\u001b[0m\u001b[21;1H\u001b[0;38;2;129;139;152m╻\u001b[0;38;2;20;27;34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m\u001b[22;1H\u001b[0;38;2;129;139;152m┃\u001b[0;48;2;20;27;34m half text\u001b[0m\u001b[23;1H\u001b[0;38;2;129;139;152m╹\u001b[0;38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval \u001b[0;38;2;145;152;161m· @ files/sessions ·…\u001b[0m \u001b[0;38;2;145;152;161mfake-model\u001b[0m\u001b[22;8H",
+  "\u001b[14;1H\u001b[0m   \u001b[0;38;2;182;182;182m(COPILOT_PROVIDER_MAX_OUTPUT_TOKENS). Run \u001b[0;38;2;255;255;255;48;2;38;44;54m copilot help \u001b[0m\u001b[15;1H\u001b[0m   \u001b[0;38;2;255;255;255;48;2;38;44;54mproviders \u001b[0;38;2;182;182;182m for configuration details.\u001b[0m\u001b[17;1H\u001b[0m \u001b[0;38;2;97;175;239m●\u001b[0m \u001b[0;38;2;182;182;182mMCP Servers reloaded: 0 servers connected\u001b[0m\u001b[19;1H\u001b[0m \u001b[0;38;2;145;152;161m~/work\u001b[0m\u001b[20;1H\u001b[0m \u001b[0;38;2;145;152;161m[⎇ master%]\u001b[0m    \u001b[0;38;2;145;152;161mRun on: \u001b[0;38;2;240;246;252mThis computer\u001b[0m\u001b[21;1H\u001b[0;38;2;129;139;152m╻\u001b[0;38;2;20;27;34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m\u001b[22;1H\u001b[0;38;2;129;139;152m┃\u001b[0;48;2;20;27;34m text\u001b[0m\u001b[23;1H\u001b[0;38;2;129;139;152m╹\u001b[0;38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval \u001b[0;38;2;145;152;161m· @ files/sessions ·…\u001b[0m \u001b[0;38;2;145;152;161mfake-model\u001b[0m\u001b[22;3H",
+  "\u001b[14;1H\u001b[0m   \u001b[0;38;2;182;182;182m(COPILOT_PROVIDER_MAX_OUTPUT_TOKENS). Run \u001b[0;38;2;255;255;255;48;2;38;44;54m copilot help \u001b[0m\u001b[15;1H\u001b[0m   \u001b[0;38;2;255;255;255;48;2;38;44;54mproviders \u001b[0;38;2;182;182;182m for configuration details.\u001b[0m\u001b[17;1H\u001b[0m \u001b[0;38;2;97;175;239m●\u001b[0m \u001b[0;38;2;182;182;182mMCP Servers reloaded: 0 servers connected\u001b[0m\u001b[19;1H\u001b[0m \u001b[0;38;2;145;152;161m~/work\u001b[0m\u001b[20;1H\u001b[0m \u001b[0;38;2;145;152;161m[⎇ master%]\u001b[0m    \u001b[0;38;2;145;152;161mRun on: \u001b[0;38;2;240;246;252mThis computer\u001b[0;38;2;145;152;161m ctrl+e change environment\u001b[0m\u001b[21;1H\u001b[0;38;2;129;139;152m╻\u001b[0;38;2;20;27;34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m\u001b[22;1H\u001b[0;38;2;129;139;152m┃\u001b[0;48;2;20;27;34m abc\u001b[0m\u001b[23;1H\u001b[0;38;2;129;139;152m╹\u001b[0;38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval \u001b[0;38;2;145;152;161m· @ files/sessions ·…\u001b[0m \u001b[0;38;2;145;152;161mfake-model\u001b[0m\u001b[22;6H",
+  "\u001b[14;1H\u001b[0m   \u001b[0;38;2;182;182;182m(COPILOT_PROVIDER_MAX_OUTPUT_TOKENS). Run \u001b[0;38;2;255;255;255;48;2;38;44;54m copilot help \u001b[0m\u001b[15;1H\u001b[0m   \u001b[0;38;2;255;255;255;48;2;38;44;54mproviders \u001b[0;38;2;182;182;182m for configuration details.\u001b[0m\u001b[17;1H\u001b[0m \u001b[0;38;2;97;175;239m●\u001b[0m \u001b[0;38;2;182;182;182mMCP Servers reloaded: 0 servers connected\u001b[0m\u001b[19;1H\u001b[0m \u001b[0;38;2;145;152;161m~/work\u001b[0m\u001b[20;1H\u001b[0m \u001b[0;38;2;145;152;161m[⎇ master%]\u001b[0m    \u001b[0;38;2;145;152;161mRun on: \u001b[0;38;2;240;246;252mThis computer\u001b[0;38;2;145;152;161m ctrl+e change environment\u001b[0m\u001b[21;1H\u001b[0;38;2;129;139;152m╻\u001b[0;38;2;20;27;34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m\u001b[22;1H\u001b[0;38;2;129;139;152m┃\u001b[0;48;2;20;27;34m    \u001b[0m\u001b[23;1H\u001b[0;38;2;129;139;152m╹\u001b[0;38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval \u001b[0;38;2;145;152;161m· / commands\u001b[0m          \u001b[0;38;2;145;152;161mfake-model\u001b[0m\u001b[22;3H",
+  "\u001b[14;1H\u001b[0m   \u001b[0;38;2;182;182;182m(COPILOT_PROVIDER_MAX_OUTPUT_TOKENS). Run \u001b[0;38;2;255;255;255;48;2;38;44;54m copilot help \u001b[0m\u001b[15;1H\u001b[0m   \u001b[0;38;2;255;255;255;48;2;38;44;54mproviders \u001b[0;38;2;182;182;182m for configuration details.\u001b[0m\u001b[17;1H\u001b[0m \u001b[0;38;2;97;175;239m●\u001b[0m \u001b[0;38;2;182;182;182mMCP Servers reloaded: 0 servers connected\u001b[0m\u001b[19;1H\u001b[0m \u001b[0;38;2;145;152;161m~/work\u001b[0m\u001b[20;1H\u001b[0m \u001b[0;38;2;145;152;161m[⎇ master%]\u001b[0m    \u001b[0;38;2;145;152;161mRun on: \u001b[0;38;2;240;246;252mThis computer\u001b[0;38;2;145;152;161m ctrl+e change environment\u001b[0m\u001b[21;1H\u001b[0;38;2;47;129;247m╻\u001b[0;38;2;20;27;34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m\u001b[22;1H\u001b[0;38;2;47;129;247m┃\u001b[0;48;2;20;27;34m  \u001b[0m\u001b[23;1H\u001b[0;38;2;47;129;247m╹\u001b[0;38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m\u001b[24;1H\u001b[0m \u001b[0;38;2;47;129;247mPlan\u001b[0m \u001b[0;38;2;47;129;247m· Manual Approval\u001b[0m \u001b[0;38;2;145;152;161m· / commands · tab next tab\u001b[0m  \u001b[0;38;2;145;152;161mfake-model\u001b[0m\u001b[22;3H",
+  "\u001b[14;1H\u001b[0m \u001b[0;38;2;97;175;239m●\u001b[0m \u001b[0;38;2;182;182;182mMCP Servers reloaded: 0 servers connected\u001b[0m                   \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[15;1H\u001b[0m \u001b[0;38;2;20;27;34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[16;1H\u001b[0m \u001b[0;48;2;20;27;34m \u001b[0;38;2;240;246;252;48;2;20;27;34m❯ hi there\u001b[0;48;2;20;27;34m                                           \u001b[0;38;2;145;152;161;48;2;20;27;34m22:24\u001b[0;48;2;20;27;34m  \u001b[0m \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[17;1H\u001b[0m \u001b[0;38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[18;1H\u001b[0m \u001b[0;38;2;182;182;182mword word \u001b[0m                                                    \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[19;1H\u001b[0m                                                               \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[20;1H\u001b[0m \u001b[0;38;2;145;152;161m~/work\u001b[0m \u001b[0;38;2;145;152;161m[⎇ master%]\u001b[0m\u001b[21;1H\u001b[0;38;2;129;139;152m╻\u001b[0;38;2;20;27;34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m\u001b[22;1H\u001b[0;38;2;129;139;152m┃\u001b[0;48;2;20;27;34m  \u001b[0m\u001b[23;1H\u001b[0;38;2;129;139;152m╹\u001b[0;38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval \u001b[0;38;2;145;152;161m· / commands\u001b[0m          \u001b[0;38;2;145;152;161mfake-model\u001b[0m\u001b[22;3H",
+  "\u001b[14;1H\u001b[0m \u001b[0;38;2;97;175;239m●\u001b[0m \u001b[0;38;2;182;182;182mMCP Servers reloaded: 0 servers connected\u001b[0m                   \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[15;1H\u001b[0m \u001b[0;38;2;20;27;34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[16;1H\u001b[0m \u001b[0;48;2;20;27;34m \u001b[0;38;2;240;246;252;48;2;20;27;34m❯ hi there\u001b[0;48;2;20;27;34m                                           \u001b[0;38;2;145;152;161;48;2;20;27;34m22:24\u001b[0;48;2;20;27;34m  \u001b[0m \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[17;1H\u001b[0m \u001b[0;38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[18;1H\u001b[0m \u001b[0;38;2;182;182;182mword word \u001b[0m                                                    \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[19;1H\u001b[0m                                                               \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[20;1H\u001b[0m \u001b[0;38;2;145;152;161m~/work\u001b[0m \u001b[0;38;2;145;152;161m[⎇ master%]\u001b[0m\u001b[21;1H\u001b[0;38;2;129;139;152m╻\u001b[0;38;2;20;27;34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m\u001b[22;1H\u001b[0;38;2;129;139;152m┃\u001b[0;48;2;20;27;34m hi there\u001b[0m\u001b[23;1H\u001b[0;38;2;129;139;152m╹\u001b[0;38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval \u001b[0;38;2;145;152;161m· @ files/sessions ·…\u001b[0m \u001b[0;38;2;145;152;161mfake-model\u001b[0m\u001b[22;11H",
+  "\u001b[14;1H\u001b[0m                                                               \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[15;1H\u001b[0;38;2;68;147;248;48;2;45;45;45m┃\u001b[0;48;2;45;45;45m \u001b[0;38;2;240;246;252;48;2;45;45;45m❯ /model\u001b[0;48;2;45;45;45m                              \u001b[0;38;2;240;246;252;48;2;45;45;45mSelect the AI model for…\u001b[0m\u001b[16;1H\u001b[0;38;2;68;147;248m┃\u001b[0m \u001b[0;38;2;240;246;252m  /remove-dir\u001b[0m                         \u001b[0;38;2;145;152;161mRemove a saved folder f…\u001b[0m\u001b[17;1H\u001b[0;38;2;68;147;248m┃\u001b[0m \u001b[0;38;2;240;246;252m  /autopilot\u001b[0m                          \u001b[0;38;2;145;152;161mToggle autopilot mode, …\u001b[0m\u001b[18;1H\u001b[0;38;2;145;152;161m┃\u001b[0m \u001b[0;38;2;240;246;252m  /config\u001b[0m                             \u001b[0;38;2;145;152;161mOpen the configuration …\u001b[0m\u001b[19;1H\u001b[0;38;2;145;152;161m┃\u001b[0m \u001b[0;38;2;240;246;252m  /context\u001b[0m                            \u001b[0;38;2;145;152;161mShow context window tok…\u001b[0m\u001b[20;1H\u001b[0;38;2;145;152;161m┃\u001b[0m \u001b[0;38;2;240;246;252m  /every\u001b[0m                              \u001b[0;38;2;145;152;161mSchedule a recurring pr…\u001b[0m\u001b[21;1H\u001b[0;38;2;129;139;152m╻\u001b[0;38;2;20;27;34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m\u001b[22;1H\u001b[0;38;2;129;139;152m┃\u001b[0;48;2;20;27;34m /mod\u001b[0;38;2;145;152;161;48;2;20;27;34mel \u001b[0m\u001b[23;1H\u001b[0;38;2;129;139;152m╹\u001b[0;38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval \u001b[0;38;2;145;152;161m· /help show help\u001b[0m     \u001b[0;38;2;145;152;161mfake-model\u001b[0m\u001b[22;7H",
+  "\u001b[14;1H\u001b[0m                                                               \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[15;1H\u001b[0;38;2;145;152;161;48;2;45;45;45m \u001b[0;48;2;45;45;45m \u001b[0;38;2;240;246;252;48;2;45;45;45m❯ @main_file.txt\u001b[0m\u001b[21;1H\u001b[0;38;2;129;139;152m╻\u001b[0;38;2;20;27;34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m\u001b[22;1H\u001b[0;38;2;129;139;152m┃\u001b[0;48;2;20;27;34m look at @main_f\u001b[0m\u001b[23;1H\u001b[0;38;2;129;139;152m╹\u001b[0;38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval \u001b[0;38;2;145;152;161m· @ files/sessions ·…\u001b[0m \u001b[0;38;2;145;152;161mfake-model\u001b[0m\u001b[22;18H",
+  "\u001b[14;1H\u001b[0m   \u001b[0;38;2;182;182;182m(COPILOT_PROVIDER_MAX_OUTPUT_TOKENS). Run \u001b[0;38;2;255;255;255;48;2;38;44;54m copilot help \u001b[0m\u001b[15;1H\u001b[0m   \u001b[0;38;2;255;255;255;48;2;38;44;54mproviders \u001b[0;38;2;182;182;182m for configuration details.\u001b[0m\u001b[17;1H\u001b[0m \u001b[0;38;2;97;175;239m●\u001b[0m \u001b[0;38;2;182;182;182mMCP Servers reloaded: 0 servers connected\u001b[0m\u001b[19;1H\u001b[0m \u001b[0;38;2;145;152;161m~/work\u001b[0m\u001b[20;1H\u001b[0m \u001b[0;38;2;145;152;161m[⎇ master%]\u001b[0m    \u001b[0;38;2;145;152;161mRun on: \u001b[0;38;2;240;246;252mThis computer\u001b[0;38;2;145;152;161m ctrl+e change environment\u001b[0m\u001b[21;1H\u001b[0;38;2;129;139;152m╻\u001b[0;38;2;20;27;34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m\u001b[22;1H\u001b[0;38;2;129;139;152m┃\u001b[0;48;2;20;27;34m look at @main_file.txt \u001b[0m\u001b[23;1H\u001b[0;38;2;129;139;152m╹\u001b[0;38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval \u001b[0;38;2;145;152;161m· @ files/sessions ·…\u001b[0m \u001b[0;38;2;145;152;161mfake-model\u001b[0m\u001b[22;26H",
+  "\u001b[14;1H\u001b[0m   \u001b[0;38;2;182;182;182m(COPILOT_PROVIDER_MAX_OUTPUT_TOKENS). Run \u001b[0;38;2;255;255;255;48;2;38;44;54m copilot help \u001b[0m\u001b[15;1H\u001b[0m   \u001b[0;38;2;255;255;255;48;2;38;44;54mproviders \u001b[0;38;2;182;182;182m for configuration details.\u001b[0m\u001b[17;1H\u001b[0m \u001b[0;38;2;97;175;239m●\u001b[0m \u001b[0;38;2;182;182;182mMCP Servers reloaded: 0 servers connected\u001b[0m\u001b[19;1H\u001b[0m \u001b[0;38;2;145;152;161m~/work\u001b[0m\u001b[20;1H\u001b[0m \u001b[0;38;2;145;152;161m[⎇ master%]\u001b[0m    \u001b[0;38;2;145;152;161mRun on: \u001b[0;38;2;240;246;252mThis computer\u001b[0;38;2;145;152;161m ctrl+e change environment\u001b[0m\u001b[21;1H\u001b[0;38;2;129;139;152m╻\u001b[0;38;2;20;27;34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m\u001b[22;1H\u001b[0;38;2;129;139;152m┃\u001b[0;48;2;20;27;34m half \u001b[0m\u001b[23;1H\u001b[0;38;2;129;139;152m╹\u001b[0;38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval \u001b[0;38;2;145;152;161m· @ files/sessions ·…\u001b[0m \u001b[0;38;2;145;152;161mfake-model\u001b[0m\u001b[22;8H",
+  "\u001b[14;1H\u001b[0m   \u001b[0;38;2;182;182;182m(COPILOT_PROVIDER_MAX_OUTPUT_TOKENS). Run \u001b[0;38;2;255;255;255;48;2;38;44;54m copilot help \u001b[0m\u001b[15;1H\u001b[0m   \u001b[0;38;2;255;255;255;48;2;38;44;54mproviders \u001b[0;38;2;182;182;182m for configuration details.\u001b[0m\u001b[17;1H\u001b[0m \u001b[0;38;2;97;175;239m●\u001b[0m \u001b[0;38;2;182;182;182mMCP Servers reloaded: 0 servers connected\u001b[0m\u001b[19;1H\u001b[0m \u001b[0;38;2;145;152;161m~/work\u001b[0m\u001b[20;1H\u001b[0m \u001b[0;38;2;145;152;161m[⎇ master%]\u001b[0m    \u001b[0;38;2;145;152;161mRun on: \u001b[0;38;2;240;246;252mThis computer\u001b[0m\u001b[21;1H\u001b[0;2;38;2;145;152;161m────────────────────────────────────────────────────────────────\u001b[0m\u001b[22;1H\u001b[0;38;2;145;152;161m(reverse-i-search)`':\u001b[0m\u001b[23;1H\u001b[0;2;38;2;145;152;161m────────────────────────────────────────────────────────────────\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval \u001b[0;38;2;145;152;161m· @ files/sessions ·…\u001b[0m \u001b[0;38;2;145;152;161mfake-model\u001b[0m\u001b[22;20H",
+  "\u001b[14;1H\u001b[0m   \u001b[0;38;2;182;182;182m(COPILOT_PROVIDER_MAX_OUTPUT_TOKENS). Run \u001b[0;38;2;255;255;255;48;2;38;44;54m copilot help \u001b[0m\u001b[15;1H\u001b[0m   \u001b[0;38;2;255;255;255;48;2;38;44;54mproviders \u001b[0;38;2;182;182;182m for configuration details.\u001b[0m\u001b[17;1H\u001b[0m \u001b[0;38;2;97;175;239m●\u001b[0m \u001b[0;38;2;182;182;182mMCP Servers reloaded: 0 servers connected\u001b[0m\u001b[19;1H\u001b[0m \u001b[0;38;2;145;152;161m~/work\u001b[0m\u001b[20;1H\u001b[0m \u001b[0;38;2;145;152;161m[⎇ master%]\u001b[0m    \u001b[0;38;2;145;152;161mRun on: \u001b[0;38;2;240;246;252mThis computer\u001b[0m\u001b[21;1H\u001b[0;38;2;129;139;152m╻\u001b[0;38;2;20;27;34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m\u001b[22;1H\u001b[0;38;2;129;139;152m┃\u001b[0;48;2;20;27;34m half \u001b[0m\u001b[23;1H\u001b[0;38;2;129;139;152m╹\u001b[0;38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval \u001b[0;38;2;145;152;161m· @ files/sessions ·…\u001b[0m \u001b[0;38;2;145;152;161mfake-model\u001b[0m\u001b[22;8H",
+  "\u001b[14;1H\u001b[0m   \u001b[0;38;2;182;182;182m(COPILOT_PROVIDER_MAX_OUTPUT_TOKENS). Run \u001b[0;38;2;255;255;255;48;2;38;44;54m copilot help \u001b[0m\u001b[15;1H\u001b[0m   \u001b[0;38;2;255;255;255;48;2;38;44;54mproviders \u001b[0;38;2;182;182;182m for configuration details.\u001b[0m\u001b[17;1H\u001b[0m \u001b[0;38;2;97;175;239m●\u001b[0m \u001b[0;38;2;182;182;182mMCP Servers reloaded: 0 servers connected\u001b[0m\u001b[19;1H\u001b[0m \u001b[0;38;2;145;152;161m~/work\u001b[0m\u001b[20;1H\u001b[0m \u001b[0;38;2;145;152;161m[⎇ master%]\u001b[0m    \u001b[0;38;2;145;152;161mRun on: \u001b[0;38;2;240;246;252mThis computer\u001b[0;38;2;145;152;161m ctrl+e change environment\u001b[0m\u001b[21;1H\u001b[0;38;2;129;139;152m╻\u001b[0;38;2;20;27;34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m\u001b[22;1H\u001b[0;38;2;129;139;152m┃\u001b[0;48;2;20;27;34m one\u001b[0m\u001b[23;1H\u001b[0;38;2;129;139;152m╹\u001b[0;38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval \u001b[0;38;2;145;152;161m· @ files/sessions ·…\u001b[0m \u001b[0;38;2;145;152;161mfake-model\u001b[0m\u001b[22;6H",
+  "\u001b[14;1H\u001b[0m   \u001b[0;38;2;255;255;255;48;2;38;44;54mproviders \u001b[0;38;2;182;182;182m for configuration details.\u001b[0m                       \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[15;1H\u001b[0m                                                               \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[16;1H\u001b[0m \u001b[0;38;2;97;175;239m●\u001b[0m \u001b[0;38;2;182;182;182mMCP Servers reloaded: 0 servers connected\u001b[0m                   \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[17;1H\u001b[0m                                                               \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[18;1H\u001b[0m \u001b[0;38;2;145;152;161m~/work\u001b[0m\u001b[19;1H\u001b[0m \u001b[0;38;2;145;152;161m[⎇ master%]\u001b[0m    \u001b[0;38;2;145;152;161mRun on: \u001b[0;38;2;240;246;252mThis computer\u001b[0;38;2;145;152;161m ctrl+e change environment\u001b[0m\u001b[20;1H\u001b[0;38;2;129;139;152m╻\u001b[0;38;2;20;27;34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m\u001b[21;1H\u001b[0;38;2;129;139;152m┃\u001b[0;48;2;20;27;34m one\u001b[0m\u001b[22;1H\u001b[0;38;2;129;139;152m┃\u001b[0m\u001b[23;1H\u001b[0;38;2;129;139;152m╹\u001b[0;38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval \u001b[0;38;2;145;152;161m· @ files/sessions ·…\u001b[0m \u001b[0;38;2;145;152;161mfake-model\u001b[0m\u001b[22;3H",
+  "\u001b[14;1H\u001b[0m   \u001b[0;38;2;255;255;255;48;2;38;44;54mproviders \u001b[0;38;2;182;182;182m for configuration details.\u001b[0m                       \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[15;1H\u001b[0m                                                               \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[16;1H\u001b[0m \u001b[0;38;2;97;175;239m●\u001b[0m \u001b[0;38;2;182;182;182mMCP Servers reloaded: 0 servers connected\u001b[0m                   \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[17;1H\u001b[0m                                                               \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[18;1H\u001b[0m \u001b[0;38;2;145;152;161m~/work\u001b[0m\u001b[19;1H\u001b[0m \u001b[0;38;2;145;152;161m[⎇ master%]\u001b[0m    \u001b[0;38;2;145;152;161mRun on: \u001b[0;38;2;240;246;252mThis computer\u001b[0;38;2;145;152;161m ctrl+e change environment\u001b[0m\u001b[20;1H\u001b[0;38;2;129;139;152m╻\u001b[0;38;2;20;27;34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m\u001b[21;1H\u001b[0;38;2;129;139;152m┃\u001b[0;48;2;20;27;34m one\u001b[0m\u001b[22;1H\u001b[0;38;2;129;139;152m┃\u001b[0m \u001b[0;48;2;20;27;34mtwo\u001b[0m\u001b[23;1H\u001b[0;38;2;129;139;152m╹\u001b[0;38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval \u001b[0;38;2;145;152;161m· @ files/sessions ·…\u001b[0m \u001b[0;38;2;145;152;161mfake-model\u001b[0m\u001b[22;6H",
+  "\u001b[14;1H\u001b[0m   \u001b[0;38;2;255;255;255;48;2;38;44;54mproviders \u001b[0;38;2;182;182;182m for configuration details.\u001b[0m                       \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[15;1H\u001b[0m                                                               \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[16;1H\u001b[0m \u001b[0;38;2;97;175;239m●\u001b[0m \u001b[0;38;2;182;182;182mMCP Servers reloaded: 0 servers connected\u001b[0m                   \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[17;1H\u001b[0m                                                               \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[18;1H\u001b[0m \u001b[0;38;2;145;152;161m~/work\u001b[0m\u001b[19;1H\u001b[0m \u001b[0;38;2;145;152;161m[⎇ master%]\u001b[0m    \u001b[0;38;2;145;152;161mRun on: \u001b[0;38;2;240;246;252mThis computer\u001b[0;38;2;145;152;161m ctrl+e change environment\u001b[0m\u001b[20;1H\u001b[0;38;2;129;139;152m╻\u001b[0;38;2;20;27;34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m\u001b[21;1H\u001b[0;38;2;129;139;152m┃\u001b[0;48;2;20;27;34m one\u001b[0m\u001b[22;1H\u001b[0;38;2;129;139;152m┃\u001b[0m \u001b[0;48;2;20;27;34m   \u001b[0m\u001b[23;1H\u001b[0;38;2;129;139;152m╹\u001b[0;38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval \u001b[0;38;2;145;152;161m· @ files/sessions ·…\u001b[0m \u001b[0;38;2;145;152;161mfake-model\u001b[0m\u001b[22;3H",
+  "\u001b[14;1H\u001b[0m   \u001b[0;38;2;182;182;182m(COPILOT_PROVIDER_MAX_OUTPUT_TOKENS). Run \u001b[0;38;2;255;255;255;48;2;38;44;54m copilot help \u001b[0m\u001b[15;1H\u001b[0m   \u001b[0;38;2;255;255;255;48;2;38;44;54mproviders \u001b[0;38;2;182;182;182m for configuration details.\u001b[0m\u001b[17;1H\u001b[0m \u001b[0;38;2;97;175;239m●\u001b[0m \u001b[0;38;2;182;182;182mMCP Servers reloaded: 0 servers connected\u001b[0m\u001b[19;1H\u001b[0m \u001b[0;38;2;145;152;161m~/work\u001b[0m\u001b[20;1H\u001b[0m \u001b[0;38;2;145;152;161m[⎇ master%]\u001b[0m    \u001b[0;38;2;145;152;161mRun on: \u001b[0;38;2;240;246;252mThis computer\u001b[0;38;2;145;152;161m ctrl+e change environment\u001b[0m\u001b[21;1H\u001b[0;38;2;129;139;152m╻\u001b[0;38;2;20;27;34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m\u001b[22;1H\u001b[0;38;2;129;139;152m┃\u001b[0;48;2;20;27;34m hi there\u001b[0m\u001b[23;1H\u001b[0;38;2;129;139;152m╹\u001b[0;38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval \u001b[0;38;2;145;152;161m· @ files/sessions ·…\u001b[0m \u001b[0;38;2;145;152;161mfake-model\u001b[0m\u001b[22;11H",
+  "\u001b[14;1H\u001b[0m \u001b[0;38;2;97;175;239m●\u001b[0m \u001b[0;38;2;182;182;182mMCP Servers reloaded: 0 servers connected\u001b[0m                   \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[15;1H\u001b[0m \u001b[0;38;2;20;27;34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[16;1H\u001b[0m \u001b[0;48;2;20;27;34m \u001b[0;38;2;240;246;252;48;2;20;27;34m❯ hi there\u001b[0;48;2;20;27;34m                                           \u001b[0;38;2;145;152;161;48;2;20;27;34m22:25\u001b[0;48;2;20;27;34m  \u001b[0m \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[17;1H\u001b[0m \u001b[0;38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[18;1H\u001b[0m \u001b[0;38;2;182;182;182mword word \u001b[0m                                                    \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[19;1H\u001b[0m                                                               \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[20;1H\u001b[0m \u001b[0;38;2;145;152;161m~/work\u001b[0m \u001b[0;38;2;145;152;161m[⎇ master%]\u001b[0m\u001b[21;1H\u001b[0;38;2;129;139;152m╻\u001b[0;38;2;20;27;34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m\u001b[22;1H\u001b[0;38;2;129;139;152m┃\u001b[0;48;2;20;27;34m  \u001b[0m\u001b[23;1H\u001b[0;38;2;129;139;152m╹\u001b[0;38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval \u001b[0;38;2;145;152;161m· / commands\u001b[0m          \u001b[0;38;2;145;152;161mfake-model\u001b[0m\u001b[22;3H",
+  "\u001b[13;1H\u001b[0m                                                               \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[14;1H\u001b[0;38;2;68;147;248;48;2;45;45;45m┃\u001b[0;48;2;45;45;45m \u001b[0;38;2;240;246;252;48;2;45;45;45m❯ /model\u001b[0m\u001b[15;1H\u001b[0;38;2;68;147;248m┃\u001b[0m \u001b[0;38;2;240;246;252m  /model plan\u001b[0;38;2;145;152;161m  Set the model used while in plan mode\u001b[0m\u001b[16;1H\u001b[0;38;2;68;147;248m┃\u001b[0m \u001b[0;38;2;240;246;252m  /model auto\u001b[0;38;2;145;152;161m  Let Copilot pick the model automatically\u001b[0m\u001b[17;1H\u001b[0;38;2;68;147;248m┃\u001b[0m \u001b[0;38;2;240;246;252m  /model --session\u001b[0;38;2;145;152;161m|\u001b[0;38;2;240;246;252m-s\u001b[0;38;2;145;152;161m  Set the model for this session\u001b[0m\u001b[18;1H\u001b[0;38;2;145;152;161m┃\u001b[0m \u001b[0;38;2;240;246;252m  /model --global\u001b[0;38;2;145;152;161m  Set the default model for future sessions\u001b[0m\u001b[19;1H\u001b[0;38;2;145;152;161m┃\u001b[0m \u001b[0;38;2;240;246;252m  /model --repo\u001b[0;38;2;145;152;161m  Set the model default for this repository\u001b[0m\u001b[20;1H\u001b[0;38;2;129;139;152m╻\u001b[0;38;2;20;27;34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m\u001b[21;1H\u001b[0;38;2;129;139;152m┃\u001b[0;48;2;20;27;34m /model\u001b[0;38;2;145;152;161;48;2;20;27;34m [plan|auto|--session|--global|--repo|--local|--plan|<m\u001b[0;48;2;20;27;34m \u001b[0m\u001b[22;1H\u001b[0;38;2;129;139;152m┃\u001b[0;48;2;20;27;34m \u001b[0;38;2;145;152;161;48;2;20;27;34model-id>]\u001b[0m\u001b[23;1H\u001b[0;38;2;129;139;152m╹\u001b[0;38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval \u001b[0;38;2;145;152;161m· @ files/sessions ·…\u001b[0m \u001b[0;38;2;145;152;161mfake-model\u001b[0m\u001b[21;9H",
+  "\u001b[15;1H\u001b[0m   \u001b[0;38;2;145;152;161mNew models\u001b[0m                                                 \u001b[0;38;2;61;68;77m┃\u001b[0m\u001b[16;1H\u001b[0m \u001b[0;38;2;255;255;255;48;2;9;105;218m❯ fake-model ✓\u001b[0;48;2;9;105;218m                                              \u001b[0m \u001b[0;38;2;61;68;77m┃\u001b[0m\u001b[19;1H\u001b[0m \u001b[0;38;2;20;27;34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m\u001b[20;1H\u001b[0m \u001b[0;48;2;20;27;34m \u001b[0;38;2;129;139;152;48;2;20;27;34m❯ \u001b[0;48;2;20;27;34m \u001b[0;38;2;145;152;161;48;2;20;27;34mSearch models…\u001b[0;48;2;20;27;34m                                            \u001b[0m\u001b[21;1H\u001b[0m \u001b[0;38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m\u001b[22;1H\u001b[0m \u001b[0;38;2;145;152;161m↑/↓ to navigate · shift+tab group: recommended · ctrl+r rescan\u001b[0m\u001b[23;1H\u001b[0m \u001b[0;38;2;145;152;161mproviders · ctrl+x → a add · ctrl+x → m manage · enter to\u001b[0m\u001b[24;1H\u001b[0m \u001b[0;38;2;145;152;161mselect · esc to cancel\u001b[0m\u001b[23;60H",
+  "\u001b[15;1H\u001b[0m   \u001b[0;38;2;145;152;161mUnavailable models\u001b[0m                                         \u001b[0;38;2;61;68;77m┃\u001b[0m\u001b[16;1H\u001b[0m \u001b[0;38;2;255;255;255;48;2;9;105;218m❯ claude-sonnet-5.5\u001b[0;48;2;9;105;218m                                         \u001b[0m \u001b[0;38;2;61;68;77m┃\u001b[0m\u001b[17;1H\u001b[0m   \u001b[0;38;2;145;152;161mclaude-sonnet-5\u001b[0m                                            \u001b[0;38;2;61;68;77m┃\u001b[0m\u001b[19;1H\u001b[0m \u001b[0;38;2;20;27;34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m\u001b[20;1H\u001b[0m \u001b[0;48;2;20;27;34m \u001b[0;38;2;129;139;152;48;2;20;27;34m❯ \u001b[0;48;2;20;27;34m \u001b[0;38;2;145;152;161;48;2;20;27;34mSearch models…\u001b[0;48;2;20;27;34m                                            \u001b[0m\u001b[21;1H\u001b[0m \u001b[0;38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m\u001b[22;1H\u001b[0m \u001b[0;38;2;145;152;161m↑/↓ to navigate · shift+tab group: recommended · ctrl+r rescan\u001b[0m\u001b[23;1H\u001b[0m \u001b[0;38;2;145;152;161mproviders · ctrl+x → a add · ctrl+x → m manage · esc to cancel\u001b[0m\u001b[23;64H",
+  "\u001b[14;1H\u001b[0m \u001b[0;38;2;97;175;239m●\u001b[0m \u001b[0;38;2;182;182;182mMCP Servers reloaded: 0 servers connected\u001b[0m                   \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[15;1H\u001b[0m \u001b[0;38;2;20;27;34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[16;1H\u001b[0m \u001b[0;48;2;20;27;34m \u001b[0;38;2;240;246;252;48;2;20;27;34m❯ write slowly\u001b[0;48;2;20;27;34m                                       \u001b[0;38;2;145;152;161;48;2;20;27;34m22:25\u001b[0;48;2;20;27;34m  \u001b[0m \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[17;1H\u001b[0m \u001b[0;38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[18;1H\u001b[0m \u001b[0;38;2;182;182;182mword word word word word \u001b[0m                                     \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[19;1H\u001b[0m                                                               \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[20;1H\u001b[0m \u001b[0;38;2;145;152;161m~/work\u001b[0m \u001b[0;38;2;145;152;161m[⎇ master%]\u001b[0m\u001b[21;1H\u001b[0;38;2;129;139;152m╻\u001b[0;38;2;20;27;34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m\u001b[22;1H\u001b[0;38;2;129;139;152m┃\u001b[0;48;2;20;27;34m  \u001b[0m\u001b[23;1H\u001b[0;38;2;129;139;152m╹\u001b[0;38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m\u001b[24;1H\u001b[0m \u001b[0;38;2;68;147;248m○\u001b[0m \u001b[0;38;2;68;147;248mWorking\u001b[0m \u001b[0;38;2;145;152;161m· 25 B\u001b[0m \u001b[0;38;2;145;152;161mctrl+c interrupt\u001b[0m\u001b[22;3H",
+  "\u001b[14;1H\u001b[0m \u001b[0;38;2;97;175;239m●\u001b[0m \u001b[0;38;2;182;182;182mMCP Servers reloaded: 0 servers connected\u001b[0m                   \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[15;1H\u001b[0m \u001b[0;38;2;20;27;34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[16;1H\u001b[0m \u001b[0;48;2;20;27;34m \u001b[0;38;2;240;246;252;48;2;20;27;34m❯ write slowly\u001b[0;48;2;20;27;34m                                       \u001b[0;38;2;145;152;161;48;2;20;27;34m22:25\u001b[0;48;2;20;27;34m  \u001b[0m \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[17;1H\u001b[0m \u001b[0;38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[18;1H\u001b[0m \u001b[0;38;2;182;182;182mword word word word word word word word \u001b[0m                      \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[19;1H\u001b[0m                                                               \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[20;1H\u001b[0m \u001b[0;38;2;145;152;161m~/work\u001b[0m \u001b[0;38;2;145;152;161m[⎇ master%]\u001b[0m\u001b[21;1H\u001b[0;38;2;129;139;152m╻\u001b[0;38;2;20;27;34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m\u001b[22;1H\u001b[0;38;2;129;139;152m┃\u001b[0;48;2;20;27;34m half text\u001b[0m\u001b[23;1H\u001b[0;38;2;129;139;152m╹\u001b[0;38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m\u001b[24;1H\u001b[0m \u001b[0;38;2;68;147;248m◉\u001b[0m \u001b[0;38;2;68;147;248mWorking\u001b[0m \u001b[0;38;2;145;152;161m· 40 B\u001b[0m \u001b[0;38;2;145;152;161mctrl+c interrupt\u001b[0m \u001b[0;38;2;145;152;161m·\u001b[0m \u001b[0;38;2;145;152;161mctrl+enter enqueue\u001b[0m\u001b[22;12H",
+  "\u001b[14;1H\u001b[0m \u001b[0;38;2;97;175;239m●\u001b[0m \u001b[0;38;2;182;182;182mMCP Servers reloaded: 0 servers connected\u001b[0m                   \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[15;1H\u001b[0m \u001b[0;38;2;20;27;34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[16;1H\u001b[0m \u001b[0;48;2;20;27;34m \u001b[0;38;2;240;246;252;48;2;20;27;34m❯ write slowly\u001b[0;48;2;20;27;34m                                       \u001b[0;38;2;145;152;161;48;2;20;27;34m22:25\u001b[0;48;2;20;27;34m  \u001b[0m \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[17;1H\u001b[0m \u001b[0;38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[18;1H\u001b[0m \u001b[0;38;2;182;182;182mword word word word word word word word \u001b[0m                      \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[19;1H\u001b[0m                                                               \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[20;1H\u001b[0m \u001b[0;38;2;145;152;161m~/work\u001b[0m \u001b[0;38;2;145;152;161m[⎇ master%]\u001b[0m\u001b[21;1H\u001b[0;38;2;129;139;152m╻\u001b[0;38;2;20;27;34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m\u001b[22;1H\u001b[0;38;2;129;139;152m┃\u001b[0;48;2;20;27;34m half text\u001b[0m\u001b[23;1H\u001b[0;38;2;129;139;152m╹\u001b[0;38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m\u001b[24;1H\u001b[0m \u001b[0;38;2;68;147;248m◎\u001b[0m \u001b[0;38;2;68;147;248mWorking\u001b[0m \u001b[0;38;2;145;152;161m· 40 B\u001b[0m \u001b[0;38;2;145;152;161mctrl+c interrupt\u001b[0m \u001b[0;38;2;145;152;161m·\u001b[0m \u001b[0;38;2;145;152;161mctrl+enter enqueue\u001b[0m\u001b[22;12H",
+  "\u001b[14;1H\u001b[0m \u001b[0;38;2;182;182;182mword word word word word word word word \u001b[0m                      \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[15;1H\u001b[0m                                                               \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[16;1H\u001b[0m \u001b[0;38;2;229;192;123mIncomplete response\u001b[0m                                           \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[17;1H\u001b[0m                                                               \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[18;1H\u001b[0m \u001b[0;38;2;97;175;239m●\u001b[0m \u001b[0;38;2;182;182;182mOperation cancelled by user\u001b[0m                                 \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[19;1H\u001b[0m                                                               \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[20;1H\u001b[0m \u001b[0;38;2;145;152;161m~/work\u001b[0m \u001b[0;38;2;145;152;161m[⎇ master%]\u001b[0m\u001b[21;1H\u001b[0;38;2;129;139;152m╻\u001b[0;38;2;20;27;34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m\u001b[22;1H\u001b[0;38;2;129;139;152m┃\u001b[0;48;2;20;27;34m half text\u001b[0m\u001b[23;1H\u001b[0;38;2;129;139;152m╹\u001b[0;38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval \u001b[0;38;2;145;152;161m· @ files/sessions ·…\u001b[0m \u001b[0;38;2;145;152;161mfake-model\u001b[0m\u001b[22;12H",
+  "\u001b[14;1H\u001b[0m \u001b[0;38;2;97;175;239m●\u001b[0m \u001b[0;38;2;182;182;182mMCP Servers reloaded: 0 servers connected\u001b[0m                   \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[15;1H\u001b[0m \u001b[0;38;2;20;27;34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[16;1H\u001b[0m \u001b[0;48;2;20;27;34m \u001b[0;38;2;240;246;252;48;2;20;27;34m❯ write slowly\u001b[0;48;2;20;27;34m                                       \u001b[0;38;2;145;152;161;48;2;20;27;34m22:25\u001b[0;48;2;20;27;34m  \u001b[0m \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[17;1H\u001b[0m \u001b[0;38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[18;1H\u001b[0m \u001b[0;38;2;182;182;182mword word word word word word word word word word \u001b[0m            \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[19;1H\u001b[0m                                                               \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[20;1H\u001b[0m \u001b[0;38;2;145;152;161m~/work\u001b[0m \u001b[0;38;2;145;152;161m[⎇ master%]\u001b[0m\u001b[21;1H\u001b[0;38;2;129;139;152m╻\u001b[0;38;2;20;27;34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m\u001b[22;1H\u001b[0;38;2;129;139;152m┃\u001b[0;48;2;20;27;34m half text\u001b[0m\u001b[23;1H\u001b[0;38;2;129;139;152m╹\u001b[0;38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m\u001b[24;1H\u001b[0m \u001b[0;38;2;68;147;248m●\u001b[0m \u001b[0;38;2;68;147;248mWorking\u001b[0m \u001b[0;38;2;145;152;161m· 50 B\u001b[0m \u001b[0;38;2;145;152;161mctrl+c interrupt\u001b[0m \u001b[0;38;2;145;152;161m·\u001b[0m \u001b[0;38;2;145;152;161mctrl+enter enqueue\u001b[0m\u001b[22;12H",
+  "\u001b[14;1H\u001b[0m \u001b[0;38;2;20;27;34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[15;1H\u001b[0m \u001b[0;48;2;20;27;34m \u001b[0;38;2;240;246;252;48;2;20;27;34m❯ write slowly\u001b[0;48;2;20;27;34m                                       \u001b[0;38;2;145;152;161;48;2;20;27;34m22:25\u001b[0;48;2;20;27;34m  \u001b[0m \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[16;1H\u001b[0m \u001b[0;38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[17;1H\u001b[0m \u001b[0;38;2;182;182;182mword word word word word word word word word word word word \u001b[0m  \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[18;1H\u001b[0m \u001b[0;38;2;182;182;182mword \u001b[0m                                                         \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[19;1H\u001b[0m                                                               \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[20;1H\u001b[0m \u001b[0;38;2;145;152;161m~/work\u001b[0m \u001b[0;38;2;145;152;161m[⎇ master%]\u001b[0m\u001b[21;1H\u001b[0;38;2;129;139;152m╻\u001b[0;38;2;20;27;34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m\u001b[22;1H\u001b[0;38;2;129;139;152m┃\u001b[0;48;2;20;27;34m half text\u001b[0m\u001b[23;1H\u001b[0;38;2;129;139;152m╹\u001b[0;38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m\u001b[24;1H\u001b[0m \u001b[0;38;2;68;147;248m◉\u001b[0m \u001b[0;38;2;68;147;248mWorking\u001b[0m \u001b[0;38;2;145;152;161m· 65 B\u001b[0m \u001b[0;38;2;145;152;161mctrl+c interrupt\u001b[0m \u001b[0;38;2;145;152;161m·\u001b[0m \u001b[0;38;2;145;152;161mctrl+enter enqueue\u001b[0m\u001b[22;12H",
+  "\u001b[14;1H\u001b[0m \u001b[0;38;2;97;175;239m●\u001b[0m \u001b[0;38;2;182;182;182mMCP Servers reloaded: 0 servers connected\u001b[0m                   \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[15;1H\u001b[0m \u001b[0;38;2;20;27;34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[16;1H\u001b[0m \u001b[0;48;2;20;27;34m \u001b[0;38;2;240;246;252;48;2;20;27;34m❯ write slowly\u001b[0;48;2;20;27;34m                                       \u001b[0;38;2;145;152;161;48;2;20;27;34m22:26\u001b[0;48;2;20;27;34m  \u001b[0m \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[17;1H\u001b[0m \u001b[0;38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[18;1H\u001b[0m \u001b[0;38;2;182;182;182mword word word word word \u001b[0m                                     \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[19;1H\u001b[0m                                                               \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[20;1H\u001b[0m \u001b[0;38;2;145;152;161m~/work\u001b[0m \u001b[0;38;2;145;152;161m[⎇ master%]\u001b[0m\u001b[21;1H\u001b[0;38;2;129;139;152m╻\u001b[0;38;2;20;27;34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m\u001b[22;1H\u001b[0;38;2;129;139;152m┃\u001b[0;48;2;20;27;34m  \u001b[0m\u001b[23;1H\u001b[0;38;2;129;139;152m╹\u001b[0;38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m\u001b[24;1H\u001b[0m \u001b[0;38;2;68;147;248m◎\u001b[0m \u001b[0;38;2;68;147;248mWorking\u001b[0m \u001b[0;38;2;145;152;161m· 25 B\u001b[0m \u001b[0;38;2;145;152;161mctrl+c interrupt\u001b[0m\u001b[22;3H",
+  "\u001b[14;1H\u001b[0m \u001b[0;38;2;97;175;239m●\u001b[0m \u001b[0;38;2;182;182;182mMCP Servers reloaded: 0 servers connected\u001b[0m                   \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[15;1H\u001b[0m \u001b[0;38;2;20;27;34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[16;1H\u001b[0m \u001b[0;48;2;20;27;34m \u001b[0;38;2;240;246;252;48;2;20;27;34m❯ write slowly\u001b[0;48;2;20;27;34m                                       \u001b[0;38;2;145;152;161;48;2;20;27;34m22:26\u001b[0;48;2;20;27;34m  \u001b[0m \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[17;1H\u001b[0m \u001b[0;38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[18;1H\u001b[0m \u001b[0;38;2;182;182;182mword word word word word word word word \u001b[0m                      \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[19;1H\u001b[0m                                                               \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[20;1H\u001b[0m \u001b[0;38;2;145;152;161m~/work\u001b[0m \u001b[0;38;2;145;152;161m[⎇ master%]\u001b[0m\u001b[21;1H\u001b[0;38;2;129;139;152m╻\u001b[0;38;2;20;27;34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m\u001b[22;1H\u001b[0;38;2;129;139;152m┃\u001b[0;48;2;20;27;34m queued\u001b[0m\u001b[23;1H\u001b[0;38;2;129;139;152m╹\u001b[0;38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m\u001b[24;1H\u001b[0m \u001b[0;38;2;68;147;248m◎\u001b[0m \u001b[0;38;2;68;147;248mWorking\u001b[0m \u001b[0;38;2;145;152;161m· 40 B\u001b[0m \u001b[0;38;2;145;152;161mctrl+c interrupt\u001b[0m \u001b[0;38;2;145;152;161m·\u001b[0m \u001b[0;38;2;145;152;161mctrl+enter enqueue\u001b[0m\u001b[22;9H",
+  "\u001b[14;1H\u001b[0m \u001b[0;48;2;20;27;34m \u001b[0;38;2;240;246;252;48;2;20;27;34m❯ write slowly\u001b[0;48;2;20;27;34m                                       \u001b[0;38;2;145;152;161;48;2;20;27;34m22:26\u001b[0;48;2;20;27;34m  \u001b[0m \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[15;1H\u001b[0m \u001b[0;38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[16;1H\u001b[0m \u001b[0;38;2;182;182;182mword word word word word word word word word word \u001b[0m            \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[17;1H\u001b[0m \u001b[0;38;2;20;27;34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[18;1H\u001b[0m \u001b[0;48;2;20;27;34m \u001b[0;38;2;240;246;252;48;2;20;27;34m❯ queued (\u001b[0;38;2;145;152;161;48;2;20;27;34mpending · ↑ recall\u001b[0;38;2;240;246;252;48;2;20;27;34m)\u001b[0;48;2;20;27;34m                        \u001b[0;38;2;145;152;161;48;2;20;27;34m22:26\u001b[0;48;2;20;27;34m  \u001b[0m \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[19;1H\u001b[0m \u001b[0;38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[20;1H\u001b[0m \u001b[0;38;2;145;152;161m~/work\u001b[0m \u001b[0;38;2;145;152;161m[⎇ master%]\u001b[0m\u001b[21;1H\u001b[0;38;2;129;139;152m╻\u001b[0;38;2;20;27;34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m\u001b[22;1H\u001b[0;38;2;129;139;152m┃\u001b[0;48;2;20;27;34m  \u001b[0m\u001b[23;1H\u001b[0;38;2;129;139;152m╹\u001b[0;38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m\u001b[24;1H\u001b[0m \u001b[0;38;2;68;147;248m●\u001b[0m \u001b[0;38;2;68;147;248mWorking\u001b[0m \u001b[0;38;2;145;152;161m· 50 B\u001b[0m \u001b[0;38;2;145;152;161mctrl+c interrupt\u001b[0m\u001b[22;3H",
+  "\u001b[14;1H\u001b[0m \u001b[0;38;2;97;175;239m●\u001b[0m \u001b[0;38;2;182;182;182mMCP Servers reloaded: 0 servers connected\u001b[0m                   \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[15;1H\u001b[0m \u001b[0;38;2;20;27;34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[16;1H\u001b[0m \u001b[0;48;2;20;27;34m \u001b[0;38;2;240;246;252;48;2;20;27;34m❯ write slowly\u001b[0;48;2;20;27;34m                                       \u001b[0;38;2;145;152;161;48;2;20;27;34m22:26\u001b[0;48;2;20;27;34m  \u001b[0m \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[17;1H\u001b[0m \u001b[0;38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[18;1H\u001b[0m \u001b[0;38;2;182;182;182mword word word word word \u001b[0m                                     \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[19;1H\u001b[0m                                                               \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[20;1H\u001b[0m \u001b[0;38;2;145;152;161m~/work\u001b[0m \u001b[0;38;2;145;152;161m[⎇ master%]\u001b[0m\u001b[21;1H\u001b[0;38;2;129;139;152m╻\u001b[0;38;2;20;27;34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m\u001b[22;1H\u001b[0;38;2;129;139;152m┃\u001b[0;48;2;20;27;34m  \u001b[0m\u001b[23;1H\u001b[0;38;2;129;139;152m╹\u001b[0;38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m\u001b[24;1H\u001b[0m \u001b[0;38;2;68;147;248m○\u001b[0m \u001b[0;38;2;68;147;248mWorking\u001b[0m \u001b[0;38;2;145;152;161m· 25 B\u001b[0m \u001b[0;38;2;145;152;161mctrl+c interrupt\u001b[0m\u001b[22;3H",
+  "\u001b[14;1H\u001b[0m \u001b[0;38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[15;1H\u001b[0m \u001b[0;38;2;182;182;182mword word word word word word word word word word word word \u001b[0m  \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[16;1H\u001b[0m \u001b[0;38;2;182;182;182mwor\u001b[0m                                                           \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[17;1H\u001b[0m \u001b[0;38;2;20;27;34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[18;1H\u001b[0m \u001b[0;48;2;20;27;34m \u001b[0;38;2;240;246;252;48;2;20;27;34m❯ queued (\u001b[0;38;2;145;152;161;48;2;20;27;34mpending · ↑ recall\u001b[0;38;2;240;246;252;48;2;20;27;34m)\u001b[0;48;2;20;27;34m                        \u001b[0;38;2;145;152;161;48;2;20;27;34m22:26\u001b[0;48;2;20;27;34m  \u001b[0m \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[19;1H\u001b[0m \u001b[0;38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[20;1H\u001b[0m \u001b[0;38;2;145;152;161m~/work\u001b[0m \u001b[0;38;2;145;152;161m[⎇ master%]\u001b[0m\u001b[21;1H\u001b[0;38;2;129;139;152m╻\u001b[0;38;2;20;27;34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m\u001b[22;1H\u001b[0;38;2;129;139;152m┃\u001b[0;48;2;20;27;34m  \u001b[0m\u001b[23;1H\u001b[0;38;2;129;139;152m╹\u001b[0;38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m\u001b[24;1H\u001b[0m \u001b[0;38;2;68;147;248m◉\u001b[0m \u001b[0;38;2;68;147;248mWorking\u001b[0m \u001b[0;38;2;145;152;161m· 65 B\u001b[0m \u001b[0;38;2;145;152;161mctrl+c interrupt\u001b[0m\u001b[22;3H",
+  "\u001b[14;1H\u001b[0m                                                               \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[15;1H\u001b[0m \u001b[0;38;2;97;175;239m●\u001b[0m \u001b[0;38;2;182;182;182mMCP Servers reloaded: 0 servers connected\u001b[0m                   \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[16;1H\u001b[0m                                                               \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[17;1H\u001b[0m \u001b[0;38;2;145;152;161m~/work\u001b[0m\u001b[18;1H\u001b[0m \u001b[0;38;2;145;152;161m[⎇ master%]\u001b[0m    \u001b[0;38;2;145;152;161mRun on: \u001b[0;38;2;240;246;252mThis computer\u001b[0;38;2;145;152;161m ctrl+e change environment\u001b[0m\u001b[19;1H\u001b[0;38;2;129;139;152m╻\u001b[0;38;2;20;27;34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m\u001b[20;1H\u001b[0;38;2;129;139;152m┃\u001b[0;48;2;20;27;34m some words words words words words words words words words\u001b[0m\u001b[21;1H\u001b[0;38;2;129;139;152m┃\u001b[0;48;2;20;27;34m words words words words words words words words words words   \u001b[0m\u001b[22;1H\u001b[0;38;2;129;139;152m┃\u001b[0;48;2;20;27;34m words words words words words words words words words \u001b[0m\u001b[23;1H\u001b[0;38;2;129;139;152m╹\u001b[0;38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval \u001b[0;38;2;145;152;161m· @ files/sessions ·…\u001b[0m \u001b[0;38;2;145;152;161mfake-model\u001b[0m\u001b[22;57H",
+  "\u001b[14;1H\u001b[0m                                                               \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[15;1H\u001b[0m \u001b[0;38;2;97;175;239m●\u001b[0m \u001b[0;38;2;182;182;182mMCP Servers reloaded: 0 servers connected\u001b[0m                   \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[16;1H\u001b[0m                                                               \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[17;1H\u001b[0m \u001b[0;38;2;145;152;161m~/work\u001b[0m\u001b[18;1H\u001b[0m \u001b[0;38;2;145;152;161m[⎇ master%]\u001b[0m    \u001b[0;38;2;145;152;161mRun on: \u001b[0;38;2;240;246;252mThis computer\u001b[0m\u001b[19;1H\u001b[0;38;2;129;139;152m╻\u001b[0;38;2;20;27;34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m\u001b[20;1H\u001b[0;38;2;129;139;152m┃\u001b[0;48;2;20;27;34m some words words words words words words words words words\u001b[0m\u001b[21;1H\u001b[0;38;2;129;139;152m┃\u001b[0;48;2;20;27;34m words words words words words words words words words words   \u001b[0m\u001b[22;1H\u001b[0;38;2;129;139;152m┃\u001b[0;48;2;20;27;34m words words words words words words words words words \u001b[0m\u001b[23;1H\u001b[0;38;2;129;139;152m╹\u001b[0;38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval \u001b[0;38;2;145;152;161m· @ files/sessions ·…\u001b[0m \u001b[0;38;2;145;152;161mfake-model\u001b[0m\u001b[22;3H",
+  "\u001b[14;1H\u001b[0m   \u001b[0;38;2;255;255;255;48;2;38;44;54mproviders \u001b[0;38;2;182;182;182m for configuration details.\u001b[0m                       \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[15;1H\u001b[0m                                                               \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[16;1H\u001b[0m \u001b[0;38;2;97;175;239m●\u001b[0m \u001b[0;38;2;182;182;182mMCP Servers reloaded: 0 servers connected\u001b[0m                   \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[17;1H\u001b[0m                                                               \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[18;1H\u001b[0m \u001b[0;38;2;145;152;161m~/work\u001b[0m\u001b[19;1H\u001b[0m \u001b[0;38;2;145;152;161m[⎇ master%]\u001b[0m    \u001b[0;38;2;145;152;161mRun on: \u001b[0;38;2;240;246;252mThis computer\u001b[0;38;2;145;152;161m ctrl+e change environment\u001b[0m\u001b[20;1H\u001b[0;38;2;129;139;152m╻\u001b[0;38;2;20;27;34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m\u001b[21;1H\u001b[0;38;2;129;139;152m┃\u001b[0;48;2;20;27;34m  \u001b[0m\u001b[22;1H\u001b[0;38;2;129;139;152m┃\u001b[0m\u001b[23;1H\u001b[0;38;2;129;139;152m╹\u001b[0;38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval \u001b[0;38;2;145;152;161m· @ files/sessions ·…\u001b[0m \u001b[0;38;2;145;152;161mfake-model\u001b[0m\u001b[22;3H",
+  "\u001b[14;1H\u001b[0m                                                               \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[15;1H\u001b[0m \u001b[0;38;2;97;175;239m●\u001b[0m \u001b[0;38;2;182;182;182mMCP Servers reloaded: 0 servers connected\u001b[0m                   \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[16;1H\u001b[0m                                                               \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[17;1H\u001b[0m \u001b[0;38;2;145;152;161m~/work\u001b[0m\u001b[18;1H\u001b[0m \u001b[0;38;2;145;152;161m[⎇ master%]\u001b[0m    \u001b[0;38;2;145;152;161mRun on: \u001b[0;38;2;240;246;252mThis computer\u001b[0;38;2;145;152;161m ctrl+e change environment\u001b[0m\u001b[19;1H\u001b[0;38;2;129;139;152m╻\u001b[0;38;2;20;27;34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m\u001b[20;1H\u001b[0;38;2;129;139;152m┃\u001b[0;48;2;20;27;34m  \u001b[0m\u001b[21;1H\u001b[0;38;2;129;139;152m┃\u001b[0m\u001b[22;1H\u001b[0;38;2;129;139;152m┃\u001b[0m\u001b[23;1H\u001b[0;38;2;129;139;152m╹\u001b[0;38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval \u001b[0;38;2;145;152;161m· @ files/sessions ·…\u001b[0m \u001b[0;38;2;145;152;161mfake-model\u001b[0m\u001b[22;3H",
+  "\u001b[14;1H\u001b[0m                                                               \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[15;1H\u001b[0m \u001b[0;38;2;97;175;239m●\u001b[0m \u001b[0;38;2;182;182;182mMCP Servers reloaded: 0 servers connected\u001b[0m                   \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[16;1H\u001b[0m                                                               \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[17;1H\u001b[0m \u001b[0;38;2;145;152;161m~/work\u001b[0m\u001b[18;1H\u001b[0m \u001b[0;38;2;145;152;161m[⎇ master%]\u001b[0m    \u001b[0;38;2;145;152;161mRun on: \u001b[0;38;2;240;246;252mThis computer\u001b[0;38;2;145;152;161m ctrl+e change environment\u001b[0m\u001b[19;1H\u001b[0;38;2;129;139;152m╻\u001b[0;38;2;20;27;34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m\u001b[20;1H\u001b[0;38;2;129;139;152m┃\u001b[0;48;2;20;27;34m  \u001b[0m\u001b[21;1H\u001b[0;38;2;129;139;152m┃\u001b[0m\u001b[22;1H\u001b[0;38;2;129;139;152m┃\u001b[0m \u001b[0;48;2;20;27;34mtext\u001b[0m\u001b[23;1H\u001b[0;38;2;129;139;152m╹\u001b[0;38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval \u001b[0;38;2;145;152;161m· @ files/sessions ·…\u001b[0m \u001b[0;38;2;145;152;161mfake-model\u001b[0m\u001b[22;7H",
+  "\u001b[12;1H\u001b[0m   \u001b[0;38;2;182;182;182m(COPILOT_PROVIDER_MAX_OUTPUT_TOKENS). Run \u001b[0;38;2;255;255;255;48;2;38;44;54m copilot help \u001b[0m    \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[13;1H\u001b[0m   \u001b[0;38;2;255;255;255;48;2;38;44;54mproviders \u001b[0;38;2;182;182;182m for configuration details.\u001b[0m                       \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[14;1H\u001b[0m                                                               \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[15;1H\u001b[0m \u001b[0;38;2;97;175;239m●\u001b[0m \u001b[0;38;2;182;182;182mMCP Servers reloaded: 0 servers connected\u001b[0m                   \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[16;1H\u001b[0m                                                               \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[17;1H\u001b[0m \u001b[0;38;2;145;152;161m~/work\u001b[0m\u001b[18;1H\u001b[0m \u001b[0;38;2;145;152;161m[⎇ master%]\u001b[0m    \u001b[0;38;2;145;152;161mRun on: \u001b[0;38;2;240;246;252mThis computer\u001b[0m\u001b[19;1H\u001b[0;38;2;129;139;152m╻\u001b[0;38;2;20;27;34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m\u001b[20;1H\u001b[0;38;2;129;139;152m┃\u001b[0;48;2;20;27;34m  \u001b[0m\u001b[21;1H\u001b[0;38;2;129;139;152m┃\u001b[0m\u001b[22;1H\u001b[0;38;2;129;139;152m┃\u001b[0m \u001b[0;48;2;20;27;34mtext\u001b[0m\u001b[23;1H\u001b[0;38;2;129;139;152m╹\u001b[0;38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval \u001b[0;38;2;145;152;161m· @ files/sessions ·…\u001b[0m \u001b[0;38;2;145;152;161mfake-model\u001b[0m\u001b[20;3H",
+  "\u001b[14;1H\u001b[0m                                                               \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[15;1H\u001b[0m \u001b[0;38;2;97;175;239m●\u001b[0m \u001b[0;38;2;182;182;182mMCP Servers reloaded: 0 servers connected\u001b[0m                   \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[16;1H\u001b[0m                                                               \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[17;1H\u001b[0m \u001b[0;38;2;145;152;161m~/work\u001b[0m\u001b[18;1H\u001b[0m \u001b[0;38;2;145;152;161m[⎇ master%]\u001b[0m    \u001b[0;38;2;145;152;161mRun on: \u001b[0;38;2;240;246;252mThis computer\u001b[0;38;2;145;152;161m ctrl+e change environment\u001b[0m\u001b[19;1H\u001b[0;38;2;129;139;152m╻\u001b[0;38;2;20;27;34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m\u001b[20;1H\u001b[0;38;2;129;139;152m┃\u001b[0;48;2;20;27;34m one\u001b[0m\u001b[21;1H\u001b[0;38;2;129;139;152m┃\u001b[0m\u001b[22;1H\u001b[0;38;2;129;139;152m┃\u001b[0m\u001b[23;1H\u001b[0;38;2;129;139;152m╹\u001b[0;38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval \u001b[0;38;2;145;152;161m· @ files/sessions ·…\u001b[0m \u001b[0;38;2;145;152;161mfake-model\u001b[0m\u001b[22;3H",
+  "\u001b[14;1H\u001b[0m                                                               \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[15;1H\u001b[0m \u001b[0;38;2;97;175;239m●\u001b[0m \u001b[0;38;2;182;182;182mMCP Servers reloaded: 0 servers connected\u001b[0m                   \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[16;1H\u001b[0m                                                               \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[17;1H\u001b[0m \u001b[0;38;2;145;152;161m~/work\u001b[0m\u001b[18;1H\u001b[0m \u001b[0;38;2;145;152;161m[⎇ master%]\u001b[0m    \u001b[0;38;2;145;152;161mRun on: \u001b[0;38;2;240;246;252mThis computer\u001b[0;38;2;145;152;161m ctrl+e change environment\u001b[0m\u001b[19;1H\u001b[0;38;2;129;139;152m╻\u001b[0;38;2;20;27;34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m\u001b[20;1H\u001b[0;38;2;129;139;152m┃\u001b[0;48;2;20;27;34m one\u001b[0m\u001b[21;1H\u001b[0;38;2;129;139;152m┃\u001b[0m\u001b[22;1H\u001b[0;38;2;129;139;152m┃\u001b[0m \u001b[0;48;2;20;27;34mthree\u001b[0m\u001b[23;1H\u001b[0;38;2;129;139;152m╹\u001b[0;38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval \u001b[0;38;2;145;152;161m· @ files/sessions ·…\u001b[0m \u001b[0;38;2;145;152;161mfake-model\u001b[0m\u001b[22;8H",
+  "\u001b[13;1H\u001b[0m   \u001b[0;38;2;255;255;255;48;2;38;44;54mproviders \u001b[0;38;2;182;182;182m for configuration details.\u001b[0m                       \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[14;1H\u001b[0m                                                               \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[15;1H\u001b[0m \u001b[0;38;2;97;175;239m●\u001b[0m \u001b[0;38;2;182;182;182mMCP Servers reloaded: 0 servers connected\u001b[0m                   \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[16;1H\u001b[0m                                                               \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[17;1H\u001b[0m \u001b[0;38;2;145;152;161m~/work\u001b[0m\u001b[18;1H\u001b[0m \u001b[0;38;2;145;152;161m[⎇ master%]\u001b[0m    \u001b[0;38;2;145;152;161mRun on: \u001b[0;38;2;240;246;252mThis computer\u001b[0m\u001b[19;1H\u001b[0;38;2;129;139;152m╻\u001b[0;38;2;20;27;34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m\u001b[20;1H\u001b[0;38;2;129;139;152m┃\u001b[0;48;2;20;27;34m one\u001b[0m\u001b[21;1H\u001b[0;38;2;129;139;152m┃\u001b[0m\u001b[22;1H\u001b[0;38;2;129;139;152m┃\u001b[0m \u001b[0;48;2;20;27;34mthree\u001b[0m\u001b[23;1H\u001b[0;38;2;129;139;152m╹\u001b[0;38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval \u001b[0;38;2;145;152;161m· @ files/sessions ·…\u001b[0m \u001b[0;38;2;145;152;161mfake-model\u001b[0m\u001b[21;3H",
+  "\u001b[14;1H\u001b[0m   \u001b[0;38;2;182;182;182m(COPILOT_PROVIDER_MAX_OUTPUT_TOKENS). Run \u001b[0;38;2;255;255;255;48;2;38;44;54m copilot help \u001b[0m\u001b[15;1H\u001b[0m   \u001b[0;38;2;255;255;255;48;2;38;44;54mproviders \u001b[0;38;2;182;182;182m for configuration details.\u001b[0m\u001b[17;1H\u001b[0m \u001b[0;38;2;97;175;239m●\u001b[0m \u001b[0;38;2;182;182;182mMCP Servers reloaded: 0 servers connected\u001b[0m\u001b[19;1H\u001b[0m \u001b[0;38;2;145;152;161m~/work\u001b[0m\u001b[20;1H\u001b[0m \u001b[0;38;2;145;152;161m[⎇ master%]\u001b[0m    \u001b[0;38;2;145;152;161mRun on: \u001b[0;38;2;240;246;252mThis computer\u001b[0;38;2;145;152;161m ctrl+e change environment\u001b[0m\u001b[21;1H\u001b[0;38;2;129;139;152m╻\u001b[0;38;2;20;27;34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m\u001b[22;1H\u001b[0;38;2;129;139;152m┃\u001b[0;48;2;20;27;34m [Paste #1 - 30 lines]\u001b[0m\u001b[23;1H\u001b[0;38;2;129;139;152m╹\u001b[0;38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m\u001b[24;1H\u001b[0m Interactive · Manual Approval \u001b[0;38;2;145;152;161m· @ files/sessions ·…\u001b[0m \u001b[0;38;2;145;152;161mfake-model\u001b[0m\u001b[22;24H",
+  "\u001b[14;1H\u001b[0m   \u001b[0;38;2;255;255;255;48;2;38;44;54mproviders \u001b[0;38;2;182;182;182m for configuration details.\u001b[0m                       \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[15;1H\u001b[0m                                                               \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[16;1H\u001b[0m \u001b[0;38;2;97;175;239m●\u001b[0m \u001b[0;38;2;182;182;182mMCP Servers reloaded: 0 servers connected\u001b[0m                   \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[17;1H\u001b[0m                                                               \u001b[0;38;2;240;246;252m┃\u001b[0m\u001b[19;1H\u001b[0m \u001b[0;38;2;145;152;161m~/work\u001b[0m\u001b[20;1H\u001b[0m \u001b[0;38;2;145;152;161m[⎇ master%]\u001b[0m    \u001b[0;38;2;145;152;161mRun on: \u001b[0;38;2;240;246;252mThis computer\u001b[0;38;2;145;152;161m ctrl+e change environment\u001b[0m\u001b[21;1H\u001b[0;38;2;129;139;152m╻\u001b[0;38;2;20;27;34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m\u001b[22;1H\u001b[0;38;2;129;139;152m┃\u001b[0;48;2;20;27;34m    \u001b[0m\u001b[23;1H\u001b[0;38;2;129;139;152m╹\u001b[0;38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m\u001b[24;1H\u001b[0m \u001b[0;38;2;145;152;161mctrl+c again to exit\u001b[0m\u001b[22;3H"
  ],
  "empty": [
   0,
   2,
   7,
   8,
-  23,
-  25,
-  31,
-  33,
-  34
+  9,
+  22,
+  26,
+  32,
+  34,
+  35,
+  36,
+  47
  ],
  "cases": [
   {
@@ -192,7 +198,7 @@
     ],
     [
      "",
-     0
+     7
     ]
    ],
    "text": false
@@ -204,7 +210,7 @@
    "steps": [
     [
      "\u001b[Z",
-     7
+     8
     ]
    ],
    "text": false
@@ -212,11 +218,11 @@
   {
    "name": "up",
    "working": false,
-   "first": 8,
+   "first": 9,
    "steps": [
     [
      "\u001b[A",
-     9
+     10
     ]
    ],
    "text": true
@@ -224,15 +230,15 @@
   {
    "name": "up, down",
    "working": false,
-   "first": 8,
+   "first": 9,
    "steps": [
     [
      "\u001b[A",
-     9
+     10
     ],
     [
      "\u001b[B",
-     8
+     9
     ]
    ],
    "text": false
@@ -244,7 +250,7 @@
    "steps": [
     [
      "/mod",
-     10
+     11
     ],
     [
      "\u001b",
@@ -264,11 +270,11 @@
    "steps": [
     [
      "look at @main_f",
-     11
+     12
     ],
     [
      "\r",
-     12
+     13
     ]
    ],
    "text": true
@@ -280,15 +286,15 @@
    "steps": [
     [
      "half ",
-     13
-    ],
-    [
-     "\u0012",
      14
     ],
     [
-     "\u0003",
+     "\u0012",
      15
+    ],
+    [
+     "\u0003",
+     16
     ]
    ],
    "text": true
@@ -300,19 +306,19 @@
    "steps": [
     [
      "one",
-     16
+     17
     ],
     [
      "\n",
-     17
-    ],
-    [
-     "two",
      18
     ],
     [
+     "two",
+     19
+    ],
+    [
      "\u0015",
-     17
+     20
     ]
    ],
    "text": true
@@ -324,11 +330,11 @@
    "steps": [
     [
      "hi there",
-     19
+     21
     ],
     [
      "\r",
-     8
+     22
     ]
    ],
    "text": false
@@ -340,15 +346,15 @@
    "steps": [
     [
      "/model",
-     20
+     23
     ],
     [
      "\r",
-     21
+     24
     ],
     [
      "\u001b[B",
-     22
+     25
     ],
     [
      "\u001b",
@@ -360,11 +366,11 @@
   {
    "name": "working: typed",
    "working": true,
-   "first": 23,
+   "first": 26,
    "steps": [
     [
      "half text",
-     24
+     27
     ]
    ],
    "text": true
@@ -372,15 +378,15 @@
   {
    "name": "working: ctrl+c",
    "working": true,
-   "first": 25,
+   "first": 26,
    "steps": [
     [
      "half text",
-     26
+     28
     ],
     [
      "\u0003",
-     27
+     29
     ]
    ],
    "text": true
@@ -388,19 +394,19 @@
   {
    "name": "working: esc, esc",
    "working": true,
-   "first": 25,
+   "first": 26,
    "steps": [
     [
      "half text",
-     26
-    ],
-    [
-     "\u001b",
      28
     ],
     [
      "\u001b",
-     29
+     30
+    ],
+    [
+     "\u001b",
+     31
     ]
    ],
    "text": true
@@ -408,15 +414,15 @@
   {
    "name": "working: queued",
    "working": true,
-   "first": 25,
+   "first": 32,
    "steps": [
     [
      "queued",
-     30
+     33
     ],
     [
      "\r",
-     31
+     34
     ]
    ],
    "text": false
@@ -424,19 +430,19 @@
   {
    "name": "working: queued, esc",
    "working": true,
-   "first": 25,
+   "first": 35,
    "steps": [
     [
      "queued",
-     32
-    ],
-    [
-     "\r",
      33
     ],
     [
-     "\u001b",
+     "\r",
      34
+    ],
+    [
+     "\u001b",
+     36
     ]
    ],
    "text": false
@@ -448,7 +454,7 @@
    "steps": [
     [
      "some words words words words words words words words words words words words words words words words words words words words words words words words words words words words ",
-     35
+     37
     ]
    ],
    "text": true
@@ -460,11 +466,11 @@
    "steps": [
     [
      "some words words words words words words words words words words words words words words words words words words words words words words words words words words words words ",
-     35
+     37
     ],
     [
      "\u0001",
-     36
+     38
     ]
    ],
    "text": true
@@ -476,11 +482,11 @@
    "steps": [
     [
      "one",
-     16
+     17
     ],
     [
      "\n",
-     17
+     18
     ]
    ],
    "text": true
@@ -492,19 +498,19 @@
    "steps": [
     [
      "\n",
-     37
-    ],
-    [
-     "\n",
-     38
-    ],
-    [
-     "text",
      39
     ],
     [
-     "\u001b[A\u001b[A",
+     "\n",
      40
+    ],
+    [
+     "text",
+     41
+    ],
+    [
+     "\u001b[A\u001b[A",
+     42
     ]
    ],
    "text": true
@@ -516,23 +522,23 @@
    "steps": [
     [
      "one",
-     16
-    ],
-    [
-     "\n",
      17
     ],
     [
      "\n",
-     41
+     18
+    ],
+    [
+     "\n",
+     43
     ],
     [
      "three",
-     42
+     44
     ],
     [
      "\u001b[A",
-     43
+     45
     ]
    ],
    "text": true
@@ -544,7 +550,7 @@
    "steps": [
     [
      "\u001b[200~row 1\nrow 2\nrow 3\nrow 4\nrow 5\nrow 6\nrow 7\nrow 8\nrow 9\nrow 10\nrow 11\nrow 12\nrow 13\nrow 14\nrow 15\nrow 16\nrow 17\nrow 18\nrow 19\nrow 20\nrow 21\nrow 22\nrow 23\nrow 24\nrow 25\nrow 26\nrow 27\nrow 28\nrow 29\nrow 30\u001b[201~",
-     44
+     46
     ]
    ],
    "text": true
@@ -556,19 +562,19 @@
    "steps": [
     [
      "one",
-     16
-    ],
-    [
-     "\n",
      17
     ],
     [
-     "two",
+     "\n",
      18
     ],
     [
+     "two",
+     19
+    ],
+    [
      "\u0003",
-     2
+     47
     ]
    ],
    "text": false

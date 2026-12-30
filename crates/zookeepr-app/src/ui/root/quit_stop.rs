@@ -246,7 +246,8 @@ impl RootView {
                         StopResult::Failed(why) => why,
                         _ => "no answer",
                     };
-                    tracing::error!(shown, env, detail, "a core did not stop");
+                    // No kept error: the user is asked about it (`follow_unstopped`).
+                    tracing::warn!(shown, env, detail, "a core did not stop");
                 }
                 if !shown {
                     cx.emit(RootEvent::ShowWindow);

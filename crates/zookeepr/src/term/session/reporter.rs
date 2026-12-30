@@ -126,9 +126,13 @@ impl Reporter {
         }
         // Any text in a terminal can report a folder, and a new terminal is started in it: for one on a share Windows would
         // sign in to whatever computer a printed file names, by a link too. Where the program is, is then asked of the system.
-        if cfg!(windows) && (is_share(&cwd.path) || Here::named(Path::new(&cwd.path)).is_err()) {
-            self.lock().cwd = None;
-            return;
+        // Looked at once for each folder, not at every prompt: on a drive of the network each part of the path is a question.
+        if cfg!(windows) && self.lock().cwd.as_ref() != Some(&cwd.path) {
+            let away = is_share(&cwd.path) || Here::named(Path::new(&cwd.path)).is_err();
+            if away {
+                self.lock().cwd = None;
+                return;
+            }
         }
         let now = self.clock.now();
         let due = {

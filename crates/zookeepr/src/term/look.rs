@@ -30,6 +30,26 @@ pub fn drawing(vt: &Terminal) -> bool {
     vt.mode(SYNCHRONIZED_OUTPUT).unwrap_or(false)
 }
 
+/// Whether a program asks the user to pick something before it shows any composer: whether to trust a folder, how to sign in.
+/// A row with a mark before one of its answers, and below it which keys pick it. Every agent draws these alike
+/// (`tests/fixtures/questions/`), and Enter takes the marked answer whatever text came before it.
+pub fn asks(vt: &Terminal) -> bool {
+    let rows = vt.size().map_or(0, |(_, rows)| u32::from(rows));
+    let row = |y| text(&cells(vt, y)).to_lowercase();
+    let picked = |row: &String| {
+        let row = row.trim_start_matches([' ', '│', '┃', '|']);
+        ["❯ ", "› ", "→ "].iter().any(|mark| row.starts_with(mark))
+            || row.strip_prefix("> ").is_some_and(|answer| answer.starts_with("1."))
+    };
+    let mut rows = (0..rows).map(row);
+    if !rows.any(|row| picked(&row)) {
+        return false;
+    }
+    // In a narrow window they stand in two rows.
+    let keys = rows.collect::<Vec<_>>().join(" ");
+    keys.contains("enter") && ["esc", "cancel", "to continue"].iter().any(|key| keys.contains(key))
+}
+
 /// How a composer looks, from the rows around the cursor: [`Look::Text`] wherever the cursor stands in one that is not
 /// proven to be empty.
 pub type Composer = fn(&Around) -> Look;
