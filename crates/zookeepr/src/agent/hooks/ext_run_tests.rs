@@ -83,8 +83,8 @@ console.log(JSON.stringify([plugin.id, ...wrote, Object.keys(handlers).length + 
 
 /// The fake `zookeepr`: a copy of the runtime under that name, run in a directory where `agent.js` (its first
 /// argument) appends the rest of them to `$OUT`.
-const RECORD: &str =
-    r#"require("node:fs").appendFileSync(process.env.OUT, JSON.stringify(process.argv.slice(2)) + "\n");"#;
+const RECORD: &str = r#"require("node:fs").appendFileSync(process.env.OUT, JSON.stringify(process.argv.slice(2)) + "\n");
+require("node:fs").appendFileSync(process.env.OUT + ".argv", (process.env.ZOOKEEPR_AGENT_ARGV ?? "none") + "\n");"#;
 
 /// The installed runtime's own executable.
 fn runtime() -> Option<PathBuf> {
@@ -222,6 +222,13 @@ fn the_extension_reports_the_session_the_user_runs() {
             "new"
         ])]
     );
+
+    // What the agent itself was started with, since its command line may no longer say it (AC-RESUME-47).
+    let told = fs::read_to_string(rig.root.join("log.argv")).unwrap();
+    let argv = |harness: &str| json!([rig.root.join(format!("{harness}.mjs"))]).to_string();
+    let mut told: Vec<&str> = told.lines().collect();
+    told.sort_unstable();
+    assert_eq!(told, [argv("omp"), argv("pi"), argv("pi")]);
 
     // An omp started from another omp's shell, and a shell outside zookeepr, subscribe to nothing.
     let none = (json!([]), Vec::new());

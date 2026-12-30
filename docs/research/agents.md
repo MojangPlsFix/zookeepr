@@ -301,7 +301,8 @@ permission settings (restrictions too, since leaving one out would give more acc
 | OpenCode | 1: [CLI docs](https://opencode.ai/docs/cli/); 2: [`commands.ts`](https://github.com/anomalyco/opencode/blob/v2/packages/cli/src/commands/commands.ts), whose interface takes no `--model` |
 | Copilot | `copilot --help` of 1.0.129. What takes a value or none (`--resume`, `--allow-tool`) is not listed, since its next word may be an option |
 
-Seen on Linux: Claude Code's native program and omp under `bun` keep their arguments in `/proc/<pid>/cmdline`. omp
+Seen on Linux: Claude Code's native program, Copilot (1.0.129), OpenCode (1.19.6) and omp under `bun` keep their arguments in `/proc/<pid>/cmdline`. Pi (1.6.1) does not: it sets
+Node's `process.title`, which leaves `pi` and nothing but zero bytes, so its extension tells zookeepr `process.argv`. omp
 (19.4.1), Pi (1.7.0) and Codex (0.176.0, not on Windows) also report how to resume themselves over OSC 7577, which
 takes precedence: those come back with what they chose to report.
 

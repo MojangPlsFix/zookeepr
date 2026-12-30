@@ -4,20 +4,29 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::files::here::Here;
+use crate::files::path::is_share;
+
 /// The main checkout `at` has a `.git` of: itself, or for a linked worktree the checkout it belongs to.
 fn checkout_at(at: &Path) -> Option<PathBuf> {
-    let git = at.join(".git");
-    if git.join("HEAD").is_file() {
+    if Here::inside(at, ".git/HEAD").is_ok_and(|head| head.is_file()) {
         return Some(at.to_owned());
     }
     // A linked worktree or a submodule: `gitdir: <where its data is>`.
-    let text = fs::read_to_string(git).ok()?;
+    let text = String::from_utf8(Here::inside(at, ".git").ok()?.bytes().ok()?).ok()?;
     let data = at.join(text.strip_prefix("gitdir:")?.trim());
+    // A file of a checkout that is here sends nobody to a share.
+    let share = |path: &Path| cfg!(windows) && is_share(&path.to_string_lossy());
+    let away = share(&data) && !share(at);
     let main = data
         .parent()
         .filter(|dir| dir.ends_with(".git/worktrees"))
         .and_then(|dir| dir.parent()?.parent());
-    Some(main.filter(|main| main.is_dir()).unwrap_or(at).to_owned())
+    Some(
+        main.filter(|main| !away && Here::named(main).is_ok_and(|main| main.is_dir()))
+            .unwrap_or(at)
+            .to_owned(),
+    )
 }
 
 /// Whether `at` is the top of a checkout: a main one, a linked worktree or a submodule.
@@ -30,14 +39,17 @@ pub fn has_git(at: &Path) -> bool {
 /// `--separate-git-dir`, git lists this directory in the place of the main checkout.
 #[must_use]
 pub fn is_git_dir(at: &Path) -> bool {
+    // whose-path: git itself just named it.
     at.join("HEAD").is_file() && at.join("objects").is_dir() && at.join("refs").is_dir()
 }
 
 /// Whether the checkout `top` has its data in the git directory `dir` itself, not as a linked worktree of it.
 #[must_use]
 pub fn is_checkout_of(top: &Path, dir: &Path) -> bool {
+    // whose-path: git itself went there to find this checkout.
     let data = fs::read_to_string(top.join(".git")).ok();
     let data = data.as_deref().and_then(|text| text.strip_prefix("gitdir:"));
+    // whose-path: as above.
     let real = |path: &Path| fs::canonicalize(path).ok();
     data.is_some_and(|data| real(&top.join(data.trim())).is_some_and(|data| Some(data) == real(dir)))
 }
@@ -46,6 +58,7 @@ pub fn is_checkout_of(top: &Path, dir: &Path) -> bool {
 /// repository there does not mean all of home when he adds `~/notes`.
 #[must_use]
 pub fn only_home(top: &Path, dir: &Path, home: &Path) -> bool {
+    // whose-path: the home folder and folders the user named.
     let real = |path: &Path| fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
     let home = real(home);
     real(top) == home && real(dir) != home

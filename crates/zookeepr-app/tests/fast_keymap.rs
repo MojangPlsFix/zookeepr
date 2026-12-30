@@ -22,6 +22,28 @@ fn c(text: &str) -> Chord {
     Chord::parse(text).unwrap_or_else(|| panic!("chord {text}"))
 }
 
+/// The README names every default shortcut in its key table and its action in the list of ids, so neither falls behind.
+#[test]
+fn the_readme_names_every_default_key_and_its_action() {
+    let readme = include_str!("../../../README.md");
+    let part = |from: &str, to: &str| {
+        let (_, rest) = readme.split_once(from).expect(from);
+        rest.split_once(to).expect(to).0
+    };
+    let table = part("## Keyboard", "Without a mouse");
+    let ids = part("The ids of the keys above are", "the palette actions without a key");
+    for (id, chords) in DEFAULT_KEYS.iter().filter(|(_, chords)| !chords.is_empty()) {
+        assert!(ids.contains(&format!("`{id}`")), "the README's list of ids lacks {id}");
+        // The new tabs share one row, which gives their digits as a range.
+        for chord in chords.iter().filter(|_| !id.starts_with("tab.new_")) {
+            // A row with several keys of one kind writes what they share once.
+            let key = chord.strip_prefix("Ctrl+Shift+").unwrap_or(chord);
+            let named = [chord, &key].iter().any(|text| table.contains(&format!("`{text}`")));
+            assert!(named, "the README's key table lacks {chord} ({id})");
+        }
+    }
+}
+
 #[test]
 fn ac_key_01_defaults_equal_spec_keys() {
     let spec = spec();

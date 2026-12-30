@@ -469,6 +469,17 @@ mod tests {
         }
     }
 
+    /// zookeepr patch: a program that types for the user, as the clipboard history does, may leave
+    /// the scan code out.
+    #[test]
+    fn a_key_without_a_scan_code_is_its_letter() {
+        use super::get_keystroke_key;
+        use windows::Win32::UI::Input::KeyboardAndMouse::VK_V;
+        let mut modifiers = Modifiers::control();
+        let key = get_keystroke_key(VK_V, 0, &mut modifiers);
+        assert_eq!((key.as_deref(), modifiers), (Some("v"), Modifiers::control()));
+    }
+
     /// zookeepr patch: the keystrokes German keys deliver: Shift on a digit is dropped for the
     /// symbol, and the numpad's `+` and `-` are the characters.
     #[test]

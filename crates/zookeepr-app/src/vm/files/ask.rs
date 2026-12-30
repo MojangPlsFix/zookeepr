@@ -11,6 +11,7 @@ use zookeepr_proto::files::{
     FoundFiles, Part,
 };
 use zookeepr_proto::ids::TerminalId;
+use zookeepr_proto::json::Json;
 use zookeepr_proto::notes::{
     CHANGES_EXPLAIN, CHANGES_NOTE_ADD, CHANGES_NOTE_EDIT, CHANGES_NOTE_MARK, CHANGES_NOTE_REMOVE, CHANGES_NOTES,
     CHANGES_SEND_NOTES, Explain, NoteAdd, NoteEdit, NoteMark, NoteRemove, NoteState, Notes, NotesList, PlacedNote,
@@ -134,8 +135,8 @@ fn json(params: impl serde::Serialize) -> Value {
     serde_json::to_value(params).unwrap_or(Value::Null)
 }
 
-fn read<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, String> {
-    serde_json::from_value(value).map_err(|err| format!("the core's answer: {err}"))
+fn read<T: Json>(value: Value) -> Result<T, String> {
+    T::from_json(value).map_err(|err| format!("the core's answer: {err}"))
 }
 
 impl Ask {

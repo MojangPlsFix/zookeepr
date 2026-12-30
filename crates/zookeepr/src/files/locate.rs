@@ -3,9 +3,9 @@
 //! by standing under the pointer.
 
 use std::fs;
-use std::path::Path;
 
-use super::{inside, path};
+use super::here::Here;
+use super::path;
 
 /// The path from the root of the worktree at `root` that `name` stands for, in the folder `from` below that root (`/` between
 /// its parts, empty for the root itself); `None` for one that leads out of it. `home` is the folder `~` stands for.
@@ -65,11 +65,12 @@ pub fn locate(root: &str, cwd: Option<&str>, home: Option<&str>, names: &[String
     let from = cwd.and_then(|cwd| {
         under(windows, &slashes(root), &slashes(cwd)).or_else(|| {
             // One of them may go through a link. Windows is not asked: a folder can be another computer's.
+            // whose-path: the folder of a program that runs there; not on Windows.
             let real = |path: &str| fs::canonicalize(path).ok()?.into_os_string().into_string().ok();
             (!windows).then(|| under(false, &real(root)?, &real(cwd)?)).flatten()
         })
     });
-    let is_file = |rel: &String| inside(root, rel).is_ok_and(|full: std::path::PathBuf| Path::is_file(&full));
+    let is_file = |rel: &String| Here::inside(root, rel).is_ok_and(|full| full.is_file());
     names.iter().enumerate().find_map(|(at, name)| {
         let folders = [from.as_deref(), Some("")];
         let mut paths = folders
@@ -83,6 +84,7 @@ pub fn locate(root: &str, cwd: Option<&str>, home: Option<&str>, names: &[String
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     #[test]
     fn a_name_is_read_from_the_folder_it_stands_in() {

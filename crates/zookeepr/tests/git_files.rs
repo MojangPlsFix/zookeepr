@@ -173,6 +173,49 @@ fn a_link_to_a_share_is_refused_behind_other_links_too() {
     assert!(!found.paths.contains(&"old/x".to_owned()), "{found:?}");
 }
 
+/// Every other look at what a repository names: the share is there and holds what is asked for, so that a look that got to it
+/// would find it. It is this computer's own drive, which an administrator reaches that way.
+#[cfg(windows)]
+#[test]
+fn nothing_of_a_repository_leads_to_a_share() {
+    use std::os::windows::fs::{symlink_dir, symlink_file};
+    use zookeepr::files::here::{Entry, Here};
+    use zookeepr::git::find;
+    let repo = Repo::with(&[("a.png", "a\n"), ("real/x", "x\n")]);
+    let at = |name: &str| std::path::Path::new(&repo.root).join(name);
+    let share = |name: &str| format!(r"\\localhost\{}", at(name).display().to_string().replacen(':', "$", 1));
+    assert_eq!(fs::read(share("a.png")).expect("the share of the drive"), b"a\n");
+    symlink_dir(share("real"), at("far")).unwrap();
+    symlink_dir("far", at("near")).unwrap();
+    symlink_file(share("a.png"), at("logo.png")).unwrap();
+    for name in ["far/x", "near/x"] {
+        assert!(
+            Here::inside(&repo.root, name).is_err() && Here::named(&at(name)).is_err(),
+            "{name}"
+        );
+        assert!(Entry::at(&repo.root, name).is_none(), "{name}");
+    }
+    let link = Entry::at(&repo.root, "logo.png").expect("a link is what stands there");
+    assert!(link.link().is_some() && link.file().is_none());
+    let icon = |path: String| {
+        let (from, stamp) = (0, String::new());
+        files::icon(FilesIcon { path, from, stamp }).map_err(|err| err.code)
+    };
+    assert_eq!(icon(at("logo.png").display().to_string()), Err(ErrorCode::BadRequest));
+    // Who chose a file on a share gets it.
+    assert!(icon(share("a.png")).is_ok());
+
+    // A `.git` that is a link to a repository there, and one whose text names it.
+    fs::create_dir(at("linked")).unwrap();
+    symlink_dir(share(".git"), at("linked/.git")).unwrap();
+    assert!(find::has_git(&at("")) && !find::has_git(&at("linked")));
+    fs::create_dir(at("named")).unwrap();
+    fs::write(at("named/.git"), format!("gitdir: {}\n", share(".git/worktrees/x"))).unwrap();
+    let nowhere = std::path::Path::new(r"C:\nowhere");
+    let found = find::checkout_above(&at("named"), nowhere, &[]);
+    assert_eq!(found.as_deref(), Some(&*at("named")));
+}
+
 /// A large file comes in parts, begins anew when it is written meanwhile, and one that did not change is not sent again.
 #[test]
 fn a_file_comes_in_parts() {

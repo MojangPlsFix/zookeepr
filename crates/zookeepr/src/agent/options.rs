@@ -150,6 +150,27 @@ pub fn restriction_lost(options: &[String]) -> bool {
     options.first().is_some_and(|first| first == RESTRICTION_LOST)
 }
 
+/// Stands behind the options that an agent told itself, since its command line does not hold them ([`overwritten`]): so
+/// what it was started with is known, also when that was none. [`keep`] leaves it out.
+const TOLD: &str = "--zookeepr-told";
+
+/// `options` as the agent's own word.
+pub fn told(mut options: Vec<String>) -> Vec<String> {
+    options.push(TOLD.to_owned());
+    options
+}
+
+/// Whether `options` are the agent's own word.
+pub fn are_told(options: &[String]) -> bool {
+    options.last().is_some_and(|last| last == TOLD)
+}
+
+/// `options`, no longer known to be all of them.
+pub fn untold(mut options: Vec<String>) -> Vec<String> {
+    options.retain(|option| option != TOLD);
+    options
+}
+
 /// The most arguments that come back, and the longest of them.
 const MAX_ARGS: usize = 32;
 const MAX_VALUE: usize = 1024;
@@ -188,16 +209,33 @@ fn base_name(path: &str) -> &str {
     path.rsplit(['/', '\\']).next().unwrap_or(path)
 }
 
-/// The arguments of `cmdline` (program first) when it runs `harness`: by the program's own name, or by `node` or `bun`
-/// with its script, named after it or in its npm package.
-pub fn arguments(harness: Harness, cmdline: &[String]) -> Option<&[String]> {
-    let (program, rest) = cmdline.split_first()?;
-    let program = base_name(program).to_ascii_lowercase();
+/// Whether `program`, in lower case and without its folder, is `harness`'s.
+fn is_named(harness: Harness, program: &str) -> bool {
     // npm's shim on Windows, where no program behind it was found.
     let shim = [".cmd", ".bat"]
         .iter()
         .find_map(|extension| program.strip_suffix(extension));
-    if harness.is_program(shim.unwrap_or(&program)) {
+    harness.is_program(shim.unwrap_or(program))
+}
+
+/// Whether the program of `harness` that runs as `cmdline` wrote its name over it: Node's `process.title` (Pi's) leaves
+/// nothing of what stood behind.
+pub fn overwritten(harness: Harness, cmdline: &[String]) -> bool {
+    let Some((program, rest)) = cmdline.split_first() else {
+        return false;
+    };
+    !rest.is_empty() && rest.iter().all(String::is_empty) && is_named(harness, &base_name(program).to_ascii_lowercase())
+}
+
+/// The arguments of `cmdline` (program first) when it runs `harness`: by the program's own name, or by `node` or `bun`
+/// with its script, named after it or in its npm package. `None` as well when it is [`overwritten`].
+pub fn arguments(harness: Harness, cmdline: &[String]) -> Option<&[String]> {
+    if overwritten(harness, cmdline) {
+        return None;
+    }
+    let (program, rest) = cmdline.split_first()?;
+    let program = base_name(program).to_ascii_lowercase();
+    if is_named(harness, &program) {
         return Some(rest);
     }
     let program = program.strip_suffix(".exe").unwrap_or(&program);

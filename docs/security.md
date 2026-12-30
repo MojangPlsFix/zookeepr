@@ -65,9 +65,9 @@ A WSL distro belongs to you like the rest of the computer. A server may be share
 
 **This is no wall.** The script and the program that carries the connection do run with the rights of the sign-in, out of a folder that your normal programs can write, and the sign-in itself reads settings of your account that they can change. The checks above close the simple ways: a changed program, a library put beside it, a made-up newer version. They do not stop a program that runs as you on that PC, means to get administrator rights and waits for the right moment of your next connection. **Where programs you do not trust run, sign in as a user who is no administrator.** The window says so once, when you add a PC as an administrator.
 
-**The setup.** In the app for Windows, the dialog that adds a server offers two lines. Nothing happens without your click (AC-SSH-101).
+**The setup.** In the app for Windows, Settings › Environments offers two lines. Nothing happens without your click (AC-SSH-101).
 
-- `Reach another Windows PC from here` (Settings, Environments) puts a text on your clipboard, with your public key if `~/.ssh` has one. You paste it into PowerShell as administrator on the other PC. It installs Windows' own OpenSSH server where it is missing, starts it now and with every start of Windows, adds your key to `C:\ProgramData\ssh\administrators_authorized_keys` and gives that file to Administrators and SYSTEM alone. It changes no `sshd_config`, no user and no group.
+- `Reach another Windows PC from here` puts a text on your clipboard, with your public key if `~/.ssh` has one. You paste it into PowerShell as administrator on the other PC. It installs Windows' own OpenSSH server where it is missing, starts it now and with every start of Windows, adds your key to `C:\ProgramData\ssh\administrators_authorized_keys` and gives that file to Administrators and SYSTEM alone. It changes no `sshd_config`, no user and no group.
 - `Reach this PC from another one`, beside it, runs the same text here without a key, after Windows asked you for administrator rights. Where that question is switched off, the click is all it takes.
 
 It ends with the fingerprint that your other computer shows when it first connects, so you can compare the two.

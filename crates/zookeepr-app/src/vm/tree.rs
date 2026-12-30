@@ -16,6 +16,7 @@ use std::collections::BTreeSet;
 
 use zookeepr_proto::model::{GitStatus, Icon, LineCount, ProjectView, Style, Worktree};
 
+use crate::vm::edit::glyph;
 use crate::vm::filter::{self, Marks};
 use crate::vm::folder;
 use crate::vm::keymap::ListKey;
@@ -151,8 +152,9 @@ pub enum IconDraw {
 }
 
 /// The glyph or image of `icon`. `{"nf": …}` holds a codepoint (`U+F03D2`) or a glyph name; names resolve through
-/// `curated` (`[icons] curated`), with or without the Material Design `md-` prefix. `None` (no icon, an unknown
-/// name, a codepoint that is no char) draws the default folder (AC-TREE-07).
+/// `curated` (`[icons] curated`), with or without the Material Design `md-` prefix, else through the bundled font's own
+/// names (D31: any of its glyphs). `None` (no icon, an unknown name, a codepoint that is no char) draws the default
+/// folder (AC-TREE-07).
 pub fn icon_draw(icon: Option<&Icon>, curated: &[(&str, char)]) -> Option<IconDraw> {
     match icon? {
         Icon::Image(path) => Some(IconDraw::Image(path.as_str().to_owned())),
@@ -166,7 +168,9 @@ pub fn icon_draw(icon: Option<&Icon>, curated: &[(&str, char)]) -> Option<IconDr
             curated
                 .iter()
                 .find(|(n, _)| *n == name)
-                .map(|(_, c)| IconDraw::Glyph(*c))
+                .map(|(_, c)| *c)
+                .or_else(|| glyph(spec))
+                .map(IconDraw::Glyph)
         }
         Icon::Unknown(_) => None,
     }

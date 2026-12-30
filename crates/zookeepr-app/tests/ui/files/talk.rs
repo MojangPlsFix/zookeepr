@@ -114,6 +114,48 @@ fn a_comment_is_written_with_the_pointer_and_the_keys() {
     repo.wait("no comment", |a| comments(a) == 0);
 }
 
+/// AC-FILES-20: what is not saved is there however many worktrees he looked at meanwhile, and one that is not listed for a
+/// while: the open box, and the text he left.
+#[test]
+fn unsaved_words_outlast_every_other_worktree() {
+    use zookeepr_app::ui::files::hub::Place;
+    use zookeepr_app::vm::files::state::{Status, kept::Kept};
+    let mut repo = repo(Home::new());
+    repo.app.driver.keys("n c").type_text("my words");
+    let hub = repo.app.read(|r, _| r.files_hub().clone());
+    let words = |repo: &mut Repo| {
+        repo.app.driver.cx.update(|cx| {
+            let comments = &hub.read(cx).files().comments;
+            (comments.has_unsaved(), comments.open().map(|open| open.text.clone()))
+        })
+    };
+    let away_and_back = |repo: &mut Repo| {
+        repo.app.driver.cx.update(|cx| {
+            hub.update(cx, |hub, cx| {
+                let home = hub.place().cloned().expect("a worktree");
+                let mut go = |place| hub.go(Some(place), |_| Kept::default(), Status::default(), false, cx);
+                for n in 0..20 {
+                    let worktree = format!("w_other{n}");
+                    go(Place {
+                        worktree,
+                        ..home.clone()
+                    });
+                }
+                hub.forget(&home.env, |_| false);
+                hub.go(Some(home), |_| Kept::default(), Status::default(), false, cx);
+            });
+        });
+    };
+    away_and_back(&mut repo);
+    assert_eq!(words(&mut repo), (true, Some("my words".to_owned())));
+    repo.app
+        .driver
+        .cx
+        .update(|cx| hub.update(cx, |hub, cx| hub.act(cx, |files, _| files.close_writing())));
+    away_and_back(&mut repo);
+    assert_eq!(words(&mut repo), (true, None));
+}
+
 /// AC-FILES-20: Shift goes on from the lines of the box, `Alt` and the arrows change them, and `c` takes what is selected or
 /// the change gone to, in a file read alone too.
 #[test]

@@ -210,27 +210,8 @@ fn write_image(item: &Image) -> Result<()> {
         set_clipboard_bytes(item.bytes(), format)?;
     }
 
-    // Also provide a PNG copy for broad compatibility.
-    // SVG can't be rasterized by the image crate, so skip it.
-    if item.format != ImageFormat::Svg && native_format != Some(*CLIPBOARD_PNG_FORMAT) {
-        if let Some(png_bytes) = convert_to_png(item.bytes(), item.format) {
-            set_clipboard_bytes(&png_bytes, *CLIPBOARD_PNG_FORMAT)?;
-        }
-    }
+    // zookeepr patch: no PNG copy beside another format, which would be every decoder and encoder of `image` once more.
     Ok(())
-}
-
-fn convert_to_png(bytes: &[u8], format: ImageFormat) -> Option<Vec<u8>> {
-    let img_format = gpui_to_image_format(format)?;
-    let image = image::load_from_memory_with_format(bytes, img_format)
-        .map_err(|e| log::warn!("Failed to decode image for PNG conversion: {e}"))
-        .ok()?;
-    let mut buf = Vec::new();
-    image
-        .write_to(&mut std::io::Cursor::new(&mut buf), image::ImageFormat::Png)
-        .map_err(|e| log::warn!("Failed to encode PNG: {e}"))
-        .ok()?;
-    Some(buf)
 }
 
 fn read_string() -> Option<ClipboardEntry> {
@@ -324,21 +305,6 @@ fn log_unsupported_clipboard_formats() {
             format,
             format_name
         );
-    }
-}
-
-fn gpui_to_image_format(value: ImageFormat) -> Option<image::ImageFormat> {
-    match value {
-        ImageFormat::Png => Some(image::ImageFormat::Png),
-        ImageFormat::Jpeg => Some(image::ImageFormat::Jpeg),
-        ImageFormat::Webp => Some(image::ImageFormat::WebP),
-        ImageFormat::Gif => Some(image::ImageFormat::Gif),
-        ImageFormat::Bmp => Some(image::ImageFormat::Bmp),
-        ImageFormat::Tiff => Some(image::ImageFormat::Tiff),
-        other => {
-            log::warn!("No image crate equivalent for format: {other:?}");
-            None
-        }
     }
 }
 

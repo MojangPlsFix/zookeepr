@@ -62,18 +62,24 @@ impl Terminals {
         Ok(())
     }
 
-    /// Terminal `id`'s record changed on the disk: a live one's takes `change` too, and it is published.
+    /// Terminal `id`'s record changed on the disk: a live one's takes `change` too, and it is published. Under the locks
+    /// that a start takes to list and publish it, so that neither is undone by the other.
     fn changed(&self, id: &TerminalId, change: impl FnOnce(&mut Info)) {
-        let record = match self.find(id) {
-            Ok(entry) => {
-                let mut info = lock(&entry.info);
-                change(&mut info);
-                (!info.removed).then(|| records::record(&entry.id, &info, &self.facts))
+        if let Some(entry) = self.settled(id) {
+            let mut info = lock(&entry.info);
+            change(&mut info);
+            if !info.removed {
+                let record = records::record(&entry.id, &info, &self.facts);
+                self.host.publish(&records::upsert(&record));
             }
-            Err(_) => self.persisted(id).map(|rec| records::dormant(&rec, &self.facts)),
-        };
-        if let Some(record) = record {
-            self.host.publish(&records::upsert(&record));
+            return;
+        }
+        let _life = lock(&self.lifecycle);
+        if self.find(id).is_err()
+            && let Some(rec) = self.persisted(id)
+        {
+            self.host
+                .publish(&records::upsert(&records::dormant(&rec, &self.facts)));
         }
     }
 
@@ -93,9 +99,11 @@ impl Terminals {
     }
 
     /// The entry of `id`, once no start is under way: a starting program's reports reach its record before its entry
-    /// is listed, and a mark made then on the record alone would be lost to the entry.
+    /// is listed, and a mark made then on the record alone would be lost to the entry. One that has ended may be about to be
+    /// replaced (`Restart agent`), so it waits too.
     fn settled(&self, id: &TerminalId) -> Option<Arc<Entry>> {
-        self.find(id).ok().or_else(|| {
+        let listed = self.find(id).ok().filter(|entry| entry.session.exit().is_none());
+        listed.or_else(|| {
             drop(lock(&self.lifecycle));
             self.find(id).ok()
         })

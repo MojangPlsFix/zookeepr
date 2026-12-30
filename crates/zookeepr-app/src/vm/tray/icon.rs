@@ -106,7 +106,7 @@ fn huddle(side: usize) -> Result<Vec<u8>, String> {
         return Ok(grid.iter().flatten().map(|&on| if on { 0xff } else { 0 }).collect());
     }
     let left: usize = SIZES.into_iter().take_while(|&s| s < side).sum();
-    let strip = image::load_from_memory_with_format(STRIP, image::ImageFormat::Png)
+    let strip = crate::raster::decode(STRIP, image::ImageFormat::Png, image::Limits::default())
         .map_err(|e| format!("the tray icon strip: {e}"))?
         .into_rgba8();
     Ok(strip

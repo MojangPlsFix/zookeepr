@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use zookeepr_app::ui::test_ids::UiIds;
+use zookeepr_app::ui::{motion, test_ids::UiIds};
 
 use super::{render::Driver, spec::Spec};
 
@@ -33,6 +33,21 @@ impl Driver {
         self.cx
             .update_window(self.window, |_, window, cx| window.simulate_next_frame(cx))
             .unwrap_or(0)
+    }
+
+    /// From here on a test looks at what moves frame by frame, or nothing moves at all. Every other test has motion on, as
+    /// users do: a key goes to the window as it is just then, and a frame it looks at shows what has come to rest.
+    pub fn slides(&mut self, on: bool) {
+        self.by_frame = true;
+        self.cx.update(|cx| motion::set_test_slides(cx, on));
+    }
+
+    /// What moves comes to rest, unless the test looks at each frame.
+    pub(super) fn rest(&mut self) {
+        self.cx.run_until_parked();
+        if !self.by_frame && self.frame_requests() > 0 {
+            self.deliver_frames();
+        }
     }
 
     /// Delivers the display's frames, 60 a second, as long as the app asks for one: what moves has come to rest then.

@@ -89,10 +89,13 @@ fn escape<'a>(after: &'a str, style: &mut Style) -> &'a str {
         // Strings: a title, a link, a picture, up to their end; one that has none takes the rest of the line.
         Some(kind @ (']' | 'P' | 'X' | '^' | '_')) => {
             let body = chars.as_str();
-            let ended = body.find("\u{1b}\\").map(|at| (at, at + 2));
-            let belled = body.find(BEL).filter(|_| kind == ']').map(|at| (at, at + 1));
-            let first = [ended, belled].into_iter().flatten().min();
-            first.map_or("", |(_, after)| &body[after..])
+            // Not past the first end: a line may have a hundred thousand of them.
+            let ends = body.match_indices([ESC, BEL]).find_map(|(at, end)| {
+                let ended = end.starts_with(ESC) && body[at + 1..].starts_with('\\');
+                let belled = end.starts_with(BEL) && kind == ']';
+                (ended || belled).then_some(at + 1 + usize::from(ended))
+            });
+            ends.map_or("", |after| &body[after..])
         }
         // A character set and the like: intermediates, then one byte.
         Some(' '..='/') => {
@@ -219,6 +222,15 @@ mod tests {
         let (clean, lines) = read(text);
         assert_eq!(clean, "abcdefghi\njk\nl\n");
         assert!(lines.iter().all(Vec::is_empty), "{lines:?}");
+    }
+
+    /// AC-FILES-49: as long as the line, not as its square: this one took minutes.
+    #[test]
+    fn a_long_line_of_titles_is_read_at_once() {
+        let started = std::time::Instant::now();
+        let (clean, _) = read(&"\u{1b}]0;t\u{7}a".repeat(300_000));
+        assert_eq!(clean.len(), 300_001);
+        assert!(started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
     }
 
     #[test]

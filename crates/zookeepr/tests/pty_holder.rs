@@ -324,6 +324,38 @@ fn a_restart_keeps_the_launch_file_an_adopted_shell_still_needs() {
     assert!(!stale.exists(), "an abandoned launch file was kept");
 }
 
+/// The kind `terminal list` tells for `t`.
+fn kind(inst: &Instance, t: &str) -> Value {
+    let list = ok(inst, &["terminal", "list"]);
+    list.as_array().unwrap().iter().find(|x| x["id"] == t).unwrap()["kind"].clone()
+}
+
+#[test]
+fn a_shell_that_came_back_for_a_command_is_still_a_shell_after_a_restart() {
+    let (inst, cwd) = instance();
+    let t = new_terminal(&inst, &cwd, &ticker());
+    wait_ticks(&inst, &t, 1);
+    ok(&inst, &["core", "restart"]);
+    assert_eq!(kind(&inst, &t), "command", "one that runs on is the command");
+
+    // Both gone, the command is lost, and its tab comes back as a shell.
+    let holder = inst.home().holder_processes().remove(0);
+    let mut daemon = inst.daemon();
+    daemon.kill9();
+    daemon.wait_exit(PATIENCE);
+    assert!(procs::kill9(holder.pid, holder.stat.start));
+    wait_for("the holder gone", PATIENCE, || {
+        inst.home().holder_processes().is_empty().then_some(())
+    });
+    inst.start_daemon_direct();
+    wait_for("the shell resumed", PATIENCE, || {
+        (state(&inst, &t) == "running").then_some(())
+    });
+    assert_eq!(kind(&inst, &t), "shell");
+    ok(&inst, &["core", "restart"]);
+    assert_eq!(kind(&inst, &t), "shell", "an adopted shell is no command");
+}
+
 #[test]
 fn a_holder_notices_its_killed_core() {
     // AC-CORE-56: a holder whose controller is gone and that runs nothing exits, so the loss must reach it (the

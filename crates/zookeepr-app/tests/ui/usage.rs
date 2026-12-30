@@ -451,6 +451,29 @@ fn ac_usage_08_clock_texts_tick_only_while_focused() {
     );
 }
 
+/// AC-TRAY-01: the popover goes with its window, and does not stand there when that comes back from the tray.
+#[test]
+fn ac_tray_01_a_window_close_drops_the_popover() {
+    case(
+        "ac_tray_01_a_window_close_drops_the_popover",
+        Some("AC-TRAY-01"),
+        "c3-usage",
+        "interact",
+        || {
+            let mut d = Scenario::new("c3-main").backend(crate::harness::Backend::NoGpu).open();
+            d.click("rail.usage:claude");
+            assert!(popover_open(&mut d));
+            let root = root_of(&mut d);
+            d.cx.update(|cx| root.update(cx, |r, cx| r.detach_window(cx)));
+            d.cx.update_window(d.window, |_, window, cx| {
+                root.update(cx, |r, cx| r.attach_window(window, cx))
+            })
+            .expect("window open");
+            assert!(!popover_open(&mut d) && !d.layout().has_id("usage.popover"));
+        },
+    );
+}
+
 #[test]
 fn ac_usage_09_open_dismiss_and_focus_return() {
     case(

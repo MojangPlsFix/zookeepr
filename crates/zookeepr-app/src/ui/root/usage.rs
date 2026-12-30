@@ -140,6 +140,13 @@ impl RootView {
         cx.notify();
     }
 
+    /// The popover goes with its window (AC-TRAY-01).
+    pub(super) fn drop_usage(&mut self, cx: &mut Context<Self>) {
+        if self.usage.take().is_some() {
+            self.refresh_rail(cx);
+        }
+    }
+
     /// The popover's content at the clock's now and its anchor (the rail as last built); `None` when its trigger is
     /// gone.
     fn usage_view_state(&self, provider: Provider, cx: &Context<Self>) -> Option<(Popover, f32)> {

@@ -83,6 +83,7 @@ impl Session {
                     (shared.reply)(&pictures::typed(answer, pty::CONSOLE_HOST));
                 });
             shared.streams().output(&vt, bytes);
+            shared.streams().cleared();
             let signals = &self.reporter.signals;
             if signals.output(&vt, bytes, self.reporter.sink.now_ms()) {
                 self.reporter.sink.changed();
