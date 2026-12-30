@@ -5,9 +5,8 @@
 
 use std::collections::BTreeSet;
 
-use serde::Serialize;
-use serde::de::DeserializeOwned;
 use serde_json::Value;
+use zookeepr_proto::json::Json;
 use zookeepr_proto::msg::{DaemonMsg, Event, EventBody, OpDone, OpOutcome, RecordKind, Reply, Response};
 use zookeepr_proto::text::hidden;
 
@@ -271,19 +270,19 @@ impl Limits {
                 };
                 DaemonMsg::Event(Event { seq, body })
             }
-            DaemonMsg::Welcome(welcome) => DaemonMsg::Welcome(self.cut_typed(welcome)),
+            DaemonMsg::Welcome(welcome) => DaemonMsg::Welcome(Box::new(self.cut_typed(*welcome))),
             DaemonMsg::Refused(refused) => DaemonMsg::Refused(self.cut_typed(refused)),
         }
     }
 
     /// [`Limits::cut`] of a message that is read already. One that is not written (an event this build does not know)
     /// carries nothing.
-    fn cut_typed<T: Serialize + DeserializeOwned>(&mut self, msg: T) -> T {
-        let Ok(mut value) = serde_json::to_value(&msg) else {
+    fn cut_typed<T: Json>(&mut self, msg: T) -> T {
+        let Ok(mut value) = msg.to_json() else {
             return msg;
         };
         self.cut(&mut value, "", "");
-        serde_json::from_value(value).unwrap_or(msg)
+        T::from_json(value).unwrap_or(msg)
     }
 
     /// Cuts `value`, which is under `key` of an object that itself is under `of`.

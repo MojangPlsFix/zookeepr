@@ -12,6 +12,62 @@ diff -r a/gpui_platform_windows-0.3.0/Cargo.toml b/gpui_platform_windows-0.3.0/C
  [target.'cfg(target_os = "windows")'.dependencies.uuid]
  version = "1.1"
  features = [
+diff -r a/gpui_platform_windows-0.3.0/src/clipboard.rs b/gpui_platform_windows-0.3.0/src/clipboard.rs
+--- a/gpui_platform_windows-0.3.0/src/clipboard.rs	2026-12-30 17:21:17.124784375 +0100
++++ b/gpui_platform_windows-0.3.0/src/clipboard.rs	2026-12-30 17:21:17.145620318 +0100
+@@ -210,29 +210,10 @@
+         set_clipboard_bytes(item.bytes(), format)?;
+     }
+ 
+-    // Also provide a PNG copy for broad compatibility.
+-    // SVG can't be rasterized by the image crate, so skip it.
+-    if item.format != ImageFormat::Svg && native_format != Some(*CLIPBOARD_PNG_FORMAT) {
+-        if let Some(png_bytes) = convert_to_png(item.bytes(), item.format) {
+-            set_clipboard_bytes(&png_bytes, *CLIPBOARD_PNG_FORMAT)?;
+-        }
+-    }
++    // zookeepr patch: no PNG copy beside another format, which would be every decoder and encoder of `image` once more.
+     Ok(())
+ }
+ 
+-fn convert_to_png(bytes: &[u8], format: ImageFormat) -> Option<Vec<u8>> {
+-    let img_format = gpui_to_image_format(format)?;
+-    let image = image::load_from_memory_with_format(bytes, img_format)
+-        .map_err(|e| log::warn!("Failed to decode image for PNG conversion: {e}"))
+-        .ok()?;
+-    let mut buf = Vec::new();
+-    image
+-        .write_to(&mut std::io::Cursor::new(&mut buf), image::ImageFormat::Png)
+-        .map_err(|e| log::warn!("Failed to encode PNG: {e}"))
+-        .ok()?;
+-    Some(buf)
+-}
+-
+ fn read_string() -> Option<ClipboardEntry> {
+     // Normalize to LF so that apps the same line endings on every platform.
+     let text = get_clipboard_string(CF_UNICODETEXT.0 as u32)?.replace("\r\n", "\n");
+@@ -327,21 +308,6 @@
+     }
+ }
+ 
+-fn gpui_to_image_format(value: ImageFormat) -> Option<image::ImageFormat> {
+-    match value {
+-        ImageFormat::Png => Some(image::ImageFormat::Png),
+-        ImageFormat::Jpeg => Some(image::ImageFormat::Jpeg),
+-        ImageFormat::Webp => Some(image::ImageFormat::WebP),
+-        ImageFormat::Gif => Some(image::ImageFormat::Gif),
+-        ImageFormat::Bmp => Some(image::ImageFormat::Bmp),
+-        ImageFormat::Tiff => Some(image::ImageFormat::Tiff),
+-        other => {
+-            log::warn!("No image crate equivalent for format: {other:?}");
+-            None
+-        }
+-    }
+-}
+-
+ struct ClipboardGuard;
+ 
+ impl ClipboardGuard {
 diff -r a/gpui_platform_windows-0.3.0/src/direct_manipulation.rs b/gpui_platform_windows-0.3.0/src/direct_manipulation.rs
 --- a/gpui_platform_windows-0.3.0/src/direct_manipulation.rs	2026-12-30 11:00:47.974897390 +0100
 +++ b/gpui_platform_windows-0.3.0/src/direct_manipulation.rs	2026-12-30 11:00:47.976716442 +0100

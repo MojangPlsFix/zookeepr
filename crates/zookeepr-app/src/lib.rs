@@ -36,6 +36,7 @@ pub mod os_name;
 pub mod pdf;
 #[cfg(feature = "gui")]
 pub mod pdf_sys;
+pub mod raster;
 pub mod reveal_plan;
 pub mod run_sys;
 pub mod signal;
