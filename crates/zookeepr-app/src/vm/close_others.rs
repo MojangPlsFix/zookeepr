@@ -132,6 +132,7 @@ mod tests {
             dialog.body,
             "npm and Claude Code are still running in main. Closing the tabs stops them."
         );
+        assert_eq!(dialog.why(), "npm and Claude Code are still running in main");
         assert_eq!(dialog.confirm, "Close 3 tabs");
         let Action::CloseOthers(all) = dialog.action else {
             panic!("closes")

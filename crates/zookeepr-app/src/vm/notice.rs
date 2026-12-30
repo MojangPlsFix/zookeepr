@@ -125,6 +125,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_notice_from_elsewhere_names_its_environment_and_opens_no_folder_there() {
+        // AC-ERR-05
+        let left = Notice {
+            reveal: Some("/src/fix".into()),
+            ..could_not("delete fix", "a file is open")
+        };
+        assert_eq!(left.text, "Could not delete fix: a file is open.");
+        let told = left.from_elsewhere("Ubuntu");
+        assert_eq!(told.text, "Ubuntu: Could not delete fix: a file is open.");
+        assert_eq!((told.kind, told.reveal), (NoticeKind::Error, None));
+    }
+
+    #[test]
     fn a_removal_can_be_undone_for_a_while() {
         let of = |name: &str| OffList {
             env: "native".into(),
