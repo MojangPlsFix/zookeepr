@@ -191,12 +191,19 @@ pub fn tint(color: Option<&str>, swatches: &[(&str, u32)]) -> Option<u32> {
 /// project (`worktrees` is false) has neither.
 pub fn row_actions(key: &RowKey, worktrees: bool) -> &'static [&'static str] {
     match key {
-        RowKey::Project(_) if worktrees => &["project.rename", "worktree.create", "group.create", "project.remove"],
-        RowKey::Project(_) => &["project.rename", "group.create", "project.remove"],
+        RowKey::Project(_) if worktrees => &[
+            "project.rename",
+            "variables.open",
+            "worktree.create",
+            "group.create",
+            "project.remove",
+        ],
+        RowKey::Project(_) => &["project.rename", "variables.open", "group.create", "project.remove"],
         RowKey::Group { .. } if worktrees => &["group.rename", "worktree.create", "group.remove"],
         RowKey::Group { .. } => &["group.rename", "group.remove"],
         RowKey::Worktree(_) if worktrees => &[
             "worktree.rename",
+            "variables.open",
             "worktree.move",
             "worktree.reveal",
             "worktree.copy_path",
@@ -206,6 +213,7 @@ pub fn row_actions(key: &RowKey, worktrees: bool) -> &'static [&'static str] {
         ],
         RowKey::Worktree(_) => &[
             "worktree.rename",
+            "variables.open",
             "worktree.move",
             "worktree.reveal",
             "worktree.copy_path",

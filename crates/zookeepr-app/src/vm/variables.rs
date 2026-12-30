@@ -20,7 +20,7 @@ const ONE: &str = "var:";
 const CHANGE: &str = "varset:";
 const REMOVE: &str = "varremove:";
 
-/// Where the current worktree is: the names the rows say and the folders the file is written with.
+/// The place they are for, a worktree or a project: the names the rows say and the folders the file is written with.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Here {
     pub env: String,
@@ -106,6 +106,25 @@ impl Here {
             Scope::Project => self.place.project.as_ref().map(|_| format!("project {}", self.project)),
             Scope::Everywhere => Some("all terminals".to_owned()),
         }
+    }
+
+    /// The nearest scope there is here.
+    fn nearest(&self) -> Scope {
+        match (&self.place.worktree, &self.place.project) {
+            (Some(_), _) => Scope::Worktree,
+            (None, Some(_)) => Scope::Project,
+            (None, None) => Scope::Everywhere,
+        }
+    }
+
+    /// `copy.variables_of`: the placeholder of the list and the rows of one, opened at this place.
+    pub fn title(&self) -> String {
+        format!("Variables of {}", self.whose(self.nearest()).unwrap_or_default())
+    }
+
+    /// The row that adds one for this place.
+    pub fn add_row(&self) -> String {
+        format!("{ADD}{}:", word(self.nearest()))
     }
 
     pub fn target(&self, scope: Scope, old: Option<String>) -> Option<Target> {
@@ -236,6 +255,14 @@ mod tests {
                 "Add for all terminals… |  | ",
             ]
         );
+        // A project alone has those of no worktree.
+        let mut shop = here();
+        shop.place.worktree = None;
+        let rows = shop.rows(&variables(), false);
+        assert_eq!(rows[3].title, "Add for project shop…");
+        assert_eq!((rows.len(), shop.add_row()), (5, rows[3].id.to_string()));
+        assert_eq!(shop.title(), "Variables of project shop");
+        assert_eq!(here().title(), "Variables of worktree login");
         // Without a project there are only those for all.
         let nowhere = Here::default().rows(&Variables::default(), false);
         assert_eq!(nowhere.len(), 1);

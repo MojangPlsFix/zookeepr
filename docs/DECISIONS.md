@@ -3785,6 +3785,8 @@ top???"). Amends "Files and changes in a sidebar", "Pinned tabs" and "Tabs out o
 - **`PATH` is refused** beside zookeepr's own names. It would replace the one of the user's shell and nothing would be found; no `$NAME` in a value is replaced either.
 - **`~` at the start of a value is the user's home** (Main, 2026-12-30), alone or before a slash (on Windows a backslash too), on the machine where the terminal starts, as a shell reads an assignment: Claude Code does not read it and made a folder named `~`
   in the repository. Nowhere else in a value, not for `~name`, and not in quotes, which are part of the value. The file and the lists keep what was typed; a terminal gets the path, and its agent's conversations are looked for there.
+- **In the menu of a project and a worktree too** **[user, 2026-12-30]** ("why are these not directly per right click?"): `Variables…` beside `Edit…`, for the one that was clicked and not the current one,
+  and nothing else comes to the front. After a change he is back in its list, since several are often set at once.
 - **No command for agents:** they see their own variables, and the others are none of their business.
 
 ## `Tab` completes zookeepr's commands (user, 2026-12-29)

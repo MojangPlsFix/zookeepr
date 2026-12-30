@@ -290,6 +290,7 @@ impl RootView {
             let moved = self.editing.moves().is_some_and(|id| gone(Subject::Worktree(id)));
             match view.read(cx).palette().mode() {
                 Mode::Commands | Mode::Pick(_) => about,
+                Mode::Variables(_) => self.variables_of.as_ref().map_or(about, |of| gone(of.subject())),
                 Mode::MoveToGroup => moved,
                 Mode::Text(Step::NewWorktree(source) | Step::From(source, _)) => {
                     gone(Subject::Project(&source.project))

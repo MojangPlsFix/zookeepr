@@ -137,6 +137,7 @@ mod itself {
                     titles(&mut d),
                     [
                         "Edit…",
+                        "Variables…",
                         "Move to group…",
                         if cfg!(windows) {
                             "Show in Explorer"
@@ -154,7 +155,7 @@ mod itself {
                 assert!(near(menu.w, metric("min_width")), "{menu:?}");
                 shot.assert_height("menu.row:worktree.rename", metric("row_height"));
                 assert!(
-                    near(menu.h, 7.0 * metric("row_height") + 2.0 * (metric("padding_y") + 1.0)),
+                    near(menu.h, 8.0 * metric("row_height") + 2.0 * (metric("padding_y") + 1.0)),
                     "{menu:?}"
                 );
                 if shot.backend.has_pixels() {
@@ -288,6 +289,7 @@ mod itself {
                 let (menu, of) = (shot.bounds_of("menu"), shot.bounds_of(&row));
                 assert!(near(menu.y, of.bottom()) && near(menu.x, of.x), "{menu:?} under {of:?}");
                 for (key, at) in [
+                    ("down", "variables.open"),
                     ("down", "worktree.move"),
                     ("end", "worktree.remove"),
                     ("down", "worktree.remove"),
