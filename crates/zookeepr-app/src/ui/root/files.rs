@@ -12,6 +12,7 @@ use zookeepr_proto::files::{Against, ChangeId};
 use zookeepr_proto::model::{GitStatus, ProjectKind};
 
 use super::focus::Focus;
+use super::panes::{Edge, cut};
 use super::status::tab_status;
 use super::{RootView, Session};
 use crate::conn::env::EnvConn;
@@ -24,7 +25,6 @@ use crate::ui::files::page::{self, FilesPage};
 use crate::ui::tabs::FilesStrip;
 use crate::ui::test_ids::ui_id;
 use crate::ui::theme::dim;
-use crate::ui::titlebar;
 use crate::ui::window::AppConfig;
 use crate::vm::app_asks;
 use crate::vm::conn_state::Phase;
@@ -160,8 +160,8 @@ impl RootView {
         self.ui.files.visible && self.files.room.is_some() && self.files.hub.read(cx).place().is_some()
     }
 
-    /// The sidebar's width, 0 while it is not drawn.
-    pub(super) fn files_width(&self, cx: &gpui::App) -> u32 {
+    /// The open sidebar's width, 0 without one.
+    fn files_width(&self, cx: &gpui::App) -> u32 {
         if !self.files_open(cx) {
             return 0;
         }
@@ -201,7 +201,7 @@ impl RootView {
     /// Before each frame and after every change of the lists: the sidebar follows the window, the current worktree and
     /// what its core says of it.
     pub(super) fn sync_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let room = bar::room(f32::from(window.viewport_size().width), self.panel_width());
+        let room = bar::room(f32::from(window.viewport_size().width), self.panel_width() as f32);
         if room.is_none() {
             self.files.resize.cancel();
         }
@@ -272,6 +272,16 @@ impl RootView {
         }
         if self.files.hub.read(cx).files().page().is_none() {
             self.files.shown = false;
+        }
+        let open = self.files_open(cx);
+        if moved {
+            self.panes.end();
+        }
+        // It goes or comes with its room beside the panel, or because of something else, which has no way.
+        if self.panes.panel.moving() {
+            self.panes.files.turn(open, true);
+        } else {
+            self.panes.files.set(open);
         }
         self.show_files(window, cx);
         // Its worktree or git went away under it.
@@ -405,17 +415,12 @@ impl RootView {
                 .hub
                 .update(cx, |hub, cx| hub.act(cx, |files, now| files.show(showing, now)));
         }
-        let width = self.files_width(cx);
-        let chrome = titlebar::chrome(window, cx);
-        self.files
-            .list
-            .update(cx, |list, cx| list.place(width as f32, chrome, cx));
         let zoom = self.ui.zoom_state().terminal;
         self.files
             .page
             .update(cx, |page, cx| page.set_font(self.font, zoom, cx));
         self.keep_page(cx);
-        let strip = self.files_strip(width, cx);
+        let strip = self.files_strip(cx);
         if let Some(s) = &self.session {
             s.tabs.update(cx, |tabs, cx| tabs.set_files(strip, cx));
         }
@@ -438,7 +443,7 @@ impl RootView {
         }
     }
 
-    pub(super) fn files_strip(&self, width: u32, cx: &gpui::App) -> FilesStrip {
+    pub(super) fn files_strip(&self, cx: &gpui::App) -> FilesStrip {
         let hub = self.files.hub.read(cx);
         let files = hub.files();
         let page = files.page().map(|page| StripPage {
@@ -457,21 +462,23 @@ impl RootView {
                 .and_then(|place| self.ui.files.tab_in(&place.env, &place.worktree))
                 .map_or_else(Spot::default, |tab| tab.spot.clone()),
         });
-        let button = (hub.place().is_some() && self.files.room.is_some()).then(|| StripButton {
+        // A sidebar that goes for lack of room takes its button along.
+        let room = self.files.room.is_some() || self.panes.files.moving();
+        let button = (hub.place().is_some() && room).then(|| StripButton {
             lines: files.lines(),
             open: self.ui.files.visible,
         });
         FilesStrip {
             page,
             button,
-            sidebar: width as f32,
+            sidebar: self.files_in_strip(cx),
         }
     }
 
     /// The sidebar over the right end of the work column; the strip above goes on beneath its head.
     pub(super) fn files_sidebar(&self, s: &Session, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let width = self.files_width(cx);
-        if width == 0 {
+        let sides = self.panes.sides;
+        if sides.files == 0.0 {
             return None;
         }
         let handle = div()
@@ -484,21 +491,26 @@ impl RootView {
             .cursor_col_resize()
             .on_mouse_down(MouseButton::Left, cx.listener(Self::files_resize_press));
         let sidebar = div()
-            .absolute()
-            .top_0()
-            .right_0()
-            .bottom_0()
-            .w(px(width as f32))
+            .relative()
+            .w(px(sides.files_width))
+            .h_full()
             .child(self.files.list.clone())
             .children(s.env().state.frozen().then(dim))
             .child(ui_id(handle, "files.resize"));
-        Some(sidebar.into_any_element())
+        let place = div().absolute().top_0().right_0().bottom_0();
+        let place = if self.panes.files.moving() {
+            place.child(cut(sidebar, Edge::Left, sides.files_width, sides.files))
+        } else {
+            place.child(sidebar)
+        };
+        Some(place.into_any_element())
     }
 
     // The drag on its edge.
 
     fn files_resize_press(&mut self, event: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
+        self.panes.end();
         if event.click_count >= 2 {
             self.files.resize.cancel();
             self.ui.files.width = bar::DEFAULT_WIDTH;
@@ -684,7 +696,7 @@ impl RootView {
 
     /// The button's numbers and the tab's title may read otherwise now.
     fn files_counted(&self, cx: &mut Context<Self>) {
-        let strip = self.files_strip(self.files_width(cx), cx);
+        let strip = self.files_strip(cx);
         if let Some(s) = &self.session {
             s.tabs.update(cx, |tabs, cx| tabs.set_files(strip, cx));
         }

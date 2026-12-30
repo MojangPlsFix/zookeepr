@@ -173,6 +173,8 @@ pub struct Tabs {
     more_focus: [FocusHandle; 2],
     /// "Files and changes": its tab, which the model has too, and its button with its keyboard focus.
     files: FilesStrip,
+    /// How much of the label before the tabs is in, 0 to 1: it comes as the panel goes.
+    label_part: f32,
     files_focus: FocusHandle,
     /// Where back and forward lead.
     nav: Nav,
@@ -204,6 +206,7 @@ impl Tabs {
             nav: Nav::default(),
             nav_focus: [stop(cx), stop(cx)],
             files: FilesStrip::default(),
+            label_part: 1.0,
             files_focus: after(cx),
             over_control: false,
             peek: cx.new(|_| Peek::default()),
@@ -233,6 +236,13 @@ impl Tabs {
         if self.files != files {
             self.model.set_page(files.page.clone());
             self.files = files;
+            cx.notify();
+        }
+    }
+
+    pub fn set_label_part(&mut self, part: f32, cx: &mut Context<Self>) {
+        if self.label_part != part {
+            self.label_part = part;
             cx.notify();
         }
     }
@@ -392,7 +402,8 @@ impl Render for Tabs {
         let label_w = self
             .model
             .label()
-            .map(|text| label_width(text_width(window, text, title_size), self.model.panel_toggle()));
+            .map(|text| label_width(text_width(window, text, title_size), self.model.panel_toggle()))
+            .map(|width| width * self.label_part);
         let zoom_text = zoom_indicator::label(self.zoom);
         let zoom_w = zoom_text
             .as_deref()

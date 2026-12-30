@@ -9,6 +9,7 @@ use gpui::{
 
 use super::bar::{action, bar, bar_action, bar_text, sign};
 use super::batch::Drawn;
+use super::panes::{Edge, cut};
 use super::{
     COLLAPSED_LABEL_PADDING_LEFT, COLLAPSED_LABEL_PADDING_RIGHT, COLLAPSED_TOGGLE_WIDTH, HEAD_HEIGHT, ICON_BOX,
     PANEL_TOOL, RAIL_WIDTH, RootView, Session, TERM_PADDING_X, TERM_PADDING_Y, UI_TEXT_SIZE, UiZoom, search,
@@ -150,14 +151,17 @@ impl RootView {
         {
             term = term.child(self.tab_bar(info.id.as_str(), tab_bar, window, cx));
         }
-        // The terminal area, measured each frame: a new tab's terminal starts at the grid it will show.
-        let area = s.area.clone();
-        let body = div().relative().flex_1().min_h_0().w_full().child(
+        // The terminal area, measured each frame: a new tab's terminal starts at the grid it will show, also while a side
+        // pane is on its way.
+        let (area, to_end) = (s.area.clone(), self.panes.sides.to_end);
+        let body = div().relative().flex_1().min_h_0().w_full();
+        // What stands here is laid out wider than its place while a side pane is on its way.
+        let body = body.when(self.panes.moving(), |d| d.overflow_hidden()).child(
             canvas(
                 move |bounds, window, _| {
                     let size = bounds.size;
                     area.set(Some((
-                        f32::from(size.width),
+                        f32::from(size.width) - to_end,
                         f32::from(size.height),
                         window.scale_factor(),
                     )));
@@ -411,48 +415,18 @@ impl RootView {
         .into_any_element()
     }
 
-    /// The running panel slide: whether it opens, and how far left of its place the panel is drawn now. A slide
-    /// that has ended is dropped.
-    fn panel_slide_now(&mut self, cx: &Context<Self>) -> Option<(bool, f32)> {
-        let width = self.shown_panel_width() as f32;
-        match &self.panel_slide {
-            Some(p) if p.slide.running(cx) => {
-                let left = p.slide.remaining(width, cx);
-                Some((p.opening, if p.opening { left } else { width - left }))
-            }
-            _ => {
-                self.panel_slide = None;
-                None
-            }
-        }
-    }
-
-    /// The panel `slot` as it slides (`motion.panel_slide_ms`). Opening, the slot takes its width at once and
-    /// the panel moves in from the left inside it, so the terminal resizes once; collapsing, the work column has
-    /// the room at once and the panel moves out over its left edge, drawn after the work column, on `bg`, taking
-    /// the pointer. Collapsing, the clip is only as wide as the part of the panel still in: the terminal shows to its
-    /// right in every frame, not only once the slide ends (the user's "smooth then abruptly stopped").
-    fn sliding(&self, slot: impl IntoElement, slide: Option<(bool, f32)>) -> AnyElement {
-        let Some((opening, offset)) = slide else {
-            return slot.into_any_element();
-        };
-        let width = self.shown_panel_width() as f32;
-        let panel = div().relative().left(px(-offset)).w(px(width)).h_full().child(slot);
-        let clip = div().h_full().flex_none().overflow_hidden().child(panel);
-        if opening {
-            clip.w(px(width)).into_any_element()
-        } else {
-            ui_id(
-                clip.w(px((width - offset).max(0.0)))
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .left(px(RAIL_WIDTH + theme::HAIRLINE))
-                    .bg(theme::BG)
-                    .occlude(),
-                "panel.closing",
+    /// The panel in its place in the row, as much of it as is in.
+    fn panel_place(&self, slot: impl IntoElement) -> AnyElement {
+        if self.panes.panel.moving() {
+            cut(
+                slot,
+                Edge::Right,
+                self.shown_panel_width() as f32,
+                self.panes.sides.panel,
             )
             .into_any_element()
+        } else {
+            slot.into_any_element()
         }
     }
 
@@ -493,6 +467,7 @@ impl Render for RootView {
         self.sync_spinner(window, cx);
         self.fit_panel(window, cx);
         self.sync_files(window, cx);
+        self.move_panes(window, cx);
         self.time_notice(cx);
         self.fit_settings(window, cx);
         self.sync_cell(window.scale_factor());
@@ -550,17 +525,10 @@ impl RootView {
                     .flex_none()
                     .child(theme::right_hairline(window)),
             );
-        let slide = self.panel_slide_now(cx);
-        let mut closing = None;
-        if self.panel_shown() || slide.is_some() {
+        if self.panes.sides.panel > 0.0 {
             let search = self.projects.read(cx).tree().count().is_some();
             let body = self.project_list(search, cx);
-            let slot = self.sliding(self.panel(None, search, body, window, cx), slide);
-            if self.panel_shown() {
-                row = row.child(slot);
-            } else {
-                closing = Some(slot);
-            }
+            row = row.child(self.panel_place(self.panel(None, search, body, window, cx)));
         }
         let work = div()
             .flex_1()
@@ -580,10 +548,10 @@ impl RootView {
                     .children(self.pill(false, window, cx)),
                 "term",
             ));
-        row = row.child(work).children(closing);
+        row = row.child(work);
         if self.panel_shown() {
             row = row.child(panel::resize_handle(
-                self.panel_width(),
+                self.panes.sides.panel,
                 cx.listener(Self::resize_press),
             ));
         }
@@ -623,9 +591,7 @@ impl RootView {
             .font(fonts::ui_font(400))
             .text_size(UiZoom::px(cx, UI_TEXT_SIZE))
             .child(s.rail.clone());
-        let slide = self.panel_slide_now(cx);
-        let mut closing = None;
-        if self.panel_shown() || slide.is_some() {
+        if self.panes.sides.panel > 0.0 {
             let env = env_label(&s.env().spec.id, &s.env().spec.name);
             let layout = self.layout_sections(window, cx);
             let search = search::searchable(s, cx);
@@ -636,12 +602,7 @@ impl RootView {
                 window,
                 cx,
             ));
-            let slot = self.sliding(slot, slide);
-            if self.panel_shown() {
-                row = row.child(slot);
-            } else {
-                closing = Some(slot);
-            }
+            row = row.child(self.panel_place(slot));
         }
         let term = div()
             .relative()
@@ -652,7 +613,7 @@ impl RootView {
             .flex_col()
             .child(self.connected_term(s, banner, window, cx));
         // Under the strip, which goes on over the sidebar.
-        let beside = div().w(px(self.files_width(cx) as f32)).flex_none();
+        let beside = div().w(px(self.panes.sides.files)).flex_none();
         let term = div().flex_1().min_h_0().w_full().flex().child(term).child(beside);
         let work = div()
             .relative()
@@ -664,11 +625,10 @@ impl RootView {
             .child(s.tabs.clone())
             .child(term)
             .children(self.files_sidebar(s, cx));
-        let closing_over = closing.is_some();
-        row = row.child(work).children(closing);
+        row = row.child(work);
         if self.panel_shown() {
             row = row.child(panel::resize_handle(
-                self.panel_width(),
+                self.panes.sides.panel,
                 cx.listener(Self::resize_press),
             ));
         }
@@ -681,7 +641,6 @@ impl RootView {
         let leaving = Leaving::drawn(&mut self.leaving, cx);
         let floated = frozen
             || s.taken().is_some()
-            || closing_over
             || !leaving.is_empty()
             || self.pill.is_some()
             || self.usage_popover().is_some()

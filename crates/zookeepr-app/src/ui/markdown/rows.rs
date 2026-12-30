@@ -6,11 +6,16 @@ use std::sync::Arc;
 use gpui::{SharedString, px};
 
 use super::block::{Base, Place, Shaper, rect};
+use super::line::Places;
 use super::scene::{Boxed, Laid};
 use super::{Shown, look};
 use crate::ui::theme;
 use crate::vm::markdown::table::widths;
 use crate::vm::markdown::{Align, Block, Kind};
+
+/// The bytes of a cell that say how wide its column is: one that goes on fills any room, and all those of a table are measured at
+/// once.
+const MEASURED: usize = 512;
 
 impl Shaper<'_> {
     /// How wide the columns of table `table` are in `room`.
@@ -28,7 +33,8 @@ impl Shaper<'_> {
                 let Some(cell) = block.cells.get(*cell as usize) else {
                     continue;
                 };
-                let range = cell.start as usize..cell.end as usize;
+                let (from, to) = (cell.start as usize, cell.end as usize);
+                let range = from..block.text.floor_char_boundary(to.min(from + MEASURED));
                 let base = self.base(block);
                 let runs = self.runs(block, &range, &base);
                 let text = SharedString::from(block.text[range].to_owned());
@@ -37,13 +43,12 @@ impl Shaper<'_> {
                     .shape_text(text, px(base.size), &runs, None, None)
                     .unwrap_or_default();
                 for line in &lines {
-                    let layout = &line.unwrapped_layout;
+                    let (layout, places) = (&line.unwrapped_layout, Places::of(&line.unwrapped_layout));
                     whole = whole.max(f32::from(layout.width));
                     let mut from = 0;
                     for part in line.text.split(' ') {
                         let to = from + part.len();
-                        let width = layout.x_for_index(to) - layout.x_for_index(from);
-                        word = word.max(f32::from(width));
+                        word = word.max(places.x(to) - places.x(from));
                         from = to + 1;
                     }
                 }

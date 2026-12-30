@@ -73,6 +73,34 @@ pub fn is_share(target: &str) -> bool {
 /// Links on one way, as Linux counts them.
 const LINKS_MAX: usize = 40;
 
+/// Whether the way to `path` below `root` goes over a network share or a device; `link` says where the link at a place leads,
+/// if there is one. Each part is looked at only when everything before it is known to be here: looking is asking.
+pub fn leads_away(root: &Path, path: &str, link: impl Fn(&Path) -> Option<PathBuf>) -> bool {
+    let mut here = root.to_owned();
+    let mut ahead: VecDeque<OsString> = path.split('/').map(OsString::from).collect();
+    let mut links = 0;
+    while let Some(part) = ahead.pop_front() {
+        match Path::new(&part).components().next() {
+            Some(Component::ParentDir) => _ = here.pop(),
+            // The beginning of a whole path takes the place of what is before it.
+            Some(Component::Prefix(_) | Component::RootDir) => here.push(part),
+            Some(Component::Normal(_)) => {
+                here.push(part);
+                let Some(target) = link(&here) else { continue };
+                links += 1;
+                if links > LINKS_MAX || is_share(&target.to_string_lossy()) {
+                    return true;
+                }
+                here.pop();
+                let parts = target.components().rev();
+                parts.for_each(|part| ahead.push_front(part.as_os_str().to_owned()));
+            }
+            Some(Component::CurDir) | None => {}
+        }
+    }
+    false
+}
+
 /// The way to a path below the root, part by part, with the links on it followed by what they say.
 #[derive(Debug)]
 pub struct Way {
@@ -219,6 +247,40 @@ mod tests {
         for target in [r"\\?\C:\x", r"C:\x", "../x", "/home/x"] {
             assert!(!is_share(target), "{target}");
         }
+    }
+
+    /// Every link is followed to where it leads, and nothing behind a share is looked at.
+    #[test]
+    fn a_share_is_found_behind_any_number_of_links() {
+        let root = Path::new("/w");
+        let away = |path: &str, links: &[(&str, &str)]| {
+            let link = |at: &Path| {
+                assert!(!is_share(&at.to_string_lossy()), "{at:?} was asked for");
+                let found = links.iter().find(|(link, _)| Path::new(link) == at);
+                found.map(|(_, target)| PathBuf::from(target))
+            };
+            leads_away(root, path, link)
+        };
+        let share = "//server/share/x";
+        for (path, links, is) in [
+            ("a/b", &[][..], false),
+            ("a", &[("/w/a", share)], true),
+            ("a/b", &[("/w/a", share)], true),
+            ("a", &[("/w/a", "b"), ("/w/b", share)], true),
+            ("a", &[("/w/a", "c/../b"), ("/w/b", "/d"), ("/d", share)], true),
+            ("a/x", &[("/w/a", "/d"), ("/d/x", "../e"), ("/e", share)], true),
+            ("a/x", &[("/w/a", "/d"), ("/d/x", "../e"), ("/w/e", share)], false),
+            ("a", &[("/w/a", "b"), ("/w/b", "/d/e")], false),
+            ("a", &[("/w/a", "b"), ("/w/b", "a")], true),
+        ] {
+            assert_eq!(away(path, links), is, "{path} {links:?}");
+        }
+        // As many as Linux follows, and one more.
+        let chain = |links: usize| {
+            let next = |at: &Path| at.file_name()?.to_str()?.parse::<usize>().ok().filter(|at| *at < links);
+            leads_away(root, "0", |at| next(at).map(|at| PathBuf::from((at + 1).to_string())))
+        };
+        assert_eq!((chain(LINKS_MAX), chain(LINKS_MAX + 1)), (false, true));
     }
 
     /// Follows `links` on the way to `path`; `None` when one leads out.

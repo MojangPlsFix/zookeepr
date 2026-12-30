@@ -145,6 +145,8 @@ pub struct TerminalView {
     link_press: Option<Option<Placed>>,
     /// The host paints something over this view ([`TerminalView::set_floated`]).
     floated: bool,
+    /// How much wider the grid is than the view ([`TerminalView::set_hold`]).
+    hold_width: f32,
     /// The open find line.
     find: Option<find::FindLine>,
     /// How many px at the top of the view the find line covers, and at its bottom the button to the newest line.
@@ -341,6 +343,7 @@ impl TerminalView {
             files: files::Files::default(),
             link_press: None,
             floated: false,
+            hold_width: 0.0,
             find: None,
             covers: (0.0, 0.0),
             find_escape: false,

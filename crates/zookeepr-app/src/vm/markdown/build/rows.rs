@@ -22,14 +22,36 @@ impl Builder<'_> {
         }
     }
 
-    pub(super) fn open_cell(&mut self, align: Option<Align>) {
+    /// How much of what is gathered is of the cells of the row that is read.
+    pub(super) fn of_cells(&self) -> usize {
+        let last = self.table.as_ref().and_then(|table| table.cells.last());
+        // With the tab behind it.
+        last.map_or(0, |cell| cell.end as usize + 1)
+    }
+
+    /// What stands in no cell is no part of the row: it comes before it, as a browser has it before the table.
+    fn put_out(&mut self) -> Result<(), &'static str> {
+        let cells = self.of_cells();
+        let pictured = self.flow.pictures.last().is_some_and(|(at, _)| *at as usize >= cells);
+        if pictured || !self.flow.text[cells..].trim().is_empty() {
+            self.flush()?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn open_cell(&mut self, align: Option<Align>) -> Result<(), &'static str> {
         self.close_cell();
+        self.put_out()?;
         if let Some(table) = &mut self.table {
             if let Some(align) = align {
                 table.align(align);
             }
+            if table.cells.len() >= COLUMNS_MAX {
+                return Err(TOO_WIDE);
+            }
             table.open = Some(self.flow.text.len() as u32);
         }
+        Ok(())
     }
 
     pub(super) fn close_cell(&mut self) {
@@ -44,6 +66,9 @@ impl Builder<'_> {
 
     pub(super) fn close_row(&mut self) -> Result<(), &'static str> {
         self.close_cell();
+        if self.table.is_some() {
+            self.put_out()?;
+        }
         let Some(mut table) = self.table.take() else {
             return Ok(());
         };
@@ -56,7 +81,7 @@ impl Builder<'_> {
         if self.cells > CELLS_MAX {
             return Err(CELLS);
         }
-        if flow.text.len() > ROW_MAX || cells.len() > COLUMNS_MAX {
+        if flow.text.len() > ROW_MAX {
             return Err(TOO_WIDE);
         }
         let at = self.page.blocks.len();

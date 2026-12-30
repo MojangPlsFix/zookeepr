@@ -90,6 +90,8 @@ impl TableView {
             .filter(|_| self.table.rows() > 0);
         let first = self.hits.all().is_empty();
         self.hits.set(self.find(), self.hits.gone_to());
+        // The cell he was on the way to may be gone.
+        self.coming = self.coming.and(self.hits.gone_to());
         if first {
             self.coming = self.hits.seek((0, 0));
         }
@@ -248,8 +250,7 @@ impl TableView {
 
     fn find(&self) -> Vec<(usize, usize)> {
         let Some(needle) = &self.needle else { return Vec::new() };
-        let columns = self.table.columns.len();
-        let cells = (0..self.table.rows()).flat_map(|row| (0..columns).map(move |column| (row, column)));
+        let cells = (0..self.table.rows()).flat_map(|row| (0..self.table.count(row)).map(move |column| (row, column)));
         cells
             .filter(|(row, column)| !needle.find(self.table.cell(*row, *column)).is_empty())
             .collect()
@@ -343,7 +344,8 @@ impl TableView {
     }
 
     /// The text of the selection: of one cell its own, of more the cells with tabs between them, one row on each line, a
-    /// cell with a tab, a line break or a quote in quotes, as a spreadsheet pastes it.
+    /// cell with a tab, a line break or a quote in quotes, as a spreadsheet pastes it. A row ends with its own last cell:
+    /// one wide row makes no megabytes of tabs of all the others.
     pub fn copy(&self) -> Option<String> {
         let (rows, columns) = self.selected()?;
         if rows.len() == 1 && columns.len() == 1 {
@@ -355,7 +357,8 @@ impl TableView {
             if at > 0 {
                 copied.push('\n');
             }
-            for (at, column) in columns.clone().enumerate() {
+            let end = columns.end.min(self.table.count(row));
+            for (at, column) in (columns.start..end).enumerate() {
                 if at > 0 {
                     copied.push('\t');
                 }

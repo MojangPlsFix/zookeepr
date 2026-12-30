@@ -99,8 +99,8 @@ noscript strong { color: var(--fg-strong); font-weight: 500; }
 .meter.on .i { color: var(--fg-strong); }
 .meter.warn span { color: var(--blocked); }
 
-.panel { width: var(--panel-width); flex: none; overflow: hidden; border-right: 1px solid var(--line); }
-.panel .in { width: calc(var(--panel-width) - 1px); height: 100%; display: flex; flex-direction: column; }
+.panel { width: var(--panel-width); flex: none; overflow: hidden; border-right: 1px solid var(--line); display: flex; justify-content: flex-end; }
+.panel .in { width: calc(var(--panel-width) - 1px); flex: none; height: 100%; display: flex; flex-direction: column; }
 .phead { height: var(--panel-head-height); flex: none; border-bottom: 1px solid var(--line); display: flex; align-items: center; padding: 0 4px 0 12px; color: var(--fg-strong); font-weight: 500; }
 .frame .tool { width: var(--panel-tool); height: var(--panel-tool); display: grid; place-items: center; color: var(--muted); margin-left: auto; border-radius: var(--radius-max); }
 .filter { height: var(--panel-search-height); margin: 4px 12px 8px; display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--line); flex: none; }
@@ -202,6 +202,13 @@ noscript strong { color: var(--fg-strong); font-weight: 500; }
 .frame .say { height: var(--button-small-height); color: var(--fg); }
 .frame .say:hover { color: var(--fg-strong); background: none; }
 .body { position: relative; }
+/* A pane is on its way: what stands beside it is laid out for its end, and what closes the window stays in its corner. */
+.moving .body { overflow: hidden; }
+.moving .body > :not(.pill, .find) { width: var(--beside); }
+.moving:has(.side) .strip > .cap { visibility: hidden; }
+.moving .shead .cap { position: absolute; z-index: 1; top: 0; right: 0; background: var(--bg); }
+.moving .shead .cap:nth-last-child(2) { right: 40px; }
+.moving .shead .cap:nth-last-child(3) { right: 80px; }
 .pill { position: absolute; z-index: 2; top: 8px; left: 50%; transform: translateX(-50%); padding: 4px 8px; background: var(--bg); border: 1px solid var(--line-strong); border-radius: var(--radius-max); }
 .bar { height: var(--files-bar); flex: none; display: flex; align-items: center; gap: 8px; padding: 0 8px 0 12px; border-bottom: 1px solid var(--line); white-space: nowrap; overflow: hidden; }
 .bar b, .file b { color: var(--fg-strong); font-weight: 500; }

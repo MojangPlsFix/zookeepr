@@ -130,7 +130,7 @@ impl RootView {
             agent_notices: Vec::new(),
             passing: None,
             full_screen: false,
-            panel_slide: None,
+            panes: Default::default(),
             leaving: Vec::new(),
             panel_room: Some(crate::vm::panel::MAX_WIDTH),
             releases: Default::default(),

@@ -2,6 +2,7 @@
 //! under headers that stay at the top while their file is read. The place, the selection and what is asked for are
 //! `vm/files/view.rs`'s; [`super::code`] paints the lines.
 
+use std::borrow::BorrowMut;
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -22,6 +23,7 @@ use super::rows::{chevron, comment_mark, counts, letter, name, plain};
 use crate::icons::Icon;
 use crate::ui::clipboard;
 use crate::ui::fonts::ui_font;
+use crate::ui::guard::{caught, held};
 use crate::ui::icons::icon;
 use crate::ui::root::UiZoom;
 use crate::ui::scrollbar::{Scrolled, scrollbar};
@@ -70,6 +72,11 @@ const FOLD_KEY: &str = "f";
 const WRITE: &str = "Comment for the agent";
 const CANNOT_SHOW: &str = "This picture cannot be shown";
 
+/// What stands in the middle of the page and is fitted to its width.
+fn in_the_middle(look: Look) -> bool {
+    matches!(look, Look::Text | Look::Drawing | Look::Pages)
+}
+
 /// Where the code is and how far it is scrolled, for its scrollbar.
 #[derive(Clone, Default)]
 struct Scroll(Rc<Cell<Scrolling>>);
@@ -106,6 +113,34 @@ impl Scrolled for Scroll {
     }
 }
 
+/// [`Scroll`] for the scrollbar: at the edge of the page, also while what is scrolled is laid out `hold` px wider.
+#[derive(Clone)]
+struct AtEdge {
+    scroll: Scroll,
+    hold: f32,
+}
+
+impl Scrolled for AtEdge {
+    fn viewport(&self) -> Bounds<Pixels> {
+        let mut at = self.scroll.viewport();
+        at.origin.x += px(self.hold / 2.0);
+        at.size.width -= px(self.hold);
+        at
+    }
+
+    fn max(&self) -> f32 {
+        self.scroll.max()
+    }
+
+    fn offset(&self) -> f32 {
+        self.scroll.offset()
+    }
+
+    fn scroll_to(&self, offset: f32) {
+        self.scroll.scroll_to(offset);
+    }
+}
+
 pub struct FilesPage {
     hub: Entity<Hub>,
     focus: FocusHandle,
@@ -121,6 +156,8 @@ pub struct FilesPage {
     pointer: Option<Point<Pixels>>,
     /// Something is open over the page.
     pub covered: bool,
+    /// How much wider than the page its lines are wrapped and its pictures fitted, while a side pane is on its way.
+    pub hold: f32,
     /// The lines a comment is to be on, while the pointer chooses them.
     lining: Option<Lining>,
     /// Where comments are written, and for which box.
@@ -139,6 +176,24 @@ pub struct FilesPage {
     zooming: WheelZoom,
     /// The open find line.
     find: Option<finding::Finding>,
+}
+
+/// Runs `act`, which lays out or draws what is on the page. Where it panics nothing stands there in this frame, and something
+/// simpler from the next one on ([`crate::vm::files::state::Files::broke`]).
+fn guarded<C: BorrowMut<App>, R>(
+    hub: &Entity<Hub>,
+    window: &mut Window,
+    cx: &mut C,
+    act: impl FnOnce(&mut Window, &mut C) -> R,
+) -> Option<R> {
+    let done = caught(|| act(window, cx));
+    if done.is_none() {
+        let hub = hub.clone();
+        cx.borrow_mut().defer(move |cx| {
+            hub.update(cx, |hub, cx| hub.act(cx, |files, _| files.broke()));
+        });
+    }
+    done
 }
 
 /// A file may stand in two groups.
@@ -187,6 +242,7 @@ impl FilesPage {
             measure: None,
             pointer: None,
             covered: false,
+            hold: 0.0,
             lining: None,
             field,
             boxed: None,
@@ -490,7 +546,10 @@ impl FilesPage {
     fn body(&mut self, size: Size<Pixels>, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let (width, height) = (f32::from(size.width), f32::from(size.height));
         let changes = self.hub.read(cx).files().page() == Some(&Page::Changes);
-        self.fits = width >= look::SPLIT_MIN;
+        // The columns of code follow the edge of a pane, as nothing in them is wrapped. What is wrapped or drawn to fit has
+        // the width it will have, and stands in the middle of the page as before.
+        let (hold, laid) = (self.hold, width + self.hold);
+        self.fits = laid >= look::SPLIT_MIN;
         let split = changes && self.split && self.fits;
         let Some(cell) = CellMetrics::terminal(self.font, self.zoom, window.scale_factor()) else {
             return div().into_any_element();
@@ -507,12 +566,25 @@ impl FilesPage {
         };
         self.measure = Some(m);
         let instead = self.instead(cx).or_else(|| self.said_line(&m, metrics.note, zoom, cx));
-        let body = |this: &mut Self, height: f32, window: &mut Window, cx: &mut Context<Self>| match look {
-            Look::Code => this.code(&m, metrics, height, moved, window, cx),
-            Look::Text => this.read_text((width, height), &cell, moved, window, cx),
-            Look::Drawing => this.drawing((width, height), window, cx),
-            Look::Pages => this.papers((width, height), moved, window, cx),
-            Look::Table => this.table((width, height), &m, moved, window, cx),
+        let hub = self.hub.clone();
+        let body = |this: &mut Self, height: f32, window: &mut Window, cx: &mut Context<Self>| {
+            let drawn = guarded(&hub, window, cx, |window, cx| match look {
+                Look::Code => this.code(&m, metrics, height, moved, window, cx),
+                Look::Text => this.read_text((laid, height), &cell, moved, window, cx),
+                Look::Drawing => this.drawing((laid, height), window, cx),
+                Look::Pages => this.papers((laid, height), moved, window, cx),
+                Look::Table => this.table((width, height), &m, moved, window, cx),
+            });
+            drawn.unwrap_or_else(|| div().into_any_element())
+        };
+        let body = |this: &mut Self, height: f32, window: &mut Window, cx: &mut Context<Self>| {
+            let shown = body(this, height, window, cx);
+            if hold == 0.0 || !in_the_middle(look) {
+                return shown;
+            }
+            let middle = div().absolute().top_0().bottom_0().left(px(-hold / 2.0)).w(px(laid));
+            let place = div().relative().size_full().overflow_hidden();
+            place.child(middle.child(shown)).into_any_element()
         };
         let Some((over, open)) = self.loose_box(instead.is_some(), height, &m, window, cx) else {
             return instead.unwrap_or_else(|| body(self, height, window, cx));
@@ -550,7 +622,7 @@ impl FilesPage {
         let changes = self.hub.read(cx).files().page() == Some(&Page::Changes);
         let split = m.split;
         // The size decides which diffs are near: they are asked for right after.
-        self.hub.update(cx, |hub, cx| {
+        held(&self.hub, cx, |hub, cx| {
             hub.lay_out(cx, |view| {
                 view.set_size(metrics, height);
                 view.set_split(split);
@@ -561,7 +633,7 @@ impl FilesPage {
             });
         });
         self.measure_comments(m, window, cx);
-        self.measure_compared(if m.split { 2.0 * m.column } else { m.column }, window, cx);
+        self.measure_compared(m.whole() + self.hold, window, cx);
         let cx = &*cx;
         let files = self.hub.read(cx).files();
         let Some(view) = files.view() else {
@@ -612,8 +684,7 @@ impl FilesPage {
     }
 
     fn canvas(&self, pieces: Vec<Piece>, left: f32, m: Measure, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let scroll = self.scroll.clone();
-        let page = cx.entity();
+        let (scroll, page, hub) = (self.scroll.clone(), cx.entity(), self.hub.clone());
         let code = canvas(
             move |bounds, _, _| {
                 let now = scroll.0.get();
@@ -623,7 +694,9 @@ impl FilesPage {
                 });
             },
             move |bounds, (), window, cx| {
-                code::paint(&pieces, bounds, left, &m, window, cx);
+                guarded(&hub, window, cx, |window, cx| {
+                    code::paint(&pieces, bounds, left, &m, window, cx);
+                });
                 // Heard in the whole window: the pointer may leave the code with the button down, and the buttons over the
                 // code stay while it is on them. A press and its release can come before the next frame.
                 let (moved, up, left) = (page.clone(), page.clone(), page);
@@ -686,6 +759,10 @@ impl Render for FilesPage {
             container_query(move |size, window, cx| page.update(cx, |page, cx| page.body(size, window, cx)))
                 .into_any_element()
         });
+        let at_edge = AtEdge {
+            scroll: self.scroll.clone(),
+            hold: if in_the_middle(self.look(cx)) { self.hold } else { 0.0 },
+        };
         let page = div()
             .id("page")
             .role(Role::Document)
@@ -705,7 +782,7 @@ impl Render for FilesPage {
                     .min_h_0()
                     .w_full()
                     .child(body)
-                    .children((!pictured).then(|| scrollbar("page.scrollbar", &self.scroll)))
+                    .children((!pictured).then(|| scrollbar("page.scrollbar", &at_edge)))
                     .children(self.find_line(window, cx)),
             );
         ui_focus_id(page, "page", focused)

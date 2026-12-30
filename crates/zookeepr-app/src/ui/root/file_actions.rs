@@ -8,6 +8,7 @@ use super::{RootView, Session};
 use crate::ui::file_manager::{self, OpenFile};
 use crate::ui::files::hub::Hub;
 use crate::ui::files::page;
+use crate::ui::motion;
 use crate::vm::files::state::{Page, Side};
 use crate::vm::files::{ask, changes, tree};
 use crate::vm::find::{self, EDIT_FIND};
@@ -345,6 +346,7 @@ impl RootView {
         let focused = self.files.list.read(cx).is_focused(window, cx);
         self.files.resize.cancel();
         self.ui.files.visible = !self.ui.files.visible;
+        self.panes.files.turn(self.ui.files.visible, motion::moves(cx));
         self.changed(cx);
         self.sync_files(window, cx);
         if focused && !self.ui.files.visible {

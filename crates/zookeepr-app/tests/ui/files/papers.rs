@@ -201,6 +201,18 @@ fn he_stays_on_his_page_when_the_file_is_built_again() {
     assert_eq!(place(&mut repo.app).0, 2);
 }
 
+/// AC-FILES-73: read while it was half written it is broken, and shown as soon as it is whole.
+#[test]
+fn a_pdf_that_is_whole_again_is_shown() {
+    let mut repo = with(&[("report.pdf", &REPORT[..200])]);
+    open(&mut repo, "report.pdf");
+    assert!(hub(&mut repo.app, |hub| hub.files().paper_failed()));
+    write(&repo, &[("report.pdf", REPORT)]);
+    open(&mut repo, "report.pdf");
+    repo.wait("its pages", |a| place(a) == (1, 3));
+    assert!(repo.app.driver.layout().has_id("page.sheet:1"));
+}
+
 /// AC-FILES-74: one that cannot be shown says why in one line, with the way to its own program, and the next one is shown.
 #[test]
 fn a_pdf_that_cannot_be_shown_says_why() {

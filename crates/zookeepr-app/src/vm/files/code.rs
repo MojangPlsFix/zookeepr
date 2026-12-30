@@ -8,7 +8,7 @@ use zookeepr_proto::files::LineKind;
 use super::doc::Doc;
 use super::{tree, words};
 use crate::vm::ansi::{self, Style};
-use crate::vm::syntax::{CODE_MAX, Ink, LINE_MAX, Syntax};
+use crate::vm::syntax::{CODE_MAX, Ink, LINE_MAX, Syntax, weight};
 
 /// Spans of each line, one after another.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -116,7 +116,7 @@ fn changed_words(doc: &Doc) -> Vec<Vec<(Range<u32>, ())>> {
 /// must not colour the other.
 fn inks(path: &str, doc: &Doc) -> Vec<Vec<(Range<u32>, Ink)>> {
     let mut lines = vec![Vec::new(); doc.lines.len()];
-    let size: usize = (0..doc.lines.len() as u32).map(|line| doc.text(line).len()).sum();
+    let size: usize = (0..doc.lines.len() as u32).map(|line| weight(doc.text(line))).sum();
     let Some(syntax) = Syntax::of_file(tree::name(path)).filter(|_| size <= CODE_MAX) else {
         return lines;
     };
@@ -235,6 +235,14 @@ mod tests {
         let words = |line| dress.words(line).cloned().collect::<Vec<_>>();
         assert_eq!((words(0).len(), words(1).len(), words(2).len()), (1, 1, 0));
         assert_eq!(words(1)[0], 12..16);
+    }
+
+    /// Each line is begun anew: a file of nothing but line ends takes minutes.
+    #[test]
+    fn a_file_of_very_many_lines_stays_plain() {
+        let of = |lines: usize| Dress::of("a.rs", &Doc::plain(&"1\n".repeat(lines), false));
+        assert!(!of(10).inks(0).is_empty());
+        assert!(of(CODE_MAX / 16 + 1).inks(0).is_empty());
     }
 
     #[test]

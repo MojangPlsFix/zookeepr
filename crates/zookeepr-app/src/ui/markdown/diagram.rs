@@ -36,7 +36,7 @@ impl Shaper<'_> {
                 let snap = |length: f32| (length * device).round() / device;
                 let (wide, high) = (snap(whole * part), snap(self.px(size.1) * part));
                 let x = snap(place.x + shift(place.align, wide.min(place.width), place.width));
-                self.wanted.push((name, Some(wide)));
+                self.want_diagram(name, Some(wide));
                 if first {
                     self.ready += 1;
                     laid.pictures.push(Placed {
@@ -56,11 +56,11 @@ impl Shaper<'_> {
                 }
             }
             Shown::Waiting => {
-                self.wanted.push((name, None));
+                self.want_diagram(name, None);
                 if first { base.line } else { 0.0 }
             }
             Shown::Missing => {
-                self.wanted.push((name, None));
+                self.want_diagram(name, None);
                 self.code(laid, at, block, place)
             }
         };
@@ -75,6 +75,13 @@ impl Shaper<'_> {
             height += high;
         }
         height
+    }
+
+    /// Once for all the blocks it has.
+    fn want_diagram(&mut self, name: Named, width: Option<f32>) {
+        if self.wanted.last().is_none_or(|(last, _)| *last != name) {
+            self.wanted.push((name, width));
+        }
     }
 
     /// The ends of the text of `diagram`.
@@ -109,18 +116,7 @@ impl Shaper<'_> {
         );
         let mut y = place.y;
         for shaped in shaped.unwrap_or_default() {
-            let line = Line {
-                start: 0,
-                len: 0,
-                x: place.x,
-                y,
-                width: place.width,
-                align: Align::Left,
-                row: base.line,
-                shaped,
-                drawn: None,
-                foreign: true,
-            };
+            let line = Line::beside(shaped, (place.x, y), place.width, base.line, Align::Left);
             y += line.height();
             laid.marks.push(line);
         }

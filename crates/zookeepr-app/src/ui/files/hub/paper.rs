@@ -139,7 +139,7 @@ impl Hub {
     /// [`Files::at_rest`], and everything of a PDF that is in sight is drawn.
     #[cfg(feature = "ui-test")]
     pub fn at_rest(&self) -> bool {
-        let done = self.files.paper_failed() || (self.paper.reader.is_some() && self.paper.next(true).is_none());
+        let done = self.paper.reader.is_some() && self.paper.next(true).is_none();
         self.files.at_rest() && (self.files.paper_data().is_none() || done)
     }
 
@@ -189,7 +189,6 @@ impl Hub {
         };
         let turn = paper.turn;
         match paper.reader.take() {
-            None if self.files.paper_failed() => {}
             None => {
                 let stop = paper.stop.clone();
                 paper.busy = true;

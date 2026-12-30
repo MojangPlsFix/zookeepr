@@ -222,8 +222,7 @@ impl FilesPage {
                         notes.extend(self.comment(files, remark, y, m, window, cx));
                     }
                     Row::Pictures => {
-                        let width = if m.split { 2.0 * m.column } else { m.column };
-                        notes.push(self.compared(block, y, width, view.metrics().note, cx));
+                        notes.push(self.compared(block, y, m.whole(), view.metrics().note, cx));
                     }
                     Row::Line(_) | Row::Both(..) => {}
                 }

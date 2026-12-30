@@ -226,6 +226,11 @@ impl Doc {
             Side::Old => line.old,
             Side::New => line.new,
         };
+        // Of a whole file it is where its number says.
+        let own = (number as usize).checked_sub(1);
+        if let Some(own) = own.filter(|own| self.lines.get(*own).is_some_and(|line| of(line) == number)) {
+            return Some(own as u32);
+        }
         let found = self.lines.iter().rposition(|line| (1..=number).contains(&of(line)));
         found.map(|at| at as u32)
     }

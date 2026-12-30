@@ -336,7 +336,7 @@ impl<'a> Builder<'a> {
             Tag::TableHead | Tag::TableRow | Tag::TableCell if self.nested => self.text(" "),
             Tag::TableHead => self.open_row(true),
             Tag::TableRow => self.open_row(false),
-            Tag::TableCell => self.open_cell(None),
+            Tag::TableCell => self.open_cell(None)?,
             Tag::Emphasis => self.flow.open.italic += 1,
             Tag::Strong => self.flow.open.bold += 1,
             Tag::Strikethrough => self.flow.open.strike += 1,
@@ -580,7 +580,15 @@ impl<'a> Builder<'a> {
             }
             return Ok(());
         }
-        let flow = self.flow.take();
+        let flow = match self.of_cells() {
+            0 => self.flow.take(),
+            // The text of the cells before stays: it is of their row.
+            cells => {
+                let mut between = self.flow.split(cells);
+                (self.flow.open, self.flow.links) = Default::default();
+                between.take()
+            }
+        };
         (self.raised, self.lowered, self.silent) = (0, 0, None);
         if flow.is_empty() {
             return Ok(());

@@ -472,7 +472,7 @@ impl Render for HandleOnly {
             .track_focus(&self.focus)
             .size_full()
             .relative()
-            .child(panel::resize_handle(220, |_, _, _| {}))
+            .child(panel::resize_handle(220.0, |_, _, _| {}))
     }
 }
 

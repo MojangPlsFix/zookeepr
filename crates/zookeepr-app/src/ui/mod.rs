@@ -23,6 +23,7 @@ pub mod find_line;
 pub mod fixture;
 pub mod fonts;
 pub mod grid_paint;
+pub mod guard;
 pub mod icon_picker;
 pub mod icons;
 pub mod markdown;

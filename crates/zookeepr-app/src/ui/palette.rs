@@ -569,7 +569,7 @@ impl Render for PaletteView {
             .children(list)
             .child(scrollbar("palette.scrollbar", &self.scroll))
             .hairline_frame(theme::LINE_STRONG, window);
-        let panel = self.slides.place(panel, cx);
+        let panel = self.slides.place(panel, window, cx);
 
         div()
             .absolute()

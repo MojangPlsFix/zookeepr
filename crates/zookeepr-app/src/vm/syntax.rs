@@ -12,8 +12,13 @@ pub(crate) use langs::samples;
 
 /// A line longer than this stays plain: one of a minified file can take seconds.
 pub const LINE_MAX: usize = 1_000;
-/// More code than this is better left plain.
+/// More code than this is better left plain, by the [`weight`] of its lines.
 pub const CODE_MAX: usize = 1 << 20;
+
+/// The bytes that line `text` counts for: each is begun anew, so that a million empty ones take minutes.
+pub fn weight(text: &str) -> usize {
+    text.len().max(16)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ink {

@@ -251,3 +251,19 @@ fn a_text_that_comes_later_is_looked_through() {
         "{at:?}"
     );
 }
+
+/// Of a line of code only the beginning is drawn, so what is found behind that is counted and not marked.
+#[test]
+fn what_is_found_in_a_line_of_megabytes_is_marked_where_it_is_drawn() {
+    let long = "e".repeat(100_000);
+    let mut view = View::default();
+    let text = format!("e\n\n```\n{long}\nb e\n{long}\n```\n");
+    view.read(Arc::new(markdown::read(&text, &|| false).expect("read")));
+    view.look_for(Needle::new("e").as_ref());
+    assert_eq!(view.hits().all().len(), 200_002);
+    let (found, gone) = view.found(1);
+    assert_eq!((found.len(), gone), (2 * BYTES_MAX + 1, None));
+    assert!(found.contains(&(100_003..100_004)), "the line between them");
+    let (found, gone) = view.found(0);
+    assert_eq!((found.len(), gone), (1, Some(0..1)));
+}

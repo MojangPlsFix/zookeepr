@@ -100,12 +100,19 @@ impl TerminalView {
         Some(cells)
     }
 
+    /// The grid is fitted as if the view were `width` px wider, and cut by whoever holds the view: a side pane is on its way.
+    pub fn set_hold(&mut self, width: f32) {
+        self.hold_width = width;
+    }
+
     /// Fits the mirror to `bounds` and, when visible, paints it.
     pub(super) fn paint(&mut self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let scale = window.scale_factor();
         let Some(c) = self.cells_at(scale) else { return };
+        // On whole pixels, as the bounds are: every frame of a way comes to the same.
+        let width = ((f32::from(bounds.size.width) + self.hold_width) * scale).round() / scale;
         let grid = terminal_input::grid_size(
-            (f32::from(bounds.size.width), f32::from(bounds.size.height)),
+            (width, f32::from(bounds.size.height)),
             (grid_paint::PADDING_X, grid_paint::PADDING_Y),
             (f32::from(c.grid.cell.width), f32::from(c.grid.cell.height)),
         );
