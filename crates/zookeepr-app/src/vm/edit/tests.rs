@@ -101,7 +101,7 @@ fn ac_modal_03_04_edit_project_shows_title_name_path_icon_and_colour() {
     assert_eq!((edit.error(), edit.hex_error()), (None, None));
     assert!(matches!(edit.kind(), Kind::Project { id, name } if id == "p_1" && name == "zookeepr"));
     // An alias is the name shown; a custom colour opens the picker; an unknown glyph name is the folder.
-    let p = project(json!({"alias": "Zoo", "icon": {"nf": "dev-rust"}, "color": "#7FB4CA"}));
+    let p = project(json!({"alias": "Zoo", "icon": {"nf": "dev-no_such_glyph"}, "color": "#7FB4CA"}));
     let edit = Edit::project(&p, String::new(), curated(), SWATCHES);
     assert_eq!(edit.initial_name(), "Zoo");
     assert_eq!(edit.icon(), &IconPick::Folder);

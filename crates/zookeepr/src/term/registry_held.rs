@@ -81,6 +81,12 @@ impl Terminals {
         {
             tracing::warn!(terminal = %id, error = %err.message, "cannot update an adopted terminal's record");
         }
+        // A command's tab that came back holds a shell: it is one, whatever its record keeps to say the command again.
+        let shell = match &rec.kind {
+            TermKind::Shell => true,
+            TermKind::Command { argv } => !launches(argv, &rec.argv),
+            TermKind::Agent { .. } | TermKind::Unknown => false,
+        };
         let (program, harness) = match &rec.kind {
             TermKind::Agent { harness, .. } => (harness.clone(), Some(harness.clone())),
             _ => {
@@ -89,7 +95,7 @@ impl Terminals {
                     program_name(&argv),
                     match &rec.typed_agent {
                         Some(typed) => Some(typed.harness.clone()),
-                        None if rec.kind == TermKind::Shell => still_in_front(&rec.status, || {
+                        None if shell => still_in_front(&rec.status, || {
                             pty::foreground_of(held.pid, Path::new(PROC), &Processes::default()).ok()
                         }),
                         None => None,
@@ -99,7 +105,7 @@ impl Terminals {
         };
         // A shell adopted without its hand-typed agent runs no harness its status may still name (a
         // record from before the prompt's return cleared it): that status goes (Agent decisions 2026-12-20).
-        if rec.kind == TermKind::Shell
+        if shell
             && report::settle(&mut rec.status, false, harness.as_deref(), self.host.wall_ms())
             && let Err(err) = self
                 .records
@@ -116,9 +122,9 @@ impl Terminals {
             cwd: rec.last_cwd.as_ref().unwrap_or(&rec.start_cwd).0.clone(),
             worktree: rec.worktree.0.clone(),
             kind: match rec.kind {
-                TermKind::Shell => TerminalKind::Shell,
-                TermKind::Agent { .. } | TermKind::Command { .. } => TerminalKind::Command,
                 TermKind::Unknown => TerminalKind::Unknown,
+                _ if shell => TerminalKind::Shell,
+                _ => TerminalKind::Command,
             },
             harness,
             exit: None,
@@ -305,4 +311,15 @@ impl Terminals {
         let entry = self.find(&id).ok()?;
         entry.session.handover_screen()
     }
+}
+
+/// Whether `launched` is `command` as it was started: its program, found on `PATH`, with its arguments.
+fn launches(command: &[String], launched: &[String]) -> bool {
+    let stem = |argv: &[String]| {
+        let file = argv.first().and_then(|program| Path::new(program).file_stem());
+        file.map(|stem| stem.to_string_lossy().to_lowercase())
+    };
+    command.len() == launched.len()
+        && command.iter().skip(1).eq(launched.iter().skip(1))
+        && stem(command) == stem(launched)
 }
