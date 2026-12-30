@@ -17,6 +17,8 @@ const ORIGIN: Mode = Mode::dec(6);
 pub enum Keep {
     /// The prompt a shell marked with what is typed there, else the cursor's line, and all below.
     Prompt,
+    /// What is typed at a shell's prompt, from the row it begins in, else the row of the cursor; and all below.
+    Typed,
     /// The row of the cursor and nothing else, at the top: what ConPTY keeps of its own.
     CursorRow,
     /// All of it: a program draws there and counts its rows.
@@ -60,13 +62,16 @@ impl Terminal {
         let (x, y) = self.cursor()?;
         let top = match keep {
             Keep::Prompt => self.line_top(y)?,
+            Keep::Typed => self.typed_top(y)?,
             _ => y,
         };
-        let mut bytes = String::from(HISTORY);
+        let mut bytes = String::new();
         if top > 0 {
-            // Lines deleted do not go into the history, as scrolled ones would.
-            bytes.push_str(&format!("\x1b[H\x1b[{top}M"));
+            // Scrolled into the history and deleted with it, they take along what someone selected in them. Deleted from the
+            // screen they would leave that to the rows that come in their place.
+            bytes.push_str(&format!("\x1b[{top}S"));
         }
+        bytes.push_str(HISTORY);
         if keep == Keep::CursorRow && self.size()?.1 > 1 {
             bytes.push_str("\x1b[2H\x1b[J");
         }
@@ -88,6 +93,34 @@ impl Terminal {
         }
         let top = prompt.unwrap_or(top).saturating_sub(history);
         Ok(u16::try_from(top).unwrap_or(y).min(y))
+    }
+
+    /// The first row of the screen with text typed at the prompt that the cursor stands in, in row `y`.
+    fn typed_top(&self, y: u16) -> Result<u16, Error> {
+        let history = u32::try_from(self.scrollback_rows()?).unwrap_or(u32::MAX);
+        let rows = Rows {
+            terminal: self.raw_terminal(),
+            cols: self.size()?.0,
+        };
+        let cursor = history.saturating_add(u32::from(y));
+        let prompt = self.prompt_top()?.map_or(cursor, |top| top.max(history));
+        let top = (prompt..=cursor).find(|&row| rows.typed(row)).unwrap_or(cursor);
+        Ok(u16::try_from(top - history).unwrap_or(y))
+    }
+
+    /// How many rows of the screen, from its top, reach to the end of what is typed and to the cursor.
+    pub fn typed_height(&self) -> Result<u16, Error> {
+        let history = u32::try_from(self.scrollback_rows()?).unwrap_or(u32::MAX);
+        let (cols, height) = self.size()?;
+        let rows = Rows {
+            terminal: self.raw_terminal(),
+            cols,
+        };
+        let cursor = self.cursor()?.1;
+        let last = (cursor..height)
+            .rev()
+            .find(|&y| rows.typed(history.saturating_add(u32::from(y))));
+        Ok(last.unwrap_or(cursor) + 1)
     }
 
     /// Whether the cursor can be moved and rows deleted without a trace: no margins, no origin, no colour that would fill

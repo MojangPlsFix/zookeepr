@@ -4,7 +4,7 @@ use std::io::Read as _;
 use std::process::{Child, Command, Stdio};
 
 use x11rb::connection::Connection as _;
-use x11rb::protocol::randr::{ConnectionExt as _, MonitorInfo};
+use x11rb::protocol::randr::{ConnectionExt as _, MonitorInfo, Rotation, SetConfig};
 use x11rb::protocol::xproto::{
     AtomEnum, BUTTON_PRESS_EVENT, BUTTON_RELEASE_EVENT, ConnectionExt as _, CreateWindowAux, MOTION_NOTIFY_EVENT,
     MapState, PropMode, Window, WindowClass,
@@ -24,7 +24,7 @@ pub struct Screen {
     pub x: RustConnection,
     pub root: Window,
     bus: FakeSessionBus,
-    display: String,
+    pub display: String,
     _server: Server,
 }
 
@@ -44,10 +44,20 @@ impl Screen {
 
     /// With the first of [`MONITORS`] alone, or both.
     pub fn with(monitors: &[Rect]) -> Result<Screen, String> {
+        Screen::on(&["-displayfd", "1"], monitors)
+    }
+
+    /// Both, on this number.
+    pub fn at(display: &str) -> Result<Screen, String> {
+        Screen::on(&[display, "-displayfd", "1"], &MONITORS)
+    }
+
+    fn on(number: &[&str], monitors: &[Rect]) -> Result<Screen, String> {
         let wide = monitors.iter().map(|monitor| monitor[2]).max().expect("a monitor");
         // As in `smoke_identity.rs`: the display's number comes on stdout.
         let started = Command::new("Xvfb")
-            .args(["-displayfd", "1", "-screen", "0", &format!("{wide}x800x24")])
+            .args(number)
+            .args(["-screen", "0", &format!("{wide}x800x24")])
             .args(["-nolisten", "tcp", "-nolisten", "unix"])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -140,6 +150,42 @@ impl Screen {
     pub fn atom(&self, name: &str) -> u32 {
         let asked = self.x.intern_atom(false, name.as_bytes()).expect("an atom");
         asked.reply().expect("an atom").atom
+    }
+
+    /// The second monitor is unplugged, as a desktop tells X11 of it: the screen is as large as what is left.
+    pub fn unplug(&self) {
+        let name = self.atom("zk-right");
+        let gone = self.x.randr_delete_monitor(self.root, name).expect("a monitor");
+        gone.check().expect("a monitor");
+        let work = [0, 0, MONITORS[0][2], WORK[3]].map(|v| v.cast_unsigned());
+        let (mode, name, kind) = (PropMode::REPLACE, self.atom("_NET_WORKAREA"), AtomEnum::CARDINAL);
+        let set = self.x.change_property32(mode, self.root, name, kind, &work);
+        set.expect("the work area").check().expect("the work area");
+        let all = self
+            .x
+            .randr_get_screen_resources(self.root)
+            .expect("ask")
+            .reply()
+            .expect("the screen");
+        // A screen gets smaller only while no monitor of the server's own reaches beyond.
+        let (crtc, time) = (all.crtcs[0], x11rb::CURRENT_TIME);
+        let off = self
+            .x
+            .randr_set_crtc_config(crtc, time, time, 0, 0, 0, Rotation::ROTATE0, &[]);
+        let off = off.expect("the monitor").reply().expect("the monitor");
+        assert_eq!(off.status, SetConfig::SUCCESS);
+        let sized = self.x.randr_set_screen_size(self.root, 1_280, 800, 338, 211);
+        sized.expect("the screen").check().expect("the screen");
+    }
+
+    /// The app's own window, larger than those GPUI has for itself.
+    pub fn shown(&self) -> Option<Window> {
+        let tree = self.x.query_tree(self.root).expect("ask").reply().expect("the tree");
+        tree.children.into_iter().find(|window| {
+            let is = self.x.get_window_attributes(*window).expect("ask").reply();
+            let [left, _, right, _] = self.rect(*window);
+            right - left > 400 && is.is_ok_and(|is| !is.override_redirect && is.map_state == MapState::VIEWABLE)
+        })
     }
 
     pub fn env(&self) -> Vec<(String, String)> {

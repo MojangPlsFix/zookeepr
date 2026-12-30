@@ -240,6 +240,37 @@ mod tests {
     }
 
     #[test]
+    fn a_tab_that_only_begins_is_none_of_the_cores() {
+        // AC-TABS-14: `c`, one that begins, and `d` in front.
+        let mut input = StripInput::new(Chrome::LinuxServer);
+        let begins = format!("{PENDING_PREFIX}0:1");
+        input.tabs = ["c", &begins, "d"]
+            .map(|id| TabInput {
+                id: id.to_owned(),
+                harness: Harness::Shell,
+                name: id.to_owned(),
+                osc_title: None,
+                user_title: None,
+                status: None,
+                msg: None,
+                pinned: false,
+                style: Default::default(),
+            })
+            .to_vec();
+        input.active = Some("d".to_owned());
+        let (mut sent, mut strip) = (Sent::default(), TabStrip::new(input));
+        assert_eq!(strip.move_active(Move::Left, &mut sent), Some(Moved::Page));
+        assert!(sent.0.is_empty(), "the core has it behind `c` still");
+        assert_eq!(strip.move_active(Move::Left, &mut sent), Some(Moved::Order));
+        assert_eq!(sent.0, [("d".to_owned(), 0)]);
+        strip.set_title_widths(vec![60.0; 3]);
+        strip.begin_drag(&begins, 0.0);
+        strip.drag_to(-500.0);
+        assert!(!matches!(strip.end_drag(&mut sent), DragEnd::Moved(_)));
+        assert_eq!(sent.0.len(), 1);
+    }
+
+    #[test]
     fn the_page_moves_as_the_others_do() {
         // AC-FILES-06
         let (mut sent, mut strip) = (Sent::default(), strip(true));

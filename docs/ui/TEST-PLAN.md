@@ -570,6 +570,7 @@ Setup for all of them:
 5. While one stands, click into a program on the other screen. Expect: it stays. Let another agent ask. Expect: both stand on that screen, sharp at its scale. Click the desktop of the first screen and let a third one ask. Expect: all are where the pointer is. Move the taskbar to another edge. Expect: the next one is in the corner of what is free (AC-NOTIF-27). On Wayland they stay together where the first one came.
 6. Repeat step 1 in a full-screen game, a full-screen video, with a presentation running and with do not disturb on. Expect: nothing, then or later (AC-NOTIF-29).
 7. GNOME on Wayland: GNOME's own notification with zookeepr's sound, and Settings says so.
+8. While one stands: unplug its screen or let it sleep, change the resolution, connect by remote desktop. Expect: it stands in the corner of a screen that is there, at once or when one is back, and goes after what was left of 8 s (AC-NOTIF-27, 28).
 
 **MAN-LOGIN**
 1. Windows: turn `Start at login` on, confirm `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` has the zookeepr entry, sign out and back in. Expect: tray icon only, no window.

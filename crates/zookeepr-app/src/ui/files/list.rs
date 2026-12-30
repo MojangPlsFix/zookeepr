@@ -168,6 +168,11 @@ impl FilesList {
         cx.notify();
     }
 
+    /// Whether the keyboard is on a row, the one with the cursor.
+    pub fn on_rows(&self, window: &Window) -> bool {
+        self.focus.is_focused(window)
+    }
+
     /// Whether he writes in the field that finds a file.
     pub fn is_finding(&self, window: &Window, cx: &App) -> bool {
         self.find.focus_handle(cx).is_focused(window)

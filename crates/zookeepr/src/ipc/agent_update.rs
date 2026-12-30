@@ -14,7 +14,7 @@ use zookeepr_proto::update::{
     VersionsParams,
 };
 
-use super::resumer::returning;
+use super::resumer::{refusal, returning};
 use super::server::Shared;
 use crate::agent::harness::{Harness, Updates, supported};
 use crate::agent::update::gate::Updating;
@@ -80,7 +80,8 @@ pub(super) fn in_terminals(shared: &Shared, harness: Harness) -> Vec<RunningIn> 
     running(harness, &terminals, &reported, &|info| {
         let mut back = returning.iter();
         let back = back.find(|(id, of, _)| *id == info.id && *of == harness);
-        session(info, back.map(|(.., back)| *back))
+        let limited = || record(&info.id).is_some_and(|rec| refusal(shared, rec).is_some());
+        session(info, back.map(|(.., back)| *back), back.is_none() && limited())
     })
 }
 

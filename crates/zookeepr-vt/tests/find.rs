@@ -395,3 +395,31 @@ fn the_line_whose_command_began_is_read_from_the_screen() {
     t.write(b"\x1b[?1049h");
     assert_eq!(read(&t, 99), None, "a program draws");
 }
+
+/// A view that stands between two rows shows a part of one more: its matches count too, wherever it stands.
+#[test]
+fn the_row_below_the_viewport_is_searched_with_it() {
+    // Wide, so that a page holds few rows.
+    let mut t = term(200, 5);
+    let rows = 800;
+    for n in 0..rows {
+        t.write(format!("row {n}\r\n").as_bytes());
+    }
+    t.find("row").unwrap();
+    while t.find_step().unwrap() {}
+    for top in 0..rows - 5 {
+        t.scroll_viewport(Scroll::Row(top)).unwrap();
+        let whole = t.found().unwrap().unwrap().matches.len();
+        let found = t.found_in_view(true).unwrap().unwrap();
+        let starts: Vec<u16> = found.matches.iter().map(|m| m.start.1).collect();
+        assert_eq!((whole, starts), (5, vec![0, 1, 2, 3, 4, 5]), "from row {top}");
+        assert_eq!(found.total, rows);
+        assert_eq!(t.scrollbar().unwrap().offset, top as u64);
+    }
+    t.scroll_viewport(Scroll::Bottom).unwrap();
+    assert_eq!(
+        t.found_in_view(true).unwrap().unwrap().matches.len(),
+        4,
+        "nothing is below"
+    );
+}

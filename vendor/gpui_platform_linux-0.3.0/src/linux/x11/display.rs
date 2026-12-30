@@ -1,6 +1,8 @@
 use anyhow::Context as _;
 use uuid::Uuid;
-use x11rb::{connection::Connection as _, xcb_ffi::XCBConnection};
+use x11rb::{
+    connection::Connection as _, protocol::xproto::ConnectionExt as _, xcb_ffi::XCBConnection,
+};
 
 use gpui::{Bounds, DisplayId, Pixels, PlatformDisplay, Size, px};
 
@@ -22,13 +24,22 @@ impl X11Display {
             .roots
             .get(x_screen_index)
             .with_context(|| format!("No screen found with index {x_screen_index}"))?;
+        // zookeepr patch: the setup has the size of when the app connected.
+        let (width, height) = xcb
+            .get_geometry(screen.root)
+            .ok()
+            .and_then(|asked| asked.reply().ok())
+            .map_or(
+                (screen.width_in_pixels, screen.height_in_pixels),
+                |now| (now.width, now.height),
+            );
         Ok(Self {
             x_screen_index,
             bounds: Bounds {
                 origin: Default::default(),
                 size: Size {
-                    width: px(screen.width_in_pixels as f32 / scale_factor),
-                    height: px(screen.height_in_pixels as f32 / scale_factor),
+                    width: px(width as f32 / scale_factor),
+                    height: px(height as f32 / scale_factor),
                 },
             },
             uuid: Uuid::from_bytes([0; 16]),

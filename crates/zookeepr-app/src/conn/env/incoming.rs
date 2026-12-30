@@ -419,14 +419,14 @@ impl EnvConn {
                     .into_iter()
                     .collect()
             }
-            Pending::CloseCheck { terminal, others } => {
+            Pending::CloseCheck(terminal) => {
                 let mut updates = self.set_terminals(value, now);
-                let checked = if others {
-                    Update::OthersChecked(terminal)
-                } else {
-                    Update::CloseChecked(terminal)
-                };
-                updates.push(checked);
+                updates.push(Update::CloseChecked(terminal));
+                updates
+            }
+            Pending::OthersCheck(beside) => {
+                let mut updates = self.set_terminals(value, now);
+                updates.push(Update::OthersChecked(beside));
                 updates
             }
             Pending::UsageRefresh => {

@@ -895,7 +895,11 @@ fn a_forgotten_environment_is_gone_from_the_state() {
         state.record_worktree(env, "p_00000001", "w_00000001");
     }
     state.command_told = vec!["ssh:a".into(), "ssh:b".into()];
+    state.pinned_order = vec!["ssh:a/t_1".into(), "ssh:b/t_1".into()];
+    state.last_used = vec!["env.select:ssh:b".into(), "env.select:ssh:a".into()];
     state.forget_env("ssh:b");
+    assert_eq!(state.pinned_order, ["ssh:a/t_1"]);
+    assert_eq!(state.last_used, ["env.select:ssh:a"]);
     assert_eq!(state.command_told, ["ssh:a"], "a server added again is told again");
     assert_eq!(state.env_order, ["ssh:a", "native"]);
     assert_eq!(state.selected_env.as_deref(), Some("ssh:a"), "another one was selected");

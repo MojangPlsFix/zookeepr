@@ -104,15 +104,41 @@ impl RootView {
         }
     }
 
-    /// The menu of a row (AC-TREE-12): what can be done with it now (the tree's cursor is on it).
+    /// The menu of a row (AC-TREE-12): what can be done with it now.
     fn open_row_actions(&mut self, key: &RowKey, window: &mut Window, cx: &mut Context<Self>) {
         let tree = self.projects.read(cx).tree();
-        let (worktrees, project) = (tree.has_worktrees(key), tree.project_of(key).map(str::to_owned));
+        let worktrees = tree.has_worktrees(key);
         let name = tree.name_of(key).to_owned();
+        let before = self.menu_row.replace(key.clone());
         let items = self.menu_items(row_actions(key, worktrees), cx);
+        self.menu_row = before;
         if self.open_menu(&name, items, 0, window, cx) {
-            self.menu_project = project;
+            self.menu_row = Some(key.clone());
         }
+    }
+
+    /// The row an action is about: the one whose menu it was chosen in, else the one the keyboard was on, where it is one
+    /// that `fits`, else `current`, what belongs to the current worktree. Never the row that was only clicked last.
+    pub(super) fn meant_row(&self, fits: impl Fn(&RowKey) -> bool, current: Option<RowKey>) -> Option<RowKey> {
+        match (&self.menu_row, &self.tree_row) {
+            (Some(row), _) => Some(row).filter(|row| fits(row)).cloned(),
+            (None, Some(row)) if fits(row) => Some(row.clone()),
+            _ => current,
+        }
+    }
+
+    /// The project an action is about.
+    pub(super) fn meant_project(&self, cx: &gpui::App) -> Option<RowKey> {
+        let current = self.projects.read(cx).tree().selected();
+        let current = current.map(|w| RowKey::Project(w.project.as_str().to_owned()));
+        self.meant_row(|row| matches!(row, RowKey::Project(_)), current)
+    }
+
+    /// The worktree an action is about.
+    pub(super) fn meant_worktree(&self, cx: &gpui::App) -> Option<RowKey> {
+        let current = self.projects.read(cx).tree().selected();
+        let current = current.map(|w| RowKey::Worktree(w.id.as_str().to_owned()));
+        self.meant_row(|row| matches!(row, RowKey::Worktree(_)), current)
     }
 
     /// `project.update` / `worktree.update {id, order}` to the selected environment; the rows move when its
@@ -148,9 +174,14 @@ impl RootView {
         self.projects.update(cx, |p, cx| p.focus_filter(window, cx));
     }
 
-    /// The palette's move actions: the cursor row of that kind, else the current worktree or its project.
+    /// The palette's move actions, of the project or the worktree that is meant.
     pub(super) fn move_row(&mut self, project: bool, down: bool, cx: &mut Context<Self>) {
-        if let Some(reorder) = self.projects.read(cx).move_request(project, down) {
+        let row = if project {
+            self.meant_project(cx)
+        } else {
+            self.meant_worktree(cx)
+        };
+        if let Some(reorder) = row.and_then(|row| self.projects.read(cx).move_request(&row, down)) {
             self.reorder(&reorder);
         }
     }

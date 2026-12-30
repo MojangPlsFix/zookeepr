@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::num::NonZeroUsize;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use futures_lite::StreamExt as _;
 use zbus::message::Type as MessageType;
@@ -21,6 +22,8 @@ use crate::vm::attention::{APP_NAME, Order, Route, Toast};
 use crate::vm::toast::{BODY_MARKUP, DEFAULT_ACTION, FDO_PATH as PATH, Sent, fdo_body};
 
 const SERVER: &str = "org.freedesktop.Notifications";
+/// How long a server that hangs holds up those after it. One that is only slow is shown the notification for all that.
+const ANSWER: Duration = Duration::from_secs(5);
 /// The default action's label, for servers that show it as a button.
 const OPEN: &str = "Open";
 
@@ -31,7 +34,7 @@ pub fn start(address: Option<&str>, icon: String, clicks: Clicks) -> Result<Hand
         Some(address) => connection::Builder::address(address),
         None => connection::Builder::session(),
     };
-    let conn = zbus::block_on(builder.build()).map_err(|e| format!("session bus: {e}"))?;
+    let conn = zbus::block_on(builder.method_timeout(ANSWER).build()).map_err(|e| format!("session bus: {e}"))?;
     let rule = MatchRule::builder()
         .msg_type(MessageType::Signal)
         .path(PATH)

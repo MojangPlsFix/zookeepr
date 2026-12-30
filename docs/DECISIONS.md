@@ -3782,14 +3782,16 @@ He picked these from pictures; what is not marked is by the agent. Amends D28 (b
   the 600 of the app is for its own text.
 - **Clear everything** **[user]**: `Ctrl+Shift+L`, as `Ctrl+L` clears in a shell, and in the palette. The core does it, so that every window and the next start show the same. The prompt with what is typed there stays, as nobody
   draws it again. An agent draws its screen by its own memory of it, so there only the history goes. On Windows the console keeps a screen of its own that is cleared too, down to the
-  row of the cursor. Not in the CLI: only the user deletes what a terminal shows, and `clear` does it from within.
+  row of the cursor. PowerShell and cmd draw their line at a row they remember, so at their prompt they draw it anew at the top: PowerShell when it gets `F24`, a key no keyboard has, which the shell integration binds; cmd when the
+  console is as high as its line for a moment. Another program that has the console read a line (`Read-Host`, `set /p`) goes on where that line was until its end. Not in the CLI: only the user deletes what a terminal shows, and `clear` does it from within.
 - **A button to the newest line** **[user]**, there only while that is out of sight. **The thumb can be dragged** **[user]**: at rest nothing changed (3 px, only while scrolled back), under the pointer it is the thumb of
   the app's other scrollbars, in the padding, so it takes no cell from a program.
 - **Scrolling is smooth** **[user]**: 120 ms for a turn of the wheel, the finger's own way on a touchpad, off with `Reduce motion`. Frames are drawn only while it moves. A program that takes the wheel still gets
-  lines; the protocol has nothing finer.
+  lines; the protocol has nothing finer. While a program holds its frame the picture stands still, and shows where the view went when the hold ends. A zoom goes to whole rows.
 - **Selected text is copied at once**: a switch, off **[user]**, `[terminal] copy_on_select`, on the settings page as `Copy when selecting`.
 - **A double click takes the whole path or address, three clicks a command's whole output** **[user]**. The number of a line stays out, since a path is mostly pasted where it would not work.
-  Three clicks need a shell that marks its commands (the shell integration does); in an agent's tab they take the line, as its marks are not commands' output.
+  Three clicks need a shell that marks its commands (the shell integration does); in an agent's tab they take the line, as its marks are not commands' output, and so they do behind an agent in a shell
+  without marks.
 - **A short "Copied"** **[user]**: the word of the settings page, in the pill of the zoom level.
 - **No line breaks from the window's edge** **[user]**: it was so already, and is held by a test now.
 - **File names are links** **[user]**, only what exists. The core looks, as it knows the shell's folder and is where the files are; the app asks when the pointer rests on a text (60 ms) or `Ctrl` is held. Only files of the
@@ -3896,7 +3898,7 @@ should stay so"). What is not marked is by the agent.
     comes back by its harness's own resume.
   - **A command that cannot be read counts as a restriction that cannot be repeated**: nobody knows what it held. npm's `.cmd` and `.bat` on Windows are read. One typed by hand is read from its process at that moment, also behind an OSC 7577
     command, which still comes back by its own words after a restart of the PC: where those leave a restriction out, `Restart agent` is refused.
-  - `Update and resume` ends such an agent as little as one without a session.
+  - `Update and resume` ends such an agent as little as one without a session, and the Agents page says that it keeps running as it is because its limits cannot be set again.
 - **A command ended** **[user]**: a notification with the command, how long it ran and whether it worked. On at first, since he picked it, with rules that keep it rare: only a command he typed himself, that ran
   for 30 s or longer, in a tab he is not looking at (the rule of D30); none for one he stopped with `Ctrl+C`, for what an agent or a program started, or in a shell without the integration. The core decides, and says it
   once, as an event that is never stored: the text of a command is in no list of terminals, words that look like a secret are left out, and it ends after 80 characters. So a command that ran while the core was restarted is not told
@@ -4017,6 +4019,10 @@ since they basically contradict themselves". He approved both on pictures. Amend
 - **None while he is not to be disturbed** **[user]**, by the rule of the sounds, and not later: Attention has what is open. **That notifications of zookeepr are off in Windows no longer counts**: that switch is about what Windows shows, and would have silenced the default without a word.
 - **A second of patience.** The core tells of an agent that waits or is done at once, and some states flip back within the second. The app waits that long and tells only what still stands; an error, an ended command and what a program says come at once. No setting, as herdr has one.
 - **GNOME on Wayland shows them itself**, silent and with our sounds: it has no way for a program to place a window. The line of the choice says so there. On Linux only KDE tells of do not disturb, and an idle time is known under X11 and GNOME; elsewhere the locked screen alone counts.
+- **None is lost with its window.** The system can take the window: a display that goes takes it along. Those that stand come back in another after a second, their time standing still until then, and are placed anew when the displays change. Where three
+  windows in a row do not last five seconds, the desktop shows them. The same when the display cannot be reached; the app then stays in the tray and tries again with the next window. Without a session bus ours is shown as ever.
+- **Nobody waits for a desktop that hangs**: half a second for whether he is there and may be disturbed, then he is and may; two for the tray, five for the desktop's notification. A player that does not end is ended after 15 s, a sound being ten at most.
+- **A Store app in front keeps no notification back.** Windows says `QUNS_APP` for it, and already for an open Start menu (https://github.com/flexits/HotCornersWin/issues/14), while an app that fills the screen is `QUNS_BUSY` there.
 - **Why not more of the system's**: Windows' notification takes neither our fonts nor our icons, and its sound is one of its own list. `System` stays for who wants them in the Action Center, and for who has a screen reader: GPUI cannot announce anything, so ours is
   heard but not spoken (`docs/accessibility.md`).
 ## Copilot's usage, wherever he is signed in (user, 2026-12-30)
@@ -4030,3 +4036,17 @@ since they basically contradict themselves". He approved both on pictures. Amend
 - **It says what is missing.** A Copilot that is there and gives no numbers has its button, and the popover says in one sentence which step failed. Where there is none at all nothing is shown, as before.
 - **Every account it knows is in the popover** **[user]**, the one in use first, each with its own numbers, and with their age where they are not of now. The rail follows the one in use alone. zookeepr never switches the account to ask, and never shows numbers under a name they do not belong to.
 - **What has no limit has no bar.** It stood there as 0 %, which reads as "nothing used" and says nothing. An account with no limit at all says so.
+
+## An action means what was seen (agent, 2026-12-30)
+
+A review found four actions that hit something else than the user had before him: `Close` in a tab's menu closed the file in front, `Close other tabs` emptied the worktree he had gone to meanwhile, and the palette took the
+row of the tree pressed last, which nothing shows, or the terminal behind a file.
+
+- **The target is fixed when he chooses**, and goes along to the end, over a question and over an answer of the core: the tab, the row or the environment of the menu; else the row the keyboard is on; else what is in front. A
+  row that was only pressed is none. What is gone by then is left alone; nothing else takes its place.
+- **`Close other tabs` keeps the list of that moment.** Going elsewhere before the core has answered changes neither which tabs close nor what he looks at. From a row in the panel it is about that tab's worktree.
+- **With a file in front the palette has no `Pin tab`, `Edit tab…`, `Copy path of tab`, `Move tab to worktree…` or `Restart agent`**: they are the terminal's, which he does not see.
+- **The palette goes when the worktree it was opened over does.** Its rows were about that one.
+- **Pinned tabs first is a rule of the core's model**, for every way a tab comes, moves or returns, and for a file that a build without pins wrote. An index on the other side is the nearest place, no error, as one past the end has always been.
+- **A tab opened again is in the worktree it was in.** It went by its shell's folder, so that one moved to another worktree, or whose shell stood elsewhere, came back somewhere else or in no list at all.
+- **What cannot be sent is not lost.** The Edit window stays with what was typed, and `Undo` can be done later.

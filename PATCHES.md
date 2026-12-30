@@ -304,3 +304,16 @@ The app hits both whenever bold or italic text falls back to another family, for
 **Effect.** `tests/notify_window.rs` opens the real window on Xvfb, with a panel's work area. Other windows open as before.
 
 **Drop when.** A `gpui_platform_linux` release places pop-ups exactly, keeps their corner and says whether there is a layer shell.
+
+## gpui_platform_linux 0.3.0: X11 tells of changed displays (own notifications, 2026-12-30)
+
+| | |
+|---|---|
+| Upstream | As above; a dependency of the pinned `gpui_platform =0.3.0` |
+| Copy / diff | The same copy and diff file: `src/linux/x11/{client,display}.rs`, +33 / −3 |
+
+**Why.** On X11 GPUI never calls the app's `observe_displays`, and `X11Display` has the screen's size of when the app connected. A notification stayed where a monitor had been, and after a change of the resolution the next one was placed by the old size.
+
+**Diff.** The client selects RandR's `SCREEN_CHANGE_NOTIFY` on the root window and calls the displays callback for each, as the Wayland client does for its outputs. `X11Display::new` asks for the root window's size now.
+
+**Drop when.** A `gpui_platform_linux` release reports changed displays on X11.

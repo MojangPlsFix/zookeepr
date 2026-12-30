@@ -102,6 +102,19 @@ fn the_time_stands_still_under_the_pointer() {
     assert_eq!(stack.next_look(), Some(LIFE_MS));
 }
 
+/// Without a window no time passes, whatever was known of the pointer and of him, and it goes on with the next window.
+#[test]
+fn the_time_stands_still_without_a_window() {
+    let mut stack = standing(1);
+    stack.point(true, 1_000);
+    stack.hide(true, 2_000);
+    assert!(!stack.pointed());
+    assert_eq!(stack.next_look(), None);
+    assert!(!stack.look(false, 600_000));
+    stack.hide(false, 600_000);
+    assert_eq!(stack.next_look(), Some(LIFE_MS - 1_000));
+}
+
 /// While he is away the time does not start, and one that ended as he had just left has it whole again.
 #[test]
 fn it_waits_for_a_user_who_is_away() {

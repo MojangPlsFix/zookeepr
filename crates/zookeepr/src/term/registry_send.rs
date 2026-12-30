@@ -16,7 +16,7 @@ use crate::status;
 use crate::term::queue::send_error;
 use crate::term::signals::{Message, Reads, Sender, Signals, Watching};
 use crate::term::waiting::{self, Over};
-use crate::term::{control, keys};
+use crate::term::{Drawer, control, keys};
 
 /// A message that waits for the user's line, as its terminal's record names it.
 pub struct Holding<'a> {
@@ -290,7 +290,11 @@ impl Terminals {
     pub fn clear(&self, id: &TerminalId) -> Result<(), ErrorBody> {
         let entry = self.running_entry(id)?;
         let (_, reads) = shown_agent(&entry);
-        entry.session.clear(matches!(reads, Reads::Agent(_)))
+        let drawer = match reads {
+            Reads::Agent(_) => Drawer::Agent,
+            _ => Drawer::of(&lock(&entry.info).program),
+        };
+        entry.session.clear(drawer)
     }
 
     /// What became of the message sent into terminal `id` last ([`Message`]).

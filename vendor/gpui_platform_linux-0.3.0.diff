@@ -1,6 +1,6 @@
 diff -r a/gpui_platform_linux-0.3.0/Cargo.toml b/gpui_platform_linux-0.3.0/Cargo.toml
---- a/gpui_platform_linux-0.3.0/Cargo.toml	2006-07-24 03:21:28.000000000 +0200
-+++ b/gpui_platform_linux-0.3.0/Cargo.toml	2026-12-30 13:42:38.503093363 +0100
+--- a/gpui_platform_linux-0.3.0/Cargo.toml	2026-12-30 14:49:56.474179437 +0100
++++ b/gpui_platform_linux-0.3.0/Cargo.toml	2026-12-30 14:49:56.497589287 +0100
 @@ -48,7 +48,6 @@
      "wayland-client",
      "wayland-cursor",
@@ -42,8 +42,8 @@ diff -r a/gpui_platform_linux-0.3.0/Cargo.toml b/gpui_platform_linux-0.3.0/Cargo
  version = "0.3.9"
  features = ["client"]
 diff -r a/gpui_platform_linux-0.3.0/src/gpui_platform_linux.rs b/gpui_platform_linux-0.3.0/src/gpui_platform_linux.rs
---- a/gpui_platform_linux-0.3.0/src/gpui_platform_linux.rs	2006-07-24 03:21:28.000000000 +0200
-+++ b/gpui_platform_linux-0.3.0/src/gpui_platform_linux.rs	2026-12-30 13:42:38.505970231 +0100
+--- a/gpui_platform_linux-0.3.0/src/gpui_platform_linux.rs	2026-12-30 14:49:56.495668342 +0100
++++ b/gpui_platform_linux-0.3.0/src/gpui_platform_linux.rs	2026-12-30 14:49:56.521220546 +0100
 @@ -2,3 +2,6 @@
  mod linux;
  
@@ -52,8 +52,8 @@ diff -r a/gpui_platform_linux-0.3.0/src/gpui_platform_linux.rs b/gpui_platform_l
 +#[cfg(feature = "wayland")]
 +pub use linux::has_layer_shell;
 diff -r a/gpui_platform_linux-0.3.0/src/linux/display_connection.rs b/gpui_platform_linux-0.3.0/src/linux/display_connection.rs
---- a/gpui_platform_linux-0.3.0/src/linux/display_connection.rs	2006-07-24 03:21:28.000000000 +0200
-+++ b/gpui_platform_linux-0.3.0/src/linux/display_connection.rs	2026-12-30 13:42:38.504675905 +0100
+--- a/gpui_platform_linux-0.3.0/src/linux/display_connection.rs	2026-12-30 14:49:56.486991684 +0100
++++ b/gpui_platform_linux-0.3.0/src/linux/display_connection.rs	2026-12-30 14:49:56.520148031 +0100
 @@ -122,6 +122,15 @@
          )
      }
@@ -71,8 +71,8 @@ diff -r a/gpui_platform_linux-0.3.0/src/linux/display_connection.rs b/gpui_platf
          dispatch!(self, connection => connection.displays(), headless(connection) => connection.displays())
      }
 diff -r a/gpui_platform_linux-0.3.0/src/linux/keyboard.rs b/gpui_platform_linux-0.3.0/src/linux/keyboard.rs
---- a/gpui_platform_linux-0.3.0/src/linux/keyboard.rs	2006-07-24 03:21:28.000000000 +0200
-+++ b/gpui_platform_linux-0.3.0/src/linux/keyboard.rs	2026-12-30 13:42:38.504903998 +0100
+--- a/gpui_platform_linux-0.3.0/src/linux/keyboard.rs	2026-12-30 14:49:56.487992423 +0100
++++ b/gpui_platform_linux-0.3.0/src/linux/keyboard.rs	2026-12-30 14:49:56.520307193 +0100
 @@ -20,3 +20,170 @@
          Self { name }
      }
@@ -245,8 +245,8 @@ diff -r a/gpui_platform_linux-0.3.0/src/linux/keyboard.rs b/gpui_platform_linux-
 +    }
 +}
 diff -r a/gpui_platform_linux-0.3.0/src/linux/platform.rs b/gpui_platform_linux-0.3.0/src/linux/platform.rs
---- a/gpui_platform_linux-0.3.0/src/linux/platform.rs	2006-07-24 03:21:28.000000000 +0200
-+++ b/gpui_platform_linux-0.3.0/src/linux/platform.rs	2026-12-30 13:42:38.504986545 +0100
+--- a/gpui_platform_linux-0.3.0/src/linux/platform.rs	2026-12-30 14:49:56.488461092 +0100
++++ b/gpui_platform_linux-0.3.0/src/linux/platform.rs	2026-12-30 14:49:56.520384029 +0100
 @@ -50,7 +50,6 @@
  pub(crate) const DOUBLE_CLICK_INTERVAL: Duration = Duration::from_millis(400);
  #[cfg(any(feature = "wayland", feature = "x11"))]
@@ -389,8 +389,8 @@ diff -r a/gpui_platform_linux-0.3.0/src/linux/platform.rs b/gpui_platform_linux-
          let event_loop = EventLoop::<()>::try_new()?;
          let (common, _, _) = LinuxCommon::new(event_loop.get_signal());
 diff -r a/gpui_platform_linux-0.3.0/src/linux/system_notifications.rs b/gpui_platform_linux-0.3.0/src/linux/system_notifications.rs
---- a/gpui_platform_linux-0.3.0/src/linux/system_notifications.rs	2006-07-24 03:21:28.000000000 +0200
-+++ b/gpui_platform_linux-0.3.0/src/linux/system_notifications.rs	2026-12-30 13:42:38.505390020 +0100
+--- a/gpui_platform_linux-0.3.0/src/linux/system_notifications.rs	2026-12-30 14:49:56.491209075 +0100
++++ b/gpui_platform_linux-0.3.0/src/linux/system_notifications.rs	2026-12-30 14:49:56.520676905 +0100
 @@ -1,154 +1,26 @@
 -//! System notifications over the XDG notifications D-Bus interface, via
 -//! `notify-rust`.
@@ -558,8 +558,8 @@ diff -r a/gpui_platform_linux-0.3.0/src/linux/system_notifications.rs b/gpui_pla
 -    }
 -}
 diff -r a/gpui_platform_linux-0.3.0/src/linux/wayland/client.rs b/gpui_platform_linux-0.3.0/src/linux/wayland/client.rs
---- a/gpui_platform_linux-0.3.0/src/linux/wayland/client.rs	2006-07-24 03:21:28.000000000 +0200
-+++ b/gpui_platform_linux-0.3.0/src/linux/wayland/client.rs	2026-12-30 13:42:38.504519368 +0100
+--- a/gpui_platform_linux-0.3.0/src/linux/wayland/client.rs	2026-12-30 14:49:56.486396314 +0100
++++ b/gpui_platform_linux-0.3.0/src/linux/wayland/client.rs	2026-12-30 14:49:56.520004739 +0100
 @@ -77,7 +77,7 @@
      wp::fractional_scale::v1::client::{wp_fractional_scale_manager_v1, wp_fractional_scale_v1},
      xdg::dialog::v1::client::xdg_dialog_v1::XdgDialogV1,
@@ -640,8 +640,8 @@ diff -r a/gpui_platform_linux-0.3.0/src/linux/wayland/client.rs b/gpui_platform_
  delegate_noop!(WaylandClientStatePtr: ignore wp_viewport::WpViewport);
  
 diff -r a/gpui_platform_linux-0.3.0/src/linux/wayland/clipboard.rs b/gpui_platform_linux-0.3.0/src/linux/wayland/clipboard.rs
---- a/gpui_platform_linux-0.3.0/src/linux/wayland/clipboard.rs	2006-07-24 03:21:28.000000000 +0200
-+++ b/gpui_platform_linux-0.3.0/src/linux/wayland/clipboard.rs	2026-12-30 13:42:38.504235720 +0100
+--- a/gpui_platform_linux-0.3.0/src/linux/wayland/clipboard.rs	2026-12-30 14:49:56.482190153 +0100
++++ b/gpui_platform_linux-0.3.0/src/linux/wayland/clipboard.rs	2026-12-30 14:49:56.519768451 +0100
 @@ -117,6 +117,14 @@
          Some(ClipboardItem::new_string(result))
      }
@@ -680,8 +680,8 @@ diff -r a/gpui_platform_linux-0.3.0/src/linux/wayland/clipboard.rs b/gpui_platfo
  
          self.cached_primary_read = Some(item.clone());
 diff -r a/gpui_platform_linux-0.3.0/src/linux/wayland/window.rs b/gpui_platform_linux-0.3.0/src/linux/wayland/window.rs
---- a/gpui_platform_linux-0.3.0/src/linux/wayland/window.rs	2006-07-24 03:21:28.000000000 +0200
-+++ b/gpui_platform_linux-0.3.0/src/linux/wayland/window.rs	2026-12-30 13:42:38.504388891 +0100
+--- a/gpui_platform_linux-0.3.0/src/linux/wayland/window.rs	2026-12-30 14:49:56.485789854 +0100
++++ b/gpui_platform_linux-0.3.0/src/linux/wayland/window.rs	2026-12-30 14:49:56.519888899 +0100
 @@ -30,7 +30,6 @@
      wp::fractional_scale::v1::client::wp_fractional_scale_v1,
      xdg::dialog::v1::client::xdg_dialog_v1::XdgDialogV1,
@@ -753,8 +753,8 @@ diff -r a/gpui_platform_linux-0.3.0/src/linux/wayland/window.rs b/gpui_platform_
  
      region.destroy();
 diff -r a/gpui_platform_linux-0.3.0/src/linux/wayland.rs b/gpui_platform_linux-0.3.0/src/linux/wayland.rs
---- a/gpui_platform_linux-0.3.0/src/linux/wayland.rs	2006-07-24 03:21:28.000000000 +0200
-+++ b/gpui_platform_linux-0.3.0/src/linux/wayland.rs	2026-12-30 13:42:38.505350215 +0100
+--- a/gpui_platform_linux-0.3.0/src/linux/wayland.rs	2026-12-30 14:49:56.490946106 +0100
++++ b/gpui_platform_linux-0.3.0/src/linux/wayland.rs	2026-12-30 14:49:56.520629685 +0100
 @@ -10,6 +10,8 @@
  pub mod layer_shell;
  
@@ -765,8 +765,8 @@ diff -r a/gpui_platform_linux-0.3.0/src/linux/wayland.rs b/gpui_platform_linux-0
  use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::Shape;
  
 diff -r a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs b/gpui_platform_linux-0.3.0/src/linux/x11/client.rs
---- a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs	2006-07-24 03:21:28.000000000 +0200
-+++ b/gpui_platform_linux-0.3.0/src/linux/x11/client.rs	2026-12-30 13:42:38.505853019 +0100
+--- a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs	2026-12-30 14:49:56.495234389 +0100
++++ b/gpui_platform_linux-0.3.0/src/linux/x11/client.rs	2026-12-30 14:49:56.521100468 +0100
 @@ -241,6 +241,7 @@
      pub(crate) clipboard: Clipboard,
      pub(crate) clipboard_item: Option<ClipboardItem>,
@@ -775,7 +775,20 @@ diff -r a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs b/gpui_platform_linu
  }
  
  #[derive(Clone)]
-@@ -458,6 +459,23 @@
+@@ -388,6 +389,12 @@
+         xcb_connection.prefetch_extension_information(render::X11_EXTENSION_NAME)?;
+         xcb_connection.prefetch_extension_information(xinput::X11_EXTENSION_NAME)?;
+ 
++        // zookeepr patch: asks to be told of a changed screen.
++        let root = xcb_connection.setup().roots[x_root_index].root;
++        xcb_connection
++            .randr_select_input(root, randr::NotifyMask::SCREEN_CHANGE)?
++            .ignore_error();
++
+         // Announce to X server that XInput up to 2.4 is supported.
+         // Version 2.4 is needed for gesture events (GesturePinchBegin/Update/End).
+         // The server responds with the highest version it supports; if < 2.4,
+@@ -458,6 +465,23 @@
              ),
          )?;
  
@@ -799,7 +812,7 @@ diff -r a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs b/gpui_platform_linu
          let xkb_context = new_xkb_context()?;
          let xkb_device_id = xkbc::x11::get_core_keyboard_device_id(&xcb_connection);
          let xkb_state = {
-@@ -491,6 +509,8 @@
+@@ -491,6 +515,8 @@
          let compositor_gpu = detect_compositor_gpu(&xcb_connection, screen);
  
          let xcb_connection = Rc::new(xcb_connection);
@@ -808,7 +821,7 @@ diff -r a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs b/gpui_platform_linu
  
          let ximc = X11rbClient::init(Rc::clone(&xcb_connection), x_root_index, None).ok();
          let xim_handler = if ximc.is_some() {
-@@ -556,10 +576,11 @@
+@@ -556,10 +582,11 @@
                  clipboard,
                  clipboard_item: None,
                  xdnd_state: Xdnd::default(),
@@ -821,7 +834,7 @@ diff -r a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs b/gpui_platform_linu
          let xcb_connection = connection.0.0.borrow().xcb_connection.clone();
          xcb_flush(&xcb_connection);
          Ok(connection)
-@@ -574,10 +595,34 @@
+@@ -574,10 +601,34 @@
          &self,
          handle: &LoopHandle<'static, ()>,
          background_executor: gpui::BackgroundExecutor,
@@ -856,7 +869,27 @@ diff -r a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs b/gpui_platform_linu
          // Safety: Safe if xcb::Connection always returns a valid fd
          let fd = unsafe { FdWrapper::new(Rc::clone(&xcb_connection)) };
          let token = handle
-@@ -1652,6 +1697,11 @@
+@@ -887,6 +938,19 @@
+ 
+     fn handle_event(&self, event: Event) -> Option<()> {
+         match event {
++            // zookeepr patch: monitors came, went or changed.
++            Event::RandrScreenChangeNotify(_) => {
++                let common = self.0.borrow().common.clone();
++                let callback = common.borrow_mut().callbacks.displays_changed.take();
++                if let Some(mut callback) = callback {
++                    callback();
++                    common
++                        .borrow_mut()
++                        .callbacks
++                        .displays_changed
++                        .get_or_insert(callback);
++                }
++            }
+             Event::UnmapNotify(event) => {
+                 let mut state = self.0.borrow_mut();
+                 if let Some(window_ref) = state.windows.get_mut(&event.window) {
+@@ -1652,6 +1716,11 @@
          Box::new(state.keyboard_layout.clone())
      }
  
@@ -868,7 +901,7 @@ diff -r a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs b/gpui_platform_linu
      pub(crate) fn displays(&self) -> Vec<Rc<dyn PlatformDisplay>> {
          let state = self.0.borrow();
          let setup = state.xcb_connection.setup();
-@@ -1736,6 +1786,7 @@
+@@ -1736,6 +1805,7 @@
              parent_window,
              supports_xinput_gestures,
              is_bgr,
@@ -876,7 +909,7 @@ diff -r a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs b/gpui_platform_linu
          )?;
          check_reply(
              || "Failed to set XdndAware property",
-@@ -2067,22 +2118,37 @@
+@@ -2067,22 +2137,37 @@
                      let Some(client) = this.get_client() else {
                          return calloop::timer::TimeoutAction::Drop;
                      };
@@ -915,8 +948,8 @@ diff -r a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs b/gpui_platform_linu
                      // Take into account that some frames have been skipped
                      let now = Instant::now();
 diff -r a/gpui_platform_linux-0.3.0/src/linux/x11/clipboard.rs b/gpui_platform_linux-0.3.0/src/linux/x11/clipboard.rs
---- a/gpui_platform_linux-0.3.0/src/linux/x11/clipboard.rs	2006-07-24 03:21:28.000000000 +0200
-+++ b/gpui_platform_linux-0.3.0/src/linux/x11/clipboard.rs	2026-12-30 13:42:38.505588938 +0100
+--- a/gpui_platform_linux-0.3.0/src/linux/x11/clipboard.rs	2026-12-30 14:49:56.492223119 +0100
++++ b/gpui_platform_linux-0.3.0/src/linux/x11/clipboard.rs	2026-12-30 14:49:56.520858700 +0100
 @@ -56,6 +56,8 @@
  static CLIPBOARD: Mutex<Option<GlobalClipboard>> = parking_lot::const_mutex(None);
  
@@ -1040,9 +1073,47 @@ diff -r a/gpui_platform_linux-0.3.0/src/linux/x11/clipboard.rs b/gpui_platform_l
  fn into_unknown<E: std::fmt::Display>(error: E) -> Error {
      Error::Unknown {
          description: error.to_string(),
+diff -r a/gpui_platform_linux-0.3.0/src/linux/x11/display.rs b/gpui_platform_linux-0.3.0/src/linux/x11/display.rs
+--- a/gpui_platform_linux-0.3.0/src/linux/x11/display.rs	2026-12-30 14:49:56.491907861 +0100
++++ b/gpui_platform_linux-0.3.0/src/linux/x11/display.rs	2026-12-30 14:49:56.520805368 +0100
+@@ -1,6 +1,8 @@
+ use anyhow::Context as _;
+ use uuid::Uuid;
+-use x11rb::{connection::Connection as _, xcb_ffi::XCBConnection};
++use x11rb::{
++    connection::Connection as _, protocol::xproto::ConnectionExt as _, xcb_ffi::XCBConnection,
++};
+ 
+ use gpui::{Bounds, DisplayId, Pixels, PlatformDisplay, Size, px};
+ 
+@@ -22,13 +24,22 @@
+             .roots
+             .get(x_screen_index)
+             .with_context(|| format!("No screen found with index {x_screen_index}"))?;
++        // zookeepr patch: the setup has the size of when the app connected.
++        let (width, height) = xcb
++            .get_geometry(screen.root)
++            .ok()
++            .and_then(|asked| asked.reply().ok())
++            .map_or(
++                (screen.width_in_pixels, screen.height_in_pixels),
++                |now| (now.width, now.height),
++            );
+         Ok(Self {
+             x_screen_index,
+             bounds: Bounds {
+                 origin: Default::default(),
+                 size: Size {
+-                    width: px(screen.width_in_pixels as f32 / scale_factor),
+-                    height: px(screen.height_in_pixels as f32 / scale_factor),
++                    width: px(width as f32 / scale_factor),
++                    height: px(height as f32 / scale_factor),
+                 },
+             },
+             uuid: Uuid::from_bytes([0; 16]),
 diff -r a/gpui_platform_linux-0.3.0/src/linux/x11/window.rs b/gpui_platform_linux-0.3.0/src/linux/x11/window.rs
---- a/gpui_platform_linux-0.3.0/src/linux/x11/window.rs	2006-07-24 03:21:28.000000000 +0200
-+++ b/gpui_platform_linux-0.3.0/src/linux/x11/window.rs	2026-12-30 13:42:38.505751015 +0100
+--- a/gpui_platform_linux-0.3.0/src/linux/x11/window.rs	2026-12-30 14:49:56.494743708 +0100
++++ b/gpui_platform_linux-0.3.0/src/linux/x11/window.rs	2026-12-30 14:49:56.520997272 +0100
 @@ -29,7 +29,7 @@
  };
  
@@ -1166,8 +1237,8 @@ diff -r a/gpui_platform_linux-0.3.0/src/linux/x11/window.rs b/gpui_platform_linu
          let mut inner = self.0.state.borrow_mut();
          let inner = &mut *inner;
 diff -r a/gpui_platform_linux-0.3.0/src/linux.rs b/gpui_platform_linux-0.3.0/src/linux.rs
---- a/gpui_platform_linux-0.3.0/src/linux.rs	2006-07-24 03:21:28.000000000 +0200
-+++ b/gpui_platform_linux-0.3.0/src/linux.rs	2026-12-30 13:42:38.506010227 +0100
+--- a/gpui_platform_linux-0.3.0/src/linux.rs	2026-12-30 14:49:56.495938836 +0100
++++ b/gpui_platform_linux-0.3.0/src/linux.rs	2026-12-30 14:49:56.521258007 +0100
 @@ -25,6 +25,9 @@
  pub(crate) use text_system::*;
  #[cfg(feature = "wayland")]

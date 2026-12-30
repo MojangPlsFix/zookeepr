@@ -4,14 +4,23 @@
 //! Derived from herdr-app src/terminal.rs (`mouse`, `scroll`, `select`), Apache-2.0; modified (see
 //! `ui/terminal_view.rs`).
 
-use gpui::{Context, Modifiers, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Window};
-use zookeepr_vt::Error;
+use gpui::{Context, Modifiers, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Window, px};
 use zookeepr_vt::input::{Key as VtKey, KeyEvent, MouseAction, MouseButton, MouseEvent, MouseGeometry};
 use zookeepr_vt::text::{Pos, Scroll};
+use zookeepr_vt::{Error, Place};
 
 use super::{TerminalView, button, mods, report, select};
 use crate::ui::press;
 use crate::vm::terminal_input::{self, Button, Drag, MOUSE_TRACKING, PressRoute, SelectStep, WheelRoute};
+
+/// A selection made while the button is down.
+pub(super) struct Dragging {
+    drag: Drag,
+    /// The cell pressed on, wherever the history has it by now.
+    from: Place,
+    /// The press took a path or an output whole, which is what is selected.
+    whole: bool,
+}
 
 impl TerminalView {
     /// The pointer as device px from the grid's top-left (mouse reports and SGR-pixels use device px).
@@ -71,8 +80,21 @@ impl TerminalView {
         let (x, y) = self.local(at, 1.0);
         let cell = (f32::from(c.grid.cell.width), f32::from(c.grid.cell.height));
         let (col, row) = terminal_input::cell_at(x, y, cell, self.shown_grid());
-        let offset = self.term.scrollbar()?.offset;
-        Ok(Some((col, terminal_input::screen_row(offset, row))))
+        Ok(Some((col, terminal_input::screen_row(self.top_row()?, row))))
+    }
+
+    /// The first row on the screen. While the program holds its frame that stays, wherever the viewport went.
+    pub(super) fn top_row(&self) -> Result<u64, Error> {
+        if self.holds_screen() {
+            Ok(self.painted_row)
+        } else {
+            Ok(self.term.scrollbar()?.offset)
+        }
+    }
+
+    /// The top edge of the grid, which cuts its first row in a view between two rows.
+    pub(super) fn grid_top(&self) -> Pixels {
+        self.origin.y + px(self.painted_cut)
     }
 
     fn apply(&mut self, step: SelectStep) -> Result<(), Error> {
@@ -115,14 +137,19 @@ impl TerminalView {
                     self.send_mouse(MouseAction::Press, Some(b.vt()), event.position, event.modifiers)
                 }
                 PressRoute::Select => {
+                    self.drag = None;
                     let Some(at) = self.screen_cell(event.position)? else {
                         return Ok(());
                     };
                     let (drag, step) = Drag::press(at, event.click_count);
-                    self.drag = Some(drag);
-                    self.unit = self.unit_at(at, event.click_count)?;
-                    self.output = event.click_count > 2 && self.unit.is_some();
-                    match self.unit {
+                    let unit = self.unit_at(at, event.click_count)?;
+                    self.output = event.click_count > 2 && unit.is_some();
+                    self.drag = Some(Dragging {
+                        drag,
+                        from: self.term.track(Pos::screen(at.0, at.1))?,
+                        whole: unit.is_some(),
+                    });
+                    match unit {
                         Some(unit) => self.select_unit(unit),
                         None => self.apply(step),
                     }
@@ -146,8 +173,8 @@ impl TerminalView {
             return;
         }
         self.hover(event, window, cx);
-        let result = if let Some(drag) = self.drag {
-            self.drag_to(drag, event.position)
+        let result = if self.drag.is_some() {
+            self.drag_to(event.position)
         } else {
             self.any_mode(&MOUSE_TRACKING).and_then(|tracking| {
                 if tracking && !event.modifiers.shift {
@@ -164,23 +191,37 @@ impl TerminalView {
         }
     }
 
-    fn drag_to(&mut self, drag: Drag, at: Point<Pixels>) -> Result<(), Error> {
+    fn drag_to(&mut self, at: Point<Pixels>) -> Result<(), Error> {
         if let Some(c) = self.cells {
-            let (_, y) = self.local(at, 1.0);
+            let y = f32::from(at.y - self.grid_top());
             let lines = terminal_input::drag_scroll_lines(y, f32::from(c.grid.cell.height), self.grid.1);
             if lines != 0 {
                 self.scroll_to(Scroll::Delta(lines))?;
             }
         }
-        match self.screen_cell(at)? {
-            // The path or the output pressed on stays whole until the pointer leaves it.
-            Some(to) if self.unit.is_some_and(|unit| select::holds(unit, to)) => Ok(()),
-            Some(to) => {
-                (self.unit, self.output) = (None, false);
-                self.apply(drag.to(to))
-            }
-            None => Ok(()),
+        let Some((to, dragging)) = self.screen_cell(at)?.zip(self.drag.as_mut()) else {
+            return Ok(());
+        };
+        // The path or the output pressed on stays whole until the pointer leaves it.
+        if dragging.whole
+            && self
+                .term
+                .selection()?
+                .is_some_and(|selected| select::holds(&selected, to))
+        {
+            return Ok(());
         }
+        (dragging.whole, self.output) = (false, false);
+        let Some(anchor) = self.term.whereabouts(&dragging.from)? else {
+            // The history dropped what was pressed on: nothing begins there any more.
+            self.drag = None;
+            return self.term.clear_selection();
+        };
+        let drag = Drag {
+            anchor,
+            ..dragging.drag
+        };
+        self.apply(drag.to(to))
     }
 
     pub(super) fn mouse_up(&mut self, event: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -192,7 +233,6 @@ impl TerminalView {
             return;
         }
         if b == Button::Left && self.drag.take().is_some() {
-            self.unit = None;
             self.selected(cx);
             cx.notify();
             return;

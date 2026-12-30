@@ -22,7 +22,7 @@ use crate::vm::remove::{
 use crate::vm::tray::menu::MORE;
 use crate::vm::tree::RowKey;
 
-/// "Open in Explorer" on the tree's cursor worktree, else the current one.
+/// "Open in Explorer" on the worktree that is meant.
 pub(super) const WORKTREE_REVEAL: &str = "worktree.reveal";
 /// Its path, as its own environment writes it, and its branch to the clipboard (AC-TREE-29).
 const WORKTREE_COPY_PATH: &str = "worktree.copy_path";
@@ -42,19 +42,11 @@ fn host() -> HostOs {
 }
 
 impl RootView {
-    /// The row remove, reveal or copy action `id` acts on now: the tree's cursor row of its kind, else the current
-    /// worktree (its project for `Remove project…`).
+    /// The row remove, reveal or copy action `id` acts on now ([`Self::meant_row`]).
     fn flow_target(&self, id: &str, cx: &gpui::App) -> Option<RowKey> {
-        let tree = self.projects.read(cx).tree();
-        let cursor = tree.cursor().cloned();
-        let current = tree.selected();
         match id {
-            WORKTREE_REMOVE | WORKTREE_REVEAL | WORKTREE_COPY_PATH | WORKTREE_COPY_BRANCH => cursor
-                .filter(|k| matches!(k, RowKey::Worktree(_)))
-                .or_else(|| current.map(|w| RowKey::Worktree(w.id.as_str().to_owned()))),
-            PROJECT_REMOVE => cursor
-                .filter(|k| matches!(k, RowKey::Project(_)))
-                .or_else(|| current.map(|w| RowKey::Project(w.project.as_str().to_owned()))),
+            WORKTREE_REMOVE | WORKTREE_REVEAL | WORKTREE_COPY_PATH | WORKTREE_COPY_BRANCH => self.meant_worktree(cx),
+            PROJECT_REMOVE => self.meant_project(cx),
             _ => None,
         }
     }
@@ -457,11 +449,9 @@ impl RootView {
         removed.is_some_and(|removed| envs.clone().any(|conn| conn.spec.id == removed.env && conn.admits()))
     }
 
-    /// Puts back what was taken off a list last (AC-PROJ-42); the core opens its tabs again.
-    pub(super) fn undo_removal(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(removed) = self.removed.take() else {
-            return false;
-        };
+    /// Puts `removed` back on its list (AC-PROJ-42); the core opens its tabs again. While that core is not connected it can
+    /// still be done later.
+    pub(super) fn undo_removal(&mut self, removed: &OffList, cx: &mut Context<Self>) {
         if self.notice.as_ref().is_some_and(|notice| notice.undo.is_some()) {
             self.notice = None;
         }
@@ -471,9 +461,10 @@ impl RootView {
         {
             let lost = not_connected(&conn.spec.name);
             self.notice = Some(notice::undo_failed(&removed.name, &lost));
+        } else {
+            self.removed.take_if(|last| last == removed);
         }
         cx.notify();
-        true
     }
 
     fn notice_action(&mut self, label: &str, cx: &mut Context<Self>) {
@@ -482,8 +473,8 @@ impl RootView {
             None if self.agent_notices.is_empty() => return,
             None => self.agent_notices.remove(0),
         };
-        if label == notice::UNDO {
-            self.undo_removal(cx);
+        if let Some(removed) = notice.undo.as_ref().filter(|_| label == notice::UNDO) {
+            self.undo_removal(removed, cx);
         } else if label != DISMISS
             && let Some(path) = &notice.reveal
         {

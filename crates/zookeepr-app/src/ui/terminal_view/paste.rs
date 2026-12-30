@@ -62,6 +62,7 @@ impl TerminalView {
                 server: None,
                 harness: None,
                 takes_files: false,
+                marks: false,
             }
         })
     }

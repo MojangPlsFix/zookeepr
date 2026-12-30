@@ -147,11 +147,16 @@ impl TerminalView {
         line.current.clear();
         line.count.clear();
         line.matched = false;
-        let Some(found) = self.term.found()? else { return Ok(()) };
+        // Between two rows a part of one more shows.
+        let below = self.cut > 0.0;
+        let Some(found) = self.term.found_in_view(below)? else {
+            return Ok(());
+        };
+        let shown = (self.grid.0, self.grid.1 + u16::from(below));
         line.count = find::count(found, full_screen);
         line.matched = found.total > 0;
-        line.marks = find::spans(&found.matches, self.grid);
-        line.current = find::spans(found.current.as_slice(), self.grid);
+        line.marks = find::spans(&found.matches, shown);
+        line.current = find::spans(found.current.as_slice(), shown);
         if found.reading() {
             self.queue_find(cx);
         }
@@ -197,7 +202,9 @@ impl TerminalView {
         let Some(rows) = self.term.find_select(toward)? else {
             return Ok(());
         };
-        if let Some(top) = find::reveal(rows, self.term.scrollbar()?, self.find_covers) {
+        let cell = self.cells.map_or(find_line::HEIGHT, |c| f32::from(c.grid.cell.height));
+        let covered = ((self.covers.0 - PADDING_Y) / cell).ceil().max(0.0) as u64;
+        if let Some(top) = find::reveal(rows, self.term.scrollbar()?, covered) {
             self.scroll_to(Scroll::Row(top))?;
         }
         Ok(())
@@ -228,6 +235,7 @@ impl TerminalView {
 
     /// The line, at the top right of the terminal: the program keeps its size.
     pub(super) fn find_line(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.covers.0 = 0.0;
         let line = self.find.as_ref()?;
         let shown = Line {
             ids: &IDS,
@@ -242,9 +250,7 @@ impl TerminalView {
             view.update(cx, |view, cx| view.find_toward(toward, cx));
         };
         let drawn = find_line::find_line(&shown, (0.0, PADDING_X), window, cx, cx.listener(Self::find_key), step);
-        let cell = self.cells.map_or(find_line::HEIGHT, |c| f32::from(c.grid.cell.height));
-        let height = UiZoom::get(cx).scaled(find_line::HEIGHT);
-        self.find_covers = ((height - PADDING_Y) / cell).ceil().max(0.0) as u64;
+        self.covers.0 = UiZoom::get(cx).scaled(find_line::HEIGHT);
         Some(drawn)
     }
 }

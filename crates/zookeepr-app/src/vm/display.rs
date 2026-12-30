@@ -36,6 +36,14 @@ pub struct Desktop {
 const SHELL: [&str; 4] = ["Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"];
 
 impl Desktop {
+    /// Whether `display` is as it was: what stands there still does.
+    pub fn has(&self, display: &Display) -> bool {
+        let same = |now: &&Display| {
+            (now.id, now.bounds, now.work, now.whole) == (display.id, display.bounds, display.work, display.whole)
+        };
+        self.displays.iter().any(|now| same(&now))
+    }
+
     /// The display with the most of the window in front, else the one with the pointer, else the primary one.
     pub fn current(&self) -> Option<&Display> {
         let front = self.front.as_ref().filter(|front| !SHELL.contains(&&*front.class));
@@ -146,6 +154,19 @@ mod tests {
                 assert_eq!(at(&desktop), Some(2), "the primary one: {desktop:?}");
             }
         }
+    }
+
+    /// What stands on a display stays while that is as it was, whichever is the primary one.
+    #[test]
+    fn a_display_that_changed_is_another_place() {
+        let mut desktop = desktop();
+        let second = desktop.displays[1].clone();
+        desktop.displays[1].primary = false;
+        assert!(desktop.has(&second));
+        desktop.displays[1].work[3] -= 48;
+        assert!(!desktop.has(&second), "its taskbar came");
+        desktop.displays.remove(1);
+        assert!(!desktop.has(&second));
     }
 
     /// A display that is gone is never the answer, and without any there is none.

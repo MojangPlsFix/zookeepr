@@ -1,7 +1,7 @@
 //! The Edit modal's wiring (M2.U5; D31, R6): the palette actions `Edit project…` (`project.rename`), `Edit group…`
 //! (`group.rename`), `Edit worktree…` (`worktree.rename`) and `New group…` (`group.create`) open [`EditModal`] on
-//! the tree's cursor row of their kind, else on the current worktree, its group or its project; `Edit tab…`
-//! (`tab.rename`) on the tab whose menu it is in, else the one in front. Every menu opens it with
+//! the row whose menu they are in or that the keyboard is on, else on the current worktree, its group or its project;
+//! `Edit tab…` (`tab.rename`) on the tab whose menu it is in, else the one in front. Every menu opens it with
 //! [`RootView::edit_thing`]. While it is open
 //! it takes its keys first and swallows the global chords; a save goes to the selected environment's core (P8), and
 //! closing returns focus to where it was (AC-KEY-07). `Choose image…` asks the platform file chooser and maps the
@@ -68,38 +68,30 @@ pub(super) struct Editing {
 }
 
 impl RootView {
-    /// The row Edit action `id` acts on now: the tree's cursor row of its kind, else the current worktree (its
-    /// project, or its group for `Edit group…`). `New group…` targets a project.
+    /// The row Edit action `id` acts on now ([`Self::meant_row`]). `New group…` targets a project.
     fn edit_target(&self, id: &str, cx: &gpui::App) -> Option<RowKey> {
         let tree = self.projects.read(cx).tree();
-        let cursor = tree.cursor().cloned();
-        let current = tree.selected();
-        let current_project = current.map(|w| w.project.as_str().to_owned());
         match id {
-            PROJECT_EDIT => cursor
-                .filter(|k| matches!(k, RowKey::Project(_)))
-                .or_else(|| current_project.map(RowKey::Project)),
-            WORKTREE_EDIT | WORKTREE_MOVE => cursor
-                .filter(|k| matches!(k, RowKey::Worktree(_)))
-                .or_else(|| current.map(|w| RowKey::Worktree(w.id.as_str().to_owned()))),
-            GROUP_CREATE => cursor
-                .as_ref()
-                .and_then(|key| tree.project_of(key))
-                .map(str::to_owned)
-                .or(current_project)
-                .map(RowKey::Project),
-            GROUP_EDIT | GROUP_REMOVE => cursor.filter(|k| matches!(k, RowKey::Group { .. })).or_else(|| {
-                let w = current?;
-                let project = tree.projects().iter().find(|p| p.project.id == w.project)?;
-                let name = w
-                    .group
-                    .as_deref()
-                    .filter(|g| project.project.groups.iter().any(|x| x.name == *g))?;
-                Some(RowKey::Group {
-                    project: w.project.as_str().to_owned(),
-                    name: name.to_owned(),
-                })
-            }),
+            PROJECT_EDIT => self.meant_project(cx),
+            WORKTREE_EDIT | WORKTREE_MOVE => self.meant_worktree(cx),
+            GROUP_CREATE => {
+                let current = tree.selected().map(|w| RowKey::Worktree(w.id.as_str().to_owned()));
+                let row = self.meant_row(|_| true, current)?;
+                tree.project_of(&row).map(|project| RowKey::Project(project.to_owned()))
+            }
+            GROUP_EDIT | GROUP_REMOVE => {
+                let current = || {
+                    let w = tree.selected()?;
+                    let project = tree.projects().iter().find(|p| p.project.id == w.project)?;
+                    let group = w.group.as_deref();
+                    let name = group.filter(|g| project.project.groups.iter().any(|x| x.name == *g))?;
+                    Some(RowKey::Group {
+                        project: w.project.as_str().to_owned(),
+                        name: name.to_owned(),
+                    })
+                };
+                self.meant_row(|row| matches!(row, RowKey::Group { .. }), current())
+            }
             _ => None,
         }
     }
@@ -125,17 +117,19 @@ impl RootView {
         self.editing.move_to.take()?.resolve(id)
     }
 
-    /// A row edit for the selected environment's core; without a connection it is emitted for the app.
-    pub(super) fn send_request(&mut self, request: Request, cx: &mut Context<Self>) {
-        match self.session.as_mut() {
-            Some(s) => {
-                s.envs[s.selected].edit(request.method, request.params);
-            }
-            None => cx.emit(RootEvent::Request {
-                method: request.method,
-                params: request.params,
-            }),
+    /// A row edit for the selected environment's core; without a session it is emitted for the app. While the core is not
+    /// connected, why nothing was sent.
+    pub(super) fn send_request(&mut self, request: Request, cx: &mut Context<Self>) -> Result<(), String> {
+        let Request { method, params } = request;
+        let Some(s) = self.session.as_mut() else {
+            cx.emit(RootEvent::Request { method, params });
+            return Ok(());
+        };
+        let conn = &mut s.envs[s.selected];
+        if conn.edit(method, params) {
+            return Ok(());
         }
+        Err(format!("Not saved: {}.", not_connected(&conn.spec.name)))
     }
 
     /// Runs Edit action `id` on its target row; false without one.
@@ -160,8 +154,7 @@ impl RootView {
             }
             (GROUP_REMOVE, RowKey::Group { project, name }) => {
                 let Some(s) = self.session.as_mut() else {
-                    self.send_request(remove_group(project, name), cx);
-                    return true;
+                    return self.send_request(remove_group(project, name), cx).is_ok();
                 };
                 let conn = &mut s.envs[s.selected];
                 if !conn.remove_group(project, name) {
@@ -280,7 +273,15 @@ impl RootView {
         match event {
             ModalEvent::ChooseImage => return self.choose_image(window, cx),
             ModalEvent::SaveEnv(id, change) => return self.save_env_edit(&id, change, window, cx),
-            ModalEvent::Save(request) => self.send_request(request, cx),
+            ModalEvent::Save(request) => {
+                if let Err(why) = self.send_request(request, cx) {
+                    // It stays, with what was typed.
+                    if let Some(modal) = self.editing.modal.clone() {
+                        modal.update(cx, |modal, cx| modal.refuse(why, window, cx));
+                    }
+                    return;
+                }
+            }
             ModalEvent::Closed => {}
         }
         self.end_edit(window, cx);
@@ -297,8 +298,11 @@ impl RootView {
     }
 
     /// `Choose image…` (AC-MODAL-16): the platform chooser; the file, in the selected environment's namespace,
-    /// becomes the icon.
+    /// becomes the icon in the window that asked, and in no other that is open by then.
     fn choose_image(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(asked) = self.edit_modal().map(Entity::downgrade) else {
+            return;
+        };
         let (env, root) = self.session.as_ref().map_or_else(Default::default, |s| {
             let conn = s.env();
             (conn.spec.id.clone(), paste::automount_root(conn).map(str::to_owned))
@@ -329,7 +333,7 @@ impl RootView {
             };
             // The root or the modal may be gone by now; then nothing changes.
             let _ = this.update_in(cx, |root, window, cx| {
-                if let Some(modal) = root.editing.modal.clone() {
+                if let Some(modal) = root.editing.modal.clone().filter(|modal| asked == *modal) {
                     modal.update(cx, |m, cx| m.chosen(&path, window, cx));
                     if let Some(env) = root.session.as_ref().map(|s| s.selected) {
                         root.load_icon_pictures(env, cx);

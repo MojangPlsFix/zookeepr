@@ -346,9 +346,9 @@ impl RootView {
                     self.decide_close(&id, window, cx);
                 }
             }
-            Update::OthersChecked(kept) => {
+            Update::OthersChecked(beside) => {
                 if selected {
-                    self.decide_close_others(&kept, window, cx);
+                    self.decide_close_others(&beside, window, cx);
                 }
             }
             Update::Peeked(peek) => {

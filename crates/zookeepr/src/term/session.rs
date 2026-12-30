@@ -53,6 +53,7 @@ use crate::core::holder::Replay;
 use crate::core::holder_proto::Screen;
 use crate::ipc::holder::link::{Held, Holders, Remote};
 use crate::pty::{self, Exit, Foreground, Processes, Pty, Size, Spawn};
+pub use clear::Drawer;
 use input::{Input, Writer};
 use reporter::Reporter;
 

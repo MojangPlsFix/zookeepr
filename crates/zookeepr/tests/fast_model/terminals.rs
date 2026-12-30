@@ -211,3 +211,37 @@ fn a_tab_moves_to_another_worktree() {
     );
     assert_eq!(tab_order(&json(&tmp.state()), 1), ["t_00000003", "t_00000001"]);
 }
+
+/// AC-TABS-43: a pin moves the tab, and the project says so. AC-PERSIST-35: a tab that comes back is in the worktree it was
+/// in, also when its shell stood in another folder.
+#[test]
+fn a_pinned_tab_moves_and_one_that_comes_back_is_where_it_was() {
+    let tmp = TempDir::new();
+    let mut svc = open(&tmp);
+    let (a, b) = (tmp.dir("a"), tmp.dir("b"));
+    for dir in [&a, &b] {
+        svc.add_project(dir, None, true).unwrap();
+    }
+    for n in 1..=3 {
+        svc.record_terminal(term(n, &a)).unwrap();
+    }
+    let pinned = svc
+        .update_terminal(&TermId::from_u32(3), |rec| rec.pinned = true)
+        .unwrap();
+    assert!(matches!(&pinned.events[..], [ProjectEvent::Upsert { project }] if project.project.root.as_str() == a));
+    assert_eq!(
+        tab_order(&json(&tmp.state()), 0),
+        ["t_00000003", "t_00000001", "t_00000002"]
+    );
+    let other = svc.update_terminal(&TermId::from_u32(3), |rec| rec.quiet = true);
+    assert!(other.unwrap().events.is_empty());
+
+    let mut back = term(4, &b);
+    back.worktree = EnvPath(a.clone());
+    back.pinned = true;
+    svc.record_terminal(back).unwrap();
+    assert_eq!(
+        tab_order(&json(&tmp.state()), 0),
+        ["t_00000003", "t_00000004", "t_00000001", "t_00000002"]
+    );
+}

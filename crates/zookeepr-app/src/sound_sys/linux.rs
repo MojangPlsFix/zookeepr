@@ -1,9 +1,11 @@
 //! Linux: the player that comes with the desktop's sound server. zookeepr brings no sound library along for a third of a second.
 
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
-use zbus::{Variant, connection};
+use zbus::{Connection, Variant, connection};
 
 use crate::vm::notices::AWAY_MS;
 
@@ -19,6 +21,8 @@ pub struct Player {
     /// Those left: one that does not work here is not tried again, unless none does.
     players: &'static [(&'static str, &'static [&'static str])],
     dir: PathBuf,
+    /// How long one may take: the longest sound, and a moment to begin.
+    limit: Duration,
 }
 
 impl Default for Player {
@@ -26,6 +30,7 @@ impl Default for Player {
         Self {
             players: PLAYERS,
             dir: std::env::var_os("XDG_RUNTIME_DIR").map_or_else(std::env::temp_dir, PathBuf::from),
+            limit: Duration::from_secs(15),
         }
     }
 }
@@ -38,13 +43,21 @@ impl Player {
             tracing::warn!("a sound is not played: {}: {error}", file.display());
             return;
         }
+        let mut stuck = false;
         let works = self.players.iter().position(|(program, args)| {
             let mut command = Command::new(program);
             command.args(*args).arg(&file);
             command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-            command.status().is_ok_and(|status| status.success())
+            let played = command.spawn().map(|child| ended(child, self.limit));
+            // The next one would be heard long after what it is about.
+            stuck = matches!(played, Ok(None));
+            stuck || matches!(played, Ok(Some(true)))
         });
         match works {
+            Some(at) if stuck => {
+                tracing::warn!("{} does not end, and is not asked again", self.players[at].0);
+                self.players = &self.players[at + 1..];
+            }
             Some(at) => self.players = &self.players[at..],
             None => {
                 tracing::warn!("no sound is played: none of pw-play, paplay, aplay and canberra-gtk-play works here");
@@ -55,56 +68,104 @@ impl Player {
     }
 }
 
+/// Whether `player` ended well; none when it was still there after `limit` and was ended.
+fn ended(mut player: Child, limit: Duration) -> Option<bool> {
+    let start = Instant::now();
+    loop {
+        match player.try_wait() {
+            Ok(None) if start.elapsed() < limit => std::thread::sleep(Duration::from_millis(20)),
+            Ok(None) => {
+                let _ = player.kill();
+                let _ = player.wait();
+                return None;
+            }
+            ended => return Some(ended.is_ok_and(|status| status.is_some_and(|status| status.success()))),
+        }
+    }
+}
+
+/// The connection for the questions below, which are asked again and again while a notification waits for him.
+static BUS: Mutex<Option<Connection>> = Mutex::new(None);
+
+/// A service that does not answer for so long says nothing. None of them has to think.
+const ANSWER: Duration = Duration::from_millis(500);
+
+fn connect(bus: connection::Builder<'_>) -> zbus::Result<Connection> {
+    zbus::block_on(bus.method_timeout(ANSWER).build())
+}
+
+/// What `question` says on the session bus. Not while the bus is held, which one that waits for an answer would do.
+fn ask(question: fn(&Connection) -> zbus::Result<bool>) -> bool {
+    let held = || BUS.lock().unwrap_or_else(PoisonError::into_inner);
+    let bus = held().clone();
+    let bus = match bus.map_or_else(|| connect(connection::Builder::session()), Ok) {
+        Ok(bus) => held().insert(bus).clone(),
+        Err(_) => return false,
+    };
+    question(&bus).unwrap_or_else(|_| {
+        // It may be the bus that is gone.
+        *held() = None;
+        false
+    })
+}
+
 /// Whether the desktop shows notifications now.
 pub fn free() -> bool {
-    !inhibited(connection::Builder::session())
+    !ask(inhibited)
 }
 
 pub fn away() -> bool {
-    is_away(connection::Builder::session())
+    ask(is_away)
+}
+
+/// What the method `name.method` says; none from a service that is not there or knows no such method, an error from one that
+/// does not answer.
+async fn told<T>(bus: &Connection, (name, path): (&str, &str), method: &str) -> zbus::Result<Option<T>>
+where
+    T: for<'d> serde::Deserialize<'d> + zbus::Type,
+{
+    match bus.call_method(Some(name), path, Some(name), method, &()).await {
+        Ok(reply) => Ok(reply.body().deserialize().ok()),
+        Err(error @ zbus::Error::InputOutput(_)) => Err(error),
+        Err(_) => Ok(None),
+    }
 }
 
 /// Whether the desktop on `bus` says that its screen is locked, or for how long nothing was typed or moved: KDE says both
 /// (the second under X11 alone), GNOME both in words of its own. One that says nothing has its user there.
-fn is_away(bus: connection::Builder<'_>) -> bool {
+fn is_away(bus: &Connection) -> zbus::Result<bool> {
     const SCREEN: (&str, &str) = ("org.freedesktop.ScreenSaver", "/org/freedesktop/ScreenSaver");
     const GNOME: (&str, &str) = ("org.gnome.ScreenSaver", "/org/gnome/ScreenSaver");
     const IDLE: (&str, &str) = ("org.gnome.Mutter.IdleMonitor", "/org/gnome/Mutter/IdleMonitor/Core");
     zbus::block_on(async {
-        let Ok(bus) = bus.build().await else { return false };
-        for (name, path) in [SCREEN, GNOME] {
-            let reply = bus.call_method(Some(name), path, Some(name), "GetActive", &()).await;
-            if reply.is_ok_and(|reply| reply.body().deserialize().unwrap_or(false)) {
-                return true;
+        for screen in [SCREEN, GNOME] {
+            if told::<bool>(bus, screen, "GetActive").await? == Some(true) {
+                return Ok(true);
             }
         }
-        let (name, path) = SCREEN;
-        let reply = bus
-            .call_method(Some(name), path, Some(name), "GetSessionIdleTime", &())
-            .await;
         // In ms, whatever its description says.
-        let kde = reply.ok().and_then(|reply| reply.body().deserialize::<u32>().ok());
-        let (name, path) = IDLE;
-        let reply = bus.call_method(Some(name), path, Some(name), "GetIdletime", &()).await;
-        let gnome = reply.ok().and_then(|reply| reply.body().deserialize::<u64>().ok());
-        kde.map(u64::from).max(gnome).is_some_and(|idle| idle >= AWAY_MS)
+        let kde = told::<u32>(bus, SCREEN, "GetSessionIdleTime").await?;
+        let gnome = told::<u64>(bus, IDLE, "GetIdletime").await?;
+        Ok(kde.map(u64::from).max(gnome).is_some_and(|idle| idle >= AWAY_MS))
     })
 }
 
 /// Whether the notification server on `bus` says that it keeps quiet; KDE's does, GNOME's does not tell.
-fn inhibited(bus: connection::Builder<'_>) -> bool {
+fn inhibited(bus: &Connection) -> zbus::Result<bool> {
     const SERVER: &str = "org.freedesktop.Notifications";
     const PATH: &str = "/org/freedesktop/Notifications";
-    let quiet = zbus::block_on(async {
-        let bus = bus.build().await?;
+    zbus::block_on(async {
         let asked = &(SERVER, "Inhibited");
         let of = Some("org.freedesktop.DBus.Properties");
-        let reply = bus.call_method(Some(SERVER), PATH, of, "Get", asked).await?;
-        let body = reply.body();
-        let quiet: Variant<'_> = body.deserialize()?;
-        Ok::<_, zbus::Error>(bool::try_from(&quiet).unwrap_or(false))
-    });
-    quiet.unwrap_or(false)
+        match bus.call_method(Some(SERVER), PATH, of, "Get", asked).await {
+            Ok(reply) => Ok(reply
+                .body()
+                .deserialize::<Variant<'_>>()
+                .is_ok_and(|quiet| bool::try_from(&quiet).unwrap_or(false))),
+            Err(error @ zbus::Error::InputOutput(_)) => Err(error),
+            Err(_) => Ok(false),
+        }
+    })
 }
 
 #[cfg(test)]
@@ -132,6 +193,7 @@ mod tests {
                 ("false", &[]),
             ]),
             dir: dir.clone(),
+            limit: Duration::from_secs(20),
         };
         std::fs::create_dir_all(dir.join("heard")).expect("a folder");
         let name = format!("zookeepr-sound-{}.wav", std::process::id());
@@ -158,12 +220,13 @@ mod tests {
             Ok(bus) => bus,
             Err(why) => return skip_without("dbus", &why),
         };
-        let quiet = || inhibited(connection::Builder::address(bus.address()));
+        let conn = connect(connection::Builder::address(bus.address())).expect("the bus");
+        let quiet = || inhibited(&conn).expect("an answer");
         assert!(!quiet());
         bus.set_inhibited(true);
         assert!(quiet());
         assert!(
-            !inhibited(connection::Builder::address("unix:path=/nowhere")),
+            connect(connection::Builder::address("unix:path=/nowhere")).is_err(),
             "without a bus"
         );
     }
@@ -204,7 +267,9 @@ mod tests {
             Err(why) => return skip_without("dbus", &why),
         };
         let at = || connection::Builder::address(bus.address());
-        assert!(!is_away(at()), "a desktop that does not say");
+        let conn = connect(at()).expect("the bus");
+        let away = || is_away(&conn).expect("an answer");
+        assert!(!away(), "a desktop that does not say");
         for (locked, idle_ms, gone) in [(false, 59_999, false), (false, 60_000, true), (true, 0, true)] {
             let served = zbus::block_on(async {
                 let desktop = Desktop { locked, idle_ms };
@@ -212,7 +277,7 @@ mod tests {
                 served.build().await
             });
             let _kde = served.expect("a desktop");
-            assert_eq!(is_away(at()), gone, "KDE: locked {locked}, idle {idle_ms}");
+            assert_eq!(away(), gone, "KDE: locked {locked}, idle {idle_ms}");
         }
         for (idle_ms, gone) in [(59_999, false), (60_000, true)] {
             let served = zbus::block_on(async {
@@ -220,7 +285,61 @@ mod tests {
                 at().name(IDLE).serve_at(path, Mutter(idle_ms)).build().await
             });
             let _gnome = served.expect("a desktop");
-            assert_eq!(is_away(at()), gone, "GNOME: idle {idle_ms}");
+            assert_eq!(away(), gone, "GNOME: idle {idle_ms}");
         }
+    }
+    /// A desktop that hangs: it has the names and answers nothing.
+    struct Frozen;
+
+    #[zbus::interface(name = "org.freedesktop.ScreenSaver")]
+    impl Frozen {
+        async fn get_active(&self) -> bool {
+            std::future::pending().await
+        }
+    }
+
+    /// AC-NOTIF-28: a desktop that hangs holds no notification up: after a moment he counts as there.
+    #[test]
+    fn a_desktop_that_hangs_is_not_waited_for() {
+        let bus = match FakeSessionBus::start() {
+            Ok(bus) => bus,
+            Err(why) => return skip_without("dbus", &why),
+        };
+        let at = || connection::Builder::address(bus.address());
+        let frozen = at()
+            .name("org.freedesktop.ScreenSaver")
+            .serve_at("/org/freedesktop/ScreenSaver", Frozen);
+        let _frozen = zbus::block_on(frozen.build()).expect("a desktop");
+        let conn = connect(at()).expect("the bus");
+        let start = Instant::now();
+        assert!(is_away(&conn).is_err());
+        // One question, not one after the other.
+        assert!(start.elapsed() < 2 * ANSWER, "{:?}", start.elapsed());
+    }
+
+    /// AC-NOTIF-25: a player that never ends is ended, and not asked again; the next sound is heard by the next one.
+    #[test]
+    fn a_player_that_hangs_holds_no_later_sound_up() {
+        let dir = std::env::temp_dir().join(format!("zk-player-hangs-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a folder");
+        const NEXT: (&str, &[&str]) = ("sh", &["-c", "touch \"$0.heard\""]);
+        let heard = || {
+            let files = std::fs::read_dir(&dir).expect("the folder");
+            files
+                .flatten()
+                .any(|file| file.path().extension().is_some_and(|end| end == "heard"))
+        };
+        let mut player = Player {
+            players: &[("sh", &["-c", "exec sleep 60"]), NEXT],
+            dir: dir.clone(),
+            limit: Duration::from_millis(200),
+        };
+        let start = Instant::now();
+        player.play(b"one".to_vec());
+        assert!(start.elapsed() < Duration::from_secs(20), "{:?}", start.elapsed());
+        assert!(!heard(), "long after what it is about");
+        player.play(b"two".to_vec());
+        assert!(heard());
+        std::fs::remove_dir_all(dir).expect("the folder goes");
     }
 }

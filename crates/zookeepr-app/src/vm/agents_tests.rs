@@ -742,6 +742,17 @@ fn the_lists_are_drawn_again_only_for_what_they_draw() {
     ));
     assert!(!same(&|env| status(env, plan, &|v| v.status.since_ms -= MIN)), "an age");
     assert!(!same(&|env| env.terminals[plan].harness = Some("codex".into())));
+    let tinted = |env: &mut Env| env.terminals[plan].style.color = Some("clay".into());
+    assert!(same(&tinted), "its row has the agent's own logo");
+    let mut env = ubuntu();
+    env.terminals[plan].pinned = true;
+    let pinned = sessions(&[env.lists()]);
+    tinted(&mut env);
+    let changed = sessions(&[env.lists()]);
+    assert!(
+        !drawn_alike((&pinned, NOW), (&changed, NOW)),
+        "a pinned row has the user's"
+    );
     assert!(!same(&|env| env.worktrees[1].name = "Mockups".into()), "a label");
     assert!(!same(&|env| env.stale = true));
     assert!(!same(&|env| env.label = "Ubuntu"));

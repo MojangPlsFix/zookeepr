@@ -556,9 +556,9 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 - **Milestone:** M5
 
 #### AC-VT-35 · Clearing leaves the prompt and the program
-- **Statement:** Clearing a terminal takes its history and the rows above the prompt; a prompt of several rows and what is typed there go to the top, with the cursor at its place in them. Without a shell's marks the row of the cursor stays. A program on the alternate screen, its hidden screen, and a program that has set margins, origin mode or a coloured pen keep their screen, and only the history goes. A mirror fed with the same bytes shows the same.
+- **Statement:** Clearing a terminal takes its history and the rows above the prompt; a prompt of several rows and what is typed there go to the top, with the cursor at its place in them. Without a shell's marks the row of the cursor stays. On Windows what is typed next at the prompt of Windows PowerShell 5.1, PowerShell 7 and cmd stands behind it there, over several rows too. A right prompt in the last row of a prompt does not cut off the rows before. A terminal that an older holder runs is cleared as any other. What was selected in the rows that go is not selected any more. A program on the alternate screen, its hidden screen, and a program that has set margins, origin mode or a coloured pen keep their screen, and only the history goes. A mirror fed with the same bytes shows the same.
 - **Verify:** unit, e2e
-- **Test:** `crates/zookeepr-vt/tests/clear.rs`, `crates/zookeepr/tests/attach_e2e.rs::a_cleared_terminal_is_clear_for_everyone_and_runs_on`
+- **Test:** `crates/zookeepr-vt/tests/clear.rs`, `crates/zookeepr/tests/attach_e2e.rs::a_cleared_terminal_is_clear_for_everyone_and_runs_on`, `crates/zookeepr/tests/shell_integration_windows.rs::windows_powershell_goes_on_typing_behind_a_clear`, `crates/zookeepr/tests/shell_integration.rs::a_right_prompt_begins_no_prompt`, `crates/zookeepr/src/term/session/clear_tests.rs::a_terminal_of_an_older_holder_is_cleared_too`
 - **Source:** DECISIONS "The hands on the terminal" (2026-12-29)
 - **Milestone:** M5
 

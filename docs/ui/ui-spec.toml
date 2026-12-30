@@ -1216,6 +1216,7 @@ skills_sessions_end_shell = "Anything else in the tab ends too."  # after it, wh
 skills_sessions_end_busy = "Waits while {agents} is busy."  # after it, when an agent works or asks
 skills_waits_for = "Starts once {agents} is done. Waits 10 minutes at most."  # while it waits (AC-PANEL-57)
 skills_sessions_stuck = "{agents} has no session to come back to. Send it a message or close it, then update."  # agent, 2026-12-23: the tabs that stand in the way, and no other (AC-PANEL-55)
+skills_sessions_limited = "{agents} keeps running as it is: the limits it was started with cannot be set again. Close it, then update."  # agent, 2026-12-30: instead, or after it, for one that would come back with more access than it has (AC-PANEL-55)
 skills_runs_in_restart = "Runs in {agents}. Click Restart core above the terminal, then update here with {it} open."  # agent, 2026-12-24: instead, under an older core that cannot tell what comes back, while its restart is offered ({it}: it or them; AC-PANEL-55)
 skills_runs_in = "Runs in {agents}. Quit {it} there to update."  # the same without that offer
 skills_sessions_updating = "Its sessions come back when this ends. The updater is stopped after 10 minutes."  # beside `Updating…` with ended sessions (AC-PANEL-57)

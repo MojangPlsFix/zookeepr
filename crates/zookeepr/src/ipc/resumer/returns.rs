@@ -121,7 +121,7 @@ fn freer(shared: &Shared, rec: &TerminalRec, respawn: &Respawn) -> Option<&'stat
 }
 
 /// Why the agent of `rec` is not restarted: it would come back with more access than it has, or not at all for that.
-pub(super) fn refusal(shared: &Shared, rec: &TerminalRec) -> Option<&'static str> {
+pub(crate) fn refusal(shared: &Shared, rec: &TerminalRec) -> Option<&'static str> {
     let rec = returns::lost(rec);
     let Decision::Respawn(respawn) = plan::decide(&rec, &Running(Real::of(shared))) else {
         return None;

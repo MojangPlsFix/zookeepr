@@ -134,7 +134,7 @@ pub enum ProjectsEvent {
     AddRequested,
     /// A row's `+`: the `New worktree ›` step for this project (AC-TREE-12).
     NewWorktree(String),
-    /// A row's `⋯`: the palette of this row's actions; the row has the cursor, so they act on it (AC-TREE-12).
+    /// A row's `⋯`: the menu of this row's actions (AC-TREE-12).
     Actions(RowKey),
 }
 
@@ -325,10 +325,9 @@ impl ProjectsView {
         self.focus.is_focused(window)
     }
 
-    /// The palette's `project.move_up/down` (`project`) or `worktree.move_up/down`: the reorder for the cursor row
-    /// of that kind, else for the current worktree or its project; `None` past the first or last sibling.
-    pub fn move_request(&self, project: bool, down: bool) -> Option<Reorder> {
-        match self.tree.reorder(&self.tree.move_target(project)?, down) {
+    /// The palette's `project.move_up/down` or `worktree.move_up/down` of `row`; `None` past the first or last sibling.
+    pub fn move_request(&self, row: &RowKey, down: bool) -> Option<Reorder> {
+        match self.tree.reorder(row, down) {
             Outcome::Reorder(reorder) => Some(reorder),
             _ => None,
         }
@@ -398,8 +397,8 @@ impl ProjectsView {
         self.apply(outcome, before, cx);
     }
 
-    /// A row action's click: `+` asks for a worktree in the row's project, `⋯` puts the cursor on the row (where
-    /// its actions act) and asks for its palette. The row's own click does not run.
+    /// A row action's click: `+` asks for a worktree in the row's project, `⋯` puts the cursor on the row and
+    /// asks for its menu. The row's own click does not run.
     fn row_action(&mut self, key: &RowKey, more: bool, cx: &mut Context<Self>) {
         cx.stop_propagation();
         if more {

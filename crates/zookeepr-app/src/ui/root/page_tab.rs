@@ -4,6 +4,7 @@
 use gpui::{Context, Window};
 
 use super::RootView;
+use crate::ui::files::hub::Place;
 use crate::vm::files::state::Page;
 use crate::vm::tabs::Spot;
 use crate::vm::ui_state::PageTab;
@@ -121,13 +122,25 @@ impl RootView {
         }
     }
 
+    /// The files' tab of a worktree goes, the current one or another.
+    pub(super) fn close_page_in(&mut self, place: &Place, window: &mut Window, cx: &mut Context<Self>) {
+        if self.files.hub.read(cx).place() == Some(place) {
+            return self.close_files_page(window, cx);
+        }
+        if self.ui.files.record_tab(&place.env, &place.worktree, None) {
+            self.changed(cx);
+            self.forget_pages(place);
+            self.open_there(place, |files, _| files.close(), cx);
+        }
+    }
+
     /// The tab goes; the terminal shows again.
     pub(super) fn close_files_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let shown = std::mem::take(&mut self.files.shown);
-        self.forget_pages(cx);
-        if let Some(place) = self.files.hub.read(cx).place() {
-            let tab = self.ui.files.tab_in(&place.env, &place.worktree);
-            self.files.closed = tab.map(|tab| (place.clone(), tab.clone()));
+        if let Some(place) = self.files.hub.read(cx).place().cloned() {
+            self.forget_pages(&place);
+            let tab = self.ui.files.tab_in(&place.env, &place.worktree).cloned();
+            self.files.closed = tab.map(|tab| (place, tab));
         }
         self.files
             .hub

@@ -132,6 +132,13 @@ pub enum Route {
 }
 
 impl Route {
+    /// For a desktop that is told of none.
+    pub const NONE: Route = if cfg!(windows) {
+        Route::AppLogoOverride
+    } else {
+        Route::FdoAppIcon
+    };
+
     pub const fn name(self) -> &'static str {
         match self {
             Route::AumidIconUri => "aumid_icon_uri",

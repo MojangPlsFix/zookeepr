@@ -36,6 +36,7 @@ use super::{Item, Launch, Link, StreamFrame, Wire};
 use crate::vm::attach_plan::AttachPlan;
 use crate::vm::clone::Failed;
 use crate::vm::close::{Action, StopResult};
+use crate::vm::close_others::Beside;
 use crate::vm::commands::Commands;
 use crate::vm::conn_state::{ConnState, EnvView};
 use crate::vm::files::ask::Ask;
@@ -153,11 +154,9 @@ enum Pending {
         routed: String,
     },
     ClosedTabs,
-    /// `terminal.list` read before closing `terminal`, or the `others` beside it, for the programs in front.
-    CloseCheck {
-        terminal: String,
-        others: bool,
-    },
+    /// `terminal.list` read before closing this terminal, or those beside one, for the programs in front.
+    CloseCheck(String),
+    OthersCheck(Beside),
     /// `terminal.read` of `terminal` for the tooltip of its tab.
     Peek(String),
     /// An unforced `terminal.close` of `terminal`: `busy` ends in [`Update::CloseRefused`].
@@ -342,7 +341,7 @@ pub enum Update {
     /// The last lines of a terminal, for its tab's tooltip.
     Peeked(Peek),
     /// The same before the tabs beside this one close.
-    OthersChecked(String),
+    OthersChecked(Beside),
     /// The core kept the tab: its agent is busy, so closing it takes a confirmation.
     CloseRefused(String),
     /// The core left the agent of this tab running, for this reason: restarting it takes a confirmation.
@@ -679,7 +678,7 @@ impl EnvConn {
 
     /// Whether a tab close waits for its `terminal.list` read ([`Self::check_close`]).
     pub fn close_checking(&self) -> bool {
-        self.pending.values().any(|p| matches!(p, Pending::CloseCheck { .. }))
+        self.pending.values().any(|p| matches!(p, Pending::CloseCheck(_)))
     }
 
     pub fn stream_of(&self, terminal: &str) -> Option<u32> {

@@ -121,8 +121,9 @@ impl TerminalView {
     }
 
     /// Before a frame: the way the wheel has the view go on, and what is left of a row once output or a program put the view at
-    /// the end.
-    pub(super) fn glide(&mut self, window: &Window, cx: &Context<Self>) {
+    /// the end. Whether that moved the view.
+    pub(super) fn glide(&mut self, window: &Window, cx: &Context<Self>) -> bool {
+        let mut moves = false;
         if let Some(mut glide) = self.glide.take() {
             let now = cx.background_executor().now();
             let (by, over) = (glide.step(now), glide.over(now));
@@ -130,6 +131,7 @@ impl TerminalView {
                 report(Err(e));
                 false
             });
+            moves = moved;
             // Two frames may come at one time; else nothing moved because the way ends here.
             if !over && (moved || by == 0.0) {
                 self.glide = Some(glide);
@@ -137,8 +139,9 @@ impl TerminalView {
             }
         }
         if self.cut > 0.0 && self.term.scrollbar().is_ok_and(|at| at.at_bottom()) {
-            self.cut = 0.0;
+            (self.cut, moves) = (0.0, true);
         }
+        moves
     }
 
     pub(super) fn scroll(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -282,7 +285,7 @@ impl TerminalView {
 
     /// The top of the lane, from the top of the view.
     fn lane_top(&self) -> Pixels {
-        self.origin.y + px(self.painted_cut) - self.bounds.top()
+        self.grid_top() - self.bounds.top()
     }
 
     fn drag_thumb(&mut self, at: Point<Pixels>, took: f32) {
@@ -304,22 +307,35 @@ impl TerminalView {
         self.cut > 0.0 || self.term.scrollbar().is_ok_and(|at| !at.at_bottom())
     }
 
-    /// How many of the last rows the button to the newest line covers.
-    pub(super) fn newest_covers(&self) -> u64 {
-        let cell = self.cells.map_or(NEWEST_HEIGHT, |c| f32::from(c.grid.cell.height));
-        if self.is_back() {
-            ((NEWEST_BOTTOM + NEWEST_HEIGHT) / cell).ceil() as u64
-        } else {
-            0
-        }
+    /// The rows on the screen that show whole, with nothing of ours over them: the first one, and the one behind the last. The
+    /// edges of the grid cut one each in a view between two rows; the find line covers rows at the top, the button to the
+    /// newest line at the bottom.
+    pub(super) fn whole_rows(&self) -> (u64, u64) {
+        let Some(c) = self.cells else { return (0, 0) };
+        let cell = f32::from(c.grid.cell.height);
+        let top = f32::from(self.lane_top());
+        let bottom = top + cell * f32::from(self.grid.1);
+        let shows = (
+            self.covers.0.max(top),
+            (f32::from(self.bounds.size.height) - self.covers.1).min(bottom),
+        );
+        let rows = |y: f32| (y - top + self.painted_cut) / cell;
+        // What sums of floats leave is no part of a row.
+        let speck = 0.01;
+        (
+            (rows(shows.0) - speck).ceil().max(0.0) as u64,
+            (rows(shows.1) + speck).floor().max(0.0) as u64,
+        )
     }
 
     /// The button to the newest line, in the middle over the bottom of the terminal while it is scrolled back.
-    pub(super) fn newest_button(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn newest_button(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.covers.1 = 0.0;
         if !self.is_back() {
             return None;
         }
         let zoom = UiZoom::get(cx);
+        self.covers.1 = NEWEST_BOTTOM + zoom.scaled(NEWEST_HEIGHT);
         let tip = scroll_step::newest_tip(&self.keymap);
         let button = div()
             .id("term.newest")

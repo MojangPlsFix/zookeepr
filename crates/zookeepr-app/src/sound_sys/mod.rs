@@ -9,7 +9,7 @@ use std::io::Read as _;
 use std::path::Path;
 use std::sync::mpsc;
 
-use crate::vm::sounds::wav::{MAX_BYTES, NOT_WAV, at_volume};
+use crate::vm::sounds::wav::{MAX_BYTES, at_volume};
 use crate::vm::sounds::{From, Play};
 
 #[cfg(target_os = "linux")]
@@ -83,13 +83,36 @@ pub fn away() -> bool {
     platform::away()
 }
 
-/// The file at `path`, one that may be a WAV; why not else.
+/// The file at `path`, as much of it as may be heard; why not else.
 pub fn read(path: &Path) -> Result<Vec<u8>, String> {
     let mut wav = Vec::new();
-    let read = File::open(path).and_then(|file| file.take(MAX_BYTES + 1).read_to_end(&mut wav));
-    match read {
-        Err(error) => Err(error.to_string()),
-        Ok(_) if wav.len() as u64 > MAX_BYTES => Err(NOT_WAV.to_owned()),
-        Ok(_) => Ok(wav),
+    let read = File::open(path).and_then(|file| file.take(MAX_BYTES).read_to_end(&mut wav));
+    read.map(|_| wav).map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Seek as _, SeekFrom, Write as _};
+
+    use super::*;
+
+    /// AC-NOTIF-25: of a long file its beginning is heard, however large it is.
+    #[test]
+    fn a_large_file_is_taken() {
+        let path = std::env::temp_dir().join(format!("zk-large-{}.wav", std::process::id()));
+        let mut head = b"RIFF\0\0\0\0WAVEfmt \x10\0\0\0\x01\0\x02\0".to_vec();
+        head.extend(44_100u32.to_le_bytes());
+        head.extend(176_400u32.to_le_bytes());
+        head.extend([4, 0, 16, 0]);
+        head.extend(b"data");
+        head.extend(20_000_000u32.to_le_bytes());
+        let mut file = File::create(&path).expect("a file");
+        file.write_all(&head).expect("a file");
+        // Two minutes, without writing them.
+        file.seek(SeekFrom::Start(20_000_043)).expect("a file");
+        file.write_all(&[0]).expect("a file");
+        let heard = read(&path).and_then(|wav| Ok(at_volume(&wav, 100)?));
+        std::fs::remove_file(&path).expect("the file goes");
+        assert_eq!(heard.expect("a sound").len(), 44 + 44_100 * 4 * 10);
     }
 }

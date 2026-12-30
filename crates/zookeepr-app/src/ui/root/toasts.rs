@@ -45,7 +45,7 @@ impl Toasts {
     }
 
     /// Starts the OS notifications with the Huddle image in `state_dir`; their clicks reach the tray's `sink`.
-    /// `None` (logged) when they cannot start: the app then raises none.
+    /// `None` (logged) when they cannot start.
     pub fn platform(state_dir: &Path, sink: Sink) -> Option<notify_sys::Handle> {
         notify_sys::start(state_dir, sink)
             .map_err(|e| tracing::error!("OS notifications are off: {e}"))
@@ -59,9 +59,12 @@ impl Toasts {
         }
     }
 
-    /// Installs the started OS notifications.
-    pub fn install_platform(cx: &mut App, platform: notify_sys::Handle) {
-        Toasts::install(cx, platform.route(), Box::new(move |order| platform.carry_out(order)));
+    /// Installs the OS notifications. Without any zookeepr still shows its own, and is heard.
+    pub fn install_platform(cx: &mut App, platform: Option<notify_sys::Handle>) {
+        match platform {
+            Some(platform) => Toasts::install(cx, platform.route(), Box::new(move |order| platform.carry_out(order))),
+            None => Toasts::install(cx, Route::NONE, Box::new(|_| {})),
+        }
     }
 }
 
