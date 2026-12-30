@@ -1,5 +1,5 @@
 //! zookeepr's own notifications: one small window at the lower right of the screen, that comes with the first and goes with
-//! the last (AC-NOTIF-27 to 29). It never takes the focus. What stands, how long and how large it is decides `vm/notices.rs`;
+//! the last (AC-NOTIF-27 to 29), on the display he works on when a new one comes. It never takes the focus. What stands, how long and how large it is decides `vm/notices.rs`;
 //! what one looks like is the panel's (`ui/agents/attention.rs`).
 //!
 //! [`Notices`] lives as long as the app, without a window most of the time. The app's owner opens the window
@@ -24,6 +24,7 @@ use crate::ui::test_ids::ui_id;
 use crate::ui::theme::Hairlines as _;
 use crate::ui::{button, fonts, own_icon, status, tabs, theme};
 use crate::vm::attention::Toast;
+use crate::vm::display::{Desktop, Display};
 use crate::vm::new_worktree::age;
 use crate::vm::notices::{self, Notice, Stack};
 
@@ -42,6 +43,8 @@ pub struct Desk {
     pub free: Arc<dyn Fn() -> bool + Send + Sync>,
     /// Whether nobody sits at the computer ([`crate::sound_sys::away`]).
     pub away: Arc<dyn Fn() -> bool + Send + Sync>,
+    /// On what he works, where the system says it ([`crate::display_sys::desktop`]).
+    pub desktop: Arc<dyn Fn() -> Option<Desktop> + Send + Sync>,
     pub click: Sink,
 }
 
@@ -61,6 +64,9 @@ enum Place {
 pub struct Notices {
     stack: Stack,
     place: Place,
+    /// Where he worked when the last one came, and where the window is.
+    here: Option<Display>,
+    opened: Option<Display>,
     /// The work area's width where the window is.
     room: f32,
     desk: Desk,
@@ -87,6 +93,8 @@ pub fn install(cx: &mut App, desk: Desk) {
     let notices = cx.new(|_| Notices {
         stack: Stack::default(),
         place: Place::None,
+        here: None,
+        opened: None,
         room: f32::MAX,
         desk,
         refused: false,
@@ -157,13 +165,19 @@ impl Notices {
     pub fn show(&mut self, toast: Toast, cx: &mut Context<Self>) {
         self.stack.ask(toast.id);
         let desk = self.desk.clone();
-        let asked = cx.background_spawn(async move { ((desk.free)(), (desk.away)()) });
+        let asked = cx.background_spawn(async move {
+            let here = (desk.desktop)().and_then(|desktop| desktop.current().cloned());
+            ((desk.free)(), (desk.away)(), here)
+        });
         cx.spawn(async move |this, cx| {
-            let (free, away) = asked.await;
+            let (free, away, here) = asked.await;
             // The app may be gone by now.
             let _ = this.update(cx, |this, cx| {
                 if !this.stack.answered(toast.id) || !free {
                     return;
+                }
+                if here.is_some() || this.stack.is_empty() {
+                    this.here = here;
                 }
                 let now = now_ms(cx);
                 this.stack.add(toast, now, now);
@@ -191,6 +205,16 @@ impl Notices {
         self.run_clock(cx);
         match self.place {
             Place::None if !self.stack.is_empty() => {
+                self.place = Place::Opening;
+                cx.emit(NoticesEvent::Open);
+            }
+            Place::Open(window) if !self.stack.is_empty() && self.here != self.opened => {
+                // Opened anew there, it has that display's scale and work area from its first frame.
+                cx.defer(move |cx| {
+                    let _ = cx.update_window(window, |_, window, _| window.remove_window());
+                });
+                self.under = false;
+                self.point(false, cx);
                 self.place = Place::Opening;
                 cx.emit(NoticesEvent::Open);
             }
@@ -230,17 +254,26 @@ impl Notices {
         });
     }
 
-    /// Opens the window on `screen`, else on the primary one.
-    pub fn open(&mut self, screen: Option<Rc<dyn PlatformDisplay>>, cx: &mut Context<Self>) {
+    /// What GPUI calls the display he works on, and its work area; none where the system chooses.
+    fn screen(&self, cx: &App) -> Option<(Rc<dyn PlatformDisplay>, Bounds<Pixels>)> {
+        let here = self.here.as_ref()?;
+        let screen = cx.find_display(here.id.into()).or_else(|| cx.primary_display())?;
+        let logical = f32::from(screen.bounds().size.width) / here.whole as f32;
+        let [left, top, right, bottom] = here.work.map(|edge| px(edge as f32 * logical));
+        Some((screen, Bounds::from_corners(point(left, top), point(right, bottom))))
+    }
+
+    /// Opens the window on the display he works on.
+    pub fn open(&mut self, cx: &mut Context<Self>) {
         if self.stack.is_empty() {
             self.place = Place::None;
             return;
         }
-        let screen = screen.or_else(|| cx.primary_display());
-        let area = screen.as_ref().map_or_else(
-            || Bounds::new(point(px(0.0), px(0.0)), size(px(1280.0), px(720.0))),
-            |screen| screen.visible_bounds(),
-        );
+        self.opened = self.here.clone();
+        let (screen, area) = self.screen(cx).unzip();
+        let area = area
+            .or_else(|| cx.primary_display().map(|screen| screen.visible_bounds()))
+            .unwrap_or_else(|| Bounds::new(point(px(0.0), px(0.0)), size(px(1280.0), px(720.0))));
         self.room = f32::from(area.size.width);
         let size = self.size(cx);
         let edges = [area.left(), area.top(), area.right(), area.bottom()].map(f32::from);

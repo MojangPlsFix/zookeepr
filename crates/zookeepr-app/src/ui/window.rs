@@ -723,6 +723,7 @@ pub fn run(background: bool, discover: fn() -> DistroList) {
             Desk {
                 free: Arc::new(crate::sound_sys::free),
                 away: Arc::new(crate::sound_sys::away),
+                desktop: Arc::new(crate::display_sys::desktop),
                 click: clicks,
             },
         );

@@ -1,5 +1,8 @@
 //! The desktop the tests run on (`ci/win-desktop.ps1`: one nobody sees), test-only syscalls as in `tray_windows.rs`.
 
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
+
 use windows_sys::Win32::Foundation::{HWND, RECT};
 use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
 use windows_sys::Win32::UI::HiDpi::{
@@ -10,6 +13,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     HTCLIENT, IsWindow, MA_NOACTIVATE, PostMessageW, SendMessageW, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE,
     WM_MOUSEMOVE, WS_CAPTION, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_THICKFRAME,
 };
+use zookeepr_app::vm::display::Display;
 use zookeepr_testkit::sys_windows::top_windows;
 
 use crate::Rect;
@@ -23,7 +27,21 @@ const EMPTY: RECT = RECT {
     bottom: 0,
 };
 
-pub struct Screen;
+pub struct Screen {
+    /// Stands in for the pointer, which a hidden desktop does not have.
+    pointer: PathBuf,
+}
+
+impl Drop for Screen {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.pointer);
+    }
+}
+
+/// Those of the computer, in an order that stays.
+fn displays() -> Vec<Display> {
+    zookeepr_app::display_sys::desktop().expect("Windows says it").displays
+}
 
 fn rect(of: RECT) -> Rect {
     [of.left, of.top, of.right, of.bottom]
@@ -38,11 +56,39 @@ impl Screen {
     pub fn start() -> Result<Screen, String> {
         // SAFETY: a predefined context; it is this thread's alone. Rectangles are then in real pixels.
         unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-        Ok(Screen)
+        static N: AtomicU32 = AtomicU32::new(0);
+        let name = format!(
+            "zk-pointer-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::Relaxed)
+        );
+        let screen = Screen {
+            pointer: std::env::temp_dir().join(name),
+        };
+        screen.work_on(0, 0);
+        Ok(screen)
+    }
+
+    pub fn displays(&self) -> usize {
+        displays().len()
+    }
+
+    pub fn work_of(&self, display: usize) -> Rect {
+        displays()[display].work
+    }
+
+    pub fn work_on(&self, display: usize, _: usize) {
+        let [left, top, right, bottom] = displays()[display].bounds;
+        let at = format!("{} {}", (left + right) / 2, (top + bottom) / 2);
+        // Whole at once: the app may read it now.
+        let new = self.pointer.with_extension("new");
+        std::fs::write(&new, at).expect("the pointer");
+        std::fs::rename(&new, &self.pointer).expect("the pointer");
     }
 
     pub fn env(&self) -> Vec<(String, String)> {
-        Vec::new()
+        let file = self.pointer.to_str().expect("UTF-8").to_owned();
+        vec![("ZOOKEEPR_TEST_POINTER".to_owned(), file)]
     }
 
     pub fn notices(&self, pid: u32) -> Option<HWND> {

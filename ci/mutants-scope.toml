@@ -186,6 +186,7 @@ must_exclude = [
   "crates/zookeepr-app/src/ssh_remove.rs",    # IO shell: the `ssh` that takes zookeepr off a server; its answer in vm/ssh_remove.rs
   "crates/zookeepr-app/src/tray_sys/**",   # tray icon and Run value IO; decisions live in vm/tray.rs and vm/autostart.rs
   "crates/zookeepr-app/src/sound_sys/**",  # playing a sound; decisions live in vm/sounds.rs
+  "crates/zookeepr-app/src/display_sys/**", # displays, front window and pointer; decisions live in vm/display.rs
   "crates/zookeepr-app/src/notify_sys/**", # OS notification IO; decisions live in vm/attention.rs and vm/toast.rs
   "crates/zookeepr-app/src/dozen.rs",      # process bootstrap: WSL-only self re-exec before any thread (D25a)
   "**/build.rs",                           # build scripts

@@ -124,6 +124,7 @@ fn notices(cx: &mut HeadlessAppContext) -> Entity<Notices> {
             Desk {
                 free: Arc::new(|| true),
                 away: Arc::new(|| false),
+                desktop: Arc::new(|| None),
                 click: Arc::new(|_| {}),
             },
         );

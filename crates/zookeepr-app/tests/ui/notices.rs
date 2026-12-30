@@ -15,6 +15,7 @@ use zookeepr_app::tray_sys::TrayEvent;
 use zookeepr_app::ui::notices::{self, Desk, Notices};
 use zookeepr_app::ui::root::{RootView, Sounds, Toasts};
 use zookeepr_app::vm::attention::{Order, Route, Toast};
+use zookeepr_app::vm::display::{Desktop, Display};
 use zookeepr_app::vm::notices::{GAP, WIDTH, height};
 use zookeepr_proto::msg::{DaemonMsg, Event};
 
@@ -26,6 +27,8 @@ use crate::harness::{case, render::Driver, scenario::Scenario};
 struct World {
     free: Arc<AtomicBool>,
     away: Arc<AtomicBool>,
+    /// Its displays, and where he is on them.
+    displays: Arc<Mutex<Option<Desktop>>>,
     clicked: Arc<Mutex<Vec<u64>>>,
     /// What the desktop was told to show.
     desktop: Rc<RefCell<Vec<Toast>>>,
@@ -36,13 +39,15 @@ struct World {
 fn world(d: &mut Driver) -> World {
     let (free, away) = (Arc::new(AtomicBool::new(true)), Arc::new(AtomicBool::new(false)));
     let clicked: Arc<Mutex<Vec<u64>>> = Arc::default();
+    let displays: Arc<Mutex<Option<Desktop>>> = Arc::default();
     let desktop: Rc<RefCell<Vec<Toast>>> = Rc::default();
     let heard: Rc<RefCell<usize>> = Rc::default();
     let desk = {
-        let (free, away, clicked) = (free.clone(), away.clone(), clicked.clone());
+        let (free, away, clicked, displays) = (free.clone(), away.clone(), clicked.clone(), displays.clone());
         Desk {
             free: Arc::new(move || free.load(Ordering::SeqCst)),
             away: Arc::new(move || away.load(Ordering::SeqCst)),
+            desktop: Arc::new(move || displays.lock().expect("the displays").clone()),
             click: Arc::new(move |event| {
                 if let TrayEvent::Toast(id) = event {
                     clicked.lock().expect("the clicks").push(id);
@@ -62,13 +67,14 @@ fn world(d: &mut Driver) -> World {
         notices::install(cx, desk);
         let own = notices::get(cx).expect("just installed");
         // As the app's owner does.
-        cx.subscribe(&own, |own, _, cx| own.update(cx, |own, cx| own.open(None, cx)))
+        cx.subscribe(&own, |own, _, cx| own.update(cx, |own, cx| own.open(cx)))
             .detach();
         own
     });
     World {
         free,
         away,
+        displays,
         clicked,
         desktop,
         heard,
@@ -299,6 +305,71 @@ fn the_window_comes_with_the_first_and_goes_with_the_last() {
             seconds(&mut d, 8);
             assert_eq!(w.since(&mut d).0, 0);
             assert_eq!((d.window_count(), w.runs(&mut d)), (1, false));
+        },
+    );
+}
+
+/// AC-NOTIF-27: each new one comes on the display he works on then, at that display's scale, and those that stand go there with
+/// it; without a new one nothing moves.
+#[test]
+fn a_new_one_brings_the_others_to_where_he_works() {
+    case(
+        "a_new_one_brings_the_others_to_where_he_works",
+        Some("AC-NOTIF-27"),
+        "c3-main",
+        "interact, layout",
+        || {
+            let mut d = Scenario::new("c3-main").open();
+            let w = world(&mut d);
+            // GPUI's test display is 1920 px wide: the left one has 100 %, the primary one 150 %.
+            let (left, right) = (([-1_920, 0, 0, 1_080], 1_920), ([0, 0, 2_880, 1_620], 2_880));
+            let works = |w: &World, on: [i32; 4]| {
+                let display = |id, (bounds, whole): ([i32; 4], i32)| Display {
+                    id,
+                    bounds,
+                    work: [bounds[0], bounds[1], bounds[2], bounds[3] - 48],
+                    primary: id == 8,
+                    whole,
+                };
+                *w.displays.lock().expect("the displays") = Some(Desktop {
+                    displays: vec![display(7, left), display(8, right)],
+                    front: None,
+                    pointer: Some((on[0] + 5, on[1] + 5)),
+                });
+            };
+            let corner = |d: &mut Driver, w: &World| {
+                d.cx.run_until_parked();
+                let window = d.cx.update(|cx| w.own.read(cx).window()).expect("a window");
+                let at = d.cx.update_window(window, |_, window, _| window.bounds());
+                let end = at.expect("it is open").bottom_right();
+                (window, f32::from(end.x), f32::from(end.y))
+            };
+            works(&w, left.0);
+            say(&mut d, "t_update_ui_plan", "one");
+            let first = corner(&mut d, &w);
+            assert_eq!((first.1, first.2), (-16.0, 1_080.0 - 48.0 - 16.0));
+
+            works(&w, right.0);
+            seconds(&mut d, 1);
+            assert_eq!(corner(&mut d, &w), first, "nothing new came");
+            say(&mut d, "t_herdr_omp", "two");
+            let second = corner(&mut d, &w);
+            assert_eq!((second.1, second.2), (1_920.0 - 16.0, (1_620.0 - 48.0) / 1.5 - 16.0));
+            assert_ne!(second.0, first.0);
+            assert_eq!(d.window_count(), 2, "the old one is gone");
+            assert_eq!(w.since(&mut d).0, 2);
+            w.look(&mut d, |d| {
+                let shot = d.layout();
+                assert!(shot.has_id("notice:1") && shot.has_id("notice:2"));
+            });
+
+            say(&mut d, "t_login_codex", "three");
+            assert_eq!(corner(&mut d, &w).0, second.0, "the same display, the same window");
+            works(&w, left.0);
+            w.look(&mut d, |d| {
+                d.click("notice.close:3");
+            });
+            assert_eq!(corner(&mut d, &w).0, second.0, "one that goes moves nothing");
         },
     );
 }

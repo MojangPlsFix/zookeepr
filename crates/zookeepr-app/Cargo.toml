@@ -15,7 +15,7 @@ default = ["gui"]
 # The GPUI views (`ui/`), the OS integrations and the binary. Off (`--no-default-features`), the crate is the
 # gpui-free rest, `vm/` and the client engine `conn/` among it: what cargo-mutants builds, so a mutant relinks no GPUI
 # (`.cargo/mutants.toml`).
-gui = ["dep:resvg", "dep:hayro", "dep:merman", "dep:accesskit", "dep:gpui", "dep:gpui_platform", "dep:gpui_platform_linux", "dep:gpui_scheduler", "dep:jiff", "dep:futures-lite", "dep:zbus", "dep:windows", "dep:raw-window-handle", "dep:rustix"]
+gui = ["dep:resvg", "dep:hayro", "dep:merman", "dep:accesskit", "dep:gpui", "dep:gpui_platform", "dep:gpui_platform_linux", "dep:gpui_scheduler", "dep:jiff", "dep:futures-lite", "dep:zbus", "dep:windows", "dep:raw-window-handle", "dep:rustix", "dep:x11rb"]
 # UI test hooks (ui/TEST-PLAN.md §2): GPUI's test platform, `--fixture`, `ui_id` recording. Never in release builds.
 # Also the harness's wgpu text system, a normal dependency only because dev-dependencies cannot be optional.
 ui-test = ["gui", "gpui/test-support", "gpui_platform/test-support", "dep:gpui_renderer_wgpu", "dep:gpui_platform_windows"]
@@ -126,6 +126,8 @@ zbus = { version = "6.9", default-features = false, features = ["default-rt", "p
 # `wake_sys.rs` too: a timer the kernel cancels when the wall clock jumps after a suspend (`time`) and the netlink
 # socket that tells of a new address (`net`). `svg_sys.rs`: the limits of the process that draws an SVG (`process`).
 rustix = { version = "1.1", features = ["fs", "net", "process", "time"], optional = true }
+# `display_sys/linux.rs`: on which monitor he works. The version GPUI's X11 backend already builds with.
+x11rb = { version = "0.13", default-features = false, features = ["randr"], optional = true }
 
 # `tests/smoke_identity.rs` (AC-PKG-16): reads the app window's WM_CLASS from Xvfb. The pure-Rust connection of the
 # version GPUI's X11 backend already builds with, so no crate enters the tree.

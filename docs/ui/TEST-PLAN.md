@@ -563,11 +563,11 @@ Setup for all of them:
 **MAN-TOAST-LINUX (GNOME and KDE; `org.freedesktop.Notifications`)** Steps 1–7 of MAN-TOAST-WIN (GNOME does not tell whether do not disturb is on). Also expect: the notification's `app_icon` is the Huddle mark (route `fdo_app_icon`, AC-TRAY-19).
 
 **MAN-NOTICE (zookeepr's own notifications: Windows with two screens of different scale; KDE and Sway or Hyprland on Wayland; X11; GNOME on Wayland)**
-1. Choose `zookeepr` and let an agent ask while you type in another program. Expect: the notification in the lower right corner above the taskbar, on the screen of zookeepr's window; what you type goes on into your program, and neither Alt+Tab nor the taskbar lists it.
+1. Choose `zookeepr` and let an agent ask while you type in another program. Expect: the notification in the lower right corner above the taskbar, on the screen where you type, also with zookeepr on the other one; what you type goes on into your program, and neither Alt+Tab nor the taskbar lists it.
 2. Click its cross, then let an agent ask again and click the notification. Expect: the first closes and your program keeps the focus; the second opens that tab, from the tray too.
 3. Let four agents ask. Expect: three stand, with nothing drawn between them, and the oldest is gone. Rest the pointer on one for 10 s, then take it away. Expect: they stay, and go after what was left of 8 s.
 4. Lock the screen, let an agent ask, unlock after a minute. Expect: it was heard, and still stands for 8 s.
-5. Move the taskbar to another edge, and zookeepr's window to the other screen. Expect: the corner of what is free there, sharp at that screen's scale (AC-NOTIF-27).
+5. While one stands, click into a program on the other screen. Expect: it stays. Let another agent ask. Expect: both stand on that screen, sharp at its scale. Click the desktop of the first screen and let a third one ask. Expect: all are where the pointer is. Move the taskbar to another edge. Expect: the next one is in the corner of what is free (AC-NOTIF-27). On Wayland they stay together where the first one came.
 6. Repeat step 1 in a full-screen game, a full-screen video, with a presentation running and with do not disturb on. Expect: nothing, then or later (AC-NOTIF-29).
 7. GNOME on Wayland: GNOME's own notification with zookeepr's sound, and Settings says so.
 

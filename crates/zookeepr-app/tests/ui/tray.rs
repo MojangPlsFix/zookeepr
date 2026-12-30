@@ -152,8 +152,14 @@ impl Tray {
         let click = mailbox.sink();
         let app = cx.update(|cx| {
             Toasts::install(cx, Route::FdoAppIcon, Box::new(|_| {}));
-            let (free, away) = (Arc::new(|| true), Arc::new(|| false));
-            notices::install(cx, Desk { free, away, click });
+            let (free, away, desktop) = (Arc::new(|| true), Arc::new(|| false), Arc::new(|| None));
+            let desk = Desk {
+                free,
+                away,
+                desktop,
+                click,
+            };
+            notices::install(cx, desk);
             TrayApp::start(
                 cx,
                 tray::Launch {

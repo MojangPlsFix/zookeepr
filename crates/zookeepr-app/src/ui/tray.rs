@@ -431,12 +431,8 @@ impl TrayApp {
             }
             Display::Connected if opens == Opens::Main => self.open_window(cx),
             Display::Connected => {
-                let screen = self
-                    .window
-                    .map(|window| window.update(cx, |_, window, cx| window.display(cx)));
-                let screen = screen.and_then(|screen| screen.ok().flatten());
                 if let Some(notices) = notices::get(cx) {
-                    notices.update(cx, |notices, cx| notices.open(screen, cx));
+                    notices.update(cx, |notices, cx| notices.open(cx));
                 }
             }
             Display::None => {

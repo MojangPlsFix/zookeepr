@@ -266,8 +266,7 @@ pub struct X11WindowState {
     visual_id: u32,
     pub(crate) counter_id: sync::Counter,
     pub(crate) last_sync_counter: Option<sync::Int64>,
-    /// zookeepr patch: visible to the client.
-    pub(crate) bounds: Bounds<Pixels>,
+    bounds: Bounds<Pixels>,
     scale_factor: f32,
     /// Taken when the window is dropped. Its GPU objects use the X connection, so they mustn't
     /// outlive the window, which a display mode switch relies on.
@@ -338,7 +337,7 @@ pub(crate) struct X11WindowStatePtr {
     pub(crate) x_window: xproto::Window,
     pub(crate) frame_demand: Rc<FrameDemand>,
     /// zookeepr patch.
-    pub(crate) popup: bool,
+    popup: bool,
 }
 
 impl rwh::HasWindowHandle for RawWindow {

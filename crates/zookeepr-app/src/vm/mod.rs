@@ -24,6 +24,7 @@ pub mod config;
 pub mod conn_state;
 pub mod deploy;
 pub mod dev_mark;
+pub mod display;
 pub mod distro_add;
 pub mod distro_list;
 pub mod drawn;

@@ -276,15 +276,15 @@ The app hits both whenever bold or italic text falls back to another family, for
 | | |
 |---|---|
 | Upstream | The same crate and checksum as above |
-| Copy / diff | The same copy and diff file: `src/linux/x11/{client,display,window}.rs`, `src/linux/wayland.rs`, `src/linux/wayland/client.rs`, `src/linux.rs`, `src/gpui_platform_linux.rs` |
-| Upstream | No released fix. An X11 display is one screen over all monitors, whose visible part is the whole of it |
+| Copy / diff | The same copy and diff file: `src/linux/x11/window.rs`, `src/linux/wayland.rs`, `src/linux/wayland/client.rs`, `src/linux.rs`, `src/gpui_platform_linux.rs` |
+| Upstream | No released fix |
 
-**Why.** zookeepr's own notification (AC-NOTIF-27) stands in the lower right corner of what the panels leave of one monitor, and changes its size there. On Wayland only a layer shell places a window, and the app has to know before it opens one whether there is one: without it the desktop shows the notification.
+**Why.** zookeepr's own notification (AC-NOTIF-27) stands in the lower right corner of a monitor, and changes its size there. On Wayland only a layer shell places a window, and the app has to know before it opens one whether there is one: without it the desktop shows the notification.
 
 **Diff.**
-- X11: a display's `visible_bounds` are the work area (`_NET_WORKAREA`) within the monitor (RandR) of the app's window, else the primary one. A pop-up opens exactly where it is told to, without the 2 px that upstream adds, and a new size keeps its lower right corner and puts it above the others again.
+- X11: a pop-up opens exactly where it is told to, without the 2 px that upstream adds, and a new size keeps its lower right corner and puts it above the others again.
 - Wayland: `has_layer_shell()` says whether the compositor offers `zwlr_layer_shell_v1`.
 
 **Effect.** `tests/notify_window.rs` opens the real window on Xvfb, with a panel's work area. Other windows open as before.
 
-**Drop when.** A `gpui_platform_linux` release gives a display per monitor with its work area, places pop-ups exactly and says whether there is a layer shell.
+**Drop when.** A `gpui_platform_linux` release places pop-ups exactly, keeps their corner and says whether there is a layer shell.

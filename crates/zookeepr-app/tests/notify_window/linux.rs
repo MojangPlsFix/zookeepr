@@ -1,12 +1,13 @@
-//! An X11 screen of its own, with a panel at its lower edge, and a session bus with a notification server.
+//! An X11 screen of its own with two monitors side by side, a panel at its lower edge, and a session bus with a notification server.
 
 use std::io::Read as _;
 use std::process::{Child, Command, Stdio};
 
 use x11rb::connection::Connection as _;
+use x11rb::protocol::randr::{ConnectionExt as _, MonitorInfo};
 use x11rb::protocol::xproto::{
-    AtomEnum, BUTTON_PRESS_EVENT, BUTTON_RELEASE_EVENT, ConnectionExt as _, MOTION_NOTIFY_EVENT, MapState, PropMode,
-    Window,
+    AtomEnum, BUTTON_PRESS_EVENT, BUTTON_RELEASE_EVENT, ConnectionExt as _, CreateWindowAux, MOTION_NOTIFY_EVENT,
+    MapState, PropMode, Window, WindowClass,
 };
 use x11rb::protocol::xtest::ConnectionExt as _;
 use x11rb::rust_connection::RustConnection;
@@ -15,12 +16,13 @@ use zookeepr_testkit::bus::FakeSessionBus;
 
 use crate::Rect;
 
-/// What the panel leaves.
-const WORK: Rect = [0, 0, 1280, 760];
+/// The monitors, and what the panel leaves of the screen.
+pub const MONITORS: [Rect; 2] = [[0, 0, 1_280, 800], [1_280, 0, 2_560, 800]];
+const WORK: Rect = [0, 0, 2_560, 760];
 
 pub struct Screen {
-    x: RustConnection,
-    root: Window,
+    pub x: RustConnection,
+    pub root: Window,
     bus: FakeSessionBus,
     display: String,
     _server: Server,
@@ -37,9 +39,15 @@ impl Drop for Server {
 
 impl Screen {
     pub fn start() -> Result<Screen, String> {
+        Screen::with(&MONITORS)
+    }
+
+    /// With the first of [`MONITORS`] alone, or both.
+    pub fn with(monitors: &[Rect]) -> Result<Screen, String> {
+        let wide = monitors.iter().map(|monitor| monitor[2]).max().expect("a monitor");
         // As in `smoke_identity.rs`: the display's number comes on stdout.
         let started = Command::new("Xvfb")
-            .args(["-displayfd", "1", "-screen", "0", "1280x800x24"])
+            .args(["-displayfd", "1", "-screen", "0", &format!("{wide}x800x24")])
             .args(["-nolisten", "tcp", "-nolisten", "unix"])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -70,10 +78,66 @@ impl Screen {
             .expect("the work area")
             .check()
             .expect("the work area");
+        // The first takes the output, as `xrandr --setmonitor` splits a wide screen: else the server keeps one for the whole.
+        let asked = screen.x.randr_get_screen_resources(root).expect("ask");
+        let output = asked.reply().expect("the outputs").outputs;
+        for (monitor, name) in monitors.iter().zip(["zk-left", "zk-right"]) {
+            let monitor = MonitorInfo {
+                name: screen.atom(name),
+                primary: monitor[0] == 0,
+                automatic: false,
+                x: monitor[0] as i16,
+                y: 0,
+                width: 1_280,
+                height: 800,
+                width_in_millimeters: 338,
+                height_in_millimeters: 211,
+                outputs: if monitor[0] == 0 { output.clone() } else { Vec::new() },
+            };
+            let set = screen.x.randr_set_monitor(root, monitor).expect("a monitor");
+            set.check().expect("a monitor");
+        }
         Ok(screen)
     }
 
-    fn atom(&self, name: &str) -> u32 {
+    pub fn displays(&self) -> usize {
+        MONITORS.len()
+    }
+
+    pub fn work_of(&self, display: usize) -> Rect {
+        let [left, top, right, _] = MONITORS[display];
+        [left, top, right, WORK[3]]
+    }
+
+    /// He types into a window there with the pointer on the other monitor, or, the last time, only the pointer is there.
+    pub fn work_on(&self, display: usize, time: usize) {
+        let name = self.atom("_NET_ACTIVE_WINDOW");
+        let pointer = if time == 2 {
+            self.x
+                .delete_property(self.root, name)
+                .expect("no window")
+                .check()
+                .expect("no window");
+            display
+        } else {
+            let window = self.x.generate_id().expect("an id");
+            let (left, class) = (MONITORS[display][0] as i16 + 100, WindowClass::INPUT_OUTPUT);
+            let new = CreateWindowAux::new();
+            let made = self
+                .x
+                .create_window(0, window, self.root, left, 100, 400, 300, 0, class, 0, &new);
+            made.expect("a window").check().expect("a window");
+            let (mode, kind) = (PropMode::REPLACE, AtomEnum::WINDOW);
+            let set = self.x.change_property32(mode, self.root, name, kind, &[window]);
+            set.expect("the active window").check().expect("the active window");
+            1 - display
+        };
+        let (x, y) = (MONITORS[pointer][0] as i16 + 640, 300);
+        let moved = self.x.warp_pointer(x11rb::NONE, self.root, 0, 0, 0, 0, x, y);
+        moved.expect("the pointer").check().expect("the pointer");
+    }
+
+    pub fn atom(&self, name: &str) -> u32 {
         let asked = self.x.intern_atom(false, name.as_bytes()).expect("an atom");
         asked.reply().expect("an atom").atom
     }
@@ -107,8 +171,8 @@ impl Screen {
         [x, y, x + i32::from(at.width), y + i32::from(at.height)]
     }
 
-    pub fn work_area(&self, _: Window) -> Rect {
-        WORK
+    pub fn work_area(&self, window: Window) -> Rect {
+        self.work_of(usize::from(self.rect(window)[0] >= MONITORS[1][0]))
     }
 
     pub fn scale(&self, _: Window) -> f32 {
@@ -141,7 +205,9 @@ impl Screen {
     }
 
     pub fn assert_gone(&self, window: Window) {
-        assert!(self.x.get_geometry(window).expect("ask").reply().is_err());
+        zookeepr_testkit::wait_for("its end", zookeepr_testkit::PATIENCE, || {
+            self.x.get_geometry(window).expect("ask").reply().is_err().then_some(())
+        });
         assert_eq!(self.bus.notify_calls(), []);
     }
 }
