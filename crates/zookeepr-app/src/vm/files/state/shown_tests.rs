@@ -296,3 +296,76 @@ fn a_text_with_colour_codes_is_read_without_them() {
     assert_eq!(line(&files), "\u{1b}[31mred\u{1b}[0m");
     assert_eq!(files.as_code(), [Kind::Log]);
 }
+
+/// Of a file that has no text there is a line that says why, whatever it is called.
+#[test]
+fn a_file_without_text_says_so_whatever_its_kind() {
+    for path in ["a.md", "a.csv", "a.svg", "a.mmd"] {
+        let mut files = reading(path, "x");
+        assert_ne!(files.look(), Look::Code, "{path}");
+        read(&mut files, "");
+        assert_eq!(files.look(), Look::Code, "{path}");
+        assert_eq!(files.file.blocks[0].notes, ["Empty file"]);
+        files.turn_look();
+        assert!(
+            !files.turns() && files.undrawn().is_none() && files.as_code().is_empty(),
+            "{path}"
+        );
+        answer(&mut files, "y");
+        assert_ne!(files.look(), Look::Code, "{path} has text again");
+    }
+}
+
+/// The core gives `text` for the file on the page.
+fn read(files: &mut Files, text: &str) {
+    files.refresh(0);
+    let asks = files.take_asks();
+    let read = asks
+        .iter()
+        .find(|ask| matches!(ask.call, Call::Read(_)))
+        .expect("asked");
+    let answer = json!({ "kind": "text", "text": text, "size": text.len() });
+    files.answer(read, Reply::of(read, Ok(answer)), 0);
+}
+
+#[test]
+fn a_log_whose_colours_alone_change_has_the_new_ones() {
+    let mut files = reading("build.log", "x");
+    let colour = |files: &Files| {
+        let block = &files.view().expect("a file").blocks[0];
+        block.dress.as_ref().expect("colours").styles(0)[0].1.fg
+    };
+    read(&mut files, "\u{1b}[31mdone\u{1b}[0m\n");
+    let red = colour(&files);
+    read(&mut files, "\u{1b}[32mdone\u{1b}[0m\n");
+    assert_ne!(colour(&files), red);
+}
+
+/// What could not be laid out is something simpler until the file is another: its code, its plain lines, at last a line.
+#[test]
+fn what_could_not_be_laid_out_is_something_simpler() {
+    let notes = |files: &Files| files.view().expect("a file").blocks[0].notes.clone();
+    let why = "Shown as code: it cannot be laid out";
+    let mut files = reading("a.md", "# A\n");
+    draw(&mut files);
+    files.broke();
+    assert_eq!((files.look(), notes(&files)), (Look::Code, vec![why.to_owned()]));
+    answer(&mut files, "# A\n");
+    assert!(!draw(&mut files) && files.look() == Look::Code, "the same again");
+    files.broke();
+    answer(&mut files, "# A\n");
+    assert_eq!(notes(&files), ["It cannot be laid out"]);
+    answer(&mut files, "# B\n");
+    assert!(draw(&mut files) && files.look() == Look::Text, "another one");
+
+    let mut files = reading("build.log", "x");
+    let text = "\u{1b}[31mdone\u{1b}[0m\n";
+    read(&mut files, text);
+    files.broke();
+    for _ in 0..2 {
+        assert_eq!((files.kind(), notes(&files)), (None, vec![why.to_owned()]));
+        read(&mut files, text);
+    }
+    read(&mut files, "\u{1b}[31mdone\n");
+    assert_eq!((files.kind(), notes(&files)), (Some(Kind::Log), Vec::new()));
+}

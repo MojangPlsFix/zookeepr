@@ -169,10 +169,9 @@ pub(super) fn decoded(text: &str) -> String {
     let mut rest = text;
     while let Some((before, after)) = rest.split_once('&') {
         out.push_str(before);
-        let name = after
-            .split_once(';')
-            .map(|(name, _)| name)
-            .filter(|name| name.len() <= 8);
+        // The longest there is has 8 bytes.
+        let end = after.bytes().take(9).position(|byte| byte == b';');
+        let name = end.map(|end| &after[..end]);
         let read = name.and_then(|name| {
             if let Some(number) = name.strip_prefix('#') {
                 let code = match number.strip_prefix(['x', 'X']) {

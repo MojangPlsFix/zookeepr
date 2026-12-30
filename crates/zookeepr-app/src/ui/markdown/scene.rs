@@ -1,5 +1,6 @@
 //! What a frame shows of a page, and what is where in it.
 
+use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -22,7 +23,10 @@ pub enum Named {
 pub(super) struct Laid {
     pub(super) height: f32,
     pub(super) boxes: Vec<Boxed>,
+    /// The text, in its order ([`Laid::boxes_of`]).
     pub(super) lines: Vec<Line>,
+    /// What stands for pictures that are not there.
+    pub(super) instead: Vec<Line>,
     /// The bullets and numbers before them.
     pub(super) marks: Vec<Line>,
     pub(super) pictures: Vec<Placed>,
@@ -32,6 +36,15 @@ pub(super) struct Laid {
     pub(super) wrong: Option<(String, Bounds<Pixels>)>,
     /// It is wider than its room.
     pub(super) wide: Option<Wide>,
+}
+
+impl Laid {
+    /// Where the bytes `range` of the block's text are.
+    pub(super) fn boxes_of<'a>(&'a self, range: &'a Range<usize>) -> impl Iterator<Item = Bounds<Pixels>> + 'a {
+        let first = self.lines.partition_point(|line| line.start + line.len < range.start);
+        let lines = self.lines[first..].iter().take_while(|line| line.start <= range.end);
+        lines.flat_map(|line| line.boxes(range))
+    }
 }
 
 /// A filled or outlined box behind the text.
@@ -119,7 +132,7 @@ impl Scene {
         let below = self.blocks.partition_point(|(_, top, _)| *top <= y);
         let at = below.saturating_sub(1);
         // One without text, as a line, has no place: the next one with some.
-        let texts = |(_, _, laid): &&(usize, f32, Rc<Laid>)| laid.lines.iter().any(|line| !line.foreign);
+        let texts = |(_, _, laid): &&(usize, f32, Rc<Laid>)| !laid.lines.is_empty();
         let near = self.blocks.get(at).filter(texts);
         let (block, top, laid) = near
             .or_else(|| self.blocks[at.min(self.blocks.len())..].iter().find(texts))
@@ -142,8 +155,10 @@ impl Scene {
             let across = across.max(-across - line.width).max(0.0);
             (down, across)
         };
-        let lines = laid.lines.iter().filter(|line| !line.foreign);
-        let line = lines.min_by(|a, b| far(a).partial_cmp(&far(b)).unwrap_or(std::cmp::Ordering::Equal))?;
+        let line = laid
+            .lines
+            .iter()
+            .min_by(|a, b| far(a).partial_cmp(&far(b)).unwrap_or(std::cmp::Ordering::Equal))?;
         let (byte, on) = line.byte_at(x + slid, y);
         let index = self.blocks.iter().position(|(other, ..)| other == block)?;
         let on_link = |(range, _): &&(std::ops::Range<u32>, u32)| {
@@ -202,7 +217,7 @@ impl Scene {
         let (_, _, laid) = self.blocks.iter().find(|(at, ..)| *at == pos.block)?;
         let wide = laid.wide?;
         let range = pos.byte..end;
-        let place = laid.lines.iter().find_map(|line| line.boxes(&range).first().copied())?;
+        let place = laid.boxes_of(&range).next()?;
         let (from, to) = (
             f32::from(place.left()) - wide.left,
             f32::from(place.right()) - wide.left,

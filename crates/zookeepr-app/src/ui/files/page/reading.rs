@@ -136,7 +136,7 @@ impl FilesPage {
         };
         let hovered = self.reading.over.as_ref().map(|(link, _)| *link);
         let drawing = &mut self.reading.drawing;
-        let (scene, most, offset) = self.hub.update(cx, |hub, _| {
+        let (scene, most, offset) = held(&self.hub, cx, |hub, _| {
             hub.lay_out_text(|text, shown| {
                 if let Some(to) = moved {
                     text.scroll_to(f64::from(to));
@@ -180,7 +180,7 @@ impl FilesPage {
             Some((of, width.unwrap_or(own(least))))
         };
         let wanted: Vec<(Of, Want)> = scene.wanted.iter().filter_map(want).collect();
-        self.hub.update(cx, |hub, cx| hub.want_pictures(wanted, cx));
+        held(&self.hub, cx, |hub, cx| hub.want_pictures(wanted, cx));
         self.reading.scene = Rc::new(scene);
         let hand = hovered.is_some_and(|link| match self.goes(link, cx) {
             Goes::Web(_) => self.reading.ctrl,
@@ -211,6 +211,7 @@ impl FilesPage {
 
     fn text_canvas(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let (scroll, scene, page) = (self.scroll.clone(), Rc::clone(&self.reading.scene), cx.entity());
+        let hub = self.hub.clone();
         let movers = Rc::clone(&scene);
         canvas(
             move |bounds, window, _| {
@@ -224,7 +225,7 @@ impl FilesPage {
                 movers.moving(bounds).map(at).collect::<Vec<_>>()
             },
             move |bounds, movers, window, cx| {
-                scene.paint(bounds, window, cx);
+                guarded(&hub, window, cx, |window, cx| scene.paint(bounds, window, cx));
                 for (moving, hitbox) in &movers {
                     animation::clicks(moving, hitbox, window, cx);
                 }
@@ -322,7 +323,7 @@ impl FilesPage {
                 (Want::Own(fit), None)
             }
         };
-        self.hub.update(cx, |hub, cx| hub.want_pictures(vec![(of, want)], cx));
+        held(&self.hub, cx, |hub, cx| hub.want_pictures(vec![(of, want)], cx));
         let drawn = drawn.map(|(image, wide, high, ground)| {
             let picture = ui_id(img(image).w(px(wide)).h(px(high)), "page.picture");
             let frame = div().when(ground, |d| {

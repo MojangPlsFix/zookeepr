@@ -89,7 +89,7 @@ impl FilesPage {
     ) -> AnyElement {
         let device = window.scale_factor();
         let pixels = |length: f32| (length * device).round();
-        let laid = self.hub.update(cx, |hub, cx| {
+        let laid = held(&self.hub, cx, |hub, cx| {
             let pages = hub.lay_out_pages()?;
             pages.set_room(width, height);
             if let Some(to) = moved {

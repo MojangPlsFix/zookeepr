@@ -3442,7 +3442,7 @@ Chosen for him by the agent when it was built:
   none (this PC has no Japanese one) shows nothing there. With one, tried by hand, the test page reads well.
 - **One process per open PDF** (`--draw-pdf`), told the file once and asked page by page, with 1 GiB of memory and 10 s a page. It ends when
   the page is left. A page that breaks it says so, and the next one gets a new process.
-- **The file comes in parts of 4 MiB** (`files.part`, a feature of its own), 100 MB at most, for all of it is in the app's memory while it is the page
+- **The file comes in parts of 64 KiB** (`files.part`, a feature of its own; 4 MiB until 2026-12-30), 100 MB at most, for all of it is in the app's memory while it is the page
   of the worktree. The same question tells whether it changed. A core before alpha 8 cannot give it: one line says what helps.
 - **100 % is 1.5 px a point**, 893 px for A4, or what the window has room for. A page has 12 million pixels at most and is blurred beyond.
 - **The keys of the terminal's zoom zoom the pages** while they stand in its place. The zoom is forgotten with the file.
@@ -3577,6 +3577,16 @@ From the user: "File Viewer should be able to show: Markdown rendered and SVGs r
 - **Limits of a text:** nesting 40, 200,000 blocks, 100,000 cells, 128 columns, 5 s. Past one the code is shown and one line says why.
 - **Its own blocks and its own painter**, not GPUI elements per block: only what is in sight is laid out, and a place is a block and the
   pixels above it, so nothing jumps when what is above changes or was guessed wrong.
+- **No file ends the app or holds its window** (review of alpha 8, 2026-12-30). A README with an ordinary HTML table did the one, 40 KB of code
+  spans in a cell the other. What holds for every kind of file on the page:
+  - **A panic while it is laid out or drawn ends there** (`ui/guard.rs`, called once around the page and once around each painter): from the
+    next frame on the file is its code, a log its plain lines, with `Shown as code: it cannot be laid out` over it. Where the code is what
+    failed there is a line and no file. It stays so until the file is another.
+  - **A frame costs what is in sight.** Whatever is laid out as a whole has a bound: a paragraph and a piece of code are cut, a row of a table has
+    64 KB and a diagram 5,000 lines, past which it is code. Marks (code, keys, links, matches, the selection) are looked up, never
+    gone through once for each other. The UI suite counts that work for the worst files known and draws random ones; it measures no time.
+- **A picture beside a text is read again with the text**, at 100 KB a second for all in sight at most: a core far away gives them over the
+  connection the terminals use. So a large one may be some seconds old.
 - **`ui.json` is version 4**, for the kinds shown as code. As with version 3, the app of the release before starts with its default view, says
   that the file is newer and does not write over it.
 - `pulldown-cmark` reads the Markdown (small, no dependencies of its own but `unicase`); `resvg` is what GPUI has in the app already.
@@ -3602,6 +3612,8 @@ colours, GIFs that move. Chosen for him by the agent:
   loops whatever its file says. A click stops and starts it; with less motion it stands until a click. A picture inside a link is opened by
   a click and cannot be stopped. A frame may have 4 million pixels and all that play at once 8 million; past that a picture shows its first
   frame. One thread per playing picture decodes one frame ahead and ends with it; no timer is armed for a picture that stands.
+- **Copied cells end where their row does:** a file with one wide row among many short ones gave megabytes of tabs (2026-12-30).
+- **A file that is empty, binary or gone is its line** (`Empty file`), whatever its kind, and there is nothing to turn to.
 - **`ui.json` is version 5**, for tables and logs among the kinds shown as code.
 
 ## Notifications go by themselves (user, 2026-12-29)

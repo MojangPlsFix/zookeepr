@@ -14,6 +14,8 @@ use crate::vm::files::doc::Doc;
 
 /// What the pictures out of sight may take of the memory, in bytes.
 const KEPT_MAX: usize = 64 << 20;
+/// Pictures that may have changed are read again with 100 KB a second at most.
+const AGAIN_PER_MS: usize = 100;
 
 /// What a picture is made of.
 #[derive(Clone, Debug, PartialEq)]
@@ -138,14 +140,14 @@ impl Pictures {
         match self.entries.get(of) {
             Some(Entry {
                 made: Some(made),
-                source,
+                source: Some(source),
                 ..
             }) => Shown::Ready {
                 image: Arc::clone(&made.image),
                 size: made.size,
                 ground: made.ground,
                 moving: match source {
-                    Some(Source::File(file)) if made.moves => Some(Arc::clone(file)),
+                    Source::File(file) if made.moves => Some(Arc::clone(file)),
                     _ => None,
                 },
             },
@@ -213,6 +215,23 @@ impl Pictures {
     pub(super) fn outdate(&mut self, those: impl Fn(&Of) -> bool) {
         let mut found = self.entries.iter_mut().filter(|(of, _)| those(of));
         found.by_ref().for_each(|(_, entry)| entry.stale = true);
+    }
+
+    /// The files of the page's pictures are read again once they are in sight; the ms until that is to be done once more. A core
+    /// far away gives them over the connection the terminals use, so many bytes take their time.
+    pub(super) fn read_again(&mut self) -> u64 {
+        let mut bytes = 0;
+        for (of, entry) in &mut self.entries {
+            if matches!(of, Of::Path(_)) {
+                entry.stale = true;
+                bytes += match &entry.source {
+                    Some(Source::File(file)) if entry.seen => file.len(),
+                    Some(Source::Text(_, doc)) if entry.seen => doc.whole().len(),
+                    _ => 0,
+                };
+            }
+        }
+        (bytes / AGAIN_PER_MS) as u64
     }
 
     /// Another file: the pictures that are not needed any more.

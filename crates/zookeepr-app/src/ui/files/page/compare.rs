@@ -121,7 +121,7 @@ impl FilesPage {
             .pictures_in_sight()
             .map(|(block, _)| (block.key.clone(), height(&halves(hub, block, width), beside, caption)))
             .collect();
-        self.hub.update(cx, |hub, cx| {
+        held(&self.hub, cx, |hub, cx| {
             hub.lay_out(cx, |view| view.measure_pictures(&heights));
         });
         let device = window.scale_factor();
@@ -144,7 +144,7 @@ impl FilesPage {
                 .flat_map(|(block, _)| halves(hub, block, width).into_iter().map(want))
                 .collect()
         });
-        self.hub.update(cx, |hub, cx| hub.want_pictures(wanted, cx));
+        held(&self.hub, cx, |hub, cx| hub.want_pictures(wanted, cx));
     }
 
     /// The pictures of `block`, `y` below the view's top in a view `width` px wide.

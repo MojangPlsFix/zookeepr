@@ -20,6 +20,8 @@ use crate::vm::table::{Table, separator};
 
 /// A text that is not read by then is shown as its code.
 const READING_MAX: Duration = Duration::from_secs(5);
+/// The core sends no more than the beginning of it.
+const TOO_LARGE: &str = "it is too large";
 /// A picture is made in another size this long after that last changed: not in every frame of a window that is resized.
 const SETTLED: Duration = Duration::from_millis(150);
 
@@ -32,12 +34,14 @@ pub(in crate::ui::files) struct Drawn {
     of: Option<(Place, Page)>,
     wanted: Vec<(Of, Want)>,
     settling: Option<Task<()>>,
+    /// When the pictures of a text are read again with it.
+    again: u64,
 }
 
 /// Reads the Markdown or the diagram `doc`; whatever it does to the reader, the app goes on.
 fn read(kind: Kind, doc: &Doc) -> Result<Arc<markdown::Page>, String> {
     if doc.more {
-        return Err("it is too large".to_owned());
+        return Err(TOO_LARGE.to_owned());
     }
     let started = Instant::now();
     let read = || match kind {
@@ -138,6 +142,14 @@ impl Hub {
         cx.notify();
     }
 
+    /// The text on the page was read again, also when it is the same: a picture beside it may be another by now.
+    pub(super) fn read_pictures(&mut self, now: u64) {
+        if self.files.kind() == Some(Kind::Markdown) && now >= self.drawn.again {
+            self.drawn.again = now + self.drawn.pictures.read_again();
+            self.drawn.wanted.clear();
+        }
+    }
+
     pub(super) fn draw(&mut self, cx: &mut Context<Self>) {
         let renewed = self.files.take_renewed();
         if !renewed.is_empty() {
@@ -152,6 +164,7 @@ impl Hub {
         if self.drawn.of != of {
             self.drawn.of = of;
             self.drawn.wanted.clear();
+            self.drawn.again = 0;
             drop_images(self.drawn.pictures.clear(), cx);
         }
         match self.files.undrawn() {
@@ -162,10 +175,15 @@ impl Hub {
         }
         if let (Some(doc), Some((_, Page::File(path)))) = (self.files.svg().cloned(), &self.drawn.of) {
             let of = Of::Path(path.clone());
-            let source = Source::Text(Art::Svg, Arc::clone(&doc));
-            self.drawn.pictures.came(&of, Some(source), 0);
             // It may be the same again, which is not drawn twice.
-            let end = self.drawn.pictures.end(&of).filter(|_| !self.files.is_drawn());
+            let end = if doc.more {
+                Some(Some(TOO_LARGE.to_owned()))
+            } else {
+                let source = Source::Text(Art::Svg, Arc::clone(&doc));
+                self.drawn.pictures.came(&of, Some(source), 0);
+                self.drawn.pictures.end(&of)
+            };
+            let end = end.filter(|_| !self.files.is_drawn());
             if let Some(why) = end {
                 self.files.svg_drawn(path, &doc, why);
             }

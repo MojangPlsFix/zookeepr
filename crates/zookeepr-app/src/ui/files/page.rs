@@ -2,6 +2,7 @@
 //! under headers that stay at the top while their file is read. The place, the selection and what is asked for are
 //! `vm/files/view.rs`'s; [`super::code`] paints the lines.
 
+use std::borrow::BorrowMut;
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -22,6 +23,7 @@ use super::rows::{chevron, comment_mark, counts, letter, name, plain};
 use crate::icons::Icon;
 use crate::ui::clipboard;
 use crate::ui::fonts::ui_font;
+use crate::ui::guard::{caught, held};
 use crate::ui::icons::icon;
 use crate::ui::root::UiZoom;
 use crate::ui::scrollbar::{Scrolled, scrollbar};
@@ -139,6 +141,24 @@ pub struct FilesPage {
     zooming: WheelZoom,
     /// The open find line.
     find: Option<finding::Finding>,
+}
+
+/// Runs `act`, which lays out or draws what is on the page. Where it panics nothing stands there in this frame, and something
+/// simpler from the next one on ([`crate::vm::files::state::Files::broke`]).
+fn guarded<C: BorrowMut<App>, R>(
+    hub: &Entity<Hub>,
+    window: &mut Window,
+    cx: &mut C,
+    act: impl FnOnce(&mut Window, &mut C) -> R,
+) -> Option<R> {
+    let done = caught(|| act(window, cx));
+    if done.is_none() {
+        let hub = hub.clone();
+        cx.borrow_mut().defer(move |cx| {
+            hub.update(cx, |hub, cx| hub.act(cx, |files, _| files.broke()));
+        });
+    }
+    done
 }
 
 /// A file may stand in two groups.
@@ -507,12 +527,16 @@ impl FilesPage {
         };
         self.measure = Some(m);
         let instead = self.instead(cx).or_else(|| self.said_line(&m, metrics.note, zoom, cx));
-        let body = |this: &mut Self, height: f32, window: &mut Window, cx: &mut Context<Self>| match look {
-            Look::Code => this.code(&m, metrics, height, moved, window, cx),
-            Look::Text => this.read_text((width, height), &cell, moved, window, cx),
-            Look::Drawing => this.drawing((width, height), window, cx),
-            Look::Pages => this.papers((width, height), moved, window, cx),
-            Look::Table => this.table((width, height), &m, moved, window, cx),
+        let hub = self.hub.clone();
+        let body = |this: &mut Self, height: f32, window: &mut Window, cx: &mut Context<Self>| {
+            let laid = guarded(&hub, window, cx, |window, cx| match look {
+                Look::Code => this.code(&m, metrics, height, moved, window, cx),
+                Look::Text => this.read_text((width, height), &cell, moved, window, cx),
+                Look::Drawing => this.drawing((width, height), window, cx),
+                Look::Pages => this.papers((width, height), moved, window, cx),
+                Look::Table => this.table((width, height), &m, moved, window, cx),
+            });
+            laid.unwrap_or_else(|| div().into_any_element())
         };
         let Some((over, open)) = self.loose_box(instead.is_some(), height, &m, window, cx) else {
             return instead.unwrap_or_else(|| body(self, height, window, cx));
@@ -550,7 +574,7 @@ impl FilesPage {
         let changes = self.hub.read(cx).files().page() == Some(&Page::Changes);
         let split = m.split;
         // The size decides which diffs are near: they are asked for right after.
-        self.hub.update(cx, |hub, cx| {
+        held(&self.hub, cx, |hub, cx| {
             hub.lay_out(cx, |view| {
                 view.set_size(metrics, height);
                 view.set_split(split);
@@ -612,8 +636,7 @@ impl FilesPage {
     }
 
     fn canvas(&self, pieces: Vec<Piece>, left: f32, m: Measure, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let scroll = self.scroll.clone();
-        let page = cx.entity();
+        let (scroll, page, hub) = (self.scroll.clone(), cx.entity(), self.hub.clone());
         let code = canvas(
             move |bounds, _, _| {
                 let now = scroll.0.get();
@@ -623,7 +646,9 @@ impl FilesPage {
                 });
             },
             move |bounds, (), window, cx| {
-                code::paint(&pieces, bounds, left, &m, window, cx);
+                guarded(&hub, window, cx, |window, cx| {
+                    code::paint(&pieces, bounds, left, &m, window, cx);
+                });
                 // Heard in the whole window: the pointer may leave the code with the button down, and the buttons over the
                 // code stay while it is on them. A press and its release can come before the next frame.
                 let (moved, up, left) = (page.clone(), page.clone(), page);

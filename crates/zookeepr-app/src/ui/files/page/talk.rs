@@ -15,6 +15,7 @@ use crate::ui::button::{self, Kind, button};
 use crate::ui::files::code;
 use crate::ui::files::rows::plain;
 use crate::ui::fonts::{mono_text_font, ui_font};
+use crate::ui::guard::held;
 use crate::ui::icons::icon;
 use crate::ui::root::UiZoom;
 use crate::ui::scrollbar::Scrolled as _;
@@ -177,7 +178,7 @@ impl FilesPage {
                 .map(|remark| (remark.item.clone(), height(remark)))
                 .collect()
         });
-        self.hub.update(cx, |hub, cx| {
+        held(&self.hub, cx, |hub, cx| {
             hub.lay_out(cx, |view| {
                 view.measure_remarks(|remark| {
                     let height = heights.iter().find(|(item, _)| *item == remark.item);

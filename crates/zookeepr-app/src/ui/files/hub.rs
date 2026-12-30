@@ -346,6 +346,9 @@ impl Hub {
         } else if went {
             cx.emit(HubEvent::Went);
         }
+        if matches!(ask.call, Call::Read(_)) {
+            self.read_pictures(now);
+        }
         self.settle(cx);
         cx.notify();
     }

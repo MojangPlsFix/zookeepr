@@ -187,3 +187,31 @@ fn a_cell_that_was_found_comes_in_sight() {
     view.select_hit();
     assert_eq!(view.copy().as_deref(), Some("Total"));
 }
+
+/// One wide row among many short ones: what is looked through and copied is the cells there are.
+#[test]
+fn one_wide_row_makes_no_work_of_the_others() {
+    let text = format!("{}end\n{}", "a,".repeat(COLUMNS_MAX - 1), "x\n".repeat(400_000));
+    let mut view = view(&text);
+    let started = std::time::Instant::now();
+    view.look_for(crate::vm::needle::Needle::new("x").as_ref());
+    assert_eq!(view.hits().all().len(), 400_000);
+    view.select_all();
+    assert_eq!(
+        view.copy().map(|text| text.len()),
+        Some(text.len() - 1),
+        "no tabs for cells that are not there"
+    );
+    assert!(started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
+}
+
+/// He goes to a match, and before the next frame the file is there with fewer columns.
+#[test]
+fn a_match_that_is_gone_is_not_gone_to() {
+    let mut view = view("a,b,x\n1,2,x\n");
+    view.look_for(crate::vm::needle::Needle::new("x").as_ref());
+    view.step_hit(true);
+    view.read(Arc::new(Table::read("a,b\n1,2\n", ',', false)));
+    view.set_size(view.lengths(), 100.0, 100.0);
+    assert_eq!((view.position(), view.hits().gone_to()), (0.0, None));
+}

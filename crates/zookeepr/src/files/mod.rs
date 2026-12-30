@@ -17,6 +17,7 @@ use zookeepr_proto::files::{
     EntryKind, FOUND_MAX, FileContent, FileEntries, FileEntry, FilePart, FilesIcon, FilesPart, FoundFiles, ICON_PART,
 };
 use zookeepr_proto::model::{Choice, Icon, parse_icon};
+use zookeepr_proto::picture::PICTURE_PART_MAX;
 
 pub use zookeepr_proto::files::MAX_PICTURE;
 
@@ -29,8 +30,8 @@ pub const MAX_ENTRIES: usize = 5000;
 const MAX_SCANNED: usize = 50_000;
 /// The text of one file answered.
 pub const MAX_TEXT: usize = 2 * 1024 * 1024;
-/// The bytes of one part ([`part`]).
-pub const MAX_PART: usize = 4 * 1024 * 1024;
+/// The bytes of one part ([`part`]), as of a terminal's picture: what is typed waits behind it on a slow connection.
+pub const MAX_PART: usize = PICTURE_PART_MAX;
 /// The most entries a walk without git looks at.
 const MAX_WALKED: usize = 20_000;
 /// git's list of names, for [`find`].
@@ -44,19 +45,17 @@ const SNIFF: usize = 8000;
 /// `bad_request`.
 pub fn inside(root: &str, rel: &str) -> Result<PathBuf, ErrorBody> {
     path::below(cfg!(windows), rel)?;
-    let mut full = PathBuf::from(root);
-    for part in rel.split('/') {
-        full.push(part);
-        if cfg!(windows)
-            && let Ok(target) = fs::read_link(&full)
-            && path::is_share(&target.to_string_lossy())
-        {
-            return Err(ErrorBody::bad_request(format!(
-                "{rel:?} goes through a link to a network share or a device"
-            )));
-        }
+    if goes_away(root, rel) {
+        return Err(ErrorBody::bad_request(format!(
+            "{rel:?} goes through a link to a network share or a device"
+        )));
     }
-    Ok(full)
+    Ok(Path::new(root).join(rel))
+}
+
+/// Whether Windows would ask another computer or a device for `rel` below `root`. Nothing else is to look at a path before.
+fn goes_away(root: &str, rel: &str) -> bool {
+    cfg!(windows) && path::leads_away(Path::new(root), rel, |at| fs::read_link(at).ok())
 }
 
 fn io_error(what: &str, err: &io::Error) -> ErrorBody {
@@ -69,17 +68,18 @@ fn io_error(what: &str, err: &io::Error) -> ErrorBody {
     ErrorBody::new(code, format!("cannot read {what}: {err}"))
 }
 
-/// The kind of what a link, or anything else, leads to.
-fn kind(entry: &fs::DirEntry) -> EntryKind {
+/// The kind of what a link, or anything else, leads to; `away` says whether that is another computer's.
+fn kind(entry: &fs::DirEntry, away: impl FnOnce() -> bool) -> EntryKind {
     let Ok(own) = entry.file_type() else {
         return EntryKind::Other;
     };
     let found = if own.is_symlink() {
-        let away =
-            cfg!(windows) && fs::read_link(entry.path()).is_ok_and(|target| path::is_share(&target.to_string_lossy()));
+        if away() {
+            return EntryKind::Other;
+        }
         match fs::metadata(entry.path()) {
-            Ok(meta) if !away => meta.file_type(),
-            _ => return EntryKind::Other,
+            Ok(meta) => meta.file_type(),
+            Err(_) => return EntryKind::Other,
         }
     } else {
         own
@@ -140,7 +140,7 @@ pub fn list(root: &str, dir: &str, view: Option<&View<'_>>) -> Result<FileEntrie
             continue;
         }
         entries.push(FileEntry {
-            kind: kind(&entry),
+            kind: kind(&entry, || goes_away(root, &format!("{dir}/{name}"))),
             name,
             ignored: false,
         });
@@ -382,7 +382,6 @@ pub fn find(root: &str, text: &str, view: Option<&View<'_>>) -> Result<FoundFile
     } else {
         text.to_owned()
     };
-    let base = Path::new(root);
     let (names, listed);
     let (paths, partial): (Vec<&str>, bool) = match view {
         Some(view) => {
@@ -406,14 +405,18 @@ pub fn find(root: &str, text: &str, view: Option<&View<'_>>) -> Result<FoundFile
         }
         None => {
             let cut;
-            (listed, cut) = walk(base);
+            (listed, cut) = walk(Path::new(root));
             (listed.iter().map(String::as_str).collect(), cut)
         }
     };
     // git still lists a file that was deleted and a submodule; a new repository inside this one is `name/`.
     let paths = rank::rank(paths.into_iter(), &typed)
         .into_iter()
-        .filter(|path| !path.ends_with('/') && fs::symlink_metadata(base.join(path)).is_ok_and(|meta| !meta.is_dir()))
+        .filter(|path| {
+            // A folder that git knows may be a link by now.
+            let there = |full: PathBuf| fs::symlink_metadata(full).is_ok_and(|meta| !meta.is_dir());
+            !path.ends_with('/') && inside(root, path).is_ok_and(there)
+        })
         .take(FOUND_MAX)
         .map(str::to_owned)
         .collect();

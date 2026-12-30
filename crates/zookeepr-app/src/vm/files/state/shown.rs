@@ -75,6 +75,7 @@ impl Kind {
 /// Whether a text that does not say so is Markdown: it has a heading, a block of code or a link of it.
 fn reads_as_markdown(doc: &Doc) -> bool {
     let of = |line: &str| {
+        let line = markdown::unmarked(line);
         let heading = line.trim_start_matches('#');
         let level = line.len() - heading.len();
         ((1..=6).contains(&level) && heading.starts_with(' ')) || line.starts_with("```") || line.contains("](")
@@ -100,6 +101,9 @@ pub struct Shown {
     /// The file has colour codes, and this is it without them, in their colours.
     pub(super) coloured: bool,
     colours: CodeView,
+    /// The file whose colours, and the one whose lines, could not be laid out ([`Files::broke`]).
+    plain: Option<Arc<Doc>>,
+    unread: Option<Arc<Doc>>,
     /// Where to go once it is drawn.
     line: Option<u32>,
     heading: Option<String>,
@@ -129,6 +133,8 @@ impl Files {
     /// The kind of the file on the page, when it can be shown as more than its code.
     pub fn kind(&self) -> Option<Kind> {
         match self.page()? {
+            // Of an empty, a binary or a deleted one there is a line that says so, whatever it is called.
+            Page::File(_) if self.file.blocks.first().is_some_and(|block| block.say.is_some()) => None,
             Page::File(path) => {
                 let named = Kind::of(path, self.file_doc().map(|doc| &**doc));
                 named.or(self.shown.coloured.then_some(Kind::Log))
@@ -159,12 +165,24 @@ impl Files {
 
     /// The text of the file on the page was read; `colours`: what its terminal codes make of it.
     pub(super) fn text_read(&mut self, path: &str, doc: Arc<Doc>, colours: Option<(Arc<Doc>, Dress)>) {
+        if self.shown.unread.as_ref() == Some(&doc) {
+            return;
+        }
+        let plain = self.shown.plain.as_ref() == Some(&doc);
+        if !plain && self.shown.plain.take().is_some() {
+            self.file.tell(None);
+        }
         self.file.read(Ok(doc));
+        let colours = colours.filter(|_| !plain);
         self.shown.coloured = colours.is_some();
         if let Some((clean, dress)) = colours {
             self.shown.colours.show_file(path);
-            self.shown.colours.read(Ok(Arc::clone(&clean)));
-            self.shown.colours.dress(&Key::Plain(path.to_owned()), &clean, dress);
+            self.shown.colours.read(Ok(clean));
+            // Where its colours alone are others, the view keeps the text it has.
+            let shown = self.shown.colours.blocks.first().and_then(|block| block.doc.clone());
+            if let Some(shown) = shown {
+                self.shown.colours.dress(&Key::Plain(path.to_owned()), &shown, dress);
+            }
         }
         if let Some(line) = self.line.take() {
             self.show_file_line(line);
@@ -294,6 +312,33 @@ impl Files {
             (self.shown.text, self.shown.drawn, self.shown.drawing) = (View::default(), None, None);
             self.shown.table = TableView::default();
             (self.shown.coloured, self.shown.colours) = (false, CodeView::default());
+            (self.shown.plain, self.shown.unread) = (None, None);
+        }
+    }
+
+    /// Laying out or drawing what is on the page failed, which is a mistake of ours: the file is its text until it changes, and
+    /// where that is what failed, a line that says so.
+    pub fn broke(&mut self) {
+        const WHY: &str = "Shown as code: it cannot be laid out";
+        let doc = self.file_doc().cloned();
+        match (self.look(), doc) {
+            (Look::Text | Look::Table | Look::Drawing, Some(doc)) => {
+                (self.shown.text, self.shown.table) = (View::default(), TableView::default());
+                (self.shown.drawing, self.shown.drawn) = (None, Some((doc, Some(WHY.to_owned()))));
+                self.file.tell(Some(WHY.to_owned()));
+            }
+            (Look::Code, Some(doc)) if self.in_colours() => {
+                (self.shown.coloured, self.shown.colours) = (false, CodeView::default());
+                self.shown.plain = Some(doc);
+                self.file.tell(Some(WHY.to_owned()));
+            }
+            (Look::Pages, _) => self.paper_broke(),
+            (_, doc) => {
+                self.shown.unread = doc;
+                if let Some(view) = self.view_mut() {
+                    view.give_up("It cannot be laid out");
+                }
+            }
         }
     }
 

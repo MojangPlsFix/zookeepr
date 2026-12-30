@@ -82,12 +82,18 @@ impl CodeView {
 
     /// The places in line `line` of block `at`, and which of them he went to.
     pub fn hits(&self, at: usize, line: u32) -> (&[Found], Option<usize>) {
-        let hits = &self.blocks[at].hits;
-        let first = hits.partition_point(|hit| hit.line < line);
-        let last = hits.partition_point(|hit| hit.line <= line);
-        let gone = self.gone_hit().filter(|(block, _)| *block == at).map(|(_, hit)| hit);
-        let gone = gone.filter(|hit| (first..last).contains(hit)).map(|hit| hit - first);
-        (&hits[first..last], gone)
+        let block = &self.blocks[at];
+        let first = block.hits.partition_point(|hit| hit.line < line);
+        let last = block.hits.partition_point(|hit| hit.line <= line);
+        let hits = &block.hits[first..last];
+        let of = |line: &Line, side: Side| if side == Side::Old { line.old } else { line.new };
+        let line = block.doc.as_ref().and_then(|doc| doc.lines.get(line as usize));
+        let gone = self.hit.as_ref().filter(|pos| {
+            let spot = &pos.spot;
+            spot.key == block.key && line.is_some_and(|line| of(line, spot.side) == spot.number)
+        });
+        let gone = gone.and_then(|pos| hits.binary_search_by_key(&pos.byte, |hit| hit.from as usize).ok());
+        (hits, gone)
     }
 
     /// He is done with it: the place he went to is selected, so that it is not lost.
@@ -113,8 +119,10 @@ impl CodeView {
             .as_ref()
             .filter(|doc| doc.shows(pos.spot.side, pos.spot.number))?;
         let line = doc.at(pos.spot.side, pos.spot.number)?;
-        let found = |hit: &Found| (hit.line, hit.from as usize) == (line, pos.byte);
-        Some((at, block.hits.iter().position(found)?))
+        let found = block
+            .hits
+            .binary_search_by_key(&(line, pos.byte), |hit| (hit.line, hit.from as usize));
+        Some((at, found.ok()?))
     }
 
     /// Where he is: at the place he went to, at what is selected, else at the first line in sight.

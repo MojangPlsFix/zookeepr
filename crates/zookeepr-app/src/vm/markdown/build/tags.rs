@@ -157,7 +157,7 @@ impl Builder<'_> {
             }
             "td" | "th" => {
                 if self.table.as_ref().is_some_and(|table| table.html) {
-                    self.open_cell(own);
+                    self.open_cell(own)?;
                     if tag.name == "th" {
                         self.open_row(true);
                     }

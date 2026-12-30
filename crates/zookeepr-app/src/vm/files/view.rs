@@ -484,6 +484,21 @@ impl CodeView {
         }
     }
 
+    /// The line `why` stands in the place of every file in sight, of which nothing is looked at any more: it may be what broke.
+    pub(super) fn give_up(&mut self, why: &str) {
+        let (from, to) = (self.position(), self.position() + f64::from(self.height));
+        let ends = self.tops.iter().skip(1);
+        for ((block, top), end) in self.blocks.iter_mut().zip(&self.tops).zip(ends) {
+            if *end > from && *top <= to {
+                *block = Block::new(block.key.clone(), block.change.take());
+                block.say(why.to_owned());
+            }
+        }
+        (self.selection, self.current, self.hit) = (None, None, None);
+        self.measure();
+        self.place(from);
+    }
+
     /// How far into `block` the view begins for `row` to stand below the header with two lines before it.
     fn over_row(&self, block: &Block, row: usize) -> f64 {
         let lead = self.metrics.header + 2.0 * self.metrics.line;
@@ -601,7 +616,8 @@ impl CodeView {
             .filter(|at| {
                 let block = &self.blocks[*at];
                 let open = block.folded.is_none() || self.reads_folded(block);
-                open && block.id().is_some() && block.asked.is_none() && (block.doc.is_none() || block.stale)
+                // One that could not be compared is asked for again when the list is there anew.
+                open && block.id().is_some() && block.asked.is_none() && (block.is_unread() || block.stale)
             })
             .map(|at| (at, far(at)))
             // What is looked for may be in any of them.

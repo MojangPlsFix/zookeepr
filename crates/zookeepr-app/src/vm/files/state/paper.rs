@@ -121,7 +121,11 @@ impl Files {
     pub(super) fn paper_came(&mut self, piece: Result<Piece, String>, now: u64) {
         let piece = match piece {
             Ok(piece) => piece,
-            Err(why) => return self.refuse_paper(why),
+            Err(why) => {
+                // The next answer counts, also when the file is as it was before it could not be read.
+                self.paper.rest();
+                return self.refuse_paper(why);
+            }
         };
         if !self.paper.take(piece) {
             if self.paper.coming_of.is_some() || self.paper.stamp.is_empty() {
@@ -139,6 +143,11 @@ impl Files {
     fn refuse_paper(&mut self, line: String) {
         (self.paper.data, self.paper.failed) = (None, true);
         self.file.read(Err(line));
+    }
+
+    /// Its pages could not be laid out.
+    pub(super) fn paper_broke(&mut self) {
+        self.refuse_paper(told("it cannot be laid out"));
     }
 
     /// The PDF `data` was opened: the sizes of its pages, or why not.
@@ -278,6 +287,22 @@ mod tests {
         files.refresh(0);
         answer(&mut files, (1, "s3"), piece("s4", 0, 0, b""));
         assert_eq!(line(&files), EMPTY);
+    }
+
+    /// The connection broke, or another program had the file for itself: it is read once more although it is the same.
+    #[test]
+    fn one_that_could_not_be_read_once_is_read_again() {
+        let mut files = open();
+        answer(&mut files, (0, ""), piece("s1", 1, 0, b"x"));
+        files.refresh(0);
+        let ask = files.take_asks().pop().expect("asked");
+        files.answer(&ask, Err("it is busy".into()), 0);
+        assert!(files.paper_failed());
+        files.refresh(0);
+        answer(&mut files, (0, ""), piece("s1", 1, 0, b"x"));
+        let data = files.paper_data().expect("whole").clone();
+        files.paper_opened(&data, Ok(vec![(1.0, 1.0)]));
+        assert!(files.pages().is_some());
     }
 
     /// Of a worktree he left only the place is kept.

@@ -319,6 +319,87 @@ fn html_gives_its_text_and_pictures_and_no_tags() {
     );
 }
 
+/// GitHub reads each cell for itself where empty lines stand between them. What is in no cell stands before its row.
+#[test]
+fn the_cells_of_an_html_table_may_stand_apart() {
+    let table = |inside: &str| format!("<table>\n<tr>\n{inside}\n</tr>\n</table>\n\nend");
+    for (inside, want) in [
+        ("<td>Before</td>\n\n<td>After</td>", vec!["row last Before|After"]),
+        ("<th>Before</th>\n\n<th>After</th>", vec!["head last Before|After"]),
+        (
+            "<td>A long first cell</td>\n\n<td>After</td>",
+            vec!["row last A long first cell|After"],
+        ),
+        ("<td>a</td>\n\n<td>After</td>", vec!["row last a|After"]),
+        (
+            "<td>\n\n**a** b\n\n</td>\n\n<td>\n\n`c`\n\n</td>",
+            vec!["row last <b:a> b|<c:c>"],
+        ),
+        ("<td>a</td></p><td>b</td><div><td>c</td>", vec!["row last a|b|c"]),
+        ("<td><img src=x.png></td>\n\n<td>b</td>", vec!["row last ![](x.png)|b"]),
+        ("<td>a</td>no cell<td>b</td>", vec!["no cell", "row last a|b"]),
+        (
+            "<td>a</td><h2>no cell</h2><td>b</td>",
+            vec!["h2 no cell", "row last a|b"],
+        ),
+        ("<td>a</td><td>b</td>no cell", vec!["no cell", "row last a|b"]),
+        (
+            "<td>a</td><img src=x.png><td>b</td>",
+            vec!["![](x.png)", "row last a|b"],
+        ),
+        ("no cell<td>b</td>", vec!["no cell", "row last b"]),
+    ] {
+        let want: Vec<&str> = want.into_iter().chain(["end"]).collect();
+        assert_eq!(blocks(&table(inside)), want, "{inside}");
+    }
+}
+
+/// Whatever a file is made of, its page hangs together: each part of a block is in its text, one after the other.
+#[test]
+fn the_parts_of_a_strange_page_are_in_its_text() {
+    for seed in 0..20_000 {
+        let text = strange::page(seed);
+        let Ok(page) = read(&text, &|| false) else { continue };
+        for block in &page.blocks {
+            let mut at = 0;
+            let spans = block.spans.iter().map(|span| &span.range);
+            for (parts, all) in [
+                ("cells", block.cells.iter().collect::<Vec<_>>()),
+                ("spans", spans.collect()),
+            ] {
+                for range in all {
+                    let part = block.text.get(range.start as usize..range.end as usize);
+                    assert!(part.is_some() && range.start >= at, "seed {seed}: {parts} of {block:?}");
+                    at = range.end;
+                }
+                at = 0;
+            }
+            for (before, _) in &block.pictures {
+                assert!(
+                    block.text.is_char_boundary(*before as usize) && *before >= at,
+                    "seed {seed}: {block:?}"
+                );
+                at = *before;
+            }
+            assert!(
+                block
+                    .spans
+                    .iter()
+                    .all(|span| span.link.is_none_or(|link| (link as usize) < page.links.len()))
+            );
+        }
+    }
+}
+
+/// Visual Studio and Windows PowerShell begin a file with a mark.
+#[test]
+fn a_mark_at_the_start_is_none_of_the_text() {
+    assert_eq!(blocks("\u{feff}# Title\n"), ["h1 Title"]);
+    assert_eq!(blocks("\u{feff}---\na: b\n---\n"), ["meta a: b"]);
+    let page = diagram("\u{feff}pie\n").expect("a page");
+    assert_eq!(&*page.blocks[0].text, "pie");
+}
+
 /// Tags that are cut off, never closed or wrongly nested are read to the end, and no line is lost behind them.
 #[test]
 fn broken_html_loses_nothing_behind_it() {
@@ -406,6 +487,12 @@ fn a_hostile_text_is_read_in_time_or_refused() {
             false,
         ),
         ("rules", "---\n\n".repeat(250_000), true),
+        ("ampersands", format!("<p>{}</p>", "&".repeat(1_500_000)), false),
+        (
+            "cells of one row",
+            format!("<table><tr>{}", "<td>a".repeat(200_000)),
+            true,
+        ),
     ] {
         let started = std::time::Instant::now();
         let read = std::thread::Builder::new()
