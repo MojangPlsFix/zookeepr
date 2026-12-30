@@ -117,7 +117,9 @@ impl<I: FnMut() -> u32> Service<I> {
             .unwrap_or_else(|| Workspace::new(env_id.clone(), windows_host));
         ws.adopt(env_id, windows_host);
         let beside = Beside::open(&env, &file, &mut ws);
-        if beside.take_pins(&mut ws) || loaded.report.source == Source::Empty {
+        let taken = beside.take_pins(&mut ws);
+        ws.put_pinned_first();
+        if taken || loaded.report.source == Source::Empty {
             let bytes = to_bytes(&ws).map_err(OpenError::Serialize)?;
             writer.commit(&bytes).map_err(OpenError::Publish)?;
         }
@@ -136,6 +138,7 @@ impl<I: FnMut() -> u32> Service<I> {
         let ws = load::<Workspace>(&env, &file, &SCHEMA)?.value;
         Ok(ws.map(|mut ws| {
             let beside = Beside::open(&env, &file, &mut ws);
+            ws.put_pinned_first();
             Self {
                 ws,
                 writer: Writer::new(env, file),
@@ -437,21 +440,26 @@ impl<I: FnMut() -> u32> Service<I> {
         Ok(changed)
     }
 
-    /// A resume-relevant change to one record (state, retry, argv, process): durable before it returns; an
-    /// unchanged record writes nothing.
-    pub fn update_terminal(&mut self, id: &TermId, change: impl FnOnce(&mut TerminalRec)) -> Result<(), ErrorBody> {
+    /// A resume-relevant change to one record (state, retry, argv, process), or its pin, with which its place among the tabs
+    /// changes: durable before it returns; an unchanged record writes nothing.
+    pub fn update_terminal(
+        &mut self,
+        id: &TermId,
+        change: impl FnOnce(&mut TerminalRec),
+    ) -> Result<Outcome<()>, ErrorBody> {
         let at = self.terminal_at(id)?;
         let mut next = self.ws.clone();
-        change(&mut next.terminals[at]);
-        if next.terminals[at] == self.ws.terminals[at] {
-            return Ok(());
+        let (before, rec) = (&self.ws.terminals[at], &mut next.terminals[at]);
+        change(rec);
+        let mut events = Vec::new();
+        if rec != before {
+            if rec.pinned != before.pinned {
+                let worktree = rec.worktree.clone();
+                events = next.pin_changed(&worktree);
+            }
+            self.swap_in(Durability::Sync, next)?;
         }
-        self.swap_in(Durability::Sync, next)
-    }
-
-    /// Tab order is cosmetic: debounced.
-    pub fn move_tab(&mut self, id: &TermId, index: usize) -> Result<Outcome<()>, ErrorBody> {
-        self.apply(Durability::Debounced, |ws, _| Ok(((), ws.move_tab(id, index)?)))
+        Ok(Outcome { value: (), events })
     }
 
     /// `project rename` (M2.P8): alias, icon and colour are cosmetic, so debounced like every metadata change
@@ -572,11 +580,16 @@ impl<I: FnMut() -> u32> Service<I> {
             .ok_or_else(|| terminal_not_found(id))
     }
 
-    /// `terminal.new`: records the terminal, durable before it returns. It belongs to the worktree that admits its
+    /// `terminal.new`: records the terminal, durable before it returns. One that comes back to a worktree of the list belongs
+    /// there, whatever folder it is in: it may have been moved there. Any other belongs to the worktree that admits its
     /// start cwd ([`Service::in_a_worktree`], the same physical judgement as admission; appended to that
     /// worktree's tab order, whose project is upserted); outside every project its start cwd stands for the
     /// worktree.
     pub fn record_terminal(&mut self, mut rec: TerminalRec) -> Result<Outcome<()>, ErrorBody> {
+        let mut metas = self.ws.projects.iter().flat_map(|project| &project.worktrees);
+        if metas.any(|meta| !meta.hidden && meta.path == rec.worktree) {
+            return self.add_terminal(rec);
+        }
         if let Some(admitted) = self.in_a_worktree(rec.start_cwd.as_str()) {
             rec.worktree = admitted.worktree;
             return self.add_terminal(rec);
@@ -593,7 +606,7 @@ impl<I: FnMut() -> u32> Service<I> {
         }
         rec.worktree = cwd;
         let mut next = self.ws.clone();
-        next.terminals.push(rec);
+        next.push_terminal(rec);
         self.swap_in(Durability::Sync, next)?;
         Ok(Outcome {
             value: (),
@@ -698,46 +711,15 @@ impl<I: FnMut() -> u32> Service<I> {
         Ok(true)
     }
 
-    /// `terminal.update {order}` (cosmetic, debounced): moves the terminal to `order` (clamped) among the records of
-    /// its worktree, which keep the slots they had in the record list. A project worktree's tab order follows,
-    /// and its project is upserted. `value` says whether anything moved.
+    /// `terminal.update {order}` (cosmetic, debounced): [`Workspace::move_tab`]. `value` says whether anything moved.
     pub fn move_terminal(&mut self, id: &TermId, order: usize) -> Result<Outcome<bool>, ErrorBody> {
-        let at = self.terminal_at(id)?;
-        let worktree = self.ws.terminals[at].worktree.clone();
-        let slots: Vec<usize> = (0..self.ws.terminals.len())
-            .filter(|&i| self.ws.terminals[i].worktree == worktree)
-            .collect();
-        let from = slots.iter().position(|&i| i == at).unwrap_or_default();
-        let to = order.min(slots.len() - 1);
-        if from == to {
-            return Ok(Outcome {
-                value: false,
-                events: Vec::new(),
-            });
-        }
         let mut next = self.ws.clone();
-        let mut group: Vec<TerminalRec> = slots.iter().map(|&i| next.terminals[i].clone()).collect();
-        let moved = group.remove(from);
-        group.insert(to, moved);
-        let ids: Vec<TermId> = group.iter().map(|t| t.id.clone()).collect();
-        for (&slot, rec) in slots.iter().zip(group) {
-            next.terminals[slot] = rec;
+        let events = next.move_tab(id, order)?;
+        let value = !next.same_document(&self.ws);
+        if value {
+            self.swap_in(Durability::Debounced, next)?;
         }
-        let mut events = Vec::new();
-        let env = next.env.clone();
-        for project in &mut next.projects {
-            if let Some(meta) = project.worktrees.iter_mut().find(|w| w.path == worktree) {
-                meta.tab_order.clone_from(&ids);
-                events.push(ProjectEvent::Upsert {
-                    project: Box::new(ProjectView {
-                        env: env.clone(),
-                        project: project.clone(),
-                    }),
-                });
-            }
-        }
-        self.swap_in(Durability::Debounced, next)?;
-        Ok(Outcome { value: true, events })
+        Ok(Outcome { value, events })
     }
 
     /// `terminal.update {worktree}`: the terminal goes behind the tabs of the project worktree at `worktree`. Durable: which

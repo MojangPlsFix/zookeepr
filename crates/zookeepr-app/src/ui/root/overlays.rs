@@ -21,10 +21,12 @@ impl RootView {
     /// `worktree.create` (`Ctrl+Shift+N`): the `New worktree ›` step for the project whose menu it was chosen in, else
     /// for the current worktree's.
     pub(super) fn open_new_worktree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let project = self.menu_project.take().or_else(|| {
-            let tree = self.projects.read(cx).tree();
-            tree.selected().map(|w| w.project.as_str().to_owned())
-        });
+        let tree = self.projects.read(cx).tree();
+        let project = match &self.menu_row {
+            Some(row) => tree.project_of(row),
+            None => tree.selected().map(|w| w.project.as_str()),
+        };
+        let project = project.map(str::to_owned);
         if let Some(project) = project {
             self.open_new_worktree_in(&project, window, cx);
         }
@@ -240,7 +242,7 @@ impl RootView {
 
     /// The palette and the state of its step go (a jump waiting for its start confirmation with them); the palette
     /// slides out.
-    fn drop_palette(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn drop_palette(&mut self, cx: &mut Context<Self>) {
         if let Some(view) = self.palette.take() {
             self.leave(view, cx);
         }

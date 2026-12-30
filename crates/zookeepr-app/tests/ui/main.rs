@@ -84,6 +84,7 @@ mod tab_peek;
 mod tab_pins;
 mod tab_signs;
 mod tabs;
+mod targets;
 mod taskbar;
 mod term;
 mod term_view;

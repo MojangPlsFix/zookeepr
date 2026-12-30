@@ -650,6 +650,42 @@ fn move_tab_reorders_clamps_and_noop_is_silent() {
     assert_eq!(ws.move_tab(&t(9), 0).unwrap_err().code, ErrorCode::TerminalNotFound);
 }
 
+/// AC-TABS-43: the pinned ones stand first however a tab comes, moves or returns, in the list and in the project alike.
+#[test]
+fn pinned_tabs_stand_first_whatever_comes_or_moves() {
+    let mut ws = posix();
+    add(&mut ws, "/a");
+    add(&mut ws, "/b");
+    let t = TermId::from_u32;
+    let order = |ws: &Workspace, p: usize| -> Vec<TermId> {
+        let meta = &ws.projects[p].worktrees[0];
+        let list = ws.terminals.iter().filter(|rec| rec.worktree == meta.path);
+        assert_eq!(meta.tab_order, list.map(|rec| rec.id.clone()).collect::<Vec<_>>());
+        meta.tab_order.clone()
+    };
+    let new = |id: u32, worktree: &str, pinned: bool| TerminalRec {
+        pinned,
+        ..term(id, worktree)
+    };
+    for (id, pinned) in [(1, false), (2, false), (3, true), (4, false), (5, true)] {
+        ws.add_terminal(new(id, "/a", pinned)).unwrap();
+    }
+    ws.add_terminal(new(6, "/b", false)).unwrap();
+    assert_eq!(order(&ws, 0), [3, 5, 1, 2, 4].map(t), "a new one, or one opened again");
+    // To a place on the other side it goes as far as it may.
+    ws.move_tab(&t(4), 0).unwrap();
+    assert_eq!(order(&ws, 0), [3, 5, 4, 1, 2].map(t));
+    ws.move_tab(&t(3), 9).unwrap();
+    assert_eq!(order(&ws, 0), [5, 3, 4, 1, 2].map(t));
+    assert!(ws.move_tab(&t(3), 4).unwrap().is_empty(), "it is there");
+    // To another worktree, pinned or not.
+    for (id, there) in [(5, [5, 6].as_slice()), (3, &[5, 3, 6]), (4, &[5, 3, 6, 4])] {
+        ws.move_to_worktree(&t(id), &EnvPath("/b".to_owned())).unwrap();
+        assert_eq!(order(&ws, 1), there.iter().map(|id| t(*id)).collect::<Vec<_>>());
+    }
+    assert_eq!(order(&ws, 0), [1, 2].map(t));
+}
+
 #[test]
 fn tabs_follow_tab_order_then_unordered_records() {
     let mut ws = posix();

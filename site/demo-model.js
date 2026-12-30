@@ -15,7 +15,8 @@ Demo.model = () => {
   // A tab stands beside the one it was opened from, and the pinned ones stand first.
   const put = (wt, id, after) => {
     const pinned = wt.tabs.filter((x) => S.pins.includes(x)).length;
-    wt.tabs.splice(after ? Math.max(wt.tabs.indexOf(after) + 1, pinned) : wt.tabs.length, 0, id);
+    const at = after ? Math.max(wt.tabs.indexOf(after) + 1, pinned) : wt.tabs.length;
+    wt.tabs.splice(S.pins.includes(id) ? pinned : at, 0, id);
   };
   const addTab = (wt, [id, kind, title, status, ago, msg, lines], after) => {
     S.tabs[id] = { id, wt, kind, title, status, ago, msg, lines: lines.map((text) => ({ id: ++serial, text })), ask: null, steps: [], busy: false, free: false, life: 0,
@@ -306,7 +307,7 @@ Demo.model = () => {
       const back = { ...t, gone: false, busy: false, now: null, steps: t.now ? [t.now, ...t.steps] : t.steps };
       S.tabs[t.id] = back;
       if (t.pin) S.pins.push(t.id);
-      put(S.wt[t.wt], t.id, t.pin && S.wt[t.wt].tabs[0]);
+      put(S.wt[t.wt], t.id);
       reveal(t.id);
       // An agent comes back with its conversation; what it was doing goes on.
       if (t.kind !== "shell") pump(back);

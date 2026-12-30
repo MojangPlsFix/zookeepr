@@ -54,7 +54,10 @@ impl TabStrip {
     /// The places tab `at` may take.
     fn places(&self, at: usize) -> std::ops::Range<usize> {
         let pinned = self.tabs.iter().filter(|tab| tab.pinned).count();
-        if self.tabs[at].pinned {
+        if self.tabs[at].id.starts_with(PENDING_PREFIX) {
+            // The core has no terminal to move yet.
+            at..at + 1
+        } else if self.tabs[at].pinned {
             0..pinned
         } else {
             pinned..self.tabs.len()
@@ -108,7 +111,9 @@ impl TabStrip {
     }
 
     fn move_tab(&mut self, from: usize, to: usize, requests: &mut dyn TabRequests) -> Moved {
-        let terminals = |tabs: &[Tab]| tabs.iter().filter(|tab| tab.page.is_none()).count();
+        // Those the core lists.
+        let listed = |tab: &&Tab| tab.page.is_none() && !tab.id.starts_with(PENDING_PREFIX);
+        let terminals = |tabs: &[Tab]| tabs.iter().filter(listed).count();
         let before = terminals(&self.tabs[..from]);
         let tab = self.tabs.remove(from);
         let order = terminals(&self.tabs[..to]);

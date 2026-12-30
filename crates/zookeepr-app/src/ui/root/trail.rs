@@ -9,6 +9,7 @@ use zookeepr_proto::ids::TerminalId;
 
 use super::RootView;
 use super::focus::Focus;
+use crate::ui::files::hub::Place as FilesPlace;
 use crate::ui::tabs::Arrow;
 use crate::vm::files::state::Page;
 use crate::vm::projects::tab_worktree;
@@ -50,20 +51,19 @@ impl RootView {
         self.refresh_nav(cx);
     }
 
-    /// The tab of the files that shows was closed: what stood in it is no place any more.
-    pub(super) fn forget_pages(&mut self, cx: &gpui::App) {
-        let Some(at) = self.files.hub.read(cx).place() else {
-            return;
-        };
+    /// The tab of the files of the worktree `at` was closed: what stood in it is no place any more.
+    pub(super) fn forget_pages(&mut self, at: &FilesPlace) {
         self.trail.forget(
             |place| matches!(place, Place::Page { env, worktree, .. } if *env == at.env && *worktree == at.worktree),
         );
     }
 
-    /// The environment (index into `envs`) and the worktree of `place`, while both list it.
-    fn whereabouts(&self, place: &Place) -> Option<(usize, String)> {
-        let envs = &self.session.as_ref()?.envs;
+    /// The environment (index into `envs`) and the worktree of `place`, while both list it and the rail the environment.
+    fn whereabouts(&self, place: &Place, cx: &gpui::App) -> Option<(usize, String)> {
+        let s = self.session.as_ref()?;
+        let envs = &s.envs;
         let (Place::Tab { env, .. } | Place::Page { env, .. }) = place;
+        s.rail_state(env, cx)?;
         let at = envs.iter().position(|conn| conn.spec.id == *env)?;
         let conn = &envs[at];
         let mut worktrees = conn.worktrees().iter().filter(|w| !w.hidden);
@@ -79,17 +79,18 @@ impl RootView {
         }?;
         Some((at, worktree.id.as_str().to_owned()))
     }
-    fn next_place(&self, way: Way) -> Option<&Place> {
-        self.trail.next(way, |place| self.whereabouts(place).is_some())
+
+    fn next_place(&self, way: Way, cx: &gpui::App) -> Option<&Place> {
+        self.trail.next(way, |place| self.whereabouts(place, cx).is_some())
     }
 
-    pub(super) fn can_go(&self, way: Way) -> bool {
-        self.next_place(way).is_some()
+    pub(super) fn can_go(&self, way: Way, cx: &gpui::App) -> bool {
+        self.next_place(way, cx).is_some()
     }
 
     /// What `place` is called: as its tab, with its worktree where that is another one.
     fn place_name(&self, place: &Place, cx: &gpui::App) -> Option<String> {
-        let (at, worktree) = self.whereabouts(place)?;
+        let (at, worktree) = self.whereabouts(place, cx)?;
         let s = self.session.as_ref()?;
         let conn = &s.envs[at];
         let name = match place {
@@ -111,7 +112,7 @@ impl RootView {
     pub(super) fn refresh_nav(&self, cx: &mut Context<Self>) {
         let Some(s) = self.session.as_ref() else { return };
         let arrow = |way, action| Arrow {
-            to: self.next_place(way).and_then(|place| self.place_name(place, cx)),
+            to: self.next_place(way, cx).and_then(|place| self.place_name(place, cx)),
             chord: self.keymap.chord_for(action),
         };
         let nav = [arrow(Way::Back, BACK), arrow(Way::Forward, FORWARD)];
@@ -124,10 +125,10 @@ impl RootView {
         if asked || self.dialog.is_some() || self.palette.is_some() {
             return;
         }
-        let Some(place) = self.next_place(way).cloned() else {
+        let Some(place) = self.next_place(way, cx).cloned() else {
             return;
         };
-        let Some((env, worktree)) = self.whereabouts(&place) else {
+        let Some((env, worktree)) = self.whereabouts(&place, cx) else {
             return;
         };
         self.trail.go(way, &place);

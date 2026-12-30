@@ -32,15 +32,33 @@ pub fn landing(count: usize, at: usize, y: f32) -> Option<(usize, usize)> {
     (to != at).then_some((above, to))
 }
 
-/// The order once row `at` of `rows` stands at `to`; `None` when there is no such place.
-pub fn moved(rows: &[&Session], at: usize, to: usize) -> Option<Vec<String>> {
+/// The order once row `at` of the pinned ones stands at `to`; `None` when there is no such place. `order` is the one before:
+/// the pins of an environment nothing is listed of, as a hidden one, keep their places in it.
+pub fn moved(sessions: &[Session], order: &[String], at: usize, to: usize) -> Option<Vec<String>> {
+    let mut rows: Vec<String> = pinned(sessions, order).into_iter().map(key).collect();
     if at == to || at >= rows.len() || to >= rows.len() {
         return None;
     }
-    let mut order: Vec<String> = rows.iter().map(|s| key(s)).collect();
-    let row = order.remove(at);
-    order.insert(to, row);
-    Some(order)
+    let away = |row: &&String| {
+        let of = |s: &Session| {
+            row.strip_prefix(s.env.as_str())
+                .is_some_and(|rest| rest.starts_with('/'))
+        };
+        !sessions.iter().any(of)
+    };
+    let kept = order.iter().filter(|row| rows.contains(row) || away(row));
+    let mut all: Vec<String> = kept.cloned().collect();
+    all.extend(rows.iter().filter(|row| !order.contains(row)).cloned());
+    let row = rows.remove(at);
+    all.retain(|other| *other != row);
+    // Behind the row above it, or before the first.
+    let place = |row: &String| all.iter().position(|other| other == row);
+    let place = match to.checked_sub(1) {
+        Some(above) => place(&rows[above])? + 1,
+        None => place(&rows[0])?,
+    };
+    all.insert(place, row);
+    Some(all)
 }
 
 #[cfg(test)]
@@ -51,12 +69,16 @@ mod tests {
     const UB: &str = "wsl:Ubuntu";
 
     fn listed(pins: &[&str]) -> Vec<Session> {
-        let mut terminals = ["t_1", "t_2", "t_3", "t_4"].map(|id| tab(UB, id, "/src/zookeepr", id, None, None));
+        listed_in(UB, pins)
+    }
+
+    fn listed_in(env: &str, pins: &[&str]) -> Vec<Session> {
+        let mut terminals = ["t_1", "t_2", "t_3", "t_4"].map(|id| tab(env, id, "/src/zookeepr", id, None, None));
         for t in &mut terminals {
             t.pinned = pins.contains(&t.id.as_str());
         }
         sessions(&[EnvLists {
-            id: UB,
+            id: env,
             label: "WSL · Ubuntu",
             stale: false,
             known_ms: 0,
@@ -75,7 +97,7 @@ mod tests {
         let all = listed(&["t_1", "t_2", "t_4"]);
         let rows = pinned(&all, &[]);
         assert_eq!(tabs(&rows), ["t_1", "t_2", "t_4"]);
-        let order = moved(&rows, 2, 0).expect("a place");
+        let order = moved(&all, &[], 2, 0).expect("a place");
         assert_eq!(tabs(&pinned(&all, &order)), ["t_4", "t_1", "t_2"]);
         // One more, and one that went.
         let later = listed(&["t_2", "t_3", "t_4"]);
@@ -86,9 +108,38 @@ mod tests {
             ["t_1", "t_2", "t_4"],
             "another environment's"
         );
-        assert_eq!(moved(&rows, 0, 0), None);
-        assert_eq!(moved(&rows, 0, 3), None);
-        assert_eq!(moved(&rows, 3, 0), None);
+        assert_eq!(moved(&all, &[], 0, 0), None);
+        assert_eq!(moved(&all, &[], 0, 3), None);
+        assert_eq!(moved(&all, &[], 3, 0), None);
+    }
+
+    #[test]
+    fn the_pins_of_a_hidden_environment_keep_their_places() {
+        const ARCH: &str = "wsl:Arch";
+        let (here, there) = (listed(&["t_1", "t_2", "t_3"]), listed_in(ARCH, &["t_1", "t_4"]));
+        let both = [here.clone(), there].concat();
+        let key = |env: &str, tab: &str| format!("{env}/{tab}");
+        let order = [
+            key(UB, "t_1"),
+            key(ARCH, "t_1"),
+            key(UB, "t_2"),
+            key(ARCH, "t_4"),
+            key(UB, "t_3"),
+        ];
+        let shown = |order: &[String]| -> Vec<String> {
+            let rows = pinned(&both, order);
+            rows.iter().map(|s| s.env[4..5].to_owned() + &s.tab[2..]).collect()
+        };
+        assert_eq!(shown(&order), ["U1", "A1", "U2", "A4", "U3"]);
+        // Arch is hidden while its neighbours move.
+        let up = moved(&here, &order, 2, 0).expect("a place");
+        assert_eq!(shown(&up), ["U3", "U1", "A1", "U2", "A4"]);
+        let down = moved(&here, &order, 0, 1).expect("a place");
+        assert_eq!(shown(&down), ["A1", "U2", "U1", "A4", "U3"]);
+        // Of one that is listed only what is pinned is kept.
+        let fewer = listed(&["t_1", "t_3"]);
+        let kept = moved(&fewer, &order, 1, 0).expect("a place");
+        assert!(!kept.contains(&key(UB, "t_2")) && kept.contains(&key(ARCH, "t_4")));
     }
 
     #[test]

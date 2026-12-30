@@ -74,9 +74,11 @@ fn method(pending: &Pending) -> &'static str {
     match pending {
         Pending::RestartIfIdle => CORE_RESTART,
         Pending::Subscribe => EVENTS_SUBSCRIBE,
-        Pending::TerminalList | Pending::CloseCheck { .. } | Pending::RemovalCheck(_) | Pending::QuitCheck => {
-            TERMINAL_LIST
-        }
+        Pending::TerminalList
+        | Pending::CloseCheck(_)
+        | Pending::OthersCheck(_)
+        | Pending::RemovalCheck(_)
+        | Pending::QuitCheck => TERMINAL_LIST,
         Pending::Peek(_) => TERMINAL_READ,
         Pending::Detached => TERMINAL_DETACHED,
         Pending::ProjectList => PROJECT_LIST,
@@ -127,7 +129,8 @@ fn in_background(pending: &Pending) -> bool {
         | Pending::TerminalList
         | Pending::ProjectList
         | Pending::WorktreeList { .. }
-        | Pending::CloseCheck { .. }
+        | Pending::CloseCheck(_)
+        | Pending::OthersCheck(_)
         | Pending::RemovalCheck(_)
         | Pending::QuitCheck
         | Pending::Peek(_)

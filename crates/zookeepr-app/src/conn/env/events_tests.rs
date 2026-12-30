@@ -419,3 +419,38 @@ fn what_arrives_equal_updates_nothing() {
     assert_eq!(c.on_item(link, core(true, &[]), 20), [Update::Phase]);
     assert_eq!(c.on_item(link, core(true, &[]), 20), []);
 }
+
+/// AC-TABS-43: a pinned tab that is opened again stands behind the pinned ones here as in the core, so that a tab opened beside
+/// it gets the place the core reads.
+#[test]
+fn a_pinned_tab_that_comes_stands_behind_the_pinned_ones() {
+    let (mut c, rx, link) = conn();
+    c.on_item(link, welcome(Persistence::Durable), 1);
+    c.on_item(link, ok(3, json!({"seq": 0})), 2);
+    let tab = |id: &str, pinned: bool| {
+        let mut tab = info(id);
+        tab["pinned"] = json!(pinned);
+        tab
+    };
+    c.on_item(link, ok(4, json!([tab("t_1", true), tab("t_2", false)])), 2);
+    let ids = |c: &EnvConn| -> Vec<String> { c.terminals.iter().map(|t| t.id.as_str().to_owned()).collect() };
+    for (id, pinned) in [("t_3", true), ("t_4", false)] {
+        let come = EventBody::Upsert {
+            kind: RecordKind::Terminal,
+            value: tab(id, pinned),
+        };
+        c.on_item(link, event(come), 3);
+    }
+    assert_eq!(ids(&c), ["t_1", "t_3", "t_2", "t_4"]);
+    sent(&rx);
+    c.place_beside("t_4", "t_1");
+    assert_eq!(ids(&c), ["t_1", "t_3", "t_4", "t_2"]);
+    let orders: Vec<Value> = sent(&rx)
+        .iter()
+        .filter_map(|frame| match decode_client_msg(frame.payload()) {
+            Ok(ClientMsg::Request(r)) => Some(r.p),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(orders, [json!({"id": "t_4", "order": 2})]);
+}

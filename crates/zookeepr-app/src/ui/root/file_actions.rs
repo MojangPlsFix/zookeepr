@@ -86,13 +86,10 @@ impl RootView {
     pub(super) fn page_action(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let page = self.files.page.clone();
         match (id, ScrollStep::from_action(id)) {
-            (super::TAB_CLOSE, _) => self.close_files_page(window, cx),
             (EDIT_COPY, _) => {
                 page.update(cx, |page, cx| page.copy(cx));
             }
             (EDIT_FIND, _) => page.update(cx, |page, cx| page.open_find(window, cx)),
-            // The tab has no name of its own.
-            (super::TAB_RENAME, _) => {}
             (_, Some(ScrollStep::PageUp)) => page.update(cx, |page, cx| page.page_by(-1.0, cx)),
             (_, Some(ScrollStep::PageDown)) => page.update(cx, |page, cx| page.page_by(1.0, cx)),
             (_, Some(ScrollStep::Top)) => page.update(cx, |page, cx| page.to_end(false, cx)),
@@ -102,8 +99,8 @@ impl RootView {
         true
     }
 
-    /// The file the menu's actions are about: that of the open menu, else of the page, else the row the cursor of the
-    /// sidebar is on.
+    /// The file the menu's actions are about: that of the open menu, else of the page, else of the sidebar's row that the
+    /// keyboard is on.
     fn file_target(&self, cx: &gpui::App) -> Option<String> {
         if let Some(menu) = &self.files.menu {
             return Some(menu.clone());
@@ -118,7 +115,7 @@ impl RootView {
             }
             .filter(|path| !path.is_empty());
         }
-        if !self.files_open(cx) {
+        if !self.files_open(cx) || !self.files.on_rows {
             return None;
         }
         match self.files_side(cx) {

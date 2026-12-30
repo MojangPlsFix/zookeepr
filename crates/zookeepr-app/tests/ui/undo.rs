@@ -4,6 +4,8 @@ use std::time::Duration;
 
 use crate::{
     conn::{App, Home},
+    state::{Bridge, spec_through},
+    targets::{act, lose},
     tree::row_keys,
 };
 
@@ -74,4 +76,31 @@ fn a_removed_project_comes_back() {
     // Done once: there is nothing left to undo.
     app.driver.keys("ctrl-shift-p").type_text("undo last removal");
     assert!(!app.driver.layout().has_id("palette.row:project.undo_remove"));
+}
+
+/// `Undo` pressed while the connection is away is not used up: with the core back the palette can still do it.
+#[test]
+fn undo_without_a_connection_can_be_done_later() {
+    let mut home = Home::new();
+    let bridge = Bridge::new();
+    let mut app = App::open_envs(vec![spec_through(&home, &bridge)], None);
+    app.connected(&mut home);
+    app.new_tab_and_run("echo one", "one");
+    let rows = row_keys(&mut app.driver);
+    app.driver
+        .keys("ctrl-shift-p")
+        .type_text("remove project")
+        .keys("enter")
+        .click("dialog.btn:action");
+    let undo = "term.notice.action:Undo";
+    app.wait("the notice", |a| a.driver.layout().has_id(undo));
+    lose(&mut app, &bridge);
+    app.driver.click(undo);
+    let told = app.read(|r, _| r.notice().map(|n| n.text.clone())).expect("a notice");
+    assert!(told.contains("is not connected"), "{told}");
+    bridge.restore();
+    app.driver.advance(Duration::from_secs(5));
+    app.connected(&mut home);
+    assert!(act(&mut app, "project.undo_remove"));
+    app.wait("it to come back", |a| row_keys(&mut a.driver) == rows);
 }

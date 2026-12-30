@@ -145,6 +145,10 @@ impl UiState {
         self.selection.remove(env);
         self.files.forget_env(env);
         self.command_told.retain(|told| told != env);
+        let pin = format!("{env}/");
+        self.pinned_order.retain(|row| !row.starts_with(&pin));
+        self.last_used
+            .retain(|row| crate::vm::env_chooser::of_row(row) != Some(env));
         self.selected_env.take_if(|selected| selected == env);
     }
 

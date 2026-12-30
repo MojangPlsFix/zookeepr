@@ -91,7 +91,7 @@ pub trait Records: Send + Sync {
     /// A running terminal ended (exit, kill) and its record takes `state`; durable. A record that is no longer
     /// running keeps its state.
     fn end(&self, id: &TermId, state: TermState) -> Result<(), ErrorBody>;
-    /// A resume-relevant change to one record (state, retry, argv, process); durable.
+    /// A resume-relevant change to one record (state, retry, argv, process), or its pin, which moves the tab; durable.
     fn update(&self, id: &TermId, change: &mut dyn FnMut(&mut TerminalRec)) -> Result<(), ErrorBody>;
     /// The same to every record that `change` says it changed, in one durable write.
     fn update_all(&self, change: &mut dyn FnMut(&mut TerminalRec) -> bool) -> Result<(), ErrorBody>;
@@ -101,9 +101,9 @@ pub trait Records: Send + Sync {
     fn command_finished(&self, id: &TermId);
     /// The user's title (`None` clears it); debounced.
     fn set_title(&self, id: &TermId, title: Option<&str>) -> Result<(), ErrorBody>;
-    /// Moves the tab to `order` among its worktree's tabs (clamped); debounced.
+    /// Moves the tab to `order` among its worktree's tabs, the pinned ones before the others; debounced.
     fn move_to(&self, id: &TermId, order: usize) -> Result<(), ErrorBody>;
-    /// Moves the tab behind the tabs of `worktree`; durable: a removed worktree takes its tabs with it.
+    /// Moves the tab behind the tabs of `worktree`, a pinned one behind the pinned; durable: a removed worktree takes its tabs with it.
     fn move_to_worktree(&self, id: &TermId, worktree: &EnvPath) -> Result<(), ErrorBody>;
     /// The agent status changed (M3.A1); debounced.
     fn set_status(&self, id: &TermId, status: &AgentStatus);

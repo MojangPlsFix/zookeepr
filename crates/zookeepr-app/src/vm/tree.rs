@@ -449,24 +449,6 @@ impl Tree {
         self.select(&first)
     }
 
-    /// The row a palette move action (`project.move_up/down`, `worktree.move_up/down`) acts on: the cursor's row
-    /// when it is of that kind, else the current worktree or its project.
-    pub fn move_target(&self, project: bool) -> Option<RowKey> {
-        let cursor = self.cursor.clone().filter(|key| match key {
-            RowKey::Project(_) => project,
-            RowKey::Worktree(_) => !project,
-            RowKey::Group { .. } => false,
-        });
-        cursor.or_else(|| {
-            let current = self.selected()?;
-            Some(if project {
-                RowKey::Project(current.project.as_str().to_owned())
-            } else {
-                RowKey::Worktree(current.id.as_str().to_owned())
-            })
-        })
-    }
-
     /// The tree gains keyboard focus (`sidebar.focus`): the cursor goes to the current row, or to its nearest
     /// visible ancestor while it is folded away, else to the first row. Returns the cursor's index.
     pub fn focus(&mut self) -> Option<usize> {

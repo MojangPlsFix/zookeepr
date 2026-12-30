@@ -385,7 +385,7 @@ fn terminal_records_are_durable_and_tab_move_is_debounced() {
             .collect()
     };
     assert_eq!(order(&json(&tmp.state())), ["t_00000001", "t_00000002", "t_00000003"]);
-    svc.move_tab(&TermId::from_u32(3), 0).unwrap();
+    svc.move_terminal(&TermId::from_u32(3), 0).unwrap();
     // Cosmetic: not on disk yet, but flushed on clean exit.
     assert_eq!(order(&json(&tmp.state())), ["t_00000001", "t_00000002", "t_00000003"]);
     svc.flush().unwrap();

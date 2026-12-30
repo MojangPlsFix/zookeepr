@@ -350,26 +350,6 @@ fn select_project_takes_its_first_worktree() {
     assert_eq!(t.selected_id(), Some(W_UI));
 }
 
-/// The palette move actions act on the cursor row of their kind, else on the current worktree or its project.
-#[test]
-fn move_target_prefers_the_cursor() {
-    let mut tree = c3_tree();
-    tree.select(W_FIX);
-    assert_eq!(tree.move_target(true), Some(proj(P_ZK)));
-    assert_eq!(tree.move_target(false), Some(wt(W_FIX)));
-    tree.set_cursor(&proj(P_DOT));
-    assert_eq!(tree.move_target(true), Some(proj(P_DOT)));
-    assert_eq!(tree.move_target(false), Some(wt(W_FIX)));
-    tree.set_cursor(&wt(W_SCROLL));
-    assert_eq!(tree.move_target(true), Some(proj(P_ZK)));
-    assert_eq!(tree.move_target(false), Some(wt(W_SCROLL)));
-    tree.set_cursor(&group());
-    assert_eq!(tree.move_target(true), Some(proj(P_ZK)));
-    assert_eq!(tree.move_target(false), Some(wt(W_FIX)));
-    assert_eq!(Tree::default().move_target(true), None);
-    assert_eq!(Tree::default().move_target(false), None);
-}
-
 #[test]
 fn ui_keys() {
     assert_eq!(proj("p_a").ui_key(), "p_a");

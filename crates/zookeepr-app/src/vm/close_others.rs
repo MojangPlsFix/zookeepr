@@ -9,15 +9,24 @@ pub const TITLE: &str = "Close the other tabs?";
 /// How many of what ends the question names.
 const NAMED: usize = 3;
 
-/// The tabs that close, each with whether past the core's guard of busy agents, and the one that stays.
+/// The tab that stays, the id of the worktree it is in, and the terminals beside it that were to close when the user chose it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Beside {
+    pub kept: String,
+    pub worktree: Option<String>,
+    pub tabs: Vec<String>,
+}
+
+/// The tabs that close, each with whether past the core's guard of busy agents, and the one that stays in `worktree`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Others {
     pub kept: String,
+    pub worktree: Option<String>,
     pub close: Vec<(String, bool)>,
 }
 
-/// The decision for closing `tabs`, all beside `kept`.
-pub fn close_others(kept: &str, tabs: &[TabFacts<'_>]) -> TabClose {
+/// The decision for closing `tabs`, those of `beside` that are still there.
+pub fn close_others(beside: &Beside, tabs: &[TabFacts<'_>]) -> TabClose {
     let asks = |tab: &&TabFacts<'_>| matches!(tab_close(tab), TabClose::Confirm(_));
     let ends: Vec<&str> = tabs
         .iter()
@@ -31,7 +40,8 @@ pub fn close_others(kept: &str, tabs: &[TabFacts<'_>]) -> TabClose {
         .iter()
         .map(|tab| (tab.id.to_owned(), !ends.is_empty() || !tab.running));
     let action = Action::CloseOthers(Others {
-        kept: kept.to_owned(),
+        kept: beside.kept.clone(),
+        worktree: beside.worktree.clone(),
         close: close.collect(),
     });
     let Some(worktree) = tabs.first().map(|tab| tab.worktree).filter(|_| !ends.is_empty()) else {
@@ -73,6 +83,14 @@ mod tests {
     use super::*;
     use crate::vm::tabs::TabStatus;
 
+    fn beside() -> Beside {
+        Beside {
+            kept: "k".to_owned(),
+            worktree: Some("w".to_owned()),
+            tabs: Vec::new(),
+        }
+    }
+
     fn tab<'a>(id: &'a str, child: Option<&'a str>) -> TabFacts<'a> {
         TabFacts {
             id,
@@ -91,10 +109,10 @@ mod tests {
             running: false,
             ..tab("b", None)
         };
-        let TabClose::Now(Action::CloseOthers(all)) = close_others("k", &[tab("a", None), ended]) else {
+        let TabClose::Now(Action::CloseOthers(all)) = close_others(&beside(), &[tab("a", None), ended]) else {
             panic!("no question");
         };
-        assert_eq!(all.kept, "k");
+        assert_eq!((all.kept.as_str(), all.worktree.as_deref()), ("k", Some("w")));
         assert_eq!(all.close, [("a".to_owned(), false), ("b".to_owned(), true)]);
     }
 
@@ -105,7 +123,7 @@ mod tests {
             status: Some(TabStatus::Working),
             ..tab("c", None)
         };
-        let ask = |tabs: &[TabFacts<'_>]| match close_others("k", tabs) {
+        let ask = |tabs: &[TabFacts<'_>]| match close_others(&beside(), tabs) {
             TabClose::Confirm(dialog) => dialog,
             TabClose::Now(_) => panic!("a question"),
         };

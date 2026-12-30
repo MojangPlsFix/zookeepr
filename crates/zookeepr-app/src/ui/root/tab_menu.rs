@@ -5,9 +5,11 @@ use gpui::{Context, Window};
 use zookeepr_proto::msg::TerminalInfo;
 
 use super::agents::AGENT_MARK_UNREAD;
+use super::status::{tab_close_status, tab_harness};
 use super::{RootView, TAB_CLOSE, TAB_RENAME};
-use crate::vm::close::TabClose;
-use crate::vm::close_others::{self, close_others};
+use crate::ui::files::hub::Place;
+use crate::vm::close::{TabClose, TabFacts, running_program};
+use crate::vm::close_others::{Beside, Others, close_others};
 use crate::vm::files::state::Page;
 use crate::vm::files::tree;
 use crate::vm::jump;
@@ -87,10 +89,12 @@ impl RootView {
         }
     }
 
-    /// The tab an action names: the one whose menu it was chosen in, else the one in front. Of the selected environment.
+    /// The tab an action names: the one whose menu it was chosen in, else the one in front, a file's too ([`PAGE`]). Of the
+    /// selected environment.
     pub(super) fn named_tab(&self) -> Option<&str> {
         match &self.menu_tab {
             Some((_, tab)) => self.menu_tab_here().then_some(tab.as_str()),
+            None if self.files.shown => Some(PAGE),
             None => self.active_tab(),
         }
     }
@@ -107,16 +111,15 @@ impl RootView {
         menu.or(self.lists.row.as_deref())
     }
 
-    /// The tab a pin is for: [`Self::row_tab`], else the one in front, where its connected core keeps pins.
+    /// The tab a pin is for: [`Self::row_tab`], else the one in front, where its connected core keeps pins. A file's has none.
     pub(super) fn pin_target(&self, cx: &gpui::App) -> Option<PinTarget> {
         let s = self.session.as_ref()?;
         let sessions = self.lists.model.read(cx).sessions();
-        let found = match self.row_tab() {
-            Some(tab) => sessions.iter().find(|x| x.tab == tab),
-            None => {
-                let (env, tab) = (self.selected_env()?, self.active_tab()?);
-                sessions.iter().find(|x| x.env == env && x.tab == tab)
-            }
+        let of = |env: &str, tab: &str| sessions.iter().find(|x| x.env == env && x.tab == tab);
+        let found = match (&self.menu_tab, &self.lists.row) {
+            (Some((env, tab)), _) => of(env, tab),
+            (None, Some(tab)) => sessions.iter().find(|x| x.tab == *tab),
+            (None, None) => of(self.selected_env()?, self.named_tab()?),
         };
         let found = found.filter(|x| !x.stale)?;
         let env = s.envs.iter().position(|e| e.spec.id == found.env)?;
@@ -155,7 +158,7 @@ impl RootView {
         }
     }
 
-    /// The terminal of [`Self::named_tab`]; a tab whose terminal does not exist yet has none.
+    /// The terminal of [`Self::named_tab`]; a file's tab, and one whose terminal does not exist yet, have none.
     fn named_terminal(&self) -> Option<&TerminalInfo> {
         let tab = self.named_tab()?;
         let terminals = &self.session.as_ref()?.env().terminals;
@@ -165,8 +168,10 @@ impl RootView {
     /// Whether one of the actions of this file that name a tab can do something now.
     pub(super) fn tab_handles(&self, id: &str, cx: &gpui::App) -> bool {
         match id {
-            TAB_CLOSE_OTHERS => self.kept_tab().is_some_and(|kept| self.closes_others(kept, cx)),
-            TAB_COPY_PATH => self.named_terminal().is_some(),
+            TAB_CLOSE_OTHERS => self
+                .beside(cx)
+                .is_some_and(|beside| !beside.tabs.is_empty() || self.page_beside(&beside, cx).is_some()),
+            TAB_RENAME | TAB_COPY_PATH => self.named_terminal().is_some(),
             TAB_TO_WORKTREE => self
                 .named_terminal()
                 .is_some_and(|t| !self.other_worktrees(t, cx).is_empty()),
@@ -176,10 +181,10 @@ impl RootView {
 
     pub(super) fn run_tab(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         if id == TAB_CLOSE_OTHERS {
-            if let Some(kept) = self.kept_tab().map(str::to_owned)
+            if let Some(beside) = self.beside(cx)
                 && let Some(s) = self.session.as_mut()
             {
-                s.envs[s.selected].check_close_others(&kept);
+                s.envs[s.selected].check_close_others(beside);
             }
             return;
         }
@@ -196,27 +201,82 @@ impl RootView {
         }
     }
 
-    /// The tab `Close other tabs` leaves open: the one whose menu it was chosen in, else the one in front, a file's too.
-    fn kept_tab(&self) -> Option<&str> {
-        if self.menu_tab.is_none() && self.files_page_shown() {
-            return Some(PAGE);
-        }
-        let named = self.named_tab()?;
-        (named == PAGE || self.named_terminal().is_some()).then_some(named)
+    /// `decide` on what the selected environment knows about closing tab `id`; `None` when it lists no such tab.
+    pub(super) fn judge_close<R>(
+        &self,
+        id: &str,
+        decide: impl FnOnce(&TabFacts<'_>) -> R,
+        cx: &gpui::App,
+    ) -> Option<R> {
+        let one = std::slice::from_ref(&id);
+        self.with_tab_facts(one, |facts| facts.first().map(decide), cx)
+            .flatten()
     }
 
-    /// Whether there are others beside `kept` that close.
-    fn closes_others(&self, kept: &str, cx: &gpui::App) -> bool {
-        let page = kept != PAGE && self.files.hub.read(cx).files().page().is_some();
-        page || self.other_tabs(kept, cx).next().is_some()
+    /// `decide` on what the selected environment knows about closing the tabs `ids` it lists.
+    pub(super) fn with_tab_facts<R>(
+        &self,
+        ids: &[impl AsRef<str>],
+        decide: impl FnOnce(&[TabFacts<'_>]) -> R,
+        cx: &gpui::App,
+    ) -> Option<R> {
+        let tree = self.projects.read(cx).tree();
+        let s = self.session.as_ref()?;
+        // The one the tab is in, which need not be the current one.
+        let named = |info: &TerminalInfo| {
+            let path = tab_worktree(&info.worktree, &info.cwd);
+            let worktree = tree.worktrees().iter().find(|w| w.path.as_str() == path);
+            worktree.map_or(s.env().spec.name.as_str(), |w| w.display_name())
+        };
+        let terminals = ids
+            .iter()
+            .filter_map(|id| s.env().terminals.iter().find(|t| t.id.as_str() == id.as_ref()));
+        let facts = terminals.map(|info| TabFacts {
+            id: info.id.as_str(),
+            harness: tab_harness(info),
+            status: tab_close_status(info),
+            running: info.running,
+            foreground_child: running_program(info, tab_harness(info)),
+            worktree: named(info),
+        });
+        Some(decide(&facts.collect::<Vec<_>>()))
     }
 
-    /// The terminals beside `kept` in the strip; not the pinned ones, which are to stay, nor those that only begin.
-    fn other_tabs(&self, kept: &str, cx: &gpui::App) -> impl Iterator<Item = String> {
-        let pending = self.session.as_ref().map(|s| &s.pending);
-        let tabs = self.strip_tabs(cx).into_iter();
-        let tabs = tabs.filter(|tab| tab.page.is_none() && !tab.pinned).map(|tab| tab.id);
-        tabs.filter(move |id| id != kept && !pending.is_some_and(|p| p.contains(id)))
+    /// What `Close other tabs` is about now: [`Self::named_tab`], which stays, and the terminals of its worktree that close; not
+    /// the pinned ones, which are to stay, nor those that only begin.
+    fn beside(&self, cx: &gpui::App) -> Option<Beside> {
+        let (kept, conn) = (self.named_tab()?, self.session.as_ref()?.env());
+        let tree = self.projects.read(cx).tree();
+        let path = match kept {
+            PAGE => tree.selected().map(|w| w.path.as_str()),
+            _ => self.named_terminal().map(|t| tab_worktree(&t.worktree, &t.cwd)),
+        }?;
+        // Without a project the strip has them all.
+        let here = |t: &&TerminalInfo| tree.count().is_none() || tab_worktree(&t.worktree, &t.cwd) == path;
+        let others = conn.terminals.iter().filter(here).filter(|t| !t.pinned);
+        let ids = others.map(|t| t.id.as_str()).filter(|id| *id != kept);
+        let worktree = tree.worktrees().iter().find(|w| w.path.as_str() == path);
+        Some(Beside {
+            kept: kept.to_owned(),
+            worktree: worktree.map(|w| w.id.as_str().to_owned()),
+            tabs: ids.map(str::to_owned).collect(),
+        })
+    }
+
+    /// The worktree of `beside`, while a file's tab is open there that closes too.
+    fn page_beside(&self, beside: &Beside, cx: &gpui::App) -> Option<Place> {
+        let conn = self.session.as_ref()?.env();
+        let place = Place {
+            env: conn.spec.id.clone(),
+            worktree: beside.worktree.clone().filter(|_| beside.kept != PAGE)?,
+        };
+        let hub = self.files.hub.read(cx);
+        let open = if hub.place() == Some(&place) {
+            hub.files().page().is_some()
+        } else {
+            conn.shows_files() && self.ui.files.tab_in(&place.env, &place.worktree).is_some()
+        };
+        open.then_some(place)
     }
 
     /// The rows of the worktrees `tab` can move to, those of its project first; none where its core cannot move it.
@@ -245,30 +305,45 @@ impl RootView {
         }
     }
 
-    /// The core said what runs in the tabs: those beside `kept` close, or one question about them opens.
-    pub(super) fn decide_close_others(&mut self, kept: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let ids: Vec<String> = self.other_tabs(kept, cx).collect();
-        let decided = self.with_tab_facts(&ids, |facts| close_others(kept, facts), cx);
-        match decided {
-            Some(TabClose::Now(action)) => {
-                let env = self.selected_env().map(str::to_owned).unwrap_or_default();
-                self.perform(action, &env, window, cx);
-            }
+    /// The core said what runs in the tabs: those of `beside` that are still there and not pinned by now close, or one question
+    /// about them opens. Nothing does when the one that was to stay is gone.
+    pub(super) fn decide_close_others(&mut self, beside: &Beside, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(conn) = self.session.as_ref().map(|s| s.env()) else {
+            return;
+        };
+        let find = |id: &str| conn.terminals.iter().find(|t| t.id.as_str() == id);
+        if beside.kept != PAGE && find(&beside.kept).is_none() {
+            return;
+        }
+        let left = |id: &&String| find(id.as_str()).is_some_and(|t| !t.pinned);
+        let ids: Vec<&String> = beside.tabs.iter().filter(left).collect();
+        let env = conn.spec.id.clone();
+        match self.with_tab_facts(&ids, |facts| close_others(beside, facts), cx) {
+            Some(TabClose::Now(action)) => self.perform(action, &env, window, cx),
             Some(TabClose::Confirm(dialog)) => self.open_dialog(dialog, window, cx),
             None => {}
         }
     }
 
-    /// The tab that stays shows, then the others close.
-    pub(super) fn close_all_but(&mut self, all: &close_others::Others, window: &mut Window, cx: &mut Context<Self>) {
+    /// The tab that stays shows, unless the user is at another worktree, then the others close.
+    pub(super) fn close_all_but(&mut self, all: Others, env: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let current = self.projects.read(cx).tree().selected_id();
+        let here = self.selected_env() == Some(env) && (all.worktree.is_none() || current == all.worktree.as_deref());
         if all.kept == PAGE {
-            self.show_files_page(true, window, cx);
+            if here {
+                self.show_files_page(true, window, cx);
+            }
         } else {
-            self.select_tab(Some(all.kept.clone()), window, cx);
-            self.close_files_page(window, cx);
+            if here {
+                self.select_tab(Some(all.kept), window, cx);
+            }
+            if let Some(worktree) = all.worktree {
+                let env = env.to_owned();
+                self.close_page_in(&Place { env, worktree }, window, cx);
+            }
         }
-        if let Some(s) = self.session.as_mut() {
-            let conn = &mut s.envs[s.selected];
+        let mut envs = self.session.iter_mut().flat_map(|s| &mut s.envs);
+        if let Some(conn) = envs.find(|conn| conn.spec.id == env) {
             for (id, force) in &all.close {
                 if *force {
                     conn.close_terminal(id);

@@ -249,12 +249,16 @@ impl RootView {
         }
     }
 
-    /// Keeps the row the keyboard is on, before the palette takes the focus or an action runs.
+    /// Keeps the row the keyboard is on, of the lists, the tree or the files, before the palette takes the focus or an action runs.
     pub(super) fn note_row(&mut self, window: &Window, cx: &gpui::App) {
         let pinned = self.lists.pinned.read(cx).focused_tab(window);
         let row = pinned.or_else(|| self.lists.attention.read(cx).focused_tab(window));
         let row = row.or_else(|| self.lists.agents.read(cx).focused_tab(window));
         self.lists.row = row.map(str::to_owned);
+        let projects = self.projects.read(cx);
+        let row = projects.tree().cursor().filter(|_| projects.is_focused(window));
+        self.tree_row = row.cloned();
+        self.files.on_rows = self.files.list.read(cx).on_rows(window);
     }
 
     /// The environment (index) and tab `agent.mark_unread` acts on now: the noted row, else the visible tab
