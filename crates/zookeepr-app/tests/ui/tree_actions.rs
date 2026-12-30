@@ -312,6 +312,7 @@ fn ac_tree_12_plus_opens_new_worktree_for_that_project() {
             let root = root_of(&mut driver);
             let want = [
                 "worktree.rename",
+                "variables.open",
                 "worktree.move",
                 "worktree.reveal",
                 "worktree.copy_path",

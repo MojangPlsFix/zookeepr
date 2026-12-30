@@ -177,7 +177,7 @@ impl RootView {
                     self.close_tab(&id, window, cx);
                 }
             }
-            variables::OPEN => self.open_variables(window, cx),
+            variables::OPEN => self.open_variables(self.menu_row.clone(), window, cx),
             TAB_REOPEN if self.reopens_page(cx) => self.reopen_page(window, cx),
             TAB_REOPEN => self.reopen_tab(None, window, cx),
             TAB_CLOSED => self.list_closed(window, cx),

@@ -288,7 +288,8 @@ pub fn listed_items(ids: &[&str], keymap: &Keymap, handles: &dyn Fn(&str) -> boo
 
 /// What a title says of the thing it is about, by its action, and what stands for that in the thing's own menu, where one
 /// sees it.
-const SHORT: [(&str, &str, &str); 28] = [
+const SHORT: [(&str, &str, &str); 29] = [
+    ("variables.open", "Edit variables", "Variables"),
     ("tab.copy_path", " of tab", ""),
     ("tab.to_worktree", " tab", ""),
     ("tab.pin", " tab", ""),

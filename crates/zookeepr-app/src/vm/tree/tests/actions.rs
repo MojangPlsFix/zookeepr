@@ -67,7 +67,13 @@ fn a_folder_project_offers_no_worktrees() {
 fn row_actions_by_kind() {
     assert_eq!(
         row_actions(&proj(P_ZK), true),
-        ["project.rename", "worktree.create", "group.create", "project.remove"]
+        [
+            "project.rename",
+            "variables.open",
+            "worktree.create",
+            "group.create",
+            "project.remove"
+        ]
     );
     assert_eq!(
         row_actions(&group(), true),
@@ -77,6 +83,7 @@ fn row_actions_by_kind() {
         row_actions(&wt(W_FIX), true),
         [
             "worktree.rename",
+            "variables.open",
             "worktree.move",
             "worktree.reveal",
             "worktree.copy_path",

@@ -80,6 +80,8 @@ pub enum Mode {
     MoveToGroup,
     /// A choice among the rows, with what it is for as the placeholder.
     Pick(&'static str),
+    /// The variables of a place, which the placeholder names (`vm/variables.rs`).
+    Variables(Cow<'static, str>),
     /// `Reopen closed tab…` (`vm/closed_tabs.rs`).
     Closed,
     Text(Step),
@@ -102,7 +104,7 @@ impl Mode {
     pub fn placeholder(&self) -> Cow<'static, str> {
         match self {
             Mode::Commands => Cow::Borrowed(COMMAND_PLACEHOLDER),
-            Mode::Confirm { prompt, .. } => prompt.clone(),
+            Mode::Confirm { prompt, .. } | Mode::Variables(prompt) => prompt.clone(),
             Mode::Search => Cow::Borrowed(SEARCH_PLACEHOLDER),
             Mode::MoveToGroup => Cow::Borrowed(MOVE_GROUP_PLACEHOLDER),
             Mode::Pick(what) => Cow::Borrowed(what),
