@@ -417,6 +417,12 @@ impl RootView {
 
     /// The panel in its place in the row, as much of it as is in.
     fn panel_place(&self, slot: impl IntoElement) -> AnyElement {
+        let slot = div()
+            .relative()
+            .h_full()
+            .flex_none()
+            .track_focus(&self.panel_focus)
+            .child(slot);
         if self.panes.panel.moving() {
             cut(
                 slot,
@@ -525,7 +531,7 @@ impl RootView {
                     .flex_none()
                     .child(theme::right_hairline(window)),
             );
-        if self.panes.sides.panel > 0.0 {
+        if self.panes.panel.drawn() {
             let search = self.projects.read(cx).tree().count().is_some();
             let body = self.project_list(search, cx);
             row = row.child(self.panel_place(self.panel(None, search, body, window, cx)));
@@ -591,18 +597,13 @@ impl RootView {
             .font(fonts::ui_font(400))
             .text_size(UiZoom::px(cx, UI_TEXT_SIZE))
             .child(s.rail.clone());
-        if self.panes.sides.panel > 0.0 {
+        if self.panes.panel.drawn() {
             let env = env_label(&s.env().spec.id, &s.env().spec.name);
             let layout = self.layout_sections(window, cx);
             let search = search::searchable(s, cx);
-            let slot = div().relative().h_full().flex_none().child(self.panel(
-                Some(env.into()),
-                search,
-                self.panel_body(s, search, layout, window, cx),
-                window,
-                cx,
-            ));
-            row = row.child(self.panel_place(slot));
+            let body = self.panel_body(s, search, layout, window, cx);
+            let panel = self.panel(Some(env.into()), search, body, window, cx);
+            row = row.child(self.panel_place(panel));
         }
         let term = div()
             .relative()
