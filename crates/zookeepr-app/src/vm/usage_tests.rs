@@ -119,12 +119,24 @@ fn store_counts_answers_and_keeps_the_last_throttle() {
         disabled: Vec::new(),
     }));
     assert_eq!((store.answers(), store.throttled()), (1, [throttled].as_slice()));
-    assert!(
-        store.readings().is_empty(),
-        "readings come as usage.changed, not from the answer"
-    );
+    assert_eq!(store.readings(), c3());
     store.answered(None);
     assert_eq!((store.answers(), store.throttled()), (2, [].as_slice()));
+}
+
+/// The core sends no `usage.changed` for the same numbers, but a reload says how old they are now.
+#[test]
+fn a_reload_with_the_same_numbers_makes_them_new() {
+    let mut store = store_of(&c3());
+    let (mut one, rest) = (c3()[2].clone(), c3()[..2].to_vec());
+    one.observed_at_ms += 7_200_000;
+    one.checked_at_ms += 7_200_000;
+    store.answered(Some(RefreshResult {
+        readings: vec![one.clone()],
+        throttled: Vec::new(),
+        disabled: Vec::new(),
+    }));
+    assert_eq!(store.readings(), [rest, vec![one]].concat());
 }
 
 #[test]

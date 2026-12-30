@@ -173,6 +173,8 @@ fn the_first_questions_of_the_real_programs_are_seen() {
     for screen in [
         "\u{276f} hello\r\nworking",
         "press enter or esc",
+        "\u{276f} hello\r\nworking, esc to interrupt",
+        "\u{276f} hello\r\npress enter",
         "enter to select, esc to cancel\r\n\u{276f} hello",
         "> hello\r\nenter to send, esc to stop",
     ] {
