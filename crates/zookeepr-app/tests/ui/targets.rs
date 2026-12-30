@@ -484,7 +484,10 @@ fn a_pinned_tab_that_moved_or_came_back_stands_first_in_the_core_too() {
     let mut home = Home::new();
     let mut app = wide(&home);
     app.connected(&mut home);
-    app.new_tab_and_run("echo one", "one");
+    app.in_project();
+    // Nothing runs in it: the sign of a command that ended would widen it in the middle of a drag.
+    app.driver.keys("ctrl-shift-t").keys("enter");
+    app.wait("the tab", |a| active(a).is_some_and(|id| id.starts_with("t_")));
     let one = active(&mut app).expect("a tab");
     home.cli(&["terminal", "pin", &one], &[]);
     let other = home.add_project();
