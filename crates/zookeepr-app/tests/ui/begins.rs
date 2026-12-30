@@ -278,7 +278,8 @@ fn a_worktree_that_gets_ready_leaves_a_step_open() {
 /// AC-MENU-05: with a file in front no tab is: the terminal behind it may end under any menu, and under the palette.
 #[test]
 fn a_terminal_behind_a_file_ends_under_what_is_open() {
-    let open: [(&str, fn(&mut App)); 4] = [
+    type Opens = fn(&mut App);
+    let open: [(&str, Opens); 4] = [
         ("the menu of a file", |a| {
             a.driver.right_click(targets::FILE);
         }),
