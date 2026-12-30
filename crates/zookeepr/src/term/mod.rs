@@ -42,7 +42,7 @@ pub mod spawn;
 pub mod uploads;
 pub mod waiting;
 
-pub use session::{Clock, Mark, Session, Sink, SystemClock, VtEvent};
+pub use session::{Clock, Drawer, Mark, Session, Sink, SystemClock, VtEvent};
 
 /// What the daemon's terminals need from the server: events for subscribers, the live count for `core.status`
 /// and idle exit, and the timer for coalesced VT reports.

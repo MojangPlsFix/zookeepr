@@ -1,5 +1,6 @@
 //! The place on the main screen that a terminal remembers (what stands above it is from before a command).
 
+use zookeepr_vt::text::{Gesture, Pos};
 use zookeepr_vt::{Hooks, Terminal};
 
 const MARKED: &[u8] = b"\x1b]133;A\x07~/proj\r\n$ \x1b]133;B\x07";
@@ -86,4 +87,75 @@ fn a_place_that_was_dropped_is_none() {
     assert_eq!(t.anchor().unwrap(), None);
     t.anchor_input().unwrap();
     assert!(t.anchor().unwrap().is_some(), "and another one can be remembered");
+}
+
+/// A cell someone holds on to stays with its text while the history drops its oldest rows, and is nowhere once it is dropped
+/// itself, erased, or on the screen that is hidden.
+#[test]
+fn a_tracked_cell_stays_with_its_text() {
+    let mut t = Terminal::with_scrollback(20, 5, Hooks::new(), 5000, 1 << 24).unwrap();
+    let fill = |t: &mut Terminal, from: usize, rows: usize| {
+        for n in from..from + rows {
+            t.write(format!("{n}\r\n").as_bytes());
+        }
+    };
+    fill(&mut t, 0, 6000);
+    t.write(b"here\r\n");
+    let row = t.scrollback_rows().unwrap() as u32 + 3;
+    let place = t.track(Pos::screen(2, row)).unwrap();
+    let mut dropped = false;
+    for n in 0..20_000 {
+        fill(&mut t, n, 1);
+        let (x, y) = t.whereabouts(&place).unwrap().expect("still there");
+        assert_eq!(x, 2);
+        if y != row {
+            assert!(y < row && t.text_from(y as usize).unwrap().starts_with("here\n0\n1\n"));
+            dropped = true;
+            break;
+        }
+    }
+    assert!(dropped, "the history dropped nothing");
+    t.write(b"\x1b[?1049h");
+    assert_eq!(t.whereabouts(&place).unwrap(), None);
+    t.write(b"\x1b[?1049l");
+    assert!(t.whereabouts(&place).unwrap().is_some());
+    t.write(b"\x1b[3J");
+    assert_eq!(t.whereabouts(&place).unwrap(), None);
+}
+
+/// A selection whose text is gone is none, not the first cell of what is left; one cut short keeps the rest.
+#[test]
+fn a_selection_goes_with_its_text() {
+    let select = |t: &mut Terminal, first: u32, last: u32| {
+        assert!(
+            t.select(Gesture::Cell, Pos::screen(0, first), Pos::screen(19, last), false)
+                .unwrap()
+        );
+    };
+    let numbers = |t: &mut Terminal, rows: usize| {
+        for n in 0..rows {
+            t.write(format!("line {n}\r\n").as_bytes());
+        }
+    };
+    let mut t = Terminal::with_scrollback(20, 5, Hooks::new(), 1000, 1 << 20).unwrap();
+    numbers(&mut t, 30);
+    for upwards in [false, true] {
+        let (a, b) = if upwards { (12, 10) } else { (10, 12) };
+        select(&mut t, a, b);
+        numbers(&mut t, 5000);
+        assert_eq!(t.selection().unwrap(), None);
+        assert_eq!(t.selection_format_alloc().unwrap(), None);
+    }
+
+    // Erased with the history, whole or in part.
+    let history = t.scrollback_rows().unwrap() as u32;
+    select(&mut t, history - 5, history - 3);
+    t.write(b"\x1b[3J");
+    assert_eq!(t.selection().unwrap(), None);
+    numbers(&mut t, 30);
+    let history = t.scrollback_rows().unwrap() as u32;
+    select(&mut t, history - 2, history + 1);
+    t.write(b"\x1b[3J");
+    let left = t.selection_format_alloc().unwrap().expect("the rows of the screen");
+    assert_eq!(left.lines().count(), 2);
 }

@@ -154,7 +154,7 @@ impl TerminalView {
     }
 
     /// Whether the next frame shows the last one again (synchronized output).
-    fn holds_screen(&self) -> bool {
+    pub(super) fn holds_screen(&self) -> bool {
         self.render
             .as_ref()
             .is_some_and(|r| r.holds(&self.term, Instant::now()).unwrap_or(false))
@@ -179,7 +179,7 @@ impl TerminalView {
             cell.width * f32::from(self.grid.0),
             cell.height * f32::from(self.grid.1),
         );
-        let top = self.origin + point(px(0.0), px(self.painted_cut));
+        let top = point(self.origin.x, self.grid_top());
         if !Bounds::new(top, grid).contains(&at) {
             return None;
         }
@@ -243,8 +243,7 @@ impl TerminalView {
             }
         };
         let offset = self.term.scrollbar()?.offset;
-        let rows = self.shown_grid().1;
-        let below = u64::from(rows).saturating_sub(self.newest_covers());
+        let (rows, below) = (self.shown_grid().1, self.whole_rows().1);
         Ok(link.map(|link| link.seen(offset, rows, self.covered_rows()).over(below)))
     }
 
@@ -257,15 +256,13 @@ impl TerminalView {
         }
     }
 
-    /// The first rows of the viewport that something may cover part of: what the root floats over the view and a text
-    /// being composed all of them, the find line its own.
+    /// The first rows on the screen that something may cover part of: what the root floats over the view and a text being
+    /// composed all of them, the edge of the grid and the find line their own.
     fn covered_rows(&self) -> u64 {
         if self.floated || self.marked.is_some() {
             u64::MAX
-        } else if self.find.is_some() {
-            self.find_covers
         } else {
-            0
+            self.whole_rows().0
         }
     }
 

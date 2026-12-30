@@ -156,17 +156,6 @@ pub fn core_env(home: &Path, user_home: &Path) -> Vec<(OsString, OsString)> {
             ("SystemDrive".into(), root.get(..2).unwrap_or("C:").into()),
             ("ComSpec".into(), format!(r"{root}\System32\cmd.exe").into()),
             ("PATHEXT".into(), ".COM;.EXE;.BAT;.CMD".into()),
-            ("USERPROFILE".into(), user_home.into()),
-            (
-                "HOMEDRIVE".into(),
-                user_home.to_string_lossy().get(..2).unwrap_or("C:").into(),
-            ),
-            (
-                "HOMEPATH".into(),
-                user_home.to_string_lossy().get(2..).unwrap_or_default().into(),
-            ),
-            ("APPDATA".into(), user_home.join(r"AppData\Roaming").into()),
-            ("LOCALAPPDATA".into(), user_home.join(r"AppData\Local").into()),
             ("TEMP".into(), tmp.clone().into()),
             ("TMP".into(), tmp.into()),
             // An elevated developer shell is not the case the suite tests.
@@ -174,6 +163,7 @@ pub fn core_env(home: &Path, user_home: &Path) -> Vec<(OsString, OsString)> {
             // Nor is what the suite was started from: a kill-on-close job puts a banner above the terminal.
             ("ZOOKEEPR_TEST_OUTER_JOB".into(), "none".into()),
         ]);
+        env.extend(zookeepr_testkit::profile::vars(user_home).map(|(key, value)| (key.into(), value.into())));
         for key in [
             "USERNAME",
             "USERDOMAIN",

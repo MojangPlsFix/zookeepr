@@ -53,7 +53,7 @@ use crate::{
         links::Placed,
         metrics::{CellMetrics, TerminalFont, WheelZoom, ZoomStep},
         stray::Deaf,
-        terminal_input::{self, Button, Drag, DrainTurn, KeyRoute, Press, Stroke},
+        terminal_input::{self, Button, DrainTurn, KeyRoute, Press, Stroke},
     },
 };
 
@@ -112,9 +112,11 @@ pub struct TerminalView {
     /// The view and the top-left of its first row's first cell at the last paint, window coordinates.
     bounds: Bounds<Pixels>,
     origin: Point<Pixels>,
-    /// See `terminal_view/scroll.rs`; `painted_cut` in whole device pixels, as the last frame had it.
+    /// See `terminal_view/scroll.rs`; `painted_cut` in whole device pixels, as the last frame that was not a held one had it,
+    /// with `painted_row` its first row.
     cut: f32,
     painted_cut: f32,
+    painted_row: u64,
     glide: Option<Glide>,
     lane: scroll::Lane,
     /// The row under the viewport the last cut frame showed.
@@ -123,13 +125,11 @@ pub struct TerminalView {
     paints: u64,
     /// The paint rate, logged at debug under `zookeepr::perf::frames` (M5.X5's frame trace).
     frame_rate: FrameRate,
-    /// The left-button selection in progress, and what it took whole.
-    drag: Option<Drag>,
-    unit: Option<select::Unit>,
+    /// The left-button selection in progress.
+    drag: Option<mouse::Dragging>,
     /// The selection is the output of a command, which may still run ([`TerminalView::grow_output`]).
     output: bool,
-    /// Whether its shell marks its commands.
-    marks: bool,
+    marks: select::Marks,
     /// Buttons pressed into a program that tracks the mouse.
     held: Vec<Button>,
     /// Touchpad lines not yet scrolled.
@@ -145,9 +145,10 @@ pub struct TerminalView {
     link_press: Option<Option<Placed>>,
     /// The host paints something over this view ([`TerminalView::set_floated`]).
     floated: bool,
-    /// The open find line, and how many of the top rows it covers.
+    /// The open find line.
     find: Option<find::FindLine>,
-    find_covers: u64,
+    /// How many px at the top of the view the find line covers, and at its bottom the button to the newest line.
+    covers: (f32, f32),
     /// Escape closed the find line and gave this view the focus: its repeats and its release are not the terminal's.
     find_escape: bool,
     /// IME preedit text.
@@ -323,6 +324,7 @@ impl TerminalView {
             origin: Point::default(),
             cut: 0.0,
             painted_cut: 0.0,
+            painted_row: 0,
             glide: None,
             lane: scroll::Lane::default(),
             below: None,
@@ -330,9 +332,8 @@ impl TerminalView {
             paints: 0,
             frame_rate: FrameRate::default(),
             drag: None,
-            unit: None,
             output: false,
-            marks: false,
+            marks: select::Marks::default(),
             held: Vec::new(),
             wheel: 0.0,
             zoom_wheel: WheelZoom::default(),
@@ -341,7 +342,7 @@ impl TerminalView {
             link_press: None,
             floated: false,
             find: None,
-            find_covers: 0,
+            covers: (0.0, 0.0),
             find_escape: false,
             marked: None,
             dead: false,
@@ -385,7 +386,7 @@ impl TerminalView {
     /// and pastes encoded against the new mirror.
     pub fn end_paint(&mut self, cx: &mut Context<Self>) {
         while let Some(chunk) = self.source.next_chunk() {
-            self.marks = self.marks || select::has_marks(&chunk);
+            self.note_marks(&chunk);
             self.term.write(&chunk);
         }
         for input in self.input_hold.release() {
@@ -506,7 +507,7 @@ impl TerminalView {
         let turn = DrainTurn::start(Instant::now());
         let mut fed = false;
         while let Some(chunk) = self.source.next_chunk() {
-            self.marks = self.marks || select::has_marks(&chunk);
+            self.note_marks(&chunk);
             self.term.write(&chunk);
             fed = true;
             if !turn.more(Instant::now()) {

@@ -51,6 +51,8 @@ pub struct PasteTarget {
     pub harness: Option<Harness>,
     /// The terminal's core takes `terminal.put_file`.
     pub takes_files: bool,
+    /// Its shell marks its commands: one was heard of.
+    pub marks: bool,
 }
 
 impl PasteTarget {
@@ -83,6 +85,7 @@ impl PasteTarget {
             server,
             harness,
             takes_files,
+            marks: false,
         }
     }
 }
