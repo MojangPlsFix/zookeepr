@@ -302,6 +302,114 @@ fn an_agent_that_would_get_more_access_is_not_restarted() {
     }
 }
 
+/// An agent whose program is not there any more, uninstalled or on its way to another place, is not ended: nothing could
+/// start it again.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_agent_whose_program_is_gone_keeps_running() {
+    let (inst, cwd) = serve();
+    zookeepr_testkit::TestApp::connect(&inst).set_up_agents();
+    let spawned = ok(&inst, &["agent", "spawn", "claude", "--cwd", &cwd, "--prompt", "hello"]);
+    let tab = spawned["terminal"]["id"].as_str().unwrap().to_owned();
+    nth(&inst, &tab, 0);
+    wait_state(&inst, &tab, "idle");
+    inst.fake().script(
+        "agent.zkfake",
+        &format!("session hook {U}\nemit 7501 state=idle app=claude-code\nwait ctl\n"),
+    );
+    let program = inst.path("fakebin/claude");
+    let typed = ok(&inst, &["terminal", "new", "--cwd", &cwd]);
+    let typed = typed["id"].as_str().unwrap().to_owned();
+    ok(
+        &inst,
+        &["terminal", "send", &typed, &format!("'{}'", program.display())],
+    );
+    nth(&inst, &typed, 0);
+    wait_for("the session on the record", PATIENCE, || {
+        (record(&inst, &typed)["typed_agent"]["session_id"] == U).then_some(())
+    });
+    wait_state(&inst, &typed, "idle");
+
+    let away = inst.path("claude-away");
+    std::fs::rename(&program, &away).unwrap();
+    for t in [&tab, &typed] {
+        for args in [&["agent", "restart", t][..], &["agent", "restart", t, "--force"]] {
+            inst.cli()
+                .args(args.iter().copied())
+                .run()
+                .assert_err("harness_not_found");
+        }
+        assert_eq!(
+            (record(&inst, t)["state"]["type"].clone(), launches(&inst, t).len()),
+            (json!("running"), 1)
+        );
+        assert_eq!(state(&inst, t), "idle");
+    }
+    std::fs::rename(&away, &program).unwrap();
+    for t in [&tab, &typed] {
+        ok(&inst, &["agent", "restart", t]);
+        nth(&inst, t, 1);
+    }
+}
+
+/// Pi writes its name over its command line: the tools it was started without would be back after a restart. Our extension
+/// tells its arguments, so it is restarted with them; one that told nothing (an extension of a release before) is not.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_agent_that_overwrites_its_command_line_is_restarted_by_its_own_word() {
+    let inst = Instance::builder().fake_harnesses(&["pi"]).build();
+    inst.fake().plan("[default]\nscript = \"agent.zkfake\"\n");
+    inst.fake().script(
+        "agent.zkfake",
+        &format!("session hook {U}\nemit 7501 state=idle app=pi\nwait ctl\n"),
+    );
+    inst.start_daemon_direct();
+    zookeepr_testkit::TestApp::connect(&inst).set_up_agents();
+    let dir = inst.path("src/w");
+    inst.add_folder(&dir);
+    let file = inst.path("fake/sessions").join(U).to_string_lossy().into_owned();
+    let report = |t: &str, argv: &str| {
+        let mut command = inst.command(inst.zookeepr());
+        command
+            .args(["agent", "report-session", "pi", "--path", &file, "--id", U])
+            .env("ZOOKEEPR_TERMINAL_ID", t)
+            .env("ZOOKEEPR_SOCKET", inst.socket())
+            .env("ZOOKEEPR_AGENT_ARGV", argv);
+        assert!(command.status().expect("zookeepr runs").success());
+    };
+    for (argv, options) in [
+        (r#"["--no-tools","--api-key","x","a prompt"]"#, &["--no-tools"][..]),
+        ("[]", &[]),
+    ] {
+        let t = ok(&inst, &["terminal", "new", "--cwd", &dir.to_string_lossy()]);
+        let t = t["id"].as_str().unwrap();
+        // As Node leaves it: the name, and nothing in place of the rest.
+        let line = format!("'{}' '' ''", inst.path("fakebin/pi").display());
+        ok(&inst, &["terminal", "send", t, &line]);
+        nth(&inst, t, 0);
+        wait_for("the session on the record", PATIENCE, || {
+            (record(&inst, t)["typed_agent"]["session_id"] == U).then_some(())
+        });
+        wait_state(&inst, t, "idle");
+        let error = inst
+            .cli()
+            .args(["agent", "restart", t])
+            .run()
+            .assert_err("conflict")
+            .clone();
+        assert!(error["message"].as_str().unwrap().contains("cannot be read"), "{error}");
+        assert_eq!(launches(&inst, t).len(), 1);
+
+        report(t, argv);
+        wait_for("its own word", PATIENCE, || {
+            inst.tabs_json()?["options"].as_array()?.first().map(|_| ())
+        });
+        ok(&inst, &["agent", "restart", t]);
+        assert_eq!(nth(&inst, t, 1).0, [&["pi", "--session", &file], options].concat());
+        ok(&inst, &["terminal", "close", t, "--force"]);
+    }
+}
+
 /// One typed by hand comes back by the command it reported, as it is (DECISIONS "An agent typed by hand comes back with its
 /// options"): where that says nothing of a restriction it is not restarted.
 #[cfg(target_os = "linux")]

@@ -38,8 +38,12 @@ function report(ctx, source) {
   if (args.length === 3) return;
   if (source) args.push("--source", String(source));
   const exe = path.join(env.ZOOKEEPR_BIN_DIR, process.platform === "win32" ? "zookeepr.exe" : "zookeepr");
+  // Pi's title writes over the command line it was started with, so it tells that itself: zookeepr reads the options from it
+  // that a restart must repeat, and drops the rest. In a variable, which no other user can read. A very long one is left out.
+  const argv = JSON.stringify(process.argv.slice(2));
+  const told = argv.length < 16000 ? { ZOOKEEPR_AGENT_ARGV: argv } : {};
   try {
-    execFile(exe, args, { timeout: 2000, windowsHide: true }, () => {});
+    execFile(exe, args, { timeout: 2000, windowsHide: true, env: { ...env, ...told } }, () => {});
   } catch {}
 }
 

@@ -12,29 +12,31 @@ use super::marks_file::{self, Marks};
 use super::tabs_file::{self, Tabs};
 use crate::store::{Env, Schema, Writer, load, to_bytes};
 
-/// Where each is written; none for one that did not load, which stays as it is.
+/// Where each is written.
 pub(super) struct Beside {
-    tabs: Option<Arc<Writer>>,
-    marks: Option<Arc<Writer>>,
+    tabs: Arc<Writer>,
+    marks: Arc<Writer>,
 }
 
-/// What `name` beside `file` holds, given to `give`, and where to write it.
+/// What `name` beside `file` holds, given to `give`, and where to write it. One that does not load is kept
+/// ([`Writer::over_unread`]), and the error list says that what it held is not shown.
 fn open<T: DeserializeOwned + Serialize>(
     env: &Env,
     file: &Path,
     (name, schema): (&str, &Schema),
     without: &str,
     give: impl FnOnce(T),
-) -> Option<Arc<Writer>> {
+) -> Arc<Writer> {
     let path = file.with_file_name(name);
     match load::<T>(env, &path, schema) {
         Ok(loaded) => {
+            loaded.report.log(&path);
             loaded.value.map(give);
-            Some(Writer::new(env.clone(), path))
+            Writer::new(env.clone(), path)
         }
         Err(err) => {
-            tracing::warn!(file = %path.display(), %err, "starting without {without}; the file stays as it is");
-            None
+            tracing::error!(%err, "{name} cannot be read, so zookeepr starts without {without}; the file is kept");
+            Writer::over_unread(env.clone(), path)
         }
     }
 }
@@ -46,7 +48,7 @@ impl Beside {
         let marks = (marks_file::FILE, &marks_file::SCHEMA);
         // The closed tabs first: they are marked too.
         Beside {
-            tabs: open(env, file, tabs, "closed tabs", |held: Tabs| held.give(ws)),
+            tabs: open(env, file, tabs, "the closed tabs", |held: Tabs| held.give(ws)),
             marks: open(
                 env,
                 file,
@@ -71,11 +73,7 @@ impl Beside {
         for rec in next.terminals.iter_mut().chain(notes) {
             rec.pinned |= std::mem::take(&mut rec.pinned_here);
         }
-        let kept = match &self.marks {
-            Some(_) => self.write(ws, &next),
-            None => Err("marks.json did not load".to_owned()),
-        };
-        match kept {
+        match self.write(ws, &next) {
             Ok(()) => {
                 *ws = next;
                 true
@@ -98,15 +96,11 @@ impl Beside {
             writer.commit(&bytes).map_err(|err| err.to_string())
         }
         // The marks first: a pin leaves the note of a closed tab only once it is in them.
-        if let Some(marks) = &self.marks
-            && marks_file::changed(before, next)
-        {
-            commit(marks, &Marks::of(next))?;
+        if marks_file::changed(before, next) {
+            commit(&self.marks, &Marks::of(next))?;
         }
-        if let Some(tabs) = &self.tabs
-            && tabs_file::changed(before, next)
-        {
-            commit(tabs, &Tabs::of(next))?;
+        if tabs_file::changed(before, next) {
+            commit(&self.tabs, &Tabs::of(next))?;
         }
         Ok(())
     }

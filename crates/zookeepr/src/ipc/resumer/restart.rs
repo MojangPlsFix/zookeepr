@@ -5,12 +5,13 @@ use std::path::Path;
 
 use zookeepr_proto::agent::AgentRestart;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
+use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::TermKind;
 use zookeepr_proto::msg::TerminalInfo;
 
-use super::returns::{refusal, returns_now, under};
+use super::Resumer;
+use super::returns::{refusal, returns_now, under, uninstalled};
 use super::rounds::END_WAIT;
-use super::{Resumer, no_terminal};
 use crate::agent::harness::Harness;
 use crate::agent::launch::start_flags;
 use crate::agent::options;
@@ -30,9 +31,13 @@ pub(super) fn options_again(harness: Harness, argv: &[String], cwd: &str, fresh:
     options::repeated(harness, argv, &is_dir)
 }
 
+pub(super) fn no_terminal(id: &TerminalId) -> ErrorBody {
+    ErrorBody::new(ErrorCode::TerminalNotFound, format!("no terminal {id}"))
+}
+
 impl Resumer {
     /// Ends the agent `params` names and starts it again; one that does not run is resumed. Nothing ends when it would not
-    /// come back as it is, when its harness is being updated, or when it works or waits and `force` is not given.
+    /// come back as it is, when its program is gone, when its harness is being updated, or when it works or waits and `force` is not given.
     pub(crate) fn restart(&self, shared: &Shared, params: &AgentRestart) -> Result<TerminalInfo, ErrorBody> {
         let id = &params.id;
         let Some(info) = shared.terminals.list().into_iter().find(|info| info.id == *id) else {
@@ -52,6 +57,9 @@ impl Resumer {
         // An unknown one is no agent.
         shared.terminals.agent_state(id)?;
         let rec = shared.terminals.rec(id).ok_or_else(|| stays("it has no record"))?;
+        if let Some(uninstalled) = uninstalled(shared, &rec) {
+            return Err(uninstalled);
+        }
         if let Some(why) = refusal(shared, &rec) {
             return Err(stays(why).with_hint("close it and start a new one"));
         }

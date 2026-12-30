@@ -4,11 +4,15 @@
 //! they are written, so there is no second copy that could miss a change. Whatever happens to a write, the deadline is
 //! gone only once the file holds the state: a failed commit puts it back, and [`Due`] does when it was not published.
 
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use super::bak_path;
 use super::debounce::Debouncer;
 use super::io::Env;
+use super::load::quarantine;
 use super::publish::{PublishError, Stage, publish};
 
 pub struct Writer {
@@ -17,6 +21,8 @@ pub struct Writer {
     /// Serializes publications; always taken before `debounce`.
     publish_lock: Mutex<()>,
     debounce: Mutex<Debouncer>,
+    /// The file holds what this build could not read: it goes aside before the first write.
+    unread: AtomicBool,
 }
 
 /// The state whose time has come, on its way into the file.
@@ -30,7 +36,7 @@ pub struct Due<'a> {
 
 impl Due<'_> {
     pub fn publish(mut self) -> Result<(), PublishError> {
-        publish(&self.writer.env, &self.writer.file, &self.bytes)?;
+        self.writer.publish(&self.bytes)?;
         self.published = true;
         Ok(())
     }
@@ -51,12 +57,40 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Writer {
     pub fn new(env: Env, file: impl Into<PathBuf>) -> Arc<Self> {
+        Self::over(env, file, false)
+    }
+
+    /// The writer of a file that did not load. It stays as it is until something is written; then it is kept beside
+    /// ([`quarantine`]), with its `.bak`.
+    pub fn over_unread(env: Env, file: impl Into<PathBuf>) -> Arc<Self> {
+        Self::over(env, file, true)
+    }
+
+    fn over(env: Env, file: impl Into<PathBuf>, unread: bool) -> Arc<Self> {
         Arc::new(Self {
             env,
             file: file.into(),
             publish_lock: Mutex::new(()),
             debounce: Mutex::new(Debouncer::new()),
+            unread: AtomicBool::new(unread),
         })
+    }
+
+    /// The caller holds `publish_lock`.
+    fn publish(&self, bytes: &[u8]) -> Result<(), PublishError> {
+        if self.unread.load(Ordering::Acquire) {
+            for path in [&self.file, &bak_path(&self.file)] {
+                match quarantine(&self.env, path) {
+                    Err(source) if source.kind() != ErrorKind::NotFound => {
+                        let stage = Stage::Backup;
+                        return Err(PublishError { stage, source });
+                    }
+                    _ => {}
+                }
+            }
+            self.unread.store(false, Ordering::Release);
+        }
+        publish(&self.env, &self.file, bytes)
     }
 
     pub fn file(&self) -> &Path {
@@ -74,7 +108,7 @@ impl Writer {
     pub fn commit(&self, bytes: &[u8]) -> Result<(), PublishError> {
         let _publishing = lock(&self.publish_lock);
         let waited = lock(&self.debounce).take();
-        publish(&self.env, &self.file, bytes).inspect_err(|err| {
+        self.publish(bytes).inspect_err(|err| {
             if waited.is_some() || err.committed() {
                 let now = self.env.clock.mono_ms();
                 let mut debounce = lock(&self.debounce);

@@ -153,3 +153,38 @@ fn a_process_of_another_boot_is_not_the_old_program() {
     assert_eq!(decide(3), Decision::Stop(plan::STILL_RUNNING), "it has run again since");
     assert_eq!(decide(5), Decision::Stop(plan::STILL_RUNNING), "a new terminal");
 }
+
+/// A tab closed while its resume is still being watched is no error; a record that cannot be written is.
+#[test]
+fn a_tab_closed_during_its_resume_is_no_error() {
+    #[derive(Clone, Default)]
+    struct Log(Arc<Mutex<Vec<u8>>>);
+    impl std::io::Write for Log {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            lock(&self.0).extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut resumed = claimant(1, "/w", 100);
+    resumed.state = TermState::Running;
+    resumed.retry = Some(retry::failed(None, 1));
+    let fs = MemFs::new();
+    let shared = daemon(&fs, vec![resumed]);
+    let log = Log::default();
+    let to = log.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::ERROR)
+        .with_writer(move || to.clone())
+        .finish();
+    let said = || String::from_utf8(lock(&log.0).clone()).expect("UTF-8");
+    tracing::subscriber::with_default(subscriber, || {
+        recovered(&shared, &TerminalId::from_u32(2));
+        assert_eq!(said(), "");
+        fs.err_at_op(fs.ops());
+        recovered(&shared, &TerminalId::from_u32(1));
+        assert!(said().contains("cannot record a recovered resume"), "{}", said());
+    });
+}

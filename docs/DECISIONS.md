@@ -4085,3 +4085,16 @@ and the sidebar of the files had no movement at all. Amends "Minimal slides" and
 - **Where the window has room for only one of them** the sidebar goes as the panel comes, and comes as it goes, in step; that is one new size for the terminal too.
 - **In the strip the worktree's name grows as the panel goes**, and the button of the files goes from the sidebar's edge to its place beside the caption buttons, which stand still.
 - **In the rail the search button comes down from the top as the panel goes**, and the environments move along with it by the panel's own progress; before, they dropped at once. A click hits what is seen there in every frame.
+
+## What the second review of alpha 8 changed (agent, 2026-12-30)
+
+- **An agent tells its own arguments where its command line no longer does.** Pi writes `pi` over it (Node's `process.title`), which read like a Pi without options: `Restart agent` gave it the tools back that `--no-tools` had taken. Now a command line
+  whose words are all gone counts as one that cannot be read, for every harness, and the restart is refused. So that no Pi is refused for nothing, our extension for Pi and omp tells `process.argv`; only the options that a resume repeats leave the
+  reporting command, in a variable and not in an argument, since the `zookeepr` of alpha 7 refuses an argument it does not know. What the process shows still comes first. It is noted that the agent said it itself, also when it had none.
+- **Whose program is gone keeps running.** `Restart agent` looks for the program before it ends anything, also for an agent typed by hand and for the command one reported, and says `harness_not_found`. `Update and resume` ends such an agent as little.
+- **What is said of a tab while its program starts is kept**: a change of its name, pin, icon, colour or worktree waits for a start under way, also where the tab of the run before still stands there.
+- **The command asks an older core for nothing it cannot do.** After an update the app's rule (`zookeepr_proto::since`) holds for the command too: every method and every parameter that came later has a feature, and where the core does not list it the
+  answer is `not_available` with `zookeepr core restart`. Before, `terminal pin` on the core of alpha 7 answered ok and did nothing.
+- **An unread `tabs.json`, `marks.json` or `notes.json` stops nothing and loses nothing.** Until now the core started without it and never wrote it, so a pin set afterwards answered ok and was gone at the next start. Now the file waits untouched for
+  the first change to what it holds and is then kept beside the new one; the error list says once what is missing. `workspace.json` still stops the start: without it nothing would be right.
+- **A tab closed while its resume is being watched is no error**, so the error list has none.
