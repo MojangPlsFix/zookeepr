@@ -3,7 +3,6 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use zookeepr_app::ui::motion;
 use zookeepr_app::ui::root::RootView;
 use zookeepr_app::ui::theme;
 
@@ -26,7 +25,7 @@ fn open(scenario: &str, size: (f32, f32), slides: bool) -> Driver {
         .backend(Backend::NoGpu)
         .open();
     settle(&mut d);
-    d.cx.update(|cx| motion::set_test_slides(cx, slides));
+    d.slides(slides);
     d
 }
 
@@ -40,10 +39,10 @@ fn run(d: &mut Driver, action: &str) {
 
 /// `action` without motion.
 fn at_once(d: &mut Driver, action: &str) {
-    d.cx.update(|cx| motion::set_test_slides(cx, false));
+    d.slides(false);
     run(d, action);
     d.layout();
-    d.cx.update(|cx| motion::set_test_slides(cx, true));
+    d.slides(true);
 }
 
 /// What one frame shows: the panes' edges, and what stands beside them.

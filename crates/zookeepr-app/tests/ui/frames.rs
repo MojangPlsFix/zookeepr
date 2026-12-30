@@ -148,9 +148,7 @@ fn terminal(area: (f32, f32)) -> (Vec<Frame>, usize, (u16, u16)) {
 /// or by 7 px, where nearly every frame stands between two rows.
 fn history(area: (f32, f32), smooth: bool) -> (Vec<Frame>, usize) {
     let mut t = Term::open(1.0, area, Keymap::defaults(), false);
-    t.driver
-        .cx
-        .update(|cx| zookeepr_app::ui::motion::set_test_slides(cx, smooth));
+    t.driver.slides(smooth);
     let grid = t.driver.cx.update(|cx| t.view.read(cx).grid());
     for i in 0..2000 / usize::from(grid.1) {
         t.feed(&screen(i, grid).replace("\x1b[H", "\r\n"));
