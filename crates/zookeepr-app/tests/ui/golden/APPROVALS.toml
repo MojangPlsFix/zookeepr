@@ -639,3 +639,39 @@ sha256 = "dbdbc7b154945ab24a89d825ad0ebec233719b4ba822c3adcefde3a7477d0533"
 approved_by = "user"
 date = "2026-12-30"
 decision = "alpha 8 look (user, 2026-12-30)"
+
+[[approval]]
+scenario = "s-notices"
+platform = "linux"
+scale = 1.25
+sha256 = "89cfdb144312374a23c48ca71f062b256e3efc20912d5cfefa5cc4f2d72af992"
+approved_by = "user"
+date = "2026-12-31"
+decision = "own notifications and sounds"
+
+[[approval]]
+scenario = "s-notices"
+platform = "linux"
+scale = 1.0
+sha256 = "b4283671564ddc7e3635a1bcdeb802bc3fbe1fc629986833068aa8f54b9d7fef"
+approved_by = "user"
+date = "2026-12-31"
+decision = "own notifications and sounds"
+
+[[approval]]
+scenario = "s-settings-notifications"
+platform = "linux"
+scale = 1.0
+sha256 = "873eb63f3c34eff6ef6967a97a74db7b9e3fdefad35a0056f76d931dc72407e4"
+approved_by = "user"
+date = "2026-12-31"
+decision = "own notifications and sounds"
+
+[[approval]]
+scenario = "s-settings-sounds"
+platform = "linux"
+scale = 1.0
+sha256 = "c3b3f698c46c5f4fa7caba4201adb8d10cdd00e0bebfe7d7e5fb458c0160d65d"
+approved_by = "user"
+date = "2026-12-31"
+decision = "own notifications and sounds"
