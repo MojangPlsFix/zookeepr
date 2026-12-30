@@ -39,7 +39,7 @@ fn ages(dump: &crate::harness::text::TextDump) -> Vec<String> {
 
 /// The sessions (`vm::agents::Session`) of data base `base` (`base-c3`, `base-f3`), every environment, from its
 /// projects, worktrees and tabs with the fixture's own `since`; and the base's fixed clock in Unix ms.
-fn fixture_sessions(base: &str) -> (Vec<Session>, u64) {
+pub(crate) fn fixture_sessions(base: &str) -> (Vec<Session>, u64) {
     let text = std::fs::read_to_string(ui_dir().join("fixtures").join(format!("{base}.toml"))).expect("base file");
     let table: toml::Table = toml::from_str(&text).expect("base toml");
     let rows = |key: &str| table[key].as_array().cloned().unwrap_or_default();

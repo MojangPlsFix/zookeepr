@@ -32,6 +32,7 @@ impl RootView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        debug_assert!(items.is_empty() || !name.trim().is_empty(), "a menu without a name");
         let owner = menu::take(cx);
         self.clear_targets();
         if items.is_empty() {

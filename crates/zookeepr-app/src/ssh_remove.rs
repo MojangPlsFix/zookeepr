@@ -28,6 +28,7 @@ pub struct Removal(Arc<Mutex<State>>);
 
 #[derive(Default)]
 struct State {
+    begun: bool,
     child: Option<Child>,
     cancelled: bool,
 }
@@ -35,6 +36,15 @@ struct State {
 impl Removal {
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// It is about to run: what becomes of it is told then.
+    pub fn begin(&self) {
+        self.state().begun = true;
+    }
+
+    pub fn begun(&self) -> bool {
+        self.state().begun
     }
 
     /// Ends `ssh`, also while it asks for a password. What the server began it goes on with.

@@ -53,6 +53,15 @@ pub(super) struct PinTarget {
 }
 
 impl RootView {
+    /// A right-click on tab `tab` of the strip.
+    #[cfg(feature = "ui-test")]
+    pub fn ask_tab_menu(&self, tab: &str, cx: &mut Context<Self>) {
+        if let Some(s) = &self.session {
+            let event = crate::ui::tabs::TabsEvent::Menu(tab.to_owned());
+            s.tabs.update(cx, |_, cx| cx.emit(event));
+        }
+    }
+
     /// The menu of tab `tab` of environment `env`: what can be done with it now.
     pub(super) fn open_tab_menu(&mut self, env: &str, tab: &str, window: &mut Window, cx: &mut Context<Self>) {
         let of = Some((env.to_owned(), tab.to_owned()));
@@ -61,7 +70,14 @@ impl RootView {
         self.menu_tab = before;
         let sessions = self.lists.model.read(cx).sessions();
         let name = sessions.iter().find(|s| s.env == env && s.tab == tab);
-        let name = name.map(|s| s.agent_tooltip()).unwrap_or_default();
+        // One the core has not told about yet is in the strip alone.
+        let strip = self
+            .session
+            .as_ref()
+            .map(|s| s.tabs.read(cx).model().tabs())
+            .unwrap_or_default();
+        let in_strip = || strip.iter().find(|t| t.id == tab).map(|t| t.full_title.clone());
+        let name = name.map(|s| s.agent_tooltip()).or_else(in_strip).unwrap_or_default();
         if self.open_menu(&name, items, 0, window, cx) {
             self.menu_tab = of;
         }

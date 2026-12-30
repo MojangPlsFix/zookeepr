@@ -245,6 +245,8 @@ fn glyph_view(modal: &EditModal, window: &Window, cx: &mut Context<EditModal>) -
     let (hits, selected) = edit.glyphs().unwrap_or_default();
     let back = div()
         .id("modal.glyph.back")
+        .role(Role::Button)
+        .aria_label(BACK_TOOLTIP)
         .flex()
         .items_center()
         .gap(px(LABEL_GAP))
@@ -278,9 +280,12 @@ fn glyph_view(modal: &EditModal, window: &Window, cx: &mut Context<EditModal>) -
                 this.after(Outcome::Stay, window, cx);
             }),
         );
-    let row = |id: String, at: usize, cx: &mut Context<EditModal>| {
+    let row = |id: String, name: SharedString, at: usize, cx: &mut Context<EditModal>| {
         div()
             .id(SharedString::from(id))
+            .role(Role::Button)
+            .aria_label(name)
+            .aria_selected(at == selected)
             .h(px(GLYPH_ROW_HEIGHT))
             .mx(px(-GLYPH_ROW_PADDING_X))
             .px(px(GLYPH_ROW_PADDING_X))
@@ -298,7 +303,7 @@ fn glyph_view(modal: &EditModal, window: &Window, cx: &mut Context<EditModal>) -
         let Some(hit) = hits.get(at) else { continue };
         let current = at == selected;
         let id = format!("modal.glyph:{}", hit.name);
-        let el = row(id.clone(), at, cx)
+        let el = row(id.clone(), hit.name.to_string().into(), at, cx)
             .text_color(if current { theme::FG_STRONG } else { theme::FG })
             .map(|d| {
                 if current {
@@ -331,7 +336,7 @@ fn glyph_view(modal: &EditModal, window: &Window, cx: &mut Context<EditModal>) -
         list = list.child(ui_id(el, id));
     }
     let image = || {
-        let image = row("modal.glyph.image".into(), hits.len(), cx)
+        let image = row("modal.glyph.image".into(), CHOOSE_IMAGE.into(), hits.len(), cx)
             .mt(px(ROWS_MARGIN_TOP))
             .map(|d| {
                 if selected == hits.len() {

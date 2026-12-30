@@ -350,9 +350,59 @@ fn the_cells_of_an_html_table_may_stand_apart() {
             vec!["![](x.png)", "row last a|b"],
         ),
         ("no cell<td>b</td>", vec!["no cell", "row last b"]),
+        // Blanks between them, however they are written.
+        ("<td>a</td> &nbsp; <td><p>Hello</p></td>", vec!["row last a|Hello"]),
+        (
+            "<td>a</td>&nbsp;&nbsp;<td><p>Second</p></td>",
+            vec!["row last a|Second"],
+        ),
+        ("<td>a</td>\t<br>&nbsp;<td><p>b</p></td>&nbsp;", vec!["row last a|b"]),
+        ("&nbsp;<td>\n\n<p>b</p></td>", vec!["row last b"]),
     ] {
         let want: Vec<&str> = want.into_iter().chain(["end"]).collect();
         assert_eq!(blocks(&table(inside)), want, "{inside}");
+    }
+}
+
+/// Whatever stands between the cells of a table and around their text, each cell has its text whole.
+#[test]
+fn no_cell_of_a_strange_table_loses_a_letter() {
+    // No raw tab: behind an empty line it makes code of what follows.
+    let blanks = [
+        "", " ", "\n", "&nbsp;", "\u{a0}", "&#9;", "<br>", "<b> </b>", "<!-- -->",
+    ];
+    let around = [
+        ("", ""),
+        ("<p>", "</p>"),
+        ("\n\n", "\n\n"),
+        ("<b>", "</b>"),
+        ("<div><p>", "</p></div>"),
+    ];
+    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut next = |below: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state >> 33) as usize % below
+    };
+    for _ in 0..20_000 {
+        let mut text = "<table><tr>".to_owned();
+        let cells: Vec<String> = (0..1 + next(4)).map(|n| format!("Cell{n} \u{e9}nd")).collect();
+        for cell in &cells {
+            (0..next(4)).for_each(|_| text.push_str(blanks[next(blanks.len())]));
+            let (open, close) = around[next(around.len())];
+            text.push_str(&format!("<td>{open}{cell}{close}</td>"));
+        }
+        (0..next(4)).for_each(|_| text.push_str(blanks[next(blanks.len())]));
+        text.push_str("</tr></table>");
+        let page = read(&text, &|| false).unwrap_or_else(|why| panic!("{text:?}: {why:?}"));
+        let row = page.blocks.iter().find(|block| !block.cells.is_empty());
+        let row = row.unwrap_or_else(|| panic!("{text:?}: no row"));
+        let read = row
+            .cells
+            .iter()
+            .map(|cell| row.text[cell.start as usize..cell.end as usize].trim());
+        assert_eq!(read.collect::<Vec<_>>(), cells, "{text:?}");
     }
 }
 

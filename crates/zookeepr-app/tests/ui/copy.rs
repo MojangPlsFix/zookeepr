@@ -20,6 +20,7 @@ mod placeholders;
 mod realism;
 #[path = "copy/times.rs"]
 mod times;
+pub(crate) use times::fixture_sessions;
 #[path = "copy/verbs.rs"]
 mod verbs;
 

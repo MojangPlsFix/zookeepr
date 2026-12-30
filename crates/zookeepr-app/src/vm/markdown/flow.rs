@@ -139,6 +139,12 @@ impl Flow {
         }
     }
 
+    /// Forgets the text from byte `at` on.
+    pub(super) fn cut(&mut self, at: usize) {
+        self.text.truncate(at);
+        self.clamp();
+    }
+
     /// Takes what was gathered, without spacing at its end.
     pub(super) fn take(&mut self) -> Flow {
         let mut taken = std::mem::take(self);

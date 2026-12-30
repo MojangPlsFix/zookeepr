@@ -29,12 +29,15 @@ impl Builder<'_> {
         last.map_or(0, |cell| cell.end as usize + 1)
     }
 
-    /// What stands in no cell is no part of the row: it comes before it, as a browser has it before the table.
+    /// What stands in no cell is no part of the row: it comes before it, as a browser has it before the table. Blanks go: a
+    /// line break in the next cell would take them from it.
     fn put_out(&mut self) -> Result<(), &'static str> {
         let cells = self.of_cells();
         let pictured = self.flow.pictures.last().is_some_and(|(at, _)| *at as usize >= cells);
         if pictured || !self.flow.text[cells..].trim().is_empty() {
             self.flush()?;
+        } else {
+            self.flow.cut(cells);
         }
         Ok(())
     }

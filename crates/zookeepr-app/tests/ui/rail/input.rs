@@ -4,11 +4,12 @@
 use std::time::Duration;
 
 use zookeepr_app::ui::rail::RailAction;
-use zookeepr_app::vm::rail::Stop;
+use zookeepr_app::vm::rail::{Distro, EnvState, Stop};
 use zookeepr_proto::usage::Provider;
 
-use super::{assert_ink, c3_main, collapsed, fill_point, open, token};
+use super::{Opened, assert_ink, c3_main, collapsed, fill_point, open, open_sized, token};
 use crate::harness::case;
+use crate::splitter::{move_to, press, release};
 
 #[test]
 fn ac_rail_13_tooltips_appear_on_hover() {
@@ -108,6 +109,90 @@ fn ac_rail_15_search_and_settings_ask_for_their_palettes() {
             // Escape in the palette returns focus here.
             opened.focus(&Stop::Config);
             assert_eq!(opened.focused(), Some(Stop::Config));
+        },
+    );
+}
+
+/// AC-RAIL-32: in a low window the environments scroll with `+`, and everything below them stays where it is. The
+/// environment shown and the button with the keyboard come into view.
+#[test]
+fn ac_rail_32_a_full_rail_scrolls_its_environments() {
+    case(
+        "ac_rail_32_a_full_rail_scrolls_its_environments",
+        Some("AC-RAIL-32"),
+        "c3-main",
+        "layout, interact",
+        || {
+            const LOW: (f32, f32) = (640.0, 360.0);
+            const BELOW: [&str; 4] = [
+                "rail.usage:claude",
+                "rail.usage:codex",
+                "rail.usage:copilot",
+                "rail.config",
+            ];
+            let mut few = open_sized("c3-main", &c3_main(), LOW, 1.0);
+            let few = few.driver.capture();
+            assert!(!few.has_id("rail.scrollbar.thumb"), "all fit");
+            let mut input = c3_main();
+            input.add = Some("Add a server");
+            input.order.clear();
+            input.distros = (0..20)
+                .map(|n| Distro {
+                    name: format!("D{n}"),
+                    state: EnvState::Connected,
+                    guid: None,
+                })
+                .collect();
+            input.selected = Some("wsl:D19".into());
+            let mut opened = open_sized("c3-main", &input, LOW, 1.0);
+            let seen = |opened: &mut Opened, id: &str| {
+                let shot = opened.driver.capture();
+                let list = shot.bounds_of("rail.envs");
+                let button = shot.id(id).expect("a button").bounds;
+                for id in BELOW {
+                    assert_eq!(shot.bounds_of(id), few.bounds_of(id), "{id} stands still");
+                }
+                assert!(list.bottom() <= shot.bounds_of("rail.usage:claude").y);
+                assert!(shot.has_id("rail.scrollbar.thumb"));
+                button.y >= list.y - 0.5 && button.bottom() <= list.bottom() + 0.5
+            };
+            assert!(seen(&mut opened, "rail.env:wsl:D19"), "shown from the start");
+            assert!(!seen(&mut opened, "rail.env:native"));
+            input.selected = Some("wsl:D3".into());
+            opened.set_input(&input);
+            assert!(seen(&mut opened, "rail.env:wsl:D3"), "switched to");
+            // What else changes leaves the list where the user scrolled it.
+            opened.driver.wheel("rail.env:wsl:D3", 1000.0);
+            input.blocked = [("wsl:D3".to_string(), 1)].into();
+            opened.set_input(&input);
+            assert!(seen(&mut opened, "rail.env:native"));
+            opened.driver.click("rail.env:native");
+            assert_eq!(opened.take_events(), [RailAction::SelectEnv("native".into())]);
+
+            opened.focus(&Stop::Env("native".into()));
+            for _ in 0..12 {
+                opened.driver.keys("down");
+            }
+            assert_eq!(opened.focused(), Some(Stop::Env("wsl:D11".into())));
+            assert!(seen(&mut opened, "rail.env:wsl:D11"), "by the arrows");
+            opened.focus(&Stop::Env("wsl:D19".into()));
+            opened.tab(true);
+            assert_eq!(opened.focused(), Some(Stop::Add));
+            assert!(seen(&mut opened, "rail.add"), "by Tab");
+
+            // One is dragged to where it is dropped in the scrolled list.
+            let shot = opened.driver.capture();
+            let (from, to) = (shot.bounds_of("rail.env:wsl:D19"), shot.bounds_of("rail.env:wsl:D18"));
+            opened.take_events();
+            press(&mut opened.driver, from.center());
+            move_to(&mut opened.driver, (from.center().0, from.center().1 - 10.0), true);
+            move_to(&mut opened.driver, to.center(), true);
+            release(&mut opened.driver, to.center());
+            let moved = RailAction::Move {
+                id: "wsl:D19".into(),
+                to: 19,
+            };
+            assert_eq!(opened.take_events(), [moved]);
         },
     );
 }

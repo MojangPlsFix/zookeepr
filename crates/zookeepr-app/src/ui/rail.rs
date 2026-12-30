@@ -14,8 +14,8 @@ use std::collections::BTreeMap;
 use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, Context, DragMoveEvent, Entity, EventEmitter, FocusHandle,
     HighlightStyle, InteractiveElement as _, IntoElement, KeyDownEvent, Modifiers, MouseButton, MouseDownEvent,
-    ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _,
-    StyledText, Window, div, prelude::FluentBuilder as _, px,
+    ParentElement as _, Render, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _,
+    StyledImage as _, StyledText, Window, div, prelude::FluentBuilder as _, px,
 };
 
 use crate::ui::menu;
@@ -28,6 +28,7 @@ use crate::{
         icons,
         picture::picture,
         root::UiZoom,
+        scrollbar::scrollbar,
         tabs::keep_focus,
         test_ids::{ui_focus_id, ui_id},
         theme::{self, Color, RowState},
@@ -113,6 +114,10 @@ pub struct Rail {
     focus: BTreeMap<Stop, FocusHandle>,
     /// How much of the search button is in, 0 to 1: it comes as the panel goes, and what is below it moves along.
     search_part: f32,
+    /// The environments and `+`: they scroll where the window is too low for all.
+    scroll: ScrollHandle,
+    /// The button that had the keyboard in the last frame.
+    focused: Option<Stop>,
     /// The environment being dragged, and the place it would get.
     drag: Option<(String, usize)>,
 }
@@ -137,9 +142,12 @@ impl Rail {
             model,
             focus: BTreeMap::new(),
             search_part: 1.0,
+            scroll: ScrollHandle::new(),
+            focused: None,
             drag: None,
         };
         rail.sync_focus_handles(cx);
+        rail.reveal(rail.shown_env());
         rail
     }
 
@@ -151,9 +159,30 @@ impl Rail {
     /// that survive are kept, so keyboard focus stays put.
     pub fn set_model(&mut self, model: RailModel, cx: &mut Context<Self>) {
         if self.model != model {
+            let before = self.shown_env();
             self.model = model;
+            if self.shown_env() != before {
+                self.reveal(self.shown_env());
+            }
             self.sync_focus_handles(cx);
             cx.notify();
+        }
+    }
+
+    fn shown_env(&self) -> Option<Stop> {
+        self.model.selected().map(|env| Stop::Env(env.id.clone()))
+    }
+
+    /// Scrolls the button of `stop` into view, if it is one of those that scroll.
+    fn reveal(&self, stop: Option<Stop>) {
+        let envs = &self.model.envs;
+        let at = match stop {
+            Some(Stop::Env(id)) => envs.iter().position(|env| env.id == id),
+            Some(Stop::Add) => Some(envs.len()),
+            _ => None,
+        };
+        if let Some(at) = at {
+            self.scroll.scroll_to_item(at);
         }
     }
 
@@ -537,6 +566,11 @@ impl Rail {
 
 impl Render for Rail {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let focused = self.focused_stop(window);
+        if focused != self.focused {
+            self.reveal(focused.clone());
+            self.focused = focused;
+        }
         let envs = self.env_buttons(window, cx);
         let add = self
             .model
@@ -557,6 +591,7 @@ impl Render for Rail {
         // the update
         // (only while there is one), settings.
         let top = group()
+            .min_h_0()
             .children(search.map(|search| {
                 // It comes down from under the rail's upper end, where it is cut.
                 let whole = group().absolute().bottom_0().pb(px(GROUP_SPACING)).child(search);
@@ -571,10 +606,16 @@ impl Render for Rail {
             .child(ui_id(
                 group()
                     .id("rail.envs")
+                    .w(px(WIDTH))
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
                     .gap(px(GAP))
                     .children(envs)
+                    .children(add)
                     .on_drag_move::<DraggedEnv>(cx.listener(|this, event: &DragMoveEvent<DraggedEnv>, _, cx| {
-                        this.drag_to(f32::from(event.event.position.y - event.bounds.origin.y), cx);
+                        let top = event.bounds.origin.y + this.scroll.offset().y;
+                        this.drag_to(f32::from(event.event.position.y - top), cx);
                     }))
                     .on_drop(cx.listener(|this, _: &DraggedEnv, _, cx| this.finish_drag(true, cx)))
                     .on_mouse_up_out(
@@ -582,8 +623,7 @@ impl Render for Rail {
                         cx.listener(|this, _, _, cx| this.finish_drag(false, cx)),
                     ),
                 "rail.envs",
-            ))
-            .children(add.map(|add| group().pt(px(GAP)).child(add)));
+            ));
         let usage = (!usage.is_empty()).then(|| {
             let line = div()
                 .absolute()
@@ -600,7 +640,12 @@ impl Render for Rail {
         });
         let update = update.map(|update| group().pb(px(GAP)).child(update));
         let errors = errors.map(|errors| group().pb(px(GAP)).child(errors));
-        let bottom = group().children(usage).children(update).children(errors).child(config);
+        let bottom = group()
+            .flex_none()
+            .children(usage)
+            .children(update)
+            .children(errors)
+            .child(config);
 
         keep_focus(div())
             .relative()
@@ -623,7 +668,8 @@ impl Render for Rail {
                     .bg(theme::BG)
                     .child(top)
                     .child(div().flex_1())
-                    .child(bottom),
+                    .child(bottom)
+                    .child(scrollbar("rail.scrollbar", &self.scroll)),
                 "rail",
             ))
             .child(theme::right_hairline(window))
