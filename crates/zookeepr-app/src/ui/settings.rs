@@ -97,8 +97,9 @@ struct Grid {
 }
 
 impl Grid {
-    fn of(width: f32) -> Grid {
-        let content = (width - (BESIDE - CONTENT_MIN)).clamp(CONTENT_MIN, CONTENT_WIDTH);
+    /// In `width` px, with its lines as in `laid` px.
+    fn of(width: f32, laid: f32) -> Grid {
+        let content = (laid - (BESIDE - CONTENT_MIN)).clamp(CONTENT_MIN, CONTENT_WIDTH);
         let spare = width - SIDE_WIDTH - GRID_GAP - content;
         // In the middle, as soon as the margin behind the content has its room.
         let left = (spare / 2.0).min(spare - MARGIN - PADDING).max(PADDING).floor();
@@ -158,6 +159,8 @@ pub struct SettingsView {
     /// Not even a row's widest control and its `Reset` fit beside each other: `Reset` goes below.
     tight: bool,
     grid: Grid,
+    /// The width its lines are wrapped for, where that is another one than the page's.
+    lines: Option<f32>,
     search: Entity<TextInput>,
     /// The list of categories is one focus stop.
     categories: FocusHandle,
@@ -202,6 +205,7 @@ impl SettingsView {
             narrow: false,
             tight: false,
             grid: Grid::default(),
+            lines: None,
             search,
             categories: cx.focus_handle().tab_stop(true),
             stops: BTreeMap::new(),
@@ -231,11 +235,15 @@ impl SettingsView {
         &self.shown
     }
 
-    /// The page gets `width` px: too few, and the categories go above the rows.
-    pub fn fit(&mut self, width: f32, cx: &mut Context<Self>) {
-        let now = (width < BESIDE, width < TIGHT, Grid::of(width));
-        if (self.narrow, self.tight, self.grid) != now {
+    /// The page gets `width` px: too few, and the categories go above the rows. While a side pane is on its way the page
+    /// is laid out `hold` px wider (`vm::panes`), and only its place follows.
+    pub fn fit(&mut self, width: f32, hold: f32, cx: &mut Context<Self>) {
+        let laid = width + hold;
+        let now = (laid < BESIDE, laid < TIGHT, Grid::of(width, laid));
+        let lines = (hold > 0.0).then_some(laid);
+        if (self.narrow, self.tight, self.grid, self.lines) != (now.0, now.1, now.2, lines) {
             (self.narrow, self.tight, self.grid) = now;
+            self.lines = lines;
             cx.notify();
         }
     }
@@ -750,7 +758,9 @@ impl Render for SettingsView {
             .children(children.into_iter().map(|child| {
                 let place = div().flex_none().w_full().pr(px(PADDING));
                 if self.narrow {
-                    place.max_w(px(CONTENT_WIDTH + 2.0 * PADDING)).mx_auto().pl(px(PADDING))
+                    let most = CONTENT_WIDTH + 2.0 * PADDING;
+                    let place = place.max_w(px(most)).mx_auto().pl(px(PADDING));
+                    place.when_some(self.lines, |d, laid| d.w(px(laid.min(most))))
                 } else {
                     place
                         .w(px(GRID_GAP + self.grid.content + MARGIN))

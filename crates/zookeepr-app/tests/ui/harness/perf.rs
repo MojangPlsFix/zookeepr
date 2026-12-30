@@ -35,6 +35,17 @@ impl Driver {
             .unwrap_or(0)
     }
 
+    /// Delivers the display's frames, 60 a second, as long as the app asks for one: what moves has come to rest then.
+    pub fn deliver_frames(&mut self) {
+        for _ in 0..100 {
+            self.advance(Duration::from_micros(16_667));
+            if self.frame_requests() == 0 {
+                return;
+            }
+        }
+        panic!("{}: it asks for frames for ever", self.scenario);
+    }
+
     /// Frames the app drew on its own since the last call or capture: the test platform draws a dirty window once
     /// its effects settle, as a platform redraws an invalidated one, and every frame records `window.root` once.
     pub fn app_draws(&mut self) -> usize {

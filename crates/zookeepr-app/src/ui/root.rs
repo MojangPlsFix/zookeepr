@@ -110,6 +110,8 @@ mod links;
 mod menus;
 mod overlays;
 mod page_tab;
+/// The two side panes as they open and close (AC-PANEL-64).
+mod panes;
 mod paste;
 /// The user's own programs in the new-tab menu and the palette.
 mod programs;
@@ -169,12 +171,6 @@ pub use updates::{Jobs as UpdateJobs, follow_updates};
 
 /// `metrics.rail.width`: the rail, excluding its right hairline (D26).
 pub const RAIL_WIDTH: f32 = 44.0;
-
-/// A running panel slide: `opening` (expanding) or collapsing.
-struct PanelSlide {
-    opening: bool,
-    slide: crate::ui::motion::Slide,
-}
 
 /// `metrics.panel.head_height` = `metrics.strip.height` (R0: both 32 px, hairline at y = 31).
 pub const HEAD_HEIGHT: f32 = 32.0;
@@ -549,8 +545,8 @@ pub struct RootView {
     passing: Option<(crate::vm::notice::Notice, Task<()>)>,
     /// The window fills the screen, as of its last change.
     full_screen: bool,
-    /// The panel's collapse or expand slide while it runs (`motion.panel_slide_ms`).
-    panel_slide: Option<PanelSlide>,
+    /// How far the panel and the sidebar are in.
+    panes: panes::Panes,
     /// Closed overlays while they slide out (`motion.close_slide_ms`).
     leaving: Vec<crate::ui::motion::Leaving>,
     /// The widest the panel may be drawn in the window as it is now; `None` while the window is too narrow for it,

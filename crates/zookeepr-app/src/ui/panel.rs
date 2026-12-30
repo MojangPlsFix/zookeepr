@@ -123,7 +123,7 @@ pub fn slot(
 /// in window coordinates (the root row is its containing block) so it sits above the work column. `on_press`
 /// receives the left press.
 pub fn resize_handle(
-    width: u32,
+    width: f32,
     on_press: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     ui_id(

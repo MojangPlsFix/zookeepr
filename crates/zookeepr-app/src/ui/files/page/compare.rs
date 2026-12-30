@@ -147,12 +147,13 @@ impl FilesPage {
         self.hub.update(cx, |hub, cx| hub.want_pictures(wanted, cx));
     }
 
-    /// The pictures of `block`, `y` below the view's top in a view `width` px wide.
+    /// The pictures of `block`, `y` below the view's top in a view `width` px wide, fitted as they were measured.
     pub(super) fn compared(&self, block: &Block, y: f32, width: f32, caption: f32, cx: &Context<Self>) -> AnyElement {
         let zoom = UiZoom::get(cx);
         let key = ui_key(&block.key);
-        let beside = width >= BESIDE_MIN;
-        let halves = halves(self.hub.read(cx), block, width);
+        let laid = width + self.hold;
+        let beside = laid >= BESIDE_MIN;
+        let halves = halves(self.hub.read(cx), block, laid);
         let high = height(&halves, beside, caption);
         let halves = halves.into_iter().map(|half| {
             let size = match &half.shown {

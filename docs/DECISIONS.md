@@ -183,15 +183,14 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
 ## User decisions (2026-12-17)
 
 - **Minimal slides** **[user]** (amends D27, from the 2026-12-17 Windows test: "a bit of sliding is ok, so it's still
-  minimal but not clunky"): the side panel slides when it collapses or expands (`motion.panel_slide_ms` = 150,
-  ease-out cubic; expanding, the panel's column takes its width at once and the panel moves in from the left inside
-  it; collapsing, the work column takes the room at once and the panel moves out over it), and the palette (the row
+  minimal but not clunky"): the side panel slides when it collapses or expands (how, since 2026-12-30: "Both side
+  panes move with what stands beside them"), and the palette (the row
   `⋯` menu is the palette) and the dialogs (close/remove confirmation, Edit modal, Agent skills page) come in from
   `motion.open_slide_px` = 6 px above over `motion.open_slide_ms` = 120 when they open over nothing. Closing slides
   too (refined below); a palette step replacing an open palette does not slide. Hover, focus, tab switches, the usage popover
   and terminal content never animate (`motion.transition_ms` stays 0). No fades. The OS reduced-motion setting and
-  `ui.reduce_motion` turn every slide off. A slide repaints at `motion.max_fps` only while it lasts and arms no
-  timer once it ends, so the idle budget (AC-PERF-01) is unchanged; AC-STAT-06 counts only animation without input.
+  `ui.reduce_motion` turn every slide off. A slide asks for the display's next frame only while it lasts (until
+  2026-12-30 a timer did, at `motion.max_fps`) and for none once it ends, so the idle budget (AC-PERF-01) is unchanged; AC-STAT-06 counts only animation without input.
 - **Terminal zoom indicator** **[user]** (extends D30a and the 2026-12-14 zoom decision; 2026-12-17: "an indicator of
   the current terminal zoom level"). The user asked for it; the details are accepted defaults. (1) *Label:* while the
   terminal zoom is not 100 %, the tab strip's right end, left of the caption buttons, shows the level (`120%`,
@@ -211,10 +210,8 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
   modal and the Agent skills page slide back up `motion.open_slide_px` over `motion.close_slide_ms` = 80 when they
   close (ease-out cubic like every slide), then go. The app has them closed at once: the scrim goes with the close,
   so the pointer and the keys reach the app under it; the leaving box is paint-only (no hit area, hover or cursor of
-  its own), so a click on what lies under it acts. The panel collapse ends
-  as smoothly as its expand: only the part of the panel still in covers the work column, so the terminal shows in
-  the room the panel left in every frame (it used to stay covered on `bg` until the last frame). Reduced motion
-  closes at once, and a close slide arms frames only while it lasts (no idle timer).
+  its own), so a click on what lies under it acts. The panel's own way out is superseded by 2026-12-30. Reduced motion
+  closes at once, and a close slide asks for frames only while it lasts.
 - **The Agents section is freely resizable** **[user]** (refines the 2026-12-14 section splitters, from the
   2026-12-17 Windows retest: "I can't add more space to the Agents splitter area"): the Agents splitter moves the
   boundary with the pointer in both directions, limited only by the other sections and the panel height. A stored
@@ -4003,3 +4000,17 @@ since they basically contradict themselves". He approved both on pictures. Amend
 - **GNOME on Wayland shows them itself**, silent and with our sounds: it has no way for a program to place a window. The line of the choice says so there. On Linux only KDE tells of do not disturb, and an idle time is known under X11 and GNOME; elsewhere the locked screen alone counts.
 - **Why not more of the system's**: Windows' notification takes neither our fonts nor our icons, and its sound is one of its own list. `System` stays for who wants them in the Action Center, and for who has a screen reader: GPUI cannot announce anything, so ours is
   heard but not spoken (`docs/accessibility.md`).
+## Both side panes move with what stands beside them (user, 2026-12-30)
+
+"can you make the close pane animation for files and project view more smooth? Feels blocky". Measured on Windows before: the panel's 150 ms were 6 frames about 30 ms apart, the terminal and the tabs jumped the whole 220 px in the first of them,
+and the sidebar of the files had no movement at all. Amends "Minimal slides" and "Closing slides too" (2026-12-17). How is by the agent.
+
+- **Both panes open and close by one rule, mirrored**: the pane slides whole behind its moving edge, and the tabs, the terminal or the page take the room up to that edge in the same frame. Before, the work column had its new place at once.
+- **The display's own frames draw it**, one per refresh, as the smooth scrolling has it; so do the palette, the dialogs and the pill now. The timer that did it was coarser on Windows than a frame. At rest nothing is asked for.
+- **200 ms, slowing down evenly** (ease-out quadratic; 150 ms cubic before). The cubic one went 30 % of the way in its first frame at 60 Hz, this one 16 %. No fade and no new look.
+- **A terminal gets one new size for each opening or closing: with the first frame of a pane that closes, with the last of one that opens.** So it is as wide as it gets all the way. The other way round there would be an empty strip beside the moving edge, and its lines
+  would break while everything moves; now they do once, where nothing has moved yet or nothing moves any more. The same holds for the lines of a page, the pages of a PDF and the settings. What stands in the middle stays in the middle.
+- **The frame with the new size does not count.** A long history takes a while to wrap, and by the clock the next frame would jump by that much.
+- **A second press turns the pane round where it is.** A window that changes its size, another worktree or tab, and a press on a pane's edge end the way at once, as does a window too narrow for the pane.
+- **Where the window has room for only one of them** the sidebar goes as the panel comes, and comes as it goes, in step; that is one new size for the terminal too.
+- **In the strip the worktree's name grows as the panel goes**, and the button of the files goes from the sidebar's edge to its place beside the caption buttons, which stand still.

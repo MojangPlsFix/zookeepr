@@ -94,12 +94,12 @@ Demo.view = (M) => {
     const icon2 = () => status(["blocked", "error", "done"].find((s) => S.hiddenIds?.some((id) => S.tabs[id]?.status === s)));
     return [
       walk(-1), walk(1),
-      !S.panel && named("show", press("lone", say("tooltip_show_panel"), A.panel, icon("panel-toggle"), !M.narrow() && h("span", wt.name)), { "data-g": "panel" }),
+      !S.panel && named("show", press("lone", say("tooltip_show_panel"), A.panel, icon("panel-toggle"), !M.narrow() && h("span", wt.name)), { "data-g": "panel", grow: M.small() ? null : "l" }),
       h(".tabsof", { key: "tabs" }, more(left, "left"), h(".tscroll", { key: "scroll" }, wt.tabs.map(tab)), more(right, "right")),
       named("add", press("add", say("tooltip_new_tab"), (e) => A.plus(Demo.under(e.currentTarget)), icon("add")), { "data-g": "add", "aria-haspopup": "menu", "aria-expanded": String(S.menu?.kind === "new") }),
       h(".drag", ""),
       named("files", press(`diff${S.side ? ".open" : ""}`, `Files and changes, ${S.side ? "open" : "closed"}`, () => A.side(), icon("files"), wt.files.length > 0 && sum(M.count(wt.files))), { "data-g": "files", "aria-expanded": String(!!S.side) }),
-      ...(S.side && !M.small() ? [] : caps()),
+      ...(S.side && !M.small() ? [] : caps().map((cap) => cap && named(cap.props.key, cap, { grow: M.small() ? null : "l" }))),
     ];
   };
 

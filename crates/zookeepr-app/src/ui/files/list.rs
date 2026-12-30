@@ -65,6 +65,7 @@ pub struct FilesList {
     caption: CaptionDrag,
     /// Its width with the left hairline, and how much of its head's right end the caption buttons take.
     width: f32,
+    seen: f32,
     caption_width: f32,
     chrome: Chrome,
 }
@@ -102,6 +103,7 @@ impl FilesList {
             keymap,
             caption: CaptionDrag::default(),
             width: 0.0,
+            seen: 0.0,
             caption_width: 0.0,
             chrome: Chrome::LinuxServer,
         }
@@ -118,15 +120,16 @@ impl FilesList {
         }
     }
 
-    /// Where it stands: its width, and what the caption buttons of `chrome` cover of its head.
-    pub fn place(&mut self, width: f32, chrome: Chrome, cx: &mut Context<Self>) {
+    /// Where it stands: its width, how much of that is `seen`, and what the caption buttons of `chrome` cover of its head.
+    pub fn place(&mut self, width: f32, seen: f32, chrome: Chrome, cx: &mut Context<Self>) {
         let caption = if chrome.caption_buttons() {
             3.0 * crate::vm::tabs::CAPTION_BUTTON_WIDTH
         } else {
             0.0
         };
-        if (self.width, self.caption_width, self.chrome) != (width, caption, chrome) {
-            (self.width, self.caption_width, self.chrome) = (width, caption, chrome);
+        let now = (width, seen, caption, chrome);
+        if (self.width, self.seen, self.caption_width, self.chrome) != now {
+            (self.width, self.seen, self.caption_width, self.chrome) = now;
             cx.notify();
         }
     }
@@ -748,7 +751,15 @@ impl Render for FilesList {
             Side::Files => self.files_side(zoom, window, cx),
             Side::Changes => self.changes_side(zoom, window, cx),
         };
-        let head = self.head(zoom, window, cx);
+        // Under the caption buttons nothing of it is seen, also while it goes past them.
+        let head = div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .w(px((self.seen - self.caption_width).max(0.0)))
+            .h(px(zoom.scaled(HEAD_HEIGHT)))
+            .overflow_hidden()
+            .child(self.head(zoom, window, cx));
         ui_id(
             div()
                 .relative()

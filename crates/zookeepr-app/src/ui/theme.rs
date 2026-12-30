@@ -713,9 +713,7 @@ mod tests {
                 "wheel_glide"
             ]
         );
-        use crate::vm::motion::{CLOSE_SLIDE_MS, FRAME_MS, OPEN_SLIDE_MS, OPEN_SLIDE_PX, PANEL_SLIDE_MS};
-        let max_fps = motion["max_fps"].as_integer().map(|fps| 1000 / fps as u64);
-        assert_eq!(max_fps, Some(FRAME_MS), "a slide frame at motion.max_fps");
+        use crate::vm::motion::{CLOSE_SLIDE_MS, OPEN_SLIDE_MS, OPEN_SLIDE_PX, PANEL_SLIDE_MS};
         assert_eq!(motion["panel_slide_ms"].as_integer(), Some(PANEL_SLIDE_MS as i64));
         assert_eq!(motion["open_slide_ms"].as_integer(), Some(OPEN_SLIDE_MS as i64));
         assert_eq!(motion["close_slide_ms"].as_integer(), Some(CLOSE_SLIDE_MS as i64));

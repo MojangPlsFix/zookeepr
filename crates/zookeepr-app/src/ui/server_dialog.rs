@@ -388,7 +388,7 @@ impl Render for ServerDialogView {
             .child(div().mt(px(LINE_MARGIN_TOP)).min_h(px(LINES_MIN)).child(line))
             .child(buttons)
             .hairline_frame(theme::LINE_STRONG, window);
-        let modal = self.slides.place(modal, cx);
+        let modal = self.slides.place(modal, window, cx);
         let scrim = div()
             .id("server.scrim")
             .absolute()

@@ -594,7 +594,7 @@ spinner_static_deg = 0         # reduced motion or hidden: static glyph. CONFLIC
 max_animation_fps = 60         # PLAN §Performance budgets "Working indicator ≤ 60 fps" (= max_fps)
 animations = ["working_spinner", "panel_slide", "open_slide", "close_slide", "wheel_glide"]  # D27 as amended by the user 2026-12-17: the spinner and minimal slides (closing slides too, user 2026-12-17)
 transition_ms = 0              # D27: hover, focus, tab switches and terminal content change at once; DESIGN-NOTES §2 "200–300 ms transitions" rejected
-panel_slide_ms = 150           # user 2026-12-17: the side panel slides (ease-out cubic) when it collapses or expands
+panel_slide_ms = 200           # user 2026-12-17, 2026-12-30: the panel and the sidebar of the files open and close (ease-out quadratic), and what stands beside them goes with their edge (AC-PANEL-64)
 open_slide_ms = 120            # user 2026-12-17: palette, row menu and dialogs slide in when they open
 close_slide_ms = 80            # user 2026-12-17 (retest): closing, they slide back up open_slide_px (ease-out cubic), then go
 wheel_glide_ms = 120           # user 2026-12-29: a turn of the wheel moves the terminal by pixels for this long (ease-out cubic); reduced motion: whole lines at once
@@ -604,7 +604,7 @@ setup_summary_ms = 6000        # user 2026-12-23: what a "Set up all" did goes b
 update_first_wait_ms = 8000    # agent, 2026-12-23: the question before the restore waits this long for an environment that is starting, so that one question names them all; one one-shot timer (AC-MODAL-39)
 caret_blink = false            # R5 "does not blink"
 cursor_blink = false           # D23; fixed, no switch (scope review)
-max_fps = 60                   # PLAN §Performance defaults: 60 fps cap (fixed)
+max_fps = 60                   # PLAN §Performance defaults: 60 fps cap (fixed); what moves under the user's hand (the slides, the panes, the wheel) is drawn once per refresh of the display (2026-12-30)
 agents_time_tick_s = 60        # M3.U1 "time-since with a 60 s tick only while focused"
 status_coalesce_hz = 4         # M1.T8 "coalesced to ≤ 4 Hz per field"
 command_arc_ms = 1000          # agent, 2026-12-29: a command shows that it runs from then on, so that one done sooner does not flash the arc; one one-shot timer (AC-TABS-41)

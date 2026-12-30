@@ -61,6 +61,11 @@ impl Measure {
         }
     }
 
+    /// The width of all columns.
+    pub fn whole(&self) -> f32 {
+        if self.split { 2.0 * self.column } else { self.column }
+    }
+
     /// Where the column of `side` begins.
     fn left(&self, side: Side) -> f32 {
         if self.split && side == Side::New {

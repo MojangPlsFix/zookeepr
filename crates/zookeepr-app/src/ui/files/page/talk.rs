@@ -79,7 +79,7 @@ struct Room {
 impl Room {
     fn new(page: &FilesPage, m: &Measure, cx: &App) -> Room {
         let zoom = UiZoom::get(cx);
-        let whole = f32::from(page.scroll.viewport().size.width);
+        let whole = f32::from(page.scroll.viewport().size.width) + page.hold;
         Room {
             width: (whole - m.code - 2.0 * look::PADDING).max(look::TOOL),
             font: ui_font(400),

@@ -130,7 +130,7 @@ fn perf_focused_idle_only_the_minute_tick_repaints() {
             run(&mut d, "sidebar.toggle");
             d.advance(Duration::from_millis(50));
             run(&mut d, "sidebar.toggle");
-            d.advance(Duration::from_secs(1));
+            d.deliver_frames();
             d.wheel("panel.tree", -40.0);
             d.hover("panel.tree").hover("panel.agents").hover("tabs").hover("term");
             // Longer than any one-shot of the scene: the slides, the pill, the `ui.json` save debounce.
