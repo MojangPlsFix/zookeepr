@@ -85,5 +85,13 @@ if status is-interactive; and not set -q __zk_integrated
         function __zk_postexec --on-event fish_postexec
             printf '\e]133;D;%s\a' $status
         end
+    else
+        # fish's own mark has the whole command, and zookeepr hears none of over 2048 bytes: then one with its begin.
+        function __zk_preexec --on-event fish_preexec
+            if test (string length -- (string escape --style=url -- "$argv")) -gt 1920
+                set -l begins (string sub -l 160 -- "$argv" | string collect)
+                printf '\e]133;C;cmdline_url=%s\a' (string escape --style=url -- "$begins")
+            end
+        end
     end
 end

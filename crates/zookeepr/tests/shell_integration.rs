@@ -11,10 +11,11 @@
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use zookeepr::env::shell_integration;
 use zookeepr::term::spawn::{self, Os, Program, ShellFacts};
-use zookeepr_vt::{Hooks, Terminal};
+use zookeepr_vt::{Hooks, SemanticPrompt, Terminal};
 
 #[path = "shell_integration/rig.rs"]
 mod rig;
@@ -382,6 +383,41 @@ fn zsh_says_the_command_it_runs() {
         let out = String::from_utf8_lossy(&rig.run(typed)).into_owned();
         let (_, said) = out.split_once("\x1b]133;C;cmdline_url=").expect("the command");
         assert_eq!(percent_decode(said.split_once('\x07').unwrap().0), typed);
+    }
+}
+
+/// AC-NOTIF-23: a mark with a very long command does not come in at all (libghostty takes 2048 bytes), whatever the letters
+/// take in it: the terminal hears that one began, and how.
+#[test]
+fn a_long_command_is_heard_to_begin() {
+    for shell in [Shell::Zsh, Shell::Fish] {
+        let Some(path) = shell.path() else {
+            shell.missing();
+            continue;
+        };
+        let mut rig = Rig::start(Temp::new(), &Options::new(path));
+        rig.first_prompt();
+        for typed in [
+            format!("true {}", "\u{1d11e}".repeat(600)),
+            format!("true {}", "日".repeat(230)),
+        ] {
+            let heard = Arc::new(Mutex::new(Vec::new()));
+            let hears = Arc::clone(&heard);
+            let hooks = Hooks::new().on_semantic_prompt(move |mark| {
+                if let SemanticPrompt::OutputStart { command } = mark {
+                    hears.lock().unwrap().push(command.into_owned());
+                }
+            });
+            Terminal::new(80, 24, hooks).unwrap().write(&rig.run(&typed));
+            let heard = heard.lock().unwrap();
+            assert!(!heard.is_empty(), "{shell:?}");
+            for said in heard.iter() {
+                assert!(
+                    said.chars().count() > 80 && typed.starts_with(said),
+                    "{shell:?}: {said}"
+                );
+            }
+        }
     }
 }
 

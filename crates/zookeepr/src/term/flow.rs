@@ -61,7 +61,7 @@ pub struct Flow {
     held: usize,
     /// Live bytes sent and not yet credited.
     uncredited: usize,
-    /// The backlog overflowed while a paint was outstanding.
+    /// The backlog was dropped while a paint was outstanding: it overflowed, or a clear in it met a resize.
     overflowed: bool,
     /// The last paint had no history: the client gets it in a paint of its own once it has taken everything.
     short: bool,
@@ -124,7 +124,7 @@ impl Flow {
     }
 
     /// The client's writer has written paint `seq`: the stream goes live, or waits for the recovery paint its
-    /// backlog overflow asked for. A stale `seq` changes nothing.
+    /// dropped backlog asks for. A stale `seq` changes nothing.
     pub fn paint_written(&mut self, seq: u64) -> Vec<Emit> {
         if self.phase != (Phase::Painting { seq }) {
             return Vec::new();
@@ -190,6 +190,12 @@ impl Flow {
             Phase::Live if self.cleared => {
                 self.drop_backlog();
                 self.phase = Phase::Waiting { recovery: false };
+                Vec::new()
+            }
+            // The clear waits behind a paint: another one follows that.
+            Phase::Painting { .. } if self.cleared => {
+                self.drop_backlog();
+                self.overflowed = true;
                 Vec::new()
             }
             Phase::Painting { .. } | Phase::Live => {
