@@ -50,6 +50,8 @@ pub struct Stack {
     /// The pointer is on one of them.
     pointed: bool,
     away: bool,
+    /// The system took their window, and none of them is seen.
+    hidden: bool,
     /// Up to when the time that passed is counted (ms of the app's clock).
     counted_ms: u64,
 }
@@ -119,6 +121,14 @@ impl Stack {
         std::mem::replace(&mut self.pointed, on) != on
     }
 
+    /// Their window is gone, or there again. No time passes without one.
+    pub fn hide(&mut self, hidden: bool, now_ms: u64) {
+        self.count(now_ms);
+        self.hidden = hidden;
+        // It tells nothing more of the pointer.
+        self.pointed &= !hidden;
+    }
+
     /// What is known of the user at `now_ms`. Those whose time is over go, unless he is away. True when one did.
     pub fn look(&mut self, away: bool, now_ms: u64) -> bool {
         self.count(now_ms);
@@ -130,9 +140,12 @@ impl Stack {
         self.keep(|notice| notice.left_ms > 0)
     }
 
-    /// In how many ms to look again; `None` while nothing passes: none stands, or the pointer is on one.
+    /// In how many ms to look again; `None` while nothing passes: none stands, the pointer is on one, or none is seen.
     pub fn next_look(&self) -> Option<u64> {
         let soonest = self.notices.iter().map(|notice| notice.left_ms).min()?;
+        if self.hidden {
+            return None;
+        }
         match (self.away, self.pointed) {
             (true, _) => Some(LOOK_MS),
             (false, true) => None,
@@ -143,7 +156,7 @@ impl Stack {
     fn count(&mut self, now_ms: u64) {
         let passed = now_ms.saturating_sub(self.counted_ms);
         self.counted_ms = now_ms;
-        if !self.away && !self.pointed {
+        if !self.away && !self.pointed && !self.hidden {
             for notice in &mut self.notices {
                 notice.left_ms = notice.left_ms.saturating_sub(passed);
             }

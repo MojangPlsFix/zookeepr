@@ -192,8 +192,9 @@ impl Presence {
     pub fn of(state: i32) -> Presence {
         match state {
             2 => Presence::Busy,
-            // QUNS_RUNNING_D3D_FULL_SCREEN, QUNS_PRESENTATION_MODE, QUNS_QUIET_TIME, QUNS_APP
-            3 | 4 | 6 | 7 => Presence::Quiet,
+            // QUNS_RUNNING_D3D_FULL_SCREEN, QUNS_PRESENTATION_MODE, QUNS_QUIET_TIME. Not QUNS_APP (7): an open Start menu gives
+            // it already, and an app that fills the screen is QUNS_BUSY.
+            3 | 4 | 6 => Presence::Quiet,
             _ => Presence::Free,
         }
     }

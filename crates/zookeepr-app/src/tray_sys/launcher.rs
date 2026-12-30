@@ -37,7 +37,7 @@ fn start(address: Option<String>) -> Option<mpsc::Sender<u32>> {
 
 fn follow(address: Option<&str>, numbers: &mpsc::Receiver<u32>) -> zbus::Result<()> {
     let builder = address.map_or_else(connection::Builder::session, connection::Builder::address);
-    let bus = zbus::block_on(builder.build())?;
+    let bus = zbus::block_on(builder.method_timeout(super::linux::ANSWER).build())?;
     while let Ok(count) = numbers.recv() {
         let shown: HashMap<&str, Variant<'_>> = HashMap::from([
             ("count", i64::from(count).into()),

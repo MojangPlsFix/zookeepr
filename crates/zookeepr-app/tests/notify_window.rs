@@ -21,6 +21,9 @@ mod screen;
 mod screen;
 
 #[cfg(target_os = "linux")]
+#[path = "notify_window/loss.rs"]
+mod loss;
+#[cfg(target_os = "linux")]
 #[path = "notify_window/place.rs"]
 mod place;
 
@@ -64,7 +67,11 @@ impl Run<'_> {
         let mut app = inst.command(zookeepr_testkit::bin("zookeepr-app"));
         app.env("ZOOKEEPR_TEST_DESKTOP", "free");
         app.envs(screen.env()).stdout(Stdio::null()).stderr(Stdio::null());
-        let app = App(app.spawn().expect("zookeepr-app"));
+        Run::with(inst, |_| app.spawn().expect("zookeepr-app"))
+    }
+
+    fn with<'a>(inst: &'a Instance, app: impl FnOnce(&Instance) -> Child) -> Run<'a> {
+        let app = App(app(inst));
         inst.project();
         let tabs = [(); 4].map(|()| {
             let made = inst.cli().args(["terminal", "new"]).run().assert_ok().clone();
