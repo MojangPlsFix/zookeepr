@@ -172,6 +172,7 @@ impl Terminals {
         harness::folders(
             &settings.variables,
             &self.records.place(folder),
+            &self.facts.home.to_string_lossy(),
             Os::HOST == Os::Windows,
         )
     }
@@ -199,7 +200,8 @@ impl Terminals {
             true => self.records.place(folder),
             false => Place::default(),
         };
-        let folders = spawn::set_variables(&mut base, variables, &place, kept, Os::HOST);
+        let home = self.facts.home.to_string_lossy();
+        let folders = spawn::set_variables(&mut base, variables, &place, kept, (&home, Os::HOST));
         let mut env = spawn::env(
             base,
             &EnvFacts {
