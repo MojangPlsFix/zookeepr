@@ -53,6 +53,22 @@ impl Terminal {
         }
     }
 
+    /// Whether the cursor stands in the one line that is typed at a marked prompt, over as many rows as that takes. A shell
+    /// that marks no start of a command (cmd) leaves the output below it to look typed: that is in lines of its own.
+    pub fn in_typed_line(&self) -> Result<bool, Error> {
+        let Some(top) = self.prompt_top()? else {
+            return Ok(false);
+        };
+        let rows_of = Rows {
+            terminal: self.raw_terminal(),
+            cols: self.size()?.0,
+        };
+        let history = u32::try_from(self.scrollback_rows()?).unwrap_or(u32::MAX);
+        let cursor = history.saturating_add(u32::from(self.cursor()?.1));
+        let first = (top..=cursor).find(|&y| rows_of.typed(y)).unwrap_or(cursor);
+        Ok((first + 1..=cursor).all(|y| rows_of.follows(y)))
+    }
+
     /// What was typed at the last prompt above the cursor, whose command has begun, at most `max` characters: its rows in one
     /// line. `None` where a program draws, or no marked prompt with text stands near.
     pub fn typed_line(&self, max: usize) -> Result<Option<String>, Error> {
