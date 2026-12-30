@@ -4063,3 +4063,14 @@ and the sidebar of the files had no movement at all. Amends "Minimal slides" and
 - **Where the window has room for only one of them** the sidebar goes as the panel comes, and comes as it goes, in step; that is one new size for the terminal too.
 - **In the strip the worktree's name grows as the panel goes**, and the button of the files goes from the sidebar's edge to its place beside the caption buttons, which stand still.
 - **In the rail the search button comes down from the top as the panel goes**, and the environments move along with it by the panel's own progress; before, they dropped at once. A click hits what is seen there in every frame.
+
+## Windows finds the text cursor (user, 2026-12-30)
+
+"When I openup windows + v for clipboard manager the manager opens on some other monitor. In windows terminal this works just fine." zookeepr draws its cursor itself and told Windows of it only while an input method composed. How is by the agent.
+
+- **A system caret stands where our cursor is**, in the terminal and in every field, never shown. Which source the clipboard history reads is written down nowhere, and it cannot be watched on a desktop nobody sees. What speaks for this one: Windows' `InputService.dll` and
+  `msctf.dll` call `GetGUIThreadInfo`, which gives that caret, and Uno does the same for `Win+.` and `Win+V` in a text box it draws itself (`Win32ImeCaretManager.cs`). Accessibility gets it from Windows without more, and the Magnifier can follow it.
+- **The input method's place moves along**, as Uno has it, but for the time something is composed: then its windows stay where the text began.
+- **It moves with the frame that moved the cursor, and only then.** After each frame the place is compared; output that leaves the cursor and one that blinks cost no call to Windows, and nothing runs at rest.
+- **A hidden cursor has its place too**, since agents hide it. In a terminal scrolled back it is the cell on the screen the program writes to, where the next text goes.
+- **No text provider of UI Automation**: much more code, and nothing says that these panels need it.

@@ -582,6 +582,12 @@ Setup for all of them:
 2. German layout: dead key `^` then `a`. Expect: `â`.
 3. Japanese IME (Microsoft IME / ibus-mozc): type `nihon`, convert, commit. Expect: the preedit is drawn inline at the caret, the candidate window is anchored at the caret, and the committed text is `日本`.
 
+**MAN-CARET (Windows 11, more than one display, one of them at another scale if there is one)**
+1. Copy two texts. In a terminal, then in an agent, the palette, the project filter and a comment on a line: press `Win+V`. Expect: the clipboard history opens beside the text cursor, on zookeepr's display. Choose the older text. Expect: it arrives there once.
+2. The same with `Win+.` (an emoji arrives) and `Win+H` (the bar of voice typing).
+3. Move the window to another display and press `Win+V` again; then switch the tab, zoom and scroll back, each time with `Win+V`. Expect: beside the text cursor each time (AC-TERM-39).
+4. Do MAN-IME step 3 again. Expect: as before.
+
 **MAN-SR (NVDA 2025 on Windows 11, Narrator, Orca on GNOME)**
 1. With fixture `c3-main`, move focus with `Ctrl+Shift+E` and the arrow keys. Expect: each tree row is announced with its name and status (e.g. "ui-mockups, blocked").
 2. Open the palette. Expect: "Command palette" and the query field announced; moving the selection announces the row title and chord.

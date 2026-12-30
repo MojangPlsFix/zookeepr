@@ -61,12 +61,12 @@ Compared with Zed PR #67766, this patch parks after 1 tick without demand instea
 
 **Drop when.** A `gpui_platform_linux` release has a demand-driven X11 refresh loop (Zed #67766 or equivalent), and D25's exact pin moves to that release.
 
-## gpui_platform_windows 0.3.0: idle redraws, GPU device latency, bundled fallback fonts, embedded-fonts text system, glyph-run faces, face styles, side buttons over the caption, a pop-up without the focus
+## gpui_platform_windows 0.3.0: idle redraws, GPU device latency, bundled fallback fonts, embedded-fonts text system, glyph-run faces, face styles, side buttons over the caption, a pop-up without the focus, a system caret
 
 | | |
 |---|---|
 | Upstream | `gpui_platform_windows` 0.3.0 (crates.io, checksum `95287a8a84146797f782a341fabb59650cb433cb24c5b02711406c3a5b30b700`), a dependency of the pinned `gpui_platform =0.3.0` |
-| Copy / diff | `vendor/gpui_platform_windows-0.3.0/` / `vendor/gpui_platform_windows-0.3.0.diff` (+888 / −94 in `src/{platform,vsync,window,events,direct_manipulation,direct_write,gpui_platform_windows}.rs` and `Cargo.toml`; nine independent fixes, below) |
+| Copy / diff | `vendor/gpui_platform_windows-0.3.0/` / `vendor/gpui_platform_windows-0.3.0.diff` (+996 / −94 in `src/{platform,vsync,window,events,direct_manipulation,direct_write,keyboard,gpui_platform_windows}.rs` and `Cargo.toml`; ten independent fixes, below) |
 | Upstream | No released fix for any of the six. (1) Same design as https://github.com/zed-industries/zed/pull/66796 (closed unmerged as a stale draft) and https://github.com/zed-industries/zed/pull/63182 (closed; "internal plans to refactor this"). (3) Same fix as https://github.com/zed-industries/zed/pull/66177 (open) and https://github.com/zed-industries/zed/pull/67787 (closed unmerged). (2) and (4) No upstream equivalent found. (5) None either: `zed-industries/gpui` main (checked 2026-12-18) still keys `DrawGlyphRun`'s faces by address; its #729 fixes the italic/oblique swap in `font_style_from_dwrite`, one cause of the lossy round trip below. (6) Port of `zed-industries/gpui` #729 (commit `5dbca35046`, unreleased) |
 
 Measurements are in `docs/perf.md` §Windows, "Windows S3 fixes".
@@ -190,7 +190,15 @@ The app hits both whenever bold or italic text falls back to another family, for
 
 **Effect.** `tests/notify_window.rs` reads the styles, the place, the answer and the focus of the real window, and closes it by its cross.
 
-**Drop when.** For each fix separately: a `gpui_platform_windows` release has a demand-driven Windows frame loop (1), bundled fallback families (3), an early or async device creation (2), a missing-glyph sink and a system-font-free text system (4), glyph runs named by a held face or a stable face identity (5), upstream #729 (6), runs kept apart without a larger size (7), the side buttons over the caption (8), or a pop-up that is never activated and keeps a corner (9), and D25's exact pin moves to it.
+### 10. A system caret (`window.rs`, `events.rs`)
+
+**Why.** Windows opens the clipboard history, the emoji panel and voice typing at the text cursor. Upstream tells it of the cursor only when an input method starts to compose, so they opened on another display (AC-TERM-39).
+
+**Diff.** After each drawn frame `update_caret` asks the input handler for the place of its cursor and, when it changed, sets a caret there with `CreateCaret` and `SetCaretPos`, never `ShowCaret`; the IME's place goes along unless something is composed. `WM_KILLFOCUS` destroys it, `WM_SETFOCUS` asks for a frame. A test in `keyboard.rs` holds that a letter without a scan code is read.
+
+**Effect.** `tests/caret_windows.rs` reads the caret of the real window from another process.
+
+**Drop when.** For each fix separately: a `gpui_platform_windows` release has a demand-driven Windows frame loop (1), bundled fallback families (3), an early or async device creation (2), a missing-glyph sink and a system-font-free text system (4), glyph runs named by a held face or a stable face identity (5), upstream #729 (6), runs kept apart without a larger size (7), the side buttons over the caption (8), a pop-up that is never activated and keeps a corner (9), or a system caret at the text cursor (10), and D25's exact pin moves to it.
 
 ## gpui_platform_linux 0.3.0 and gpui_platform_windows 0.3.0: key equivalents for non-US layouts (M1.U11)
 
