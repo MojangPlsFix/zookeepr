@@ -114,10 +114,12 @@ Demo.view = (M) => {
   const noteOf = (wt, n) =>
     h(".note", { key: `n${n.id}`, grow: "h" }, h(".nh", h("b", "You"), h("span.mut", { draft: "Not sent", sent: "Sent", done: "Done" }[n.state]), h("span.push", ""),
       n.state === "draft" && press("ic", "Change the comment", () => A.editNote(n), icon("edit")), press("ic", "Remove the comment", () => A.dropNote(n), icon("close"))), h("p", n.text));
+  // The field comes first, so that Tab goes from it to Save and Drop, which stand above it.
   const writing = () =>
-    h(".note.write", { key: "write", grow: "h" }, h(".nh", h("span.mut", `Line ${S.writing.line}`), h("span.push", ""),
-      h("button.btn", { "data-g": "save", does: A.save, disabled: !S.writing.text.trim(), "aria-label": "Save the comment" }, "Save"), named("drop", press("ic", "Drop the comment", A.unwrite, icon("close")), { "data-g": "drop" })),
-      h("textarea", { key: "text", rows: 2, "aria-label": "Your comment", maxlength: 300, oninput: (e) => A.typed(e.target.value) }));
+    h(".note.write", { key: "write", grow: "h" },
+      h("textarea", { key: "text", rows: 2, "aria-label": "Your comment", maxlength: 300, oninput: (e) => A.typed(e.target.value) }),
+      h(".nh", h("span.mut", `Line ${S.writing.line}`), h("span.push", ""),
+      h("button.btn", { "data-g": "save", does: A.save, disabled: !S.writing.text.trim(), "aria-label": "Save the comment" }, "Save"), named("drop", press("ic", "Drop the comment", A.unwrite, icon("close")), { "data-g": "drop" })));
   // Where the words that are looked for stand in a row. The letters are all as wide as each other.
   let hits = [];
   const marks = (row) => hits.map((x, i) => x.row === row && h(`i.hit${i === S.find.at ? ".now" : ""}`, { key: `hit${x.at}`, style: `left:${x.at}ch;width:${S.find.text.length}ch` }, "")).filter(Boolean);
@@ -232,9 +234,9 @@ Demo.view = (M) => {
   // Lists have one stop for Tab; the arrow keys go through them.
   const rove = (frame) => {
     for (const list of frame.querySelectorAll(".rail, .panel, .strip, .code, .list")) {
-      const all = [...list.querySelectorAll("button:not(.dots, .pl)")];
-      const now = all.includes(list._at) ? list._at : all.find((b) => b.matches(".on, .sel")) || all[0];
-      for (const b of all) if (b.tabIndex !== (b === now ? 0 : -1)) b.tabIndex = b === now ? 0 : -1;
+      const stops = Demo.stops(list);
+      const now = stops.includes(list._at) ? list._at : stops.find((b) => b.matches(".on, .sel")) || stops[0];
+      for (const b of list.querySelectorAll("button:not(.dots, .pl, .note.write button)")) if (b.tabIndex !== (b === now ? 0 : -1)) b.tabIndex = b === now ? 0 : -1;
     }
   };
 

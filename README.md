@@ -65,7 +65,7 @@ Other ways to install, and what your system needs: [Install](#install).
 </td><td><img src="docs/assets/usage-popover.png" width="300" alt="Claude's limits, opened from the rail"></td></tr>
 <tr><td>
 
-**Keyboard first.** Only `Ctrl+Shift` chords, `Ctrl+Tab` and the zoom keys are zookeepr's; everything else reaches the program, and every chord can be rebound. `Ctrl+Shift+P` lists every action with its key.
+**Keyboard first.** Only `Ctrl+Shift` chords, `Ctrl+Tab`, the zoom keys, `F11` and `Ctrl+V` are zookeepr's; everything else reaches the program, and every chord can be rebound. `Ctrl+Shift+P` lists every action with its key.
 
 </td><td><img src="docs/assets/palette-crop.png" width="400" alt="The command palette"></td></tr>
 <tr><td colspan="2">
@@ -216,7 +216,7 @@ A system tray needs a StatusNotifierItem host (KDE, most panels, or the GNOME Ap
 
 ### What the first start does
 
-The first start writes a commented `config.toml` and opens a window with nothing in it. Use **Add project…** (palette, `Ctrl+Shift+P`) to pick a folder, or paste the address of a Git repository and choose the folder to clone it into (`zookeepr project clone <address>` clones into the current folder, as `git clone` does), then `Ctrl+Shift+T` for a tab. `zookeepr-app` starts at login in the background by default (tray only, no window); turn it off with `start_at_login = false` under `[app]`.
+The first start writes a commented `config.toml` and opens a window with nothing in it. Use **Add project…** (palette, `Ctrl+Shift+P`) to pick a folder, or paste the address of a Git repository and choose the folder to clone it into (`zookeepr project clone <address>` clones into the current folder, as `git clone` does), then `Ctrl+Shift+T` for a tab. `zookeepr-app` does not start at login by itself: turn on **Settings › General › Start at login** (`start_at_login = true` under `[app]`) to have it in the tray as soon as you log in (no window).
 
 ### Updates
 
@@ -269,7 +269,7 @@ A server works like a WSL distro: it has its own projects, terminals, agents and
 - Your SSH agent and ports are not forwarded, even if your SSH settings ask for it. `git push` on the server needs a key or login of its own there. A link to `localhost` in a server's terminal does not open.
 - "Open in Explorer" and your own pictures as project icons are not offered for a server.
 
-**Remove one** with `Remove` on the settings page. This only takes it off your list: programs there go on, and you can add the server again. Tick **Also stop everything and remove zookeepr there** to end its terminals and delete what zookeepr put on the server. The tick needs a connection and leaves a zookeepr alone that was installed on the server itself, or whose window was opened on that PC. If you linked its folder to another place, only zookeepr's files go there. Another computer that uses the server then says that zookeepr was removed, and installs it again only when you click **Install again**. Uninstalling zookeepr from your PC changes nothing on your servers.
+**Remove one** with `Remove` on the settings page. This only takes it off your list: programs there go on, and you can add the server again. Tick **Also stop everything and remove zookeepr there** to end its terminals and delete what zookeepr put on the server. The tick needs a connection and leaves a zookeepr alone that was installed on the server itself, or whose window was opened on that PC. If you linked its folder to another place, only zookeepr's files go there. Another computer that uses the server then says that zookeepr was removed, and installs it again only when you click **Set up…**. Uninstalling zookeepr from your PC changes nothing on your servers.
 
 What a server can and cannot do to your PC: [Security](docs/security.md#servers-over-ssh).
 
@@ -311,7 +311,7 @@ Some programs use the same chords. Pi on Linux uses `Ctrl+Shift+P` and `Ctrl+Shi
 ```toml
 [keys]
 "palette.open" = "Ctrl+Shift+K"
-"session.goto" = "Ctrl+Shift+J"
+"session.goto" = "Ctrl+Shift+H"
 "zoom.out"     = "none"          # gives Ctrl+- back to the program
 "edit.paste"   = "Ctrl+Shift+V"  # gives Ctrl+V (^V) back to the program, keeps Ctrl+Shift+V
 ```

@@ -33,6 +33,23 @@ In the crates that draw a PDF, embedded in zookeepr-app:
 - The standard fonts, by Foxit, from PDFium (BSD-3-Clause): licenses/Foxit-fonts-PDFium-BSD-3-Clause.txt
 - CMap resources by Adobe (BSD-3-Clause): licenses/Adobe-CMaps-BSD-3-Clause.txt
 
+In the crates that draw a Mermaid diagram (merman), in zookeepr-app: code copied, translated or generated from other
+projects, and the licence each comes under:
+- Mermaid (MIT): licenses/merman/mermaid-MIT.txt
+- DOMPurify (Apache-2.0, the one of its two licences that merman chose): licenses/merman/DOMPurify-Apache-2.0.txt
+- sanitize-url (MIT): licenses/merman/sanitize-url-MIT.txt
+- d3-path (ISC): licenses/merman/d3-path-ISC.txt
+- d3-shape (ISC): licenses/merman/d3-shape-ISC.txt
+- ego-tree, in the crate roxmltree (ISC): licenses/merman/roxmltree-ego-tree-ISC.txt
+
+Further notices that crates ship beside their own licence:
+- The list of HTML character names in htmlize, by WHATWG (CC BY 4.0, or BSD-3-Clause where it is part of source code),
+  in zookeepr-app: licenses/crates/htmlize-entities-WHATWG.txt
+- Code from Tokio and its authors in atomic-waker and futures-lite: licenses/crates/atomic-waker-third-party.txt
+- Code from the Rust project in parking: licenses/crates/parking-third-party.txt
+- Code from the Rust project and MIO in uds_windows (Windows only): licenses/crates/uds_windows-third-party.txt
+- Tables of the Unicode data in regex-syntax: licenses/crates/regex-syntax-Unicode.txt
+
 Fonts, embedded unmodified:
 - Geist 1.900 (OFL-1.1): licenses/Geist-OFL-1.1.txt, licenses/Geist-LICENSE-2023-Vercel.txt
 - JetBrains Mono 2.304 (OFL-1.1): licenses/JetBrainsMono-OFL-1.1.txt
@@ -10883,14 +10900,14 @@ THE SOFTWARE.
 ================================================================================
 MIT License (MIT)
 Used by:
-- zbus 5.19.0 <https://github.com/z-galaxy/zbus/>
-- zbus 6.9.0 <https://github.com/z-galaxy/zbus/>
-- zbus_macros 5.19.0 <https://github.com/z-galaxy/zbus/>
-- zbus_macros 6.9.0 <https://github.com/z-galaxy/zbus/>
+- zbus 5.19.2 <https://github.com/z-galaxy/zbus/>
+- zbus 6.10.0 <https://github.com/z-galaxy/zbus/>
+- zbus_macros 5.19.2 <https://github.com/z-galaxy/zbus/>
+- zbus_macros 6.10.0 <https://github.com/z-galaxy/zbus/>
 - zbus_names 4.3.5 <https://github.com/z-galaxy/zbus/>
-- zbus_utils 6.2.0 <https://github.com/z-galaxy/zbus/>
+- zbus_utils 6.2.1 <https://github.com/z-galaxy/zbus/>
 - zbus_xml 5.2.1 <https://github.com/z-galaxy/zbus/>
-- zvariant 5.15.1 <https://github.com/z-galaxy/zbus/>
+- zvariant 5.15.2 <https://github.com/z-galaxy/zbus/>
 - zvariant_derive 5.15.1 <https://github.com/z-galaxy/zbus/>
 
 Copyright (c) 2024 Zeeshan Ali Khan &amp; zbus contributors
@@ -10987,7 +11004,7 @@ DEALINGS IN THE SOFTWARE.
 ================================================================================
 MIT License (MIT)
 Used by:
-- zruntime 0.2.5 <https://github.com/z-galaxy/zruntime>
+- zruntime 0.3.0 <https://github.com/z-galaxy/zruntime>
 
 Copyright (c) 2026 Zeeshan Ali Khan &amp; zruntime contributors
 
@@ -11015,9 +11032,10 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-The broadcast channel (&#x60;src/broadcast.rs&#x60;), its tests (&#x60;src/tests/broadcast.rs&#x60;) and its
-benchmark (&#x60;benches/broadcast.rs&#x60;) come from the async-broadcast crate
-(https://github.com/smol-rs/async-broadcast), under the license above and this notice:
+The broadcast channel (&#x60;src/broadcast/&#x60; and &#x60;src/sync/broadcast.rs&#x60;), its tests
+(&#x60;src/tests/broadcast.rs&#x60;) and its benchmark (&#x60;benches/broadcast.rs&#x60;) come from the
+async-broadcast crate (https://github.com/smol-rs/async-broadcast), under the license above and
+this notice:
 
 Copyright (c) 2020 Yoshua Wuyts, Stjepan Glavina &amp; Zeeshan Ali Khan
 
@@ -11711,7 +11729,7 @@ Used by:
 - zbus-lockstep-macros 0.5.2 <https://github.com/luukvanderduim/zbus-lockstep>
 - zbus-lockstep 0.5.2 <https://github.com/luukvanderduim/zbus-lockstep>
 - zmij 1.0.23 <https://github.com/dtolnay/zmij>
-- zvariant_utils 4.2.0 <https://github.com/z-galaxy/zbus/>
+- zvariant_utils 4.2.1 <https://github.com/z-galaxy/zbus/>
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated

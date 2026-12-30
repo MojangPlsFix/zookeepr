@@ -242,6 +242,8 @@ noscript strong { color: var(--fg-strong); font-weight: 500; }
 .nh { display: flex; align-items: center; gap: 8px; height: 24px; }
 .nh b { color: var(--fg-strong); font-weight: 500; }
 .note p { white-space: pre-wrap; user-select: text; -webkit-user-select: text; }
+.note.write { display: flex; flex-direction: column; }
+.note.write .nh { order: -1; }
 .note textarea { display: block; width: 100%; margin: 4px 0 0; padding: 0; border: 0; outline: 0; resize: none; background: none; color: var(--fg-strong); font: 400 13px/20px var(--ui); }
 
 .side { width: var(--files-width); flex: none; overflow: hidden; border-left: 1px solid var(--line); }

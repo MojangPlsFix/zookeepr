@@ -282,14 +282,13 @@ impl Walk<'_> {
             self.report(at.get(&action).copied().unwrap_or(0), key, what, instead);
         }
         for warning in warnings {
-            if let KeymapWarning::Conflict { chord, kept, dropped } = warning {
-                let (named, offset) = match (at.get(dropped), at.get(kept)) {
-                    (Some(offset), _) => (dropped, *offset),
-                    (None, Some(offset)) => (kept, *offset),
-                    (None, None) => continue,
-                };
+            // A default that gives way to a shortcut of the user's own is what he asked for.
+            if let KeymapWarning::Conflict { chord, kept, dropped } = warning
+                && chords.contains_key(dropped)
+            {
                 let what = format!("{chord} is wanted by both \"{kept}\" and \"{dropped}\"");
-                self.report(offset, Some(keys_path(named)), what, format!("\"{kept}\" has it"));
+                let offset = at.get(dropped).copied().unwrap_or(0);
+                self.report(offset, Some(keys_path(dropped)), what, format!("\"{kept}\" has it"));
             }
         }
         out.extend(chords.into_iter().map(|(action, chord)| (action, Value::String(chord))));
