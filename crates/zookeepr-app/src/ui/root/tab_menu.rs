@@ -155,7 +155,8 @@ impl RootView {
     }
 
     /// Asks the core for it; it refuses one that works, waits or has company in its shell, and the user is asked.
-    pub(super) fn restart_agent(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn restart_agent(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.note_asked(window, cx);
         let Some(tab) = self.restart_target().map(str::to_owned) else {
             return;
         };
@@ -200,6 +201,7 @@ impl RootView {
 
     pub(super) fn run_tab(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         if id == TAB_CLOSE_OTHERS {
+            self.note_asked(window, cx);
             if let Some(beside) = self.beside(cx)
                 && let Some(s) = self.session.as_mut()
             {

@@ -157,6 +157,7 @@ impl RootView {
 
     /// The new-worktree step's choice: create (UI creates focus) or open the existing checkout.
     pub(super) fn worktree_command(&mut self, command: WorktreeCommand, window: &mut Window, cx: &mut Context<Self>) {
+        self.note_asked(window, cx);
         match command {
             WorktreeCommand::Open { worktree } => self.open_checkout(&worktree, window, cx),
             WorktreeCommand::Create { project, branch, from } => {
@@ -369,6 +370,7 @@ impl RootView {
 
     /// The text a step submitted: `project.add {path}`, or a variable's value.
     pub(super) fn submit_step(&mut self, step: &Mode, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.note_asked(window, cx);
         match (step, self.session.as_mut()) {
             (Mode::Text(Step::AddProject), Some(s)) => {
                 // A WSL UNC path goes to its distro's core with the Linux path (M2.P7); an environment the app
@@ -379,7 +381,6 @@ impl RootView {
                     Some(at) => (at, path),
                     None => (s.selected, text.to_owned()),
                 };
-                self.typed_since = false;
                 // Nothing is sent to an environment that is not connected (a stopped distro): say so (P2-2).
                 if !s.envs[at].add_project(&path) {
                     let message = not_connected(&s.envs[at].spec.name);

@@ -317,6 +317,7 @@ impl RootView {
         if id == tabs_vm::PAGE {
             return self.close_files_page(window, cx);
         }
+        self.note_asked(window, cx);
         let Some(s) = self.session.as_mut() else { return };
         let Some(running) = s
             .env()
@@ -367,7 +368,10 @@ impl RootView {
                 Some(Action::RemoveServer { key, uninstall }) => this.remove_server(&key, uninstall, window, cx),
                 Some(Action::RemoveDistro { id }) => this.remove_distro(&id, Some(window), cx),
                 Some(Action::SetUp { id, yes, from }) => this.set_up_answered(&id, yes, from, window, cx),
-                Some(action) => this.perform(action, &env, Some(window), cx),
+                Some(action) => {
+                    this.note_asked(window, cx);
+                    this.perform(action, &env, Some(window), cx);
+                }
                 None => {}
             }
             cx.notify();

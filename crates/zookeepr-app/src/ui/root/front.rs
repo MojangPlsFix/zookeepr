@@ -4,12 +4,12 @@
 
 use std::time::Instant;
 
-use gpui::{Context, KeyDownEvent, Task, Window};
+use gpui::{Context, FocusHandle, KeyDownEvent, Task, Window};
 
 use super::RootView;
 use super::focus::Focus;
 use crate::vm::notice::{Notice, NoticeKind};
-use crate::vm::stray::{Hands, Turn};
+use crate::vm::stray::{Hands, Places, Since, Turn};
 use crate::vm::trust::Asked;
 
 const DROPPED: &str = "This came to the front while you were typing. The keys you pressed since then were not used.";
@@ -23,6 +23,8 @@ pub(super) struct Front {
     /// Looks again when he may have stopped.
     timer: Option<Task<()>>,
     pub(super) hands: Hands,
+    /// What he did since he asked a core for something.
+    pub(super) since: Since<FocusHandle>,
     /// What the last tab that was to come to the front did, for the command that asked.
     pub(super) came_as: Option<Asked>,
     /// He was told that his keys go nowhere.
@@ -92,7 +94,7 @@ impl RootView {
     }
 
     /// Whether he has a step, a window or a menu open.
-    pub(super) fn has_open(&self) -> bool {
+    fn has_open(&self) -> bool {
         self.palette.is_some()
             || self.menu.is_some()
             || self.dialog.is_some()
@@ -101,9 +103,38 @@ impl RootView {
             || self.ask_view().is_some()
     }
 
-    /// Whether he has something open or writes beside the terminal, which what he asked for before would take away.
+    fn places(&self, window: &Window, cx: &gpui::App) -> Places {
+        Places {
+            settings: self.settings.is_some(),
+            find: self.finding(window, cx),
+        }
+    }
+
+    /// He asks a core for something: what he does from now on is his, where he asks from is not.
+    pub(super) fn note_asked(&mut self, window: &Window, cx: &gpui::App) {
+        self.typed_since = false;
+        let places = self.places(window, cx);
+        self.front.since.asked(places);
+    }
+
+    /// Whether what he asked for before would take something away from him that he has opened or written since. The one
+    /// answer to that, for whatever an answer of a core brings to the front.
     pub(super) fn has_his(&self, window: &Window, cx: &gpui::App) -> bool {
-        self.has_open()
+        let focused = window.focused(cx);
+        let places = self.places(window, cx);
+        self.has_open() || self.front.since.is_elsewhere(places, focused.as_ref())
+    }
+
+    /// After every change of the root.
+    pub(super) fn follow_since(&mut self, window: &Window, cx: &gpui::App) {
+        let places = self.places(window, cx);
+        self.front.since.follow(places);
+    }
+
+    /// Whether the keyboard is in a field beside the terminal, or on the settings page.
+    pub(super) fn in_field(&self, window: &Window, cx: &gpui::App) -> bool {
+        self.settings.is_some()
+            || self.finding(window, cx)
             || self.files.page.read(cx).writes(window, cx)
             || self.files.list.read(cx).is_finding(window, cx)
             || self.projects.read(cx).filter_focused(window, cx)

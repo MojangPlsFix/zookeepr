@@ -541,7 +541,7 @@ pub struct RootView {
     notice: Option<crate::vm::notice::Notice>,
     /// What was taken off a list last, for `Undo last removal`.
     removed: Option<crate::vm::notice::OffList>,
-    /// The user typed in a terminal since he had something cloned: a step does not open under his hands.
+    /// The user typed in a terminal since he asked for something: a step does not open under his hands.
     typed_since: bool,
     /// What comes to the front, and whether by him.
     front: front::Front,

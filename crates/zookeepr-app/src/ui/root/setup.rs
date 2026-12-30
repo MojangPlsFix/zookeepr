@@ -158,6 +158,7 @@ impl RootView {
     /// After every change of the root: once what covered the window is gone, however it closed, what waited for it opens,
     /// unless the close itself opens something else.
     pub(super) fn follow_cover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.follow_since(window, cx);
         self.follow_given_up(window, cx);
         self.settle_app_asks(cx);
         self.follow_set_up(window, cx);

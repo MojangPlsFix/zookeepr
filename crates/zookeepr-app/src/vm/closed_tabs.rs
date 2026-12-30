@@ -13,6 +13,9 @@ const ROW: &str = "closed:";
 /// What the window says when there is nothing to list.
 pub const NOTHING: &str = "There is no closed tab to reopen.";
 
+/// What it says when the list came while the user was at something else.
+pub const NOT_SHOWN: &str = "The closed tabs were not listed, because you are at something else.";
+
 /// The notice for a tab the core did not open again.
 pub fn refused(message: &str) -> Notice {
     Notice::new(NoticeKind::Error, format!("Could not reopen the tab: {message}"))

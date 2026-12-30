@@ -11,7 +11,7 @@ use crate::conn::{App, Home};
 use crate::env_switch::{FAKE, switch, two_envs};
 
 /// A server with the repository `ada/zoo` in `home`: one whose half is a lot.
-fn server(home: &Home) -> GitServer {
+pub(crate) fn server(home: &Home) -> GitServer {
     let seed = home.root.join("seed");
     std::fs::create_dir_all(&seed).expect("seed");
     git(&seed, &["init", "-q", "-b", "main"]);

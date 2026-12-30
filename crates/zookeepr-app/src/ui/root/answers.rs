@@ -53,7 +53,7 @@ impl RootView {
         cx: &mut Context<Self>,
     ) {
         match window {
-            Some(window) if self.is_at(env) && !self.has_open() => self.open_dialog(dialog, window, cx),
+            Some(window) if self.is_at(env) && !self.has_his(window, cx) => self.open_dialog(dialog, window, cx),
             _ => self.tell_of(env, untold(dialog.why()), cx),
         }
     }
@@ -243,6 +243,11 @@ impl RootView {
         }
     }
 
+    /// Whether a step opens again that a core refused: not over what is his, nor while he writes in a terminal or reads a page.
+    pub(super) fn may_step(&self, window: &Window, cx: &gpui::App) -> bool {
+        !self.typed_since && !self.has_his(window, cx) && self.overlay_focus(cx).is_none()
+    }
+
     /// Environment `env` refused to add `path`: the step opens again with why under its field, where the user is still at it.
     /// Else a notice says so.
     pub(super) fn add_refused(
@@ -254,7 +259,7 @@ impl RootView {
         cx: &mut Context<Self>,
     ) {
         match window {
-            Some(window) if self.is_at(env) && !self.typed_since && self.overlay_focus(cx).is_none() => {
+            Some(window) if self.is_at(env) && self.may_step(window, cx) => {
                 self.add_project_failed(path, message, window, cx);
             }
             _ => self.tell_of(env, could_not(&format!("add {path}"), message), cx),

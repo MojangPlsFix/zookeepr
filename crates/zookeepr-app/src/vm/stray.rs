@@ -88,6 +88,63 @@ impl Hands {
     }
 }
 
+/// What stands in the window for longer than one answer, and is not left by asking for something from it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Places {
+    /// The settings page.
+    pub settings: bool,
+    /// The find line of the terminal in front, with the keyboard in it.
+    pub find: bool,
+}
+
+/// What the user has done since he asked for something last: what comes of it may take the front from where he asked, and not
+/// from what he does since. `F` names a field.
+#[derive(Clone, Debug)]
+pub struct Since<F> {
+    /// Where he asked from.
+    from: Places,
+    /// The field he has written in.
+    wrote: Option<F>,
+}
+
+impl<F> Default for Since<F> {
+    fn default() -> Self {
+        Since {
+            from: Places::default(),
+            wrote: None,
+        }
+    }
+}
+
+impl<F: PartialEq> Since<F> {
+    /// He asks for something, `now` that this is open.
+    pub fn asked(&mut self, now: Places) {
+        *self = Since { from: now, wrote: None };
+    }
+
+    /// He writes in `field`, or on the page or in the line he asked from: that is his from now on.
+    pub fn wrote(&mut self, field: Option<F>) {
+        *self = Since {
+            from: Places::default(),
+            wrote: field,
+        };
+    }
+
+    /// `now` this is open: what he has left and opens again later he opens anew.
+    pub fn follow(&mut self, now: Places) {
+        self.from.settings &= now.settings;
+        self.from.find &= now.find;
+    }
+
+    /// Whether he is at something else than where he asked: `now` this is open, and `focused` has the keyboard. That a field
+    /// has it says nothing alone, for it gets it back when what he asked in closes.
+    pub fn is_elsewhere(&self, now: Places, focused: Option<&F>) -> bool {
+        (now.settings && !self.from.settings)
+            || (now.find && !self.from.find)
+            || (self.wrote.is_some() && self.wrote.as_ref() == focused)
+    }
+}
+
 /// While a terminal takes no keys.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Deaf(Option<Instant>);
@@ -134,6 +191,32 @@ mod tests {
         }
         assert!(!deaf.drops(at(6_000)));
         assert!(!deaf.drops(at(6_050)));
+    }
+
+    #[test]
+    fn what_he_does_since_he_asked_is_his_and_where_he_asked_from_is_not() {
+        let none = Places::default();
+        let settings = Places { settings: true, ..none };
+        let find = Places { find: true, ..none };
+        for from in [none, settings, find] {
+            let mut since = Since::default();
+            since.asked(from);
+            assert!(!since.is_elsewhere(from, Some(&1)), "{from:?}: the focus alone");
+            for now in [settings, find] {
+                assert_eq!(since.is_elsewhere(now, None), now != from, "{from:?} {now:?}");
+            }
+            since.wrote(Some(1));
+            assert!(since.is_elsewhere(none, Some(&1)));
+            assert!(
+                !since.is_elsewhere(none, Some(&2)) && !since.is_elsewhere(none, None),
+                "he left it"
+            );
+            assert_eq!(since.is_elsewhere(from, None), from != none, "he goes on there");
+            since.asked(from);
+            assert!(!since.is_elsewhere(from, Some(&1)), "he asked again");
+            since.follow(none);
+            assert_eq!(since.is_elsewhere(from, None), from != none, "opened anew");
+        }
     }
 
     #[test]
