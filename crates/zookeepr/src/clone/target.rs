@@ -15,14 +15,15 @@ pub enum Place {
 /// How many names are tried.
 const NAMES: u32 = 1000;
 
-/// Names Windows keeps for devices, whatever the extension.
-const DEVICES: [&str; 6] = ["con", "prn", "aux", "nul", "com", "lpt"];
+/// Names Windows keeps for devices, whatever the extension; the last two with a digit behind them.
+const DEVICES: [&str; 8] = ["con", "conin$", "conout$", "prn", "aux", "nul", "com", "lpt"];
 
 fn is_device(name: &str) -> bool {
     let stem = name.split('.').next().unwrap_or(name).trim_end().to_ascii_lowercase();
-    let numbered = stem.len() == 4 && stem.ends_with(|c: char| c.is_ascii_digit());
-    let word = if numbered { &stem[..3] } else { stem.as_str() };
-    DEVICES.contains(&word) && numbered == matches!(word, "com" | "lpt")
+    // Windows counts the raised digits of Latin-1 too.
+    let port = stem.strip_suffix(|c: char| c.is_ascii_digit() || "¹²³".contains(c));
+    let port = port.filter(|word| matches!(*word, "com" | "lpt"));
+    port.is_some() || DEVICES.contains(&stem.as_str()) && !matches!(stem.as_str(), "com" | "lpt")
 }
 
 /// The folder name for the repository `name`: as it is, but for what Windows takes no folder with.
@@ -100,6 +101,10 @@ mod tests {
             ("con", "con_"),
             ("Aux.old", "Aux.old_"),
             ("com1", "com1_"),
+            ("COM¹.txt", "COM¹.txt_"),
+            ("lpt9 .x", "lpt9 .x_"),
+            ("conin$", "conin$_"),
+            ("éa1", "éa1"),
             ("com", "com"),
             ("con1", "con1"),
             ("comx", "comx"),

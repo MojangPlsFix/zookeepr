@@ -267,6 +267,70 @@ fn what_is_no_address_of_a_repository_is_refused_and_a_secret_is_nowhere() {
     ]);
 }
 
+/// AC-PROJ-37, AC-PROJ-38: a bare repository's files, checked out as the `.git` of the folder that was chosen, would be the
+/// configuration git reads there, and that runs commands.
+#[test]
+fn no_checkout_becomes_a_git_directory() {
+    let t = setup();
+    fs::create_dir_all(t.work()).unwrap();
+    fs::create_dir_all(t.inst.path("app/.git")).unwrap();
+    let before = t.server.requests().len();
+    let mut app = TestApp::connect(&t.inst);
+    for name in [
+        "o/.git%20",
+        "o/%2egit%2e",
+        "o/.GIT",
+        "o/git~1",
+        "o/.git::$INDEX_ALLOCATION",
+    ] {
+        let address = t.server.url(name);
+        t.cli(&["project", "clone", &address, &s(&t.work().join("zoo"))])
+            .assert_err("bad_request");
+        for method in ["project.clone_plan", "project.clone"] {
+            let ask = json!({"address": address, "path": s(&t.work()), "into": true});
+            let refused = match app.call(method, ask) {
+                Reply::Err(err) => serde_json::to_value(err).unwrap(),
+                Reply::Op(op) => t.end(&mut app, op.as_str())["err"].clone(),
+                other => panic!("{other:?}"),
+            };
+            assert_eq!(refused["code"], "bad_request", "{method} {name}: {refused}");
+        }
+    }
+    // Nor does the folder he chooses make it one.
+    for folder in [
+        t.work().join(".git"),
+        t.inst.path("app/.git"),
+        t.inst.path("app/.git/zoo"),
+    ] {
+        let refused = t.cli(&["project", "clone", &t.server.url("o/zoo.git"), &s(&folder)]);
+        let why = refused.assert_err("bad_request")["message"].to_string();
+        assert!(why.contains("Git directory"), "{why}");
+    }
+    let ask = json!({"address": t.server.url("o/zoo.git"), "path": s(&t.inst.path("app/.git"))});
+    let Reply::Err(refused) = app.call("project.clone_plan", ask) else {
+        panic!("it is planned")
+    };
+    assert_eq!(refused.detail.as_deref(), Some("folder"), "that step opens again");
+    assert_eq!(t.server.requests().len(), before, "nothing was asked for");
+    t.assert_clean(&t.work(), &[]);
+    assert_eq!(names(&t.inst.path("app/.git")), Vec::<String>::new());
+}
+
+/// No name of a repository meets what zookeepr itself puts beside its checkout.
+#[test]
+fn a_repository_may_be_called_anything_else() {
+    let t = setup();
+    let base = t.inst.home().root().to_owned();
+    for name in ["probe", "checkout"] {
+        let bare = s(&t.inst.path("srv").join(format!("{name}.git")));
+        git(&base, &base, &["clone", "-q", "--bare", "seed", &bare]);
+        let to = t.work().join(name);
+        t.ok(&["project", "clone", &t.server.url(&format!("{name}.git")), &s(&to)]);
+        assert_eq!(names(&to), [".git", "noise.bin", "read me.txt"]);
+    }
+    t.assert_clean(&t.work(), &["checkout", "probe"]);
+}
+
 /// A submodule's address is the repository's word, not the user's; nothing of it is fetched, whatever his git does else.
 #[test]
 fn submodules_are_not_fetched() {

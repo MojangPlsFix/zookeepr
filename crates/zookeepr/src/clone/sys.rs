@@ -3,12 +3,13 @@
 
 use std::ffi::OsString;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
 
-use zookeepr_proto::repo_address::Address;
+use zookeepr_proto::atomic::rename_retrying;
+use zookeepr_proto::repo_address::{Address, is_git_dir};
 
 use super::git;
 use super::journal::{self, Book, Entry, Process, SCHEMA};
@@ -20,7 +21,8 @@ use crate::ipc::platform;
 use crate::pty;
 use crate::store::{self, Writer, to_bytes};
 
-/// Deleting is tried this often: a program that was just ended, or a virus scanner, may still hold a file.
+/// Deleting is tried this often: a program that was just ended, or a virus scanner, may still hold a file. So is moving,
+/// which Windows refuses for a folder in which any file is open.
 const TRIES: u32 = 40;
 const PAUSE: Duration = Duration::from_millis(50);
 
@@ -44,6 +46,24 @@ pub fn look(path: &Path, address: &Address, remotes: impl FnOnce() -> Option<Str
     }
     let same = find::has_git(path) && remotes().is_some_and(|listed| git::is_remote(&listed, address));
     if same { Place::Same } else { Place::Taken }
+}
+
+/// Whether `dir` is a Git directory, by what git itself looks for.
+fn holds_git(dir: &Path) -> bool {
+    dir.join("HEAD").is_file() && dir.join("objects").is_dir() && dir.join("refs").is_dir()
+}
+
+/// Whether a checkout at `target` would be, or be in, a Git directory: what it brings along would be the configuration of a
+/// repository there, and that runs commands. Links and Windows' short names are followed as far as the folders are there.
+#[must_use]
+pub fn in_git_dir(target: &Path) -> bool {
+    let named = |path: &Path| {
+        let mut parts = path.components();
+        parts.any(|part| matches!(part, Component::Normal(name) if is_git_dir(&name.to_string_lossy())))
+    };
+    let above = target.ancestors().find(|dir| !dir.as_os_str().is_empty() && there(dir));
+    let real = above.and_then(|dir| dir.canonicalize().ok());
+    named(target) || real.is_some_and(|real| named(&real) || real.ancestors().any(holds_git))
 }
 
 /// The note of a clone into `target` that works in the folder `bits` names. A folder that is there already is filled from
@@ -73,8 +93,11 @@ pub fn planned(target: &Path, bits: u32) -> Entry {
 /// Makes the folders of `entry`: those above the target, and the working folder, which must be new.
 ///
 /// # Errors
-/// One could not be made; what was made stays noted in `entry`.
+/// One could not be made; what was made stays noted in `entry`. `InvalidInput` in a Git directory, where none is made.
 pub fn make(entry: &Entry) -> io::Result<()> {
+    if in_git_dir(Path::new(&entry.target)) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "it is in a Git directory"));
+    }
     for dir in &entry.made {
         match std::fs::create_dir(dir) {
             Err(err) if err.kind() != io::ErrorKind::AlreadyExists => return Err(err),
@@ -127,6 +150,10 @@ pub fn again(entry: &Entry) -> io::Result<()> {
     Err(io::Error::other("the last try is still there"))
 }
 
+fn rename(from: &Path, to: &Path) -> io::Result<()> {
+    rename_retrying(|| std::fs::rename(from, to), |_| thread::sleep(PAUSE))
+}
+
 /// Makes the finished checkout `from` the target of `entry`; the caller has noted that it is `filling` where the target is
 /// there. A target that is not there any more or holds something by now is an error, and nothing of it is touched.
 ///
@@ -141,8 +168,7 @@ pub fn place(entry: &Entry, from: &Path) -> io::Result<()> {
                 "the folder is there by now",
             ));
         }
-        std::fs::rename(from, target)?;
-        return Ok(());
+        return rename(from, target);
     }
     // The working folder may be in it. Somebody's files do not end up in a checkout, also where no name is the same.
     let work = Path::new(&entry.work);
@@ -157,7 +183,7 @@ pub fn place(entry: &Entry, from: &Path) -> io::Result<()> {
     let mut moved: Vec<PathBuf> = Vec::new();
     fill(target, from, &mut moved).inspect_err(|_| {
         for path in moved.iter().rev() {
-            let back = path.file_name().map(|name| std::fs::rename(path, from.join(name)));
+            let back = path.file_name().map(|name| rename(path, &from.join(name)));
             if !matches!(back, Some(Ok(()))) {
                 tracing::warn!(path = %path.display(), "a file of a clone that failed stays");
             }
@@ -179,7 +205,7 @@ fn fill(target: &Path, from: &Path, moved: &mut Vec<PathBuf>) -> io::Result<()> 
                 "the folder is not empty any more",
             ));
         }
-        std::fs::rename(from.join(&name), &to)?;
+        rename(&from.join(&name), &to)?;
         moved.push(to);
     }
     Ok(())
@@ -201,14 +227,8 @@ pub fn recover(entry: &Entry, boot: Option<&str>) -> bool {
     }
     if entry.filling {
         // Whole, and on its way to its place.
-        let work = Path::new(&entry.work);
-        let from = std::fs::read_dir(work).ok().and_then(|entries| {
-            entries
-                .flatten()
-                .map(|entry| entry.path())
-                .find(|path| find::has_git(path))
-        });
-        if let Some(from) = from
+        let from = Path::new(&entry.work).join(journal::CHECKOUT);
+        if find::has_git(&from)
             && let Err(err) = fill(Path::new(&entry.target), &from, &mut Vec::new())
         {
             tracing::warn!(target = %entry.target, %err, "a clone could not be put in its place");

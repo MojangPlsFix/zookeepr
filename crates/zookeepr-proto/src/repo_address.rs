@@ -20,7 +20,8 @@ const TOKEN_STARTS: [&str; 9] = [
     "gldt-",
     "ATCTT",
 ];
-/// A user this long that mixes letters and digits is a token, whatever it starts with.
+/// A user of an HTTP address this long that mixes letters and digits is a token, whatever it starts with. The one of SSH is
+/// an account: a server may name them so (AWS CodeCommit), and what signs in is the key.
 const TOKEN_MIN: usize = 20;
 
 /// How git reaches the repository.
@@ -156,11 +157,12 @@ fn valid_user(user: &str) -> bool {
     !user.is_empty() && !user.starts_with('-') && user.chars().all(|c| c.is_alphanumeric() || "-._+~%".contains(c))
 }
 
-fn is_secret(user: &str) -> bool {
+fn is_secret(scheme: Scheme, user: &str) -> bool {
     let digit = user.bytes().any(|b| b.is_ascii_digit());
     let letter = user.bytes().any(|b| b.is_ascii_alphabetic());
     let plain = user.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
-    TOKEN_STARTS.iter().any(|start| user.starts_with(start)) || (user.len() >= TOKEN_MIN && digit && letter && plain)
+    let random = scheme != Scheme::Ssh && user.len() >= TOKEN_MIN && digit && letter && plain;
+    TOKEN_STARTS.iter().any(|start| user.starts_with(start)) || random
 }
 
 /// `rest` of `scheme://rest`.
@@ -172,7 +174,7 @@ fn url(scheme: Scheme, rest: &str) -> Result<Address, Refusal> {
         None => (None, authority),
     };
     if let Some(user) = user {
-        if user.contains(':') || is_secret(user) {
+        if user.contains(':') || is_secret(scheme, user) {
             return Err(Refusal::Secret);
         }
         if !valid_user(user) {
@@ -251,7 +253,7 @@ fn scp(text: &str) -> Parsed {
     if !valid_user(user) || !valid_host(host) {
         return Parsed::Path;
     }
-    if is_secret(user) {
+    if is_secret(Scheme::Ssh, user) {
         return Parsed::Refused(Refusal::Secret);
     }
     if path.split('/').next().is_some_and(|first| first.contains('@')) {
@@ -280,14 +282,25 @@ fn address(url: String, scheme: Scheme, host: String, port: Option<u16>, path: S
     })
 }
 
-/// The last folder of `path` without its `.git`.
+/// The last folder of `path` without its `.git`; `None` when no folder of a checkout may be called so.
 fn name(path: &str) -> Option<String> {
     let path = path.trim_end_matches('/');
     let path = path.strip_suffix("/.git").unwrap_or(path);
-    let last = path.rsplit(['/', '\\']).next()?;
+    let last = path.rsplit(['/', '\\']).next()?.trim();
     let name = last.strip_suffix(".git").unwrap_or(last).trim();
-    let usable = !name.is_empty() && name != "." && name != ".." && !name.contains(char::is_control);
-    usable.then(|| name.to_owned())
+    // Windows drops dots and spaces at the end: nothing, `.` or `..` would be left.
+    let empty = name.trim_matches(['.', ' ']).is_empty();
+    (!empty && !name.contains(char::is_control) && !is_git_dir(name)).then(|| name.to_owned())
+}
+
+/// Whether a folder `name` is the Git directory of the folder around it, on whichever system its disk is of: Windows' takes
+/// no notice of case, of dots and spaces at the end and of what follows a colon, and knows `.git` as `git~1` too.
+#[must_use]
+pub fn is_git_dir(name: &str) -> bool {
+    let name = name.split(':').next().unwrap_or(name);
+    let name = name.trim_end_matches(['.', ' ']).to_ascii_lowercase();
+    let short = |number: &str| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit());
+    name == ".git" || name.strip_prefix("git~").is_some_and(short)
 }
 
 /// `path` as a URL has it: what a browser would write as `%20` is written so, what is written so stays.
@@ -470,6 +483,19 @@ mod tests {
             ("https://h.example/a/my%20zoo", "https://h.example/a/my%20zoo", "my zoo"),
             ("https://h.example/a/100%", "https://h.example/a/100%25", "100%"),
             (
+                "https://h.example/a/zoo.git%20",
+                "https://h.example/a/zoo.git%20",
+                "zoo",
+            ),
+            // Not Git's own directory, though it looks like it.
+            ("https://h.example/a/.gitea", "https://h.example/a/.gitea", ".gitea"),
+            ("https://h.example/a/git~", "https://h.example/a/git~", "git~"),
+            (
+                "https://h.example/a/x.git.git",
+                "https://h.example/a/x.git.git",
+                "x.git",
+            ),
+            (
                 "git@h.example:a/Prüf stand.git",
                 "git@h.example:a/Prüf stand.git",
                 "Prüf stand",
@@ -555,6 +581,36 @@ mod tests {
             "git clone ../zoo",
             "git clone -uevil https://github.com/o/zoo",
             "git clone --upload-pack=evil x",
+            // What a checkout would be the Git directory of the folder around it with, or that folder itself.
+            "http://h.example/o/.git%20",
+            "http://h.example/o/.git%20/",
+            "http://h.example/o/.git%09",
+            "http://h.example/o/%2egit%2e",
+            "http://h.example/o/%2egit%20.",
+            "http://h.example/o/.%67it%20",
+            "http://h.example/o/.git.git",
+            "http://h.example/o/.git%20.git",
+            "http://h.example/o/.GIT",
+            "http://h.example/o/.Git.git",
+            "http://h.example/o/x%5c.git%20",
+            "http://h.example/o/x%2f.git%20",
+            "http://h.example/o/.git::$INDEX_ALLOCATION",
+            "http://h.example/o/.git%3aconfig",
+            "http://h.example/o/git~1",
+            "http://h.example/o/GIT~1%20.git",
+            "http://h.example/o/%2e%2e",
+            "http://h.example/o/%2e%2e%20",
+            "http://h.example/o/..%20.git",
+            "http://h.example/o/...git",
+            "http://h.example/o/%2e%2e%2f",
+            "http://h.example/o/%2e%2e%5c",
+            "http://h.example/o/.%20.",
+            "http://h.example/o/%20",
+            "github.com/o/.git%20",
+            "https://github.com/o/%2e%2e",
+            "git@h.example:o/.git /",
+            "git@h.example:o/.git. ",
+            "ssh://git@h.example/o/.git%20",
         ] {
             assert_eq!(parse(text), Parsed::Refused(Refusal::NoRepository), "{text}");
         }
@@ -573,6 +629,7 @@ mod tests {
             "ada:hunter2@github.com/o/zoo",
             "ada:hunter2@h.example:o/zoo",
             "ghp_abcdefgh@github.com:o/zoo",
+            "ssh://ghp_abcdefgh@github.com/o/zoo",
             "ada@h.example:hunter2@h.example/zoo",
             "git clone https://ada:hunter2@github.com/o/zoo",
         ] {
@@ -583,6 +640,9 @@ mod tests {
         for text in [
             "https://o365-team@dev.azure.com/a/_git/zoo",
             "https://mojangplsfix_and_friends@h.example/zoo",
+            // The account of an SSH address, as AWS CodeCommit has them.
+            "ssh://APKAEIBAERJR2EXAMPLE@git-codecommit.us-east-2.amazonaws.com/v1/repos/MyDemoRepo",
+            "APKAEIBAERJR2EXAMPLE@h.example:zoo",
         ] {
             found(text);
         }

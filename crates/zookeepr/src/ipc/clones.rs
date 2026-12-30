@@ -97,6 +97,14 @@ fn taken(target: &str) -> ErrorBody {
     .with_detail(FOLDER)
 }
 
+/// What is cloned to `path` would be the configuration of a repository.
+fn in_git_dir(path: &str) -> ErrorBody {
+    ErrorBody::bad_request(format!(
+        "{path} is in the Git directory of a repository. Choose another folder."
+    ))
+    .with_detail(FOLDER)
+}
+
 /// The address of `text`; what is none is refused without repeating it.
 fn read(text: &str) -> Result<Address, ErrorBody> {
     match parse(text) {
@@ -112,6 +120,9 @@ fn cannot(address: &Address, path: &str, err: &std::io::Error) -> ErrorBody {
     tracing::warn!(%err, "a clone cannot use its folder");
     if err.kind() == std::io::ErrorKind::StorageFull {
         return failure::error(Why::DiskFull, address);
+    }
+    if err.kind() == std::io::ErrorKind::InvalidInput {
+        return in_git_dir(path);
     }
     ErrorBody::new(
         ErrorCode::GitFailed,
@@ -361,6 +372,9 @@ fn placed(shared: &Shared, address: &Address, first: &str) -> Result<ClonePlanne
     let (path, exists) = target::free(first, |path| look(shared, style, address, path)).ok_or_else(|| {
         ErrorBody::new(ErrorCode::PathExists, format!("There is no free name like {first}.")).with_detail(FOLDER)
     })?;
+    if !exists && sys::in_git_dir(Path::new(first)) {
+        return Err(in_git_dir(first));
+    }
     Ok(ClonePlanned {
         address: address.url.clone(),
         name: address.name.clone(),
@@ -529,7 +543,7 @@ fn attempt(
     }
     let work = Path::new(&entry.work).to_owned();
     let own_ssh = has_own_ssh(shared, &env, address, &work)?;
-    let checkout = work.join(target::folder_name(style(shared)?, &address.name));
+    let checkout = work.join(journal::CHECKOUT);
     let request = git::clone_request(address, &checkout.to_string_lossy(), own_ssh);
 
     let clones = &shared.projects.clones;
@@ -617,7 +631,7 @@ fn has_own_ssh(
     address: &Address,
     work: &Path,
 ) -> Result<bool, ErrorBody> {
-    let dir = work.join("probe");
+    let dir = work.join(journal::PROBE);
     let dir = dir.to_string_lossy();
     let run = |req| shared.git.search().run(req, exec::run_first);
     match run(git::probe_request(&dir)) {
