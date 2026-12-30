@@ -3584,6 +3584,9 @@ From the user: "File Viewer should be able to show: Markdown rendered and SVGs r
   - **A panic while it is laid out or drawn ends there** (`ui/guard.rs`, called once around the page and once around each painter): from the
     next frame on the file is its code, a log its plain lines, with `Shown as code: it cannot be laid out` over it. Where the code is what
     failed there is a line and no file. It stays so until the file is another.
+  - **So does one on a background thread** (round 2 of that review): whatever reads, colours or tables a file, or decodes, draws or pages a
+    picture, is started by one function (`aside`). An uncaught panic there ends the app; on Windows it would leave a callback of the system.
+    The file is then its code without colours, or a line that says it cannot be read or shown, and its next version is read as ever.
   - **A frame costs what is in sight.** Whatever is laid out as a whole has a bound: a paragraph and a piece of code are cut, a row of a table has
     64 KB and a diagram 5,000 lines, past which it is code. Marks (code, keys, links, matches, the selection) are looked up, never
     gone through once for each other. The UI suite counts that work for the worst files known and draws random ones; it measures no time.
@@ -4077,3 +4080,14 @@ files were checked first; the review after it asked for the rest of the core.
   goes to a share itself starts its next terminal in the last folder on this computer.
 - **What the user names himself is his**: a project, an icon or a prompt file on a share works by its own path. An icon or a prompt file behind a link to a share does not, his own link too: whose it is cannot be told.
 - **Not covered**: what git, an agent or another program does with the repository by itself, and what the app opens on this computer, such as an icon that became a link after it was chosen.
+
+## What he wrote and what he takes stay as he meant them (agent, 2026-12-30)
+
+The second round of the review of alpha 8 found words lost and files left behind on the page of the changes.
+
+- **Text of a comment that is not saved is dropped by no limit**, neither in an open box nor `Not saved`, for as long as the app runs. The files of eight worktrees are kept beside the current one; one with such text is kept beyond that, and
+  also while its environment does not list it.
+- **An answer nobody waits for is asked again.** Opening unchanged lines puts the question about that file first; the files of the comparison it overtook are asked for after it. A seeded walk over the state of the page, with answers that
+  cross, fail and get lost, holds that every file ends up as it is on disk.
+- **A last line that differs in its newline alone is one line for `+` and `−` too.** git has it as removed and as added, all removed lines first, so that a line taken alone landed behind it in the index and not before it, and one of several
+  lines with the same text could be taken for it. The lines around it are now put in the order of the view first; its newline is a change of its own.

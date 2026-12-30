@@ -10,6 +10,7 @@ use zookeepr_proto::files::ChangeId;
 
 use super::pictures::{Pictures, Source, Want};
 use crate::ui::animation::{self, Moving};
+use crate::ui::guard::aside;
 use crate::ui::markdown::Shown;
 use crate::ui::picture;
 use crate::vm::files::ask::{Ask, Call};
@@ -27,6 +28,9 @@ pub(super) const AWAY_MAX: usize = 8;
 
 mod drawn;
 mod paper;
+
+/// Why nothing but the code of a file is shown whose reader failed.
+const CANNOT_READ: &str = "it cannot be read";
 
 const UNSENT: &str = "Not sent: the core stopped before the agent was done. Send it again.";
 
@@ -187,7 +191,6 @@ impl Hub {
                 left.rest();
                 left.leave(now);
                 self.away.insert(0, (was, left));
-                self.away.truncate(AWAY_MAX);
             }
             if let Some(place) = &place {
                 let away = self.away.iter().position(|(away, _)| away == place);
@@ -197,6 +200,8 @@ impl Hub {
                 };
                 self.kept = self.files.kept();
             }
+            // Not before: the one he comes back to may be the oldest.
+            self.forget_oldest();
             self.place = place;
             self.files.set_as_code(&self.drawn.as_code);
             cx.notify();
@@ -226,13 +231,23 @@ impl Hub {
         };
         act(&mut files, self.now(cx));
         self.away.insert(0, (place, files));
-        self.away.truncate(AWAY_MAX);
+        self.forget_oldest();
     }
 
-    /// Environment `env` is gone, or worktrees of it that `listed` does not know.
+    /// Of the worktrees left the [`AWAY_MAX`] last stay, and every one with words of his that are nowhere else.
+    fn forget_oldest(&mut self) {
+        let mut at = 0;
+        self.away.retain(|(_, files)| {
+            at += 1;
+            at <= AWAY_MAX || files.comments.has_unsaved()
+        });
+    }
+
+    /// Environment `env` is gone, or worktrees of it that `listed` does not know. One may be listed again, so what he wrote
+    /// there and did not save stays.
     pub fn forget(&mut self, env: &str, listed: impl Fn(&str) -> bool) {
         self.away
-            .retain(|(place, _)| place.env != env || listed(&place.worktree));
+            .retain(|(place, files)| place.env != env || listed(&place.worktree) || files.comments.has_unsaved());
     }
 
     /// The core of `env` is gone. A message that waited there for the end of an agent's turn went with it, which he has to
@@ -295,13 +310,10 @@ impl Hub {
             )
         {
             cx.spawn(async move |hub, cx| {
-                let (ask, reply) = cx
-                    .background_executor()
-                    .spawn(async move {
-                        let reply = Reply::of(&ask, answer);
-                        (ask, reply)
-                    })
-                    .await;
+                let ask = Arc::new(ask);
+                let of = Arc::clone(&ask);
+                let reply = aside(cx.background_executor(), "answer", move || Reply::of(&of, answer)).await;
+                let reply = reply.unwrap_or_else(|| Err(CANNOT_READ.to_owned()));
                 let _ = hub.update(cx, |hub, cx| hub.heard(&env, &ask, reply, cx));
             })
             .detach();
@@ -409,10 +421,9 @@ impl Hub {
         let place = self.place.clone();
         cx.spawn(async move |hub, cx| {
             let of = Arc::clone(&doc);
-            let dress = cx
-                .background_executor()
-                .spawn(async move { Dress::of(&path, &of) })
-                .await;
+            let dress = aside(cx.background_executor(), "colours", move || Dress::of(&path, &of)).await;
+            // Without colours, and not asked for again.
+            let dress = dress.unwrap_or_default();
             let _ = hub.update(cx, |hub, cx| {
                 if hub.place == place {
                     hub.files.dressed(&page, &key, &doc, dress);
@@ -442,10 +453,8 @@ impl Hub {
         self.decoding = true;
         cx.spawn(async move |hub, cx| {
             let of = Arc::clone(&data);
-            let decoded = cx
-                .background_executor()
-                .spawn(async move { picture::decode(&of).map(|image| (image, animation::moves(&of))) })
-                .await;
+            let decode = move || picture::decode(&of).map(|image| (image, animation::moves(&of)));
+            let decoded = aside(cx.background_executor(), "picture", decode).await.flatten();
             let _ = hub.update(cx, |hub, cx| {
                 hub.decoding = false;
                 if let Some((now, shown)) = &mut hub.picture

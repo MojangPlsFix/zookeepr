@@ -194,8 +194,9 @@ impl Hub {
                 paper.busy = true;
                 cx.spawn(async move |hub, cx| {
                     let of = Arc::clone(&data);
-                    let open = async move { Reader::open(&of, |end| stop.started(end)) };
-                    let opened = cx.background_executor().spawn(open).await;
+                    let open = move || Reader::open(&of, |end| stop.started(end));
+                    let opened = aside(cx.background_executor(), "pages", open).await;
+                    let opened = opened.unwrap_or_else(|| Err(crate::svg_sys::FAILED.to_owned()));
                     let _ = hub.update(cx, |hub, cx| {
                         let (reader, sizes) = match opened {
                             Ok((reader, sizes)) => (Some(reader), Ok(sizes)),
@@ -219,14 +220,15 @@ impl Hub {
                 };
                 paper.busy = true;
                 cx.spawn(async move |hub, cx| {
-                    let draw = async move {
+                    let draw = move || {
                         let drawn = reader.draw(page as u32, width);
                         let gone = drawn.as_ref().is_err_and(|failure| failure.gone);
                         let image = drawn.map_err(|failure| failure.why).and_then(image);
                         // One that ended is waited for here.
                         ((!gone).then_some(reader), image)
                     };
-                    let (reader, image) = cx.background_executor().spawn(draw).await;
+                    let drawn = aside(cx.background_executor(), "page", draw).await;
+                    let (reader, image) = drawn.unwrap_or_else(|| (None, Err(crate::svg_sys::FAILED.to_owned())));
                     let _ = hub.update(cx, |hub, cx| hub.drawn_paper(turn, reader, page, width, image, cx));
                 })
                 .detach();

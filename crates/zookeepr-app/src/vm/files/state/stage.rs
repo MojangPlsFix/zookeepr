@@ -51,9 +51,12 @@ impl Files {
     /// Opens the unchanged lines around the changes of file `block` of the comparison further.
     pub fn widen(&mut self, block: usize) {
         if self.changes.widen(block) {
-            // The next question is about it, whatever is on its way.
-            self.comparing = None;
+            // The next question is about it, whatever is on its way: that is not heard, and is asked again after this one.
+            let unheard = self.comparing.take();
             self.pump();
+            if let Some(serial) = unheard {
+                self.changes.unheard(serial);
+            }
         }
     }
 }

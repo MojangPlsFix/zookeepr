@@ -139,37 +139,62 @@ fn changed(shown: &[u8]) -> (HashSet<u32>, HashSet<u32>) {
     (removed, added)
 }
 
-/// The removed and the added line of `lines` that differ in the newline at the file's end alone: a view that ignores
+/// The removed and the added line of `hunk` that differ in the newline at the file's end alone: a view that ignores
 /// line endings shows them as one unchanged line, and nothing stands in another place for it. The line without the
-/// newline is the last of its side; a line with the same text elsewhere in the hunk has one.
-fn newline_alone(lines: &[Line<'_>]) -> [Option<usize>; 2] {
-    let pair = lines
-        .iter()
-        .enumerate()
-        .filter(|(_, line)| line.bare && line.tag != b' ')
-        .find_map(|(at, bare)| {
-            let other = lines
-                .iter()
-                .position(|line| line.tag != bare.tag && line.tag != b' ' && !line.bare && line.text == bare.text)?;
-            Some((at, other))
-        });
-    [pair.map(|pair| pair.0), pair.map(|pair| pair.1)]
+/// newline is the last of its side; of the lines with the same text on the other side it is one that `shown`, that view,
+/// has no change in. The two come to stand beside each other, with the lines around them that the view has around the one: git
+/// has all removed lines before all added ones, and a line taken alone would land behind it.
+fn newline_alone(hunk: &mut Hunk<'_>, shown: &(HashSet<u32>, HashSet<u32>)) -> Option<[usize; 2]> {
+    let (mut old, mut new) = (hunk.old_start, hunk.new_start);
+    let mut unseen = Vec::new();
+    for (at, line) in hunk.lines.iter().enumerate() {
+        let seen = match line.tag {
+            b'-' => shown.0.contains(&old),
+            b'+' => shown.1.contains(&new),
+            _ => true,
+        };
+        if !seen {
+            unseen.push((at, line));
+        }
+        old += u32::from(line.tag != b'+');
+        new += u32::from(line.tag != b'-');
+    }
+    let &(at, bare) = unseen.iter().find(|(_, line)| line.bare)?;
+    let bare_tag = bare.tag;
+    let same = |(_, line): &&(usize, &Line<'_>)| line.tag != bare.tag && line.text == bare.text;
+    let &(other, _) = unseen.iter().rfind(same)?;
+    let (first, last) = (at.min(other), at.max(other));
+    if hunk.lines[first..last].iter().any(|line| line.tag == b' ') {
+        return Some([at, other]);
+    }
+    // Before the first of the two are removed lines alone, and no unchanged one follows the last line of a side.
+    let mut run: Vec<_> = (first..).zip(hunk.lines[first..].iter().copied()).collect();
+    run.sort_by_key(|(place, line)| {
+        let own = if line.tag == bare_tag { at } else { other };
+        // Before the two, one of them, behind them.
+        place.cmp(&own)
+    });
+    let two = first + run.iter().position(|(place, _)| [at, other].contains(place))?;
+    for (to, (_, line)) in hunk.lines[first..].iter_mut().zip(run) {
+        *to = line;
+    }
+    Some([two, two + 1])
 }
 
 /// The lines of `hunk` as the patch has them for `way`, and whether one of them changes anything. A removed or added
 /// line must be one `shown` has too, once the hunk is touched.
 fn choose<'a>(
-    hunk: &Hunk<'a>,
+    hunk: &mut Hunk<'a>,
     blocks: &[Block],
     way: Way,
     shown: &(HashSet<u32>, HashSet<u32>),
 ) -> Result<Option<Vec<Line<'a>>>, Refused> {
     let (mut old, mut new) = (hunk.old_start, hunk.new_start);
     let (mut lines, mut chosen, mut hidden) = (Vec::with_capacity(hunk.lines.len()), false, false);
-    let same = newline_alone(&hunk.lines);
+    let same = newline_alone(hunk, shown);
     for (at, &line) in hunk.lines.iter().enumerate() {
         let context = Line { tag: b' ', ..line };
-        let ends = same.contains(&Some(at));
+        let ends = same.is_some_and(|same| same.contains(&at));
         match line.tag {
             b'-' => {
                 hidden |= !ends && !shown.0.contains(&old);
@@ -280,12 +305,13 @@ fn push_line(patch: &mut Vec<u8>, parts: &[&[u8]]) {
 /// # Errors
 /// [`Refused`].
 pub fn build(truth: &[u8], shown: &[u8], blocks: &[Block], way: Way) -> Result<Vec<u8>, Refused> {
-    let file = read(truth)?;
+    let mut file = read(truth)?;
     let shown = changed(shown);
     let mut hunks = Vec::new();
-    for hunk in &file.hunks {
+    let mut all = std::mem::take(&mut file.hunks);
+    for hunk in &mut all {
         if let Some(lines) = choose(hunk, blocks, way, &shown)? {
-            hunks.push((hunk, settle_ends(lines)));
+            hunks.push((&*hunk, settle_ends(lines)));
         }
     }
     if hunks.is_empty() {
@@ -379,6 +405,55 @@ mod tests {
 
     const TWO: &str = "diff --git a/f b/f\nindex 1..2 100644\n--- a/f\n+++ b/f\n@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n\
                        @@ -10,2 +10,3 @@\n j\n+k\n l\n";
+
+    /// The last line lost its newline: the lines beside it go in before it or behind it, as they stand in the view, also when
+    /// others read the same.
+    #[test]
+    fn a_last_line_without_its_newline_keeps_its_place() {
+        let head = "diff --git a/f b/f\n--- a/f\n+++ b/f\n";
+        let truth = format!("{head}@@ -1,5 +1,4 @@\n a\n-}}\n-b\n-}}\n-c\n+x\n+y\n+}}\n\\ No newline at end of file\n");
+        let shown = format!("{head}@@ -1,5 +1,4 @@\n a\n-}}\n-b\n+x\n+y\n }}\n-c\n");
+        let made = |block: Block, way: Way| {
+            let patch = build(truth.as_bytes(), shown.as_bytes(), &[block], way).unwrap();
+            let patch = String::from_utf8(patch).unwrap();
+            patch.strip_prefix(head).unwrap().to_owned()
+        };
+        assert_eq!(
+            made(block(None, Some((2, 3))), Way::Stage),
+            "@@ -1,5 +1,7 @@\n a\n }\n b\n+x\n+y\n }\n c\n"
+        );
+        assert_eq!(
+            made(block(Some((5, 5)), None), Way::Stage),
+            "@@ -1,5 +1,4 @@\n a\n }\n b\n }\n-c\n"
+        );
+        assert_eq!(
+            made(block(Some((3, 3)), None), Way::Unstage),
+            "@@ -1,5 +1,4 @@\n a\n-b\n x\n y\n }\n\\ No newline at end of file\n"
+        );
+        // The last line of before got its newline, and one like it is new behind it.
+        let grown = format!("{head}@@ -1,2 +1,4 @@\n a\n-}}\n\\ No newline at end of file\n+}}\n+b\n+}}\n");
+        let shown = format!("{head}@@ -1,2 +1,4 @@\n a\n }}\n+b\n+}}\n");
+        let patch = build(
+            grown.as_bytes(),
+            shown.as_bytes(),
+            &[block(None, Some((3, 3)))],
+            Way::Unstage,
+        );
+        assert_eq!(
+            String::from_utf8(patch.unwrap()).unwrap(),
+            format!("{head}@@ -1,3 +1,4 @@\n a\n }}\n+b\n }}\n")
+        );
+        // Lines that did not change are between the two: they stay where they are.
+        let apart = "--- a/f\n+++ b/f\n@@ -1,3 +1,3 @@\n-z\n-y\n m\n+z\n\\ No newline at end of file\n";
+        let seen = "--- a/f\n+++ b/f\n@@ -1,3 +1,3 @@\n-y\n";
+        let patch = build(
+            apart.as_bytes(),
+            seen.as_bytes(),
+            &[block(Some((2, 2)), None)],
+            Way::Stage,
+        );
+        assert!(patch.is_err(), "the view and git do not agree");
+    }
 
     #[test]
     fn a_hunk_alone_and_its_place_after_the_others() {

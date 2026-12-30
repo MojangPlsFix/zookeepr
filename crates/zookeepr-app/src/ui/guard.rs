@@ -1,14 +1,50 @@
 //! A file on the page is anybody's: what its text does to the code that lays it out or draws it is no end of the app. The page
 //! calls that code through [`caught`]; whatever is on the way there and has to be put in order again goes on with the panic
-//! ([`masked`], [`held`]), as GPUI does neither.
+//! ([`masked`], [`held`]), as GPUI does neither. What reads or draws a file on another thread is started with [`aside`]: a panic
+//! there would end the app, on Windows from within a callback of the system.
 
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 
-use gpui::{App, Bounds, ContentMask, Context, Entity, Pixels, Window};
+use gpui::{App, BackgroundExecutor, Bounds, ContentMask, Context, Entity, Pixels, Task, Window};
 
 /// What `act` gives; `None` when it panicked, which the log has then.
 pub fn caught<R>(act: impl FnOnce() -> R) -> Option<R> {
     catch_unwind(AssertUnwindSafe(act)).ok()
+}
+
+/// What `read` makes of a file, on a background thread; `None` when it panicked, which the log has then. `what` it makes is for
+/// the UI harness, which has it break ([`fault`]).
+pub fn aside<R: Send + 'static>(
+    executor: &BackgroundExecutor,
+    what: &'static str,
+    read: impl FnOnce() -> R + Send + 'static,
+) -> Task<Option<R>> {
+    executor.spawn(async move {
+        caught(|| {
+            #[cfg(feature = "ui-test")]
+            fault::strike(what);
+            #[cfg(not(feature = "ui-test"))]
+            let _ = what;
+            read()
+        })
+    })
+}
+
+/// A reader that fails, for the UI harness, whose background threads are the test's own.
+#[cfg(feature = "ui-test")]
+pub mod fault {
+    use std::cell::Cell;
+
+    thread_local!(static BREAKS: Cell<Option<&'static str>> = const { Cell::new(None) });
+
+    pub(super) fn strike(what: &str) {
+        assert_ne!(BREAKS.get(), Some(what), "asked for by the test");
+    }
+
+    /// What [`super::aside`] makes breaks from now on.
+    pub fn set(what: Option<&'static str>) {
+        BREAKS.set(what);
+    }
 }
 
 /// Paints with `paint` what of it is in `bounds`. The mask would stay over the whole window after a panic.
