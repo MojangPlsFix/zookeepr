@@ -491,6 +491,7 @@ Each is a base scenario plus a delta. Counts, ids and values are those of the sc
 | AC-TERM-36 | Copied text has no line break where only the window's edge broke a line, also before a wide character that did not fit; a line the program ended keeps its own. | `c3-main` | interact | user 2026-12-29 | M5 |
 | AC-TERM-37 | The name of a file in the text, or a program's `file:` link, is a link (AC-TERM-14) once the core says that the file is in the terminal's worktree: from the shell's folder, then from the worktree's. `Ctrl`+click opens its page at the line that stands with it (`a.rs:12:5`, `a.rs(12,5)`, `#L12`, Python's `line 12`). The core is asked when the pointer rests, once for a text, and looks at no path outside the worktree. In a distro and on a server alike. | `c3-main` | interact, e2e, unit | AC-TERM-14, user 2026-12-29 | M5 |
 | AC-TERM-38 | A right click on a link opens a menu that says where it leads and has `Open link`, `Copy link` or `Open file`, `Copy path` (the whole path). Beside a link it does nothing; a program that has the mouse gets it, but for `Shift`. The menu waits for the core's answer about the text that was clicked, not for another's. | `c3-main` | interact, e2e, unit | AC-TERM-37, user 2026-12-29 | M5 |
+| AC-TERM-39 | On Windows a system caret, never shown, stands where the text cursor is, with its height, while the window has the keyboard and something takes text: the cell of the terminal's cursor, also of one that is hidden, or the cursor of a field. So the clipboard history (`Win+V`), the emoji panel (`Win+.`) and voice typing (`Win+H`) open there. It follows with the frame that moved the cursor, also to another tab, scale or display; there is none while nothing takes text or the keyboard is elsewhere. | `c3-main` | integration, manual | `crates/zookeepr-app/tests/caret_windows.rs`, `docs/ui/TEST-PLAN.md` (MAN-CARET), user 2026-12-30 | M5 |
 
 ### STAT · Status glyphs and animation
 
@@ -1268,3 +1269,5 @@ An action means what was seen (agent, 2026-12-30), no ID renumbered. New, append
 Both side panes move with what stands beside them (user, 2026-12-30), no ID renumbered. New, appended: AC-PANEL-64.
 
 No file ends the app or holds its window (review of alpha 8, 2026-12-30), no ID renumbered. Amended in place: AC-FILES-49, AC-FILES-60, AC-FILES-73.
+
+Windows finds the text cursor (user, 2026-12-30), no ID renumbered. New, appended: AC-TERM-39.

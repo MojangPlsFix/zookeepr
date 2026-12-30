@@ -324,6 +324,12 @@ name = "notify_window"
 path = "tests/notify_window.rs"
 required-features = ["gui", "int-tests"]
 
+# The system caret of the real window (AC-TERM-39), as another process sees it (needs `target/e2e/bin`).
+[[test]]
+name = "caret_windows"
+path = "tests/caret_windows.rs"
+required-features = ["gui", "int-tests"]
+
 # The Linux StatusNotifierItem (M1.U23) on a private `dbus-daemon --session` with a fake watcher.
 [[test]]
 name = "tray_dbus"
