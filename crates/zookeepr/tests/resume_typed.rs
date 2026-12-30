@@ -247,7 +247,10 @@ fn hand_typed_claude_checks_explicit_and_derived_transcripts() {
         inst.start_daemon_direct();
         TestApp::connect(&inst).set_up_agents();
         let dir = if case == "unknown" {
-            inst.path(&format!("src/{}", "a".repeat(195)))
+            // Longer than the 200 characters Claude Code keeps whole, and still one name for the disk (255), wherever
+            // the tests run.
+            let src = inst.path("src");
+            src.join("a".repeat(220 - src.as_os_str().len() - 1))
         } else {
             inst.path("src/w")
         };
