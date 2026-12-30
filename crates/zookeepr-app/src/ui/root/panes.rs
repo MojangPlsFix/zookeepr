@@ -12,6 +12,8 @@ use crate::vm::tabs::CAPTION_BUTTON_WIDTH;
 pub(super) struct Panes {
     pub(super) panel: Pane,
     pub(super) files: Pane,
+    /// The panel was toggled: what stands in the strip and the rail without it goes with the end of the way.
+    pub(super) toggled: bool,
     /// What they take in the frame being drawn, and of the last one until then.
     pub(super) sides: Sides,
     /// What stood beside them when a way began.
@@ -62,7 +64,6 @@ impl RootView {
     pub(super) fn move_panes(&mut self, window: &Window, cx: &mut Context<Self>) {
         let size = window.viewport_size();
         let (width, height, scale) = (f32::from(size.width), f32::from(size.height), window.scale_factor());
-        let label = self.panes.panel.moving();
         if self.panes.moving() {
             let worktree = self.projects.read(cx).tree().selected_id().map(str::to_owned);
             let beside = Beside {
@@ -82,8 +83,8 @@ impl RootView {
         if !self.panes.moving() {
             self.panes.beside = None;
         }
-        // The worktree's name goes from the strip with the end of the way.
-        if label && !self.panes.panel.moving() {
+        if self.panes.toggled && !self.panes.panel.moving() {
+            self.panes.toggled = false;
             self.panel_changed(cx);
         }
         self.panes.sides = Sides::of(
@@ -99,12 +100,14 @@ impl RootView {
         });
         self.files.page.update(cx, |page, _| page.hold = sides.hold);
         let strip = self.files_strip(cx);
-        let label = 1.0 - self.panes.panel.part();
+        // The worktree's name in the strip and the rail's search button.
+        let instead = 1.0 - self.panes.panel.part();
         if let Some(s) = &self.session {
             s.tabs.update(cx, |tabs, cx| {
                 tabs.set_files(strip, cx);
-                tabs.set_label_part(label, cx);
+                tabs.set_label_part(instead, cx);
             });
+            s.rail.update(cx, |rail, cx| rail.set_search_part(instead, cx));
             if let Some(view) = Self::shown_view(s) {
                 view.update(cx, |view, _| view.set_hold(sides.hold));
             }

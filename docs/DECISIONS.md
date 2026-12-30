@@ -4050,3 +4050,4 @@ and the sidebar of the files had no movement at all. Amends "Minimal slides" and
 - **A second press turns the pane round where it is.** A window that changes its size, another worktree or tab, and a press on a pane's edge end the way at once, as does a window too narrow for the pane.
 - **Where the window has room for only one of them** the sidebar goes as the panel comes, and comes as it goes, in step; that is one new size for the terminal too.
 - **In the strip the worktree's name grows as the panel goes**, and the button of the files goes from the sidebar's edge to its place beside the caption buttons, which stand still.
+- **In the rail the search button comes down from the top as the panel goes**, and the environments move along with it by the panel's own progress; before, they dropped at once. A click hits what is seen there in every frame.

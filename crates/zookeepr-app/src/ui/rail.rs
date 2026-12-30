@@ -111,6 +111,8 @@ fn letters(mark: Mark, ink: Color) -> gpui::Div {
 pub struct Rail {
     model: RailModel,
     focus: BTreeMap<Stop, FocusHandle>,
+    /// How much of the search button is in, 0 to 1: it comes as the panel goes, and what is below it moves along.
+    search_part: f32,
     /// The environment being dragged, and the place it would get.
     drag: Option<(String, usize)>,
 }
@@ -134,6 +136,7 @@ impl Rail {
         let mut rail = Rail {
             model,
             focus: BTreeMap::new(),
+            search_part: 1.0,
             drag: None,
         };
         rail.sync_focus_handles(cx);
@@ -159,6 +162,13 @@ impl Rail {
         if self.model.search != tooltip {
             self.model.search = tooltip;
             self.sync_focus_handles(cx);
+            cx.notify();
+        }
+    }
+
+    pub fn set_search_part(&mut self, part: f32, cx: &mut Context<Self>) {
+        if self.search_part != part {
+            self.search_part = part;
             cx.notify();
         }
     }
@@ -547,7 +557,17 @@ impl Render for Rail {
         // the update
         // (only while there is one), settings.
         let top = group()
-            .children(search.map(|search| group().pb(px(GROUP_SPACING)).child(search)))
+            .children(search.map(|search| {
+                // It comes down from under the rail's upper end, where it is cut.
+                let whole = group().absolute().bottom_0().pb(px(GROUP_SPACING)).child(search);
+                group()
+                    .relative()
+                    .flex_none()
+                    .w(px(BUTTON))
+                    .h(px((BUTTON + GROUP_SPACING) * self.search_part))
+                    .when(self.search_part < 1.0, |d| d.overflow_hidden())
+                    .child(whole)
+            }))
             .child(ui_id(
                 group()
                     .id("rail.envs")

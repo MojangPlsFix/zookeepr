@@ -245,6 +245,7 @@ impl RootView {
         self.cancel_section_drag(cx);
         self.ui.panel.visible = !self.ui.panel.visible;
         self.panes.panel.turn(self.ui.panel.visible, motion::moves(cx));
+        self.panes.toggled = true;
         self.changed(cx);
         self.panel_changed(cx);
         cx.notify();

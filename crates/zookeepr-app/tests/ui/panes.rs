@@ -14,6 +14,8 @@ const PANEL: &str = "sidebar.toggle";
 const FILES: &str = "files.toggle";
 /// A frame of a 60 Hz display.
 const FRAME: Duration = Duration::from_micros(16_667);
+/// How far the rail's environments go down for the search button: its height and the space of the rail's groups.
+const RAIL_STEP: f32 = 44.0;
 /// No frame moves anything by more than this part of the pane's width: the first step of the ease-out.
 const STEP: f32 = 0.17;
 
@@ -56,6 +58,8 @@ struct Seen {
     /// Where the first tab begins, and the button of the files ends, which a narrow strip has no room for.
     tabs: f32,
     button: Option<f32>,
+    /// The top of the rail's first environment, under the search button that is there without the panel.
+    envs: f32,
     grid: (u16, u16),
 }
 
@@ -76,6 +80,7 @@ fn seen(d: &mut Driver) -> Seen {
         strip: strip.x,
         tabs: edge("tabs.viewport").map_or(strip.x, |b| b.x),
         button: edge("tabs.files").map(|b| b.right()),
+        envs: shot.bounds_of("rail.envs").y,
         grid,
     }
 }
@@ -111,6 +116,13 @@ fn assert_smooth(frames: &[Seen], widths: (f32, f32), sizes: usize) {
         assert!(gap(frame.panel, frame.work.0) <= 1.01, "{at}: apart: {frame:?}");
         assert!(gap(frame.files, frame.work.1) <= 1.01, "{at}: apart: {frame:?}");
         assert_eq!(frame.strip, frame.work.0, "{at}");
+        // The rail goes as far as the panel has.
+        let gone = 1.0 - (frame.panel - 45.0).max(0.0) / widths.0;
+        let down = frame.envs - 4.0;
+        assert!(
+            (down - gone * RAIL_STEP).abs() <= 1.01,
+            "{at}: the rail is behind: {frame:?}"
+        );
     }
     for (at, two) in frames.windows(2).enumerate() {
         let (a, b) = (&two[0], &two[1]);
@@ -118,6 +130,7 @@ fn assert_smooth(frames: &[Seen], widths: (f32, f32), sizes: usize) {
             ("the panel", a.panel, b.panel, widths.0),
             ("what stands beside it", a.work.0, b.work.0, widths.0),
             ("the tabs", a.tabs, b.tabs, widths.0),
+            ("the rail", a.envs, b.envs, RAIL_STEP),
             ("the sidebar", a.files, b.files, widths.1),
             ("what stands left of it", a.work.1, b.work.1, widths.1),
             (
@@ -242,6 +255,74 @@ fn ac_panel_64_a_pane_turns_round_on_its_way() {
     );
 }
 
+/// AC-PANEL-64: while the rail moves a click reaches the environment that is seen under it, and the search button where that
+/// is seen, not where it will be.
+#[test]
+fn ac_panel_64_a_click_on_the_moving_rail_hits_what_is_seen() {
+    case(
+        "ac_panel_64_a_click_on_the_moving_rail_hits_what_is_seen",
+        Some("AC-PANEL-64"),
+        "s-files",
+        "interact",
+        || {
+            for (id, frames) in [("rail.env:native", 3), ("rail.search", 6)] {
+                let mut d = open("s-files", (1400.0, 800.0), true);
+                run(&mut d, PANEL);
+                seen(&mut d);
+                for _ in 0..frames {
+                    next(&mut d).expect("on its way");
+                }
+                let shot = d.layout_as_known();
+                let at = shot.bounds_of(id);
+                assert!(at.y != 4.0 && at.y != 4.0 + RAIL_STEP, "{id} is on its way: {at:?}");
+                // The upper edge of the environment, where the search button will be, and the lower one of that.
+                let y = if id == "rail.search" {
+                    at.bottom() - 3.0
+                } else {
+                    at.y + 2.0
+                };
+                d.click_still((at.center().0, y));
+                let root = root_of(&mut d);
+                let (env, search) = d.cx.update(|cx| {
+                    let root = root.read(cx);
+                    (root.selected_env().map(str::to_owned), root.palette().is_some())
+                });
+                let hit = if id == "rail.search" {
+                    search
+                } else {
+                    env.as_deref() == Some("native")
+                };
+                assert!(hit, "{id} at {at:?}: {env:?}, search {search}");
+            }
+        },
+    );
+}
+
+/// AC-PANEL-64: a panel whose way in ends early leaves nothing behind of what stands there without it.
+#[test]
+fn ac_panel_64_a_way_in_that_ends_early_leaves_no_button_behind() {
+    case(
+        "ac_panel_64_a_way_in_that_ends_early_leaves_no_button_behind",
+        Some("AC-PANEL-64"),
+        "s-files",
+        "interact",
+        || {
+            let mut d = open("s-files", (1400.0, 800.0), true);
+            at_once(&mut d, PANEL);
+            run(&mut d, PANEL);
+            seen(&mut d);
+            next(&mut d).expect("on its way");
+            let shot = d.layout_as_known();
+            assert!(shot.has_id("rail.search") && shot.has_id("tabs.worktree"));
+            let at = shot.bounds_of("files.resize").center();
+            d.hold_at(at);
+            d.release(at);
+            let shot = d.layout();
+            assert!(!shot.has_id("rail.search") && !shot.has_id("tabs.worktree"));
+        },
+    );
+}
+
 /// AC-PANEL-64: both at once, and the sidebar that goes because the panel takes its room.
 #[test]
 fn ac_panel_64_both_panes_move_together() {
@@ -320,6 +401,7 @@ fn other_things_end_the_way(action: &str) {
         }
         d.advance(Duration::from_secs(1));
         assert_eq!(seen(&mut d), end, "{action}, {what}");
+        assert_ne!(shot.has_id("rail.search"), shot.has_id("panel"), "{action}, {what}");
         // As it was, for the next one.
         resize_to(&mut d, (1400.0, 800.0));
         if what == "another worktree" {
