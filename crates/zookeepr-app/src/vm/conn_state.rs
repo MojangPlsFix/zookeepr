@@ -635,6 +635,15 @@ impl ConnState {
         }
     }
 
+    /// Whether nobody waits for the core at `now`: it is not tried by itself any more, or the window says that it does not run.
+    pub fn given_up(&self, now: u64) -> bool {
+        match self.phase {
+            Phase::NotDeployed | Phase::Refused { .. } => true,
+            Phase::Disconnected { since } => now.saturating_sub(since) >= FALLBACK_MS || self.retry_at(now).is_none(),
+            Phase::Starting | Phase::Connected => false,
+        }
+    }
+
     /// Frames are frozen and dimmed, and keystrokes are not sent (AC-STATE-08).
     pub fn frozen(&self) -> bool {
         matches!(self.phase, Phase::Disconnected { .. })

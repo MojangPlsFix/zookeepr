@@ -135,6 +135,8 @@ pub struct Comments {
     turned: HashMap<String, NoteState>,
     /// The comment gone to.
     current: Option<Item>,
+    /// No list is to be expected that tells whether a save arrived which the connection cut off.
+    untold: bool,
     /// Changes with everything that may change which comments stand where.
     revision: u64,
 }
@@ -467,6 +469,16 @@ impl Comments {
         self.revision += 1;
     }
 
+    pub(super) fn set_untold(&mut self, untold: bool) {
+        self.untold = untold;
+    }
+
+    /// Whether all of `writing` is on its way to the core, or goes there next, as far as is known.
+    pub fn is_saving(&self, writing: &Writing) -> bool {
+        let sent = writing.again || writing.sent.as_deref() == Some(writing.text.trim());
+        sent && !(writing.cut_off && self.untold)
+    }
+
     /// What was on its way is not answered any more.
     pub(super) fn dropped(&mut self) {
         for writing in &mut self.writings {
@@ -539,11 +551,6 @@ pub enum Now {
 }
 
 impl Writing {
-    /// All of it is on its way to the core, or goes there next.
-    pub fn is_saving(&self) -> bool {
-        !self.cut_off && (self.again || self.sent.as_deref() == Some(self.text.trim()))
-    }
-
     /// Where its lines are in `of`; `None` when those are not shown there.
     pub(super) fn now(&self, of: &Shown<'_>) -> Option<Now> {
         let Anchor {

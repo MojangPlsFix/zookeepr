@@ -209,6 +209,9 @@ impl Hub {
             self.files.set_as_code(&self.drawn.as_code);
             cx.notify();
         }
+        if self.files.is_gone() != status.gone {
+            cx.notify();
+        }
         self.files.set_status(status, now);
         self.files.set_live(live, now);
         self.settle(cx);
