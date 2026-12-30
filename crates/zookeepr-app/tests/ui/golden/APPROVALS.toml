@@ -468,3 +468,174 @@ sha256 = "5ad3d1898ad2eb8625309f3131ab5ab592a622ebe793c63b13a4fca4570acc30"
 approved_by = "user"
 date = "2026-12-28"
 decision = "user 2026-12-28 in the chat: shown page by page, all good; with the divider he asked for: ok then looks good; saved by the agent for him"
+
+[[approval]]
+scenario = "c3-collapsed"
+platform = "linux"
+scale = 1.0
+sha256 = "dc0068d3c27d674a06560f4c71cc0d1313e8b4156620a28444f1653d19feae57"
+approved_by = "user"
+date = "2026-12-30"
+decision = "alpha 8 look (user, 2026-12-30)"
+
+[[approval]]
+scenario = "c3-edit-custom-color"
+platform = "linux"
+scale = 1.0
+sha256 = "356b0e9506c0e0cdb2ee36f82cedc01bfd7e10e6b57e9e72cc3db951433946e6"
+approved_by = "user"
+date = "2026-12-30"
+decision = "alpha 8 look (user, 2026-12-30)"
+
+[[approval]]
+scenario = "c3-edit-custom-icon"
+platform = "linux"
+scale = 1.0
+sha256 = "bbc6b9d8ba62c941fed7b3ae1a6a7c38809ddea4e19c03fe1126b4bcaaf03fb7"
+approved_by = "user"
+date = "2026-12-30"
+decision = "alpha 8 look (user, 2026-12-30)"
+
+[[approval]]
+scenario = "c3-edit-project"
+platform = "linux"
+scale = 1.0
+sha256 = "a30c0fb516af0c8d578ef26a1497ef84647a5084986fa3997f31033cffde8275"
+approved_by = "user"
+date = "2026-12-30"
+decision = "alpha 8 look (user, 2026-12-30)"
+
+[[approval]]
+scenario = "c3-edit-worktree"
+platform = "linux"
+scale = 1.0
+sha256 = "7029630fd7afd3d95929230b683c8f8d55488e3485dc587ae23a12827a653393"
+approved_by = "user"
+date = "2026-12-30"
+decision = "alpha 8 look (user, 2026-12-30)"
+
+[[approval]]
+scenario = "c3-filter"
+platform = "linux"
+scale = 1.0
+sha256 = "c1aab64aa1d9726ab8fe0b035c187d6665e440b89ccfa7ee9f1dc4b21feb8fc5"
+approved_by = "user"
+date = "2026-12-30"
+decision = "alpha 8 look (user, 2026-12-30)"
+
+[[approval]]
+scenario = "c3-keyboard"
+platform = "linux"
+scale = 1.0
+sha256 = "8ea5a7c1dfb5b8621e666571cfa4bd57614a9873b1a43513398dc0a80903a82f"
+approved_by = "user"
+date = "2026-12-30"
+decision = "alpha 8 look (user, 2026-12-30)"
+
+[[approval]]
+scenario = "c3-main"
+platform = "linux"
+scale = 1.0
+sha256 = "82fef0bacbca9b5d5064f0605dc6859b170b5df92eaa830ae358d3a316c6fcc7"
+approved_by = "user"
+date = "2026-12-30"
+decision = "alpha 8 look (user, 2026-12-30)"
+
+[[approval]]
+scenario = "c3-rename"
+platform = "linux"
+scale = 1.0
+sha256 = "f2973657a67b31357e0147c4c23a1f3a62563d753a39eb0bc6059d352bc067d8"
+approved_by = "user"
+date = "2026-12-30"
+decision = "alpha 8 look (user, 2026-12-30)"
+
+[[approval]]
+scenario = "c3-usage"
+platform = "linux"
+scale = 1.0
+sha256 = "95222014f22a7dd767982875888ca149dc58f02072e3b0073abf2c137a3807eb"
+approved_by = "user"
+date = "2026-12-30"
+decision = "alpha 8 look (user, 2026-12-30)"
+
+[[approval]]
+scenario = "f3-confirm"
+platform = "linux"
+scale = 1.0
+sha256 = "16949da26b12f6c54c435421c3cf29a4c1c1349570b9aa2e3a2dfb2070bd1bea"
+approved_by = "user"
+date = "2026-12-30"
+decision = "alpha 8 look (user, 2026-12-30)"
+
+[[approval]]
+scenario = "f3-go-to-session"
+platform = "linux"
+scale = 1.0
+sha256 = "c09cbbf57d896261ff5657cd3f583a606327c6c71f9ab8896a441394df3862f1"
+approved_by = "user"
+date = "2026-12-30"
+decision = "alpha 8 look (user, 2026-12-30)"
+
+[[approval]]
+scenario = "f3-new-worktree"
+platform = "linux"
+scale = 1.0
+sha256 = "fe1abae7f13a44f26b068854c650f43bb61846f86896967e9d63d9060c3a9a38"
+approved_by = "user"
+date = "2026-12-30"
+decision = "alpha 8 look (user, 2026-12-30)"
+
+[[approval]]
+scenario = "f3-palette"
+platform = "linux"
+scale = 1.0
+sha256 = "b4c54edbfbf7db8d1b8e3543bdb249907273f26ecf3274db0612a20a02d701ed"
+approved_by = "user"
+date = "2026-12-30"
+decision = "alpha 8 look (user, 2026-12-30)"
+
+[[approval]]
+scenario = "f3-reuse"
+platform = "linux"
+scale = 1.0
+sha256 = "c9892c0a5119fa4f00a509697d6f05132562a95224a282a6b4133b100feeb542"
+approved_by = "user"
+date = "2026-12-30"
+decision = "alpha 8 look (user, 2026-12-30)"
+
+[[approval]]
+scenario = "s-changes-old-base"
+platform = "linux"
+scale = 1.0
+sha256 = "710710ea2092ca9b0f73bbb8e9a4e9fc53c9ff2f33adef32221cc76d36f73331"
+approved_by = "user"
+date = "2026-12-30"
+decision = "alpha 8 look (user, 2026-12-30)"
+
+[[approval]]
+scenario = "s-pinned"
+platform = "linux"
+scale = 1.0
+sha256 = "2f3e181d504477c884e63fbad7ae876afb0e32205b2d12997a72b56a69d5c131"
+approved_by = "user"
+date = "2026-12-30"
+decision = "alpha 8 look (user, 2026-12-30)"
+
+[[approval]]
+scenario = "s-tab-edges"
+platform = "linux"
+scale = 1.0
+sha256 = "a8bf95ec8a20300f7f5ee5fbaffc3bf05f6b1b5280bb0757532e6fc359ae1751"
+approved_by = "user"
+date = "2026-12-30"
+decision = "alpha 8 look (user, 2026-12-30)"
+
+[[approval]]
+scenario = "s-tab-edges-narrow"
+platform = "linux"
+scale = 1.0
+sha256 = "dbdbc7b154945ab24a89d825ad0ebec233719b4ba822c3adcefde3a7477d0533"
+approved_by = "user"
+date = "2026-12-30"
+decision = "alpha 8 look (user, 2026-12-30)"
