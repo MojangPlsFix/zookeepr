@@ -7,6 +7,7 @@ use zookeepr_proto::closed::TERMINAL_CLOSED;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::errors::ErrorsList;
 use zookeepr_proto::handshake::{PROTO, Persistence};
+use zookeepr_proto::json::Json as _;
 use zookeepr_proto::mgmt::{CORE_RESTART, CORE_STOP, CoreStatus};
 use zookeepr_proto::model::{ProjectView, Worktree};
 use zookeepr_proto::msg::{
@@ -14,9 +15,9 @@ use zookeepr_proto::msg::{
     TERMINAL_LIST, TerminalInfo, TerminalText,
 };
 use zookeepr_proto::terminal::{Detached, Located, TerminalFilePut};
-use zookeepr_proto::usage::USAGE_REFRESH;
+use zookeepr_proto::usage::{RefreshResult, USAGE_REFRESH};
 use zookeepr_proto::workspace::{PROJECT_LIST, WORKTREE_HIDE, WORKTREE_LIST};
-use zookeepr_proto::worktree::{WORKTREE_BRANCHES, WorktreeCreated, WorktreeRemoved};
+use zookeepr_proto::worktree::{Branches, WORKTREE_BRANCHES, WorktreeCreated, WorktreeRemoved};
 
 use super::clones;
 use super::features::{self, LINK_ENDED};
@@ -343,10 +344,7 @@ impl EnvConn {
         match pending {
             Pending::Subscribe => {
                 let mut updates = vec![Update::Subscribed, Update::Phase];
-                if let Some(core) = value
-                    .get("core")
-                    .and_then(|c| serde_json::from_value::<CoreEvent>(c.clone()).ok())
-                {
+                if let Some(core) = value.get("core").and_then(|c| CoreEvent::from_json(c.clone()).ok()) {
                     // The list that follows is the first one: nothing to read again.
                     self.apply_core(&core, false);
                     updates.extend(self.sessions_told(&core.updates));
@@ -370,9 +368,7 @@ impl EnvConn {
                 updates
             }
             Pending::CoreStatus => {
-                if let (Ok(status), Some(welcome)) =
-                    (serde_json::from_value::<CoreStatus>(value), self.welcome.as_mut())
-                {
+                if let (Ok(status), Some(welcome)) = (CoreStatus::from_json(value), self.welcome.as_mut()) {
                     Harness::describe(&status.harness_descriptors);
                     // Not its `safe_mode`: a `core` event newer than this reply may have come first.
                     welcome.harnesses = status.harnesses;
@@ -430,7 +426,7 @@ impl EnvConn {
                 updates
             }
             Pending::UsageRefresh => {
-                self.usage.answered(serde_json::from_value(value).ok());
+                self.usage.answered(RefreshResult::from_json(value).ok());
                 vec![Update::Usage]
             }
             Pending::PutFile { terminal } => {
@@ -517,7 +513,7 @@ impl EnvConn {
             Pending::ProjectAdd { .. } | Pending::Clone(_) => self.project_added(value),
             Pending::ClonePlan(question) => vec![self.clone_planned(question, Ok(value))],
             Pending::CloneEnd(asked) => self.clone_end(asked, Ok(value)),
-            Pending::Branches { project } => match serde_json::from_value(value) {
+            Pending::Branches { project } => match Branches::from_json(value) {
                 Ok(branches) => vec![Update::Branches { project, branches }],
                 Err(err) => {
                     tracing::error!(%err, "the answer to {WORKTREE_BRANCHES} cannot be read");
@@ -550,7 +546,7 @@ impl EnvConn {
                     message: e.to_string(),
                 }],
             },
-            Pending::WorktreeRemove(request) => match serde_json::from_value::<WorktreeRemoved>(value) {
+            Pending::WorktreeRemove(request) => match WorktreeRemoved::from_json(value) {
                 Ok(result) => {
                     self.worktrees.retain(|w| w.id.as_str() != request.id);
                     vec![Update::Projects, Update::WorktreeRemoved { request, result }]
@@ -564,7 +560,7 @@ impl EnvConn {
             Pending::Harness(call) => self.harness_answer(call, Ok(value)),
             Pending::Setup(call) => self.setup_answered(id, call, Ok(value)),
             Pending::Errors => {
-                let errors = serde_json::from_value::<ErrorsList>(value).unwrap_or_default().errors;
+                let errors = ErrorsList::from_json(value).unwrap_or_default().errors;
                 vec![Update::Errors(errors)]
             }
             Pending::ProjectRemove { id, name } | Pending::GroupRemove { id, name } => self.removed(id, name),

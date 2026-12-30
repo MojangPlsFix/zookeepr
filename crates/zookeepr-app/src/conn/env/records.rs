@@ -1,8 +1,8 @@
 //! Whose a record is: the environment's whose connection brought it, never the one it names. A core on a server calls
 //! itself `native`, and one that lies about it would have its paths taken for this computer's.
 
-use serde::de::DeserializeOwned;
 use serde_json::Value;
+use zookeepr_proto::json::Json;
 use zookeepr_proto::model::EnvId;
 
 use super::EnvConn;
@@ -54,17 +54,17 @@ fn far_image(record: &mut Value, env: &str, icons: bool) {
 
 impl EnvConn {
     /// The core's answer `value` as `T`.
-    pub(super) fn read<T: DeserializeOwned>(&self, value: Value) -> serde_json::Result<T> {
-        serde_json::from_value(owned(value, &self.spec.id, self.gives_icons()))
+    pub(super) fn read<T: Json>(&self, value: Value) -> serde_json::Result<T> {
+        T::from_json(owned(value, &self.spec.id, self.gives_icons()))
     }
 
     /// `value` as a `kind` record, `None` (logged once) when this build cannot read it.
-    pub(super) fn record<T: DeserializeOwned>(&mut self, kind: &str, value: Value) -> Option<T> {
+    pub(super) fn record<T: Json>(&mut self, kind: &str, value: Value) -> Option<T> {
         self.skipped.row(kind, owned(value, &self.spec.id, self.gives_icons()))
     }
 
     /// The readable `kind` records of a listed `value`; `None` when it is no list, so what is held stays.
-    pub(super) fn records<T: DeserializeOwned>(&mut self, kind: &str, value: Value) -> Option<Vec<T>> {
+    pub(super) fn records<T: Json>(&mut self, kind: &str, value: Value) -> Option<Vec<T>> {
         self.skipped.rows(kind, owned(value, &self.spec.id, self.gives_icons()))
     }
 }

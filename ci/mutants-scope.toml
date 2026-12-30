@@ -32,6 +32,7 @@ must_include = [
   "crates/zookeepr/src/cli/**/*.rs",
   "crates/zookeepr-app/src/vm/**/*.rs",
   "crates/zookeepr-app/src/applog.rs",    # app.log rotation, ZOOKEEPR_LOG filter, bridge line prefixing
+  "crates/zookeepr-app/src/raster.rs",     # which picture formats are read, and within which limits
   "crates/zookeepr-app/src/reveal_plan.rs", # what opens a folder in the file manager (explorer.exe, wslpath -w mapping, xdg-open)
   "crates/zookeepr-app/src/editor_plan.rs",  # which editor, and what it is told
   "crates/zookeepr-app/src/open_plan.rs",  # which program opens a file

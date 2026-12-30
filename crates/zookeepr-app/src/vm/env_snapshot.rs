@@ -13,8 +13,10 @@
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
-use serde::{Deserialize, Serialize};
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer, Serialize};
 use zookeepr_proto::ids::{ProjectId, WorktreeId};
+use zookeepr_proto::json::Json as _;
 use zookeepr_proto::layout::{ENVS_DIR, env_snapshot_file};
 use zookeepr_proto::model::{
     EnvId, EnvPath, Group, Icon, Project, ProjectKind, ProjectView, Style, Worktree, WorktreeMeta,
@@ -101,7 +103,16 @@ pub struct Content {
     /// The agent rows of the cross-environment AGENTS list (M3); written empty until agent terminals exist.
     pub agents: Vec<serde_json::Value>,
     /// The tabs in strip order, as `terminal.list` gave them, without the programs that run in them.
+    #[serde(deserialize_with = "terminals")]
     pub tabs: Vec<TerminalInfo>,
+}
+
+/// With the code that reads them from a core ([`Json`]), not a second one.
+fn terminals<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<TerminalInfo>, D::Error> {
+    let rows = Vec::<serde_json::Value>::deserialize(from)?.into_iter();
+    rows.map(TerminalInfo::from_json)
+        .collect::<Result<_, _>>()
+        .map_err(D::Error::custom)
 }
 
 /// A project as the snapshot keeps it: the stored record without git facts, its worktrees inline.

@@ -3001,6 +3001,9 @@ before Windows PCs as servers are released, together with what alpha 7 had alrea
 - **New budgets (user, 2026-12-27, "yes"):** the musl core 11 MB (was 10), the Linux app 42 (was 40), the Windows app 32 (was 25). Amends
   2026-12-18. With the sidebar and its comments in them the three have 9.98, 39.97 and 29.98 MB. Building the app's own crate for size too
   takes 3.3 MB off it, for 4 % more work per full redraw of a terminal: not done, speed comes first.
+- (agent, 2026-12-30) **One copy of what is generic**: pictures are decoded in one place of the app (`raster.rs`), the messages of a core
+  read in the protocol's crate (`json.rs`), which is built for size. Before, three crates each had every decoder and encoder of `image`.
+  OpenEXR, which only GPUI asks for, is no longer among what the file page shows; no browser shows it either.
 
 ## An agent typed by hand comes back with its options (agent, 2026-12-27)
 
