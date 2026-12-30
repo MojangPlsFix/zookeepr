@@ -105,6 +105,11 @@ impl Stack {
         self.keep(|_| false);
     }
 
+    /// Those that stand go; the answer to those that were asked about is still to come.
+    pub fn clear_standing(&mut self) {
+        self.keep(|_| false);
+    }
+
     fn keep(&mut self, stays: impl Fn(&Notice) -> bool) -> bool {
         let before = self.notices.len();
         self.notices.retain(stays);
@@ -153,7 +158,8 @@ impl Stack {
         }
     }
 
-    fn count(&mut self, now_ms: u64) {
+    /// The time until `now_ms` has passed for those that stand, by what was known until now.
+    pub fn count(&mut self, now_ms: u64) {
         let passed = now_ms.saturating_sub(self.counted_ms);
         self.counted_ms = now_ms;
         if !self.away && !self.pointed && !self.hidden {

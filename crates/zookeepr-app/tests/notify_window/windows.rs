@@ -18,6 +18,8 @@ use zookeepr_testkit::sys_windows::top_windows;
 
 use crate::Rect;
 
+/// `WM_MOUSELEAVE`, which windows-sys has among the controls.
+const WM_MOUSELEAVE: u32 = 0x02A3;
 /// GPUI's top-level window class.
 const WINDOW_CLASS: &str = "Zed::Window";
 const EMPTY: RECT = RECT {
@@ -152,6 +154,16 @@ impl Screen {
             // SAFETY: posting a mouse message to a window of the app.
             let posted = unsafe { PostMessageW(window, message, held, at) };
             assert_ne!(posted, 0, "post a click");
+        }
+    }
+
+    /// The pointer comes to `window` and leaves it before it is drawn again.
+    pub fn cross(&self, window: HWND) {
+        let at = 20 << 16 | 20;
+        for (message, at) in [(WM_MOUSEMOVE, at), (WM_MOUSELEAVE, 0)] {
+            // SAFETY: posting a mouse message to a window of the app.
+            let posted = unsafe { PostMessageW(window, message, 0, at) };
+            assert_ne!(posted, 0, "post a move");
         }
     }
 

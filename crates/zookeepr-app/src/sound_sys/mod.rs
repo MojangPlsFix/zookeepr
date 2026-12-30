@@ -80,6 +80,10 @@ pub fn free() -> bool {
 /// Whether nobody sits at the computer: its screen is locked, or nothing was typed or moved for
 /// [`crate::vm::notices::AWAY_MS`]. Blocking, as [`free`].
 pub fn away() -> bool {
+    #[cfg(feature = "test-hooks")]
+    if std::env::var_os(TEST_DESKTOP).is_some() {
+        return false;
+    }
     platform::away()
 }
 

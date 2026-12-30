@@ -311,7 +311,7 @@ All exist only with the cargo feature `test-hooks`, which release builds never e
 | `ZOOKEEPR_TEST_BOOT_ID_FILE` | §2.8 | E2E-05, INT-08 |
 | `ZOOKEEPR_TEST_BUILD=<ver+hash>`: overrides the reported build and the versioned-dir name, so an "old core" can run without an old binary | E2E-06 |
 | `ZOOKEEPR_TEST_HOLD=<point>` + wire `test.release {point}`: holds a named step open (`worktree.create`, `worktree.remove.wait_exit`, `usage.fetch`, `usage.after_provider`, `resume.spawn`, `serve.signals`; a made reply before it is queued: `terminal.list`, `project.list`, `terminal.new`, `agent.spawn`, `agent.session_ready`, `agent.session_update`, `project.add`, `worktree.hide`, `op.done`). The acceptance files call this "hold-open" | E2E-06, E2E-07, INT-04 |
-| `ZOOKEEPR_TEST_DESKTOP=free` (app): zookeepr shows its own notifications whatever the system says of a moment to disturb the user; the hidden desktop of `ci/win.sh run` says that it is busy | `tests/notify_window.rs` |
+| `ZOOKEEPR_TEST_DESKTOP=free` (app): zookeepr shows its own notifications whatever the system says of a moment to disturb the user, and he counts as there; the hidden desktop of `ci/win.sh run` says that it is busy | `tests/notify_window.rs` |
 | `ZOOKEEPR_TEST_POINTER=<file>` (app): where the pointer is (`x y`), with no window in front; the hidden desktop has neither | `tests/notify_window.rs` on Windows |
 | `ZOOKEEPR_TEST_CONPTY=inbox`: forces the inbox-ConPTY path | E2E-13 |
 | `ZOOKEEPR_TEST_JOB=<name>` (Windows): after its own breakaway and membership check, the daemon joins the named test job, so cleanup can kill the whole tree | §2.13 |

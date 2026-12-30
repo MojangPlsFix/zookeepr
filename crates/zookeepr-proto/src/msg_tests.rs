@@ -167,6 +167,7 @@ fn terminal_shapes() {
         sessions: 0,
         command: None,
         pinned: false,
+        quiet: false,
         style: Default::default(),
     };
     let value = json!({"id":"t_00000001","title":"sh","env":"native","cwd":"/tmp","worktree":"/w/app",
@@ -240,6 +241,7 @@ fn terminal_info_worktree_round_trips_and_defaults_when_absent() {
         sessions: 0,
         command: None,
         pinned: false,
+        quiet: false,
         style: Default::default(),
     };
     let event = EventBody::Upsert {

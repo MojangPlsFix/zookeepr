@@ -192,3 +192,21 @@ fn the_window_stands_in_the_corner_and_never_has_the_focus() {
     click_until("the window to go", first, &|| screen.notices(pid).is_none());
     screen.assert_gone(window);
 }
+
+/// AC-NOTIF-28: a pointer that only crosses a notification does not hold it.
+#[cfg(windows)]
+#[test]
+fn a_pointer_that_crosses_it_does_not_hold_it() {
+    // The last to go: it looks for what is left running.
+    let inst = Instance::builder().build();
+    let screen = Screen::start().expect("a desktop");
+    let run = Run::start(&inst, &screen);
+    let pid = run.app.0.id();
+    run.say(1);
+    let window = wait_for("the window", PATIENCE, || screen.notices(pid));
+    screen.cross(window);
+    let soon = Duration::from_millis(LIFE_MS) + Duration::from_secs(4);
+    wait_for("the end of its time", soon, || {
+        screen.notices(pid).is_none().then_some(())
+    });
+}

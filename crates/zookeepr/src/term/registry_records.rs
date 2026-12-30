@@ -144,6 +144,7 @@ pub(super) fn record(id: &TerminalId, info: &Info, facts: &Facts) -> TerminalInf
         held: info.held.clone(),
         command: info.command,
         pinned: info.pinned,
+        quiet: info.marks.quiet,
         style: info.style.clone(),
     }
 }
@@ -185,6 +186,7 @@ pub(super) fn dormant(rec: &TerminalRec, facts: &Facts) -> TerminalInfo {
         held: Vec::new(),
         command: None,
         pinned: rec.pinned,
+        quiet: rec.quiet,
         style: rec.style.clone(),
     }
 }

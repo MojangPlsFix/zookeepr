@@ -249,6 +249,7 @@ impl Notices {
             Place::Open(window, _) => {
                 let size = (!self.stack.is_empty()).then(|| self.size(cx));
                 if size.is_none() {
+                    self.taken = 0;
                     self.place = Place::None;
                 }
                 // A click in the window itself brought it here.
@@ -337,6 +338,8 @@ impl Notices {
     /// Looks again when the first is over; every second while the user is away. Nothing runs without one.
     fn run_clock(&mut self, cx: &mut Context<Self>) {
         let before = now_ms(cx);
+        // Whatever sets the clock anew: what has passed is over.
+        self.stack.count(before);
         self.clock = self.stack.next_look().map(|wait| {
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(Duration::from_millis(wait)).await;
@@ -428,7 +431,8 @@ impl Notices {
         for notice in self.stack.notices() {
             Toasts::by_desktop(notice.toast.clone(), cx);
         }
-        self.stack.clear();
+        // One that is still asked about opens the next window.
+        self.stack.clear_standing();
         self.clock = None;
         self.no_window(cx);
     }
@@ -582,7 +586,11 @@ impl Render for Notices {
             .text_size(px(TEXT_SIZE))
             .text_color(theme::FG)
             // Only a move brings the pointer: before one, some platforms say it is at the window's corner.
-            .on_mouse_move(cx.listener(|this, _, _, cx| this.point(true, cx)))
+            .on_mouse_move(cx.listener(|this, _, window, cx| {
+                // It may be gone again before the next frame.
+                this.under = window.is_window_hovered();
+                this.point(true, cx);
+            }))
             .on_hover(cx.listener(|this, on: &bool, _, cx| {
                 if !on {
                     this.point(false, cx);
