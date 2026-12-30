@@ -37,6 +37,21 @@ pub fn held_refusal() -> ErrorBody {
     )
 }
 
+/// The agent asks the user something before it takes any message, and says so only on its screen.
+pub fn question_refusal() -> ErrorBody {
+    ErrorBody::new(
+        ErrorCode::Busy,
+        "the agent asks the user something first, for example whether it may trust this folder",
+    )
+    .with_hint("nothing was sent: tell him to answer it in the agent's tab (`agent output` shows it), then send again")
+}
+
+/// The agent has not drawn its first screen: what is typed now could answer a question it is about to ask.
+pub fn starting_refusal() -> ErrorBody {
+    ErrorBody::new(ErrorCode::Busy, "the agent is still starting")
+        .with_hint("nothing was sent: try again when it shows its input")
+}
+
 /// A message that was typed into an agent's input and still stands there.
 pub fn not_taken() -> ErrorBody {
     ErrorBody::new(

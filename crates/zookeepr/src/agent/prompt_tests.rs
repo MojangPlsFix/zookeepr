@@ -114,6 +114,11 @@ fn claude_refuses_only_prompts_that_name_a_subcommand() {
 fn pi_refuses_file_references_and_the_others_take_any_text() {
     assert_eq!(check_text(Harness::Pi, "@notes.md"), Err(PromptError::NotText));
     assert_eq!(check_text(Harness::Pi, "@"), Err(PromptError::NotText));
+    let copilot = Harness::from_key("copilot").unwrap();
+    assert_eq!(check_text(copilot, "!touch x"), Err(PromptError::NotText));
+    for text in ["a !b", " !b", "@x", "/plan", "#1"] {
+        assert_eq!(check_text(copilot, text), Ok(()), "{text}");
+    }
     for text in ["update", "hi", "see @notes.md", "a@b", "--help", "install x"] {
         assert_eq!(check_text(Harness::Pi, text), Ok(()), "{text}");
     }

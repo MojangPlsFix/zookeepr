@@ -92,7 +92,7 @@ pub(super) const SPEC: Spec = Spec {
     statusline: false,
     shared_daemon: false,
     operand_commands: &[],
-    at_prompt_is_file: false,
+    prompt_signs: &['!'],
     updates: Some(Updates {
         source: published,
         settings: None,
@@ -101,8 +101,18 @@ pub(super) const SPEC: Spec = Spec {
     retired: false,
 };
 
-/// The row behind `❯` between two rules, or a box of rows for a longer text.
+/// With colours (`COLORTERM`, and the terminal says its background) a box of half blocks, `┃` before each row; else the row
+/// behind `❯` between two rules, or a box of rows for a longer text. Tried with 1.0.107 and 1.0.129.
 fn composer(around: &Around) -> Look {
+    let (top, foot) = (|row: String| row.starts_with("╻▄"), |row: String| row.starts_with("╹▀"));
+    if around.before.starts_with('┃') && (1..).map_while(|n| around.above(n)).any(top) {
+        let single = around.above(1).is_some_and(top) && around.below(1).is_some_and(foot);
+        return if around.before == "┃ " && around.rest.is_empty() && single {
+            Look::Empty
+        } else {
+            Look::Text
+        };
+    }
     if around.before == "❯ " && around.rest.is_empty() && around.ruled() {
         Look::Empty
     } else if around.framed() {
@@ -177,6 +187,7 @@ mod tests {
     #[test]
     fn its_composer() {
         plays(H, include_str!("../../../tests/fixtures/composers/copilot.json"));
+        plays(H, include_str!("../../../tests/fixtures/composers/copilot_plain.json"));
     }
 
     #[test]

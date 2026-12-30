@@ -142,7 +142,7 @@ pub(super) const SPEC: Spec = Spec {
         "update",
         "upgrade",
     ],
-    at_prompt_is_file: false,
+    prompt_signs: &[],
     updates: Some(Updates {
         source: published,
         settings: Some(|roots| config_dir(roots).join("settings.json")),

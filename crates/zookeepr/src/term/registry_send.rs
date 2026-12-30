@@ -96,7 +96,7 @@ pub(super) fn reads(info: &Info) -> Reads {
 
 impl Terminals {
     /// `terminal.send` by command: refused for a terminal that is not running and (unless `force`) a program
-    /// (agent) displaying `blocked`, or, with `enter`, while the user has an unfinished line there
+    /// (agent) displaying `blocked` or a question before its first composer ([`control::question_refusal`]), or, with `enter`, while the user has an unfinished line there
     /// ([`control::held_refusal`]); else the text is typed (a bracketed paste in mode 2004) as one logical input,
     /// admitted whole or refused whole (`input_overflow`). With `enter`, Enter follows [`control::ENTER_DELAY`]
     /// after the text reached the PTY, in the same admission: the terminal's writer writes both in order with no
@@ -152,6 +152,14 @@ impl Terminals {
         state.reads(reads);
         // What the app itself types is the user's own, but a message of his must not join what he is writing.
         let sender = if app { Sender::User } else { Sender::Message };
+        if !params.force && (params.enter || !app) {
+            if state.asks(&vt) {
+                return Err(control::question_refusal());
+            }
+            if state.starts(&vt, now) {
+                return Err(control::starting_refusal());
+            }
+        }
         if params.enter && !params.force && (!app || whole) && state.line_in_the_way(&vt, sender, now) {
             return Err(if app {
                 control::typing_refusal()

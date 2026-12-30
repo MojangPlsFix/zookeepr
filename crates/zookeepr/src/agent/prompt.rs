@@ -35,7 +35,7 @@ pub fn delivery(prompt: Option<&str>) -> PromptDelivery {
 pub enum PromptError {
     TooLong,
     Unencodable,
-    /// The harness would read it as a subcommand or a file reference, not as the prompt.
+    /// The harness would read it as a subcommand, a file reference or a shell command, not as the prompt.
     NotText,
 }
 
@@ -53,19 +53,19 @@ impl From<PromptError> for ErrorBody {
             ),
             PromptError::NotText => ErrorBody::new(
                 ErrorCode::PromptUnencodable,
-                "the harness would read this prompt as a subcommand or a file reference, not as a prompt",
+                "the harness would read this prompt as a subcommand, a file reference or a shell command, not as a prompt",
             )
-            .with_hint("add words to a prompt that is a subcommand name; do not start a Pi prompt with @"),
+            .with_hint("add words to a prompt that is a subcommand name; do not start a Pi prompt with @ or a Copilot prompt with !"),
         }
     }
 }
 
 /// Whether `harness` reads `prompt`, passed after `--`, as the prompt: not when it is exactly one of the harness's
-/// [`Harness::operand_commands`] (Claude's parser still runs that subcommand), nor a Pi prompt starting with `@`,
-/// which Pi attaches as a file even after `--`.
+/// [`Harness::operand_commands`] (Claude's parser still runs that subcommand), nor when it starts with one of its
+/// [`prompt_signs`](super::harness::Spec::prompt_signs).
 pub fn check_text(harness: Harness, prompt: &str) -> Result<(), PromptError> {
-    let file_reference = harness.spec().at_prompt_is_file && prompt.starts_with('@');
-    if file_reference || harness.operand_commands().contains(&prompt) {
+    let sign = prompt.starts_with(harness.spec().prompt_signs);
+    if sign || harness.operand_commands().contains(&prompt) {
         Err(PromptError::NotText)
     } else {
         Ok(())
