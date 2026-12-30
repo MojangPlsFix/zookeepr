@@ -17,6 +17,7 @@ use crate::vm::metrics::{TerminalFont, ZoomStep};
 use crate::vm::paste::PasteTarget;
 
 struct Mirror {
+    env: usize,
     port: Port,
     view: Entity<TerminalView>,
     /// The tab id the view's events and paste target name (a pending tab's key, then its terminal's id).
@@ -106,6 +107,7 @@ impl Mirrors {
         self.0.insert(
             id.to_owned(),
             Mirror {
+                env,
                 port,
                 view,
                 tab,
@@ -209,18 +211,29 @@ impl Mirrors {
         }
     }
 
-    /// The link ended: nothing is sent until the next attach, whose paint releases what is typed after the
+    /// Whether something typed waits to go into tab `id`.
+    pub fn waits(&self, id: &str, cx: &gpui::App) -> bool {
+        self.0.get(id).is_some_and(|m| m.view.read(cx).input_waits())
+    }
+
+    /// The environments with a tab that something typed waits to go into.
+    pub fn waiting_envs(&self, cx: &gpui::App) -> Vec<usize> {
+        let waiting = self.0.values().filter(|m| m.view.read(cx).input_waits());
+        waiting.map(|m| m.env).collect()
+    }
+
+    /// The link of environment `env` ended: nothing is sent until the next attach, whose paint releases what is typed after the
     /// reconnect.
-    pub fn lost_all(&mut self, cx: &mut Context<RootView>) {
-        for m in self.0.values() {
+    pub fn lost_all(&mut self, env: usize, cx: &mut Context<RootView>) {
+        for m in self.0.values().filter(|m| m.env == env) {
             m.port.borrow_mut().detached();
             m.view.update(cx, |v, _| v.hold_input());
         }
     }
 
-    /// Input flows only while the environment is connected; typed while disconnected, it is dropped.
-    pub fn set_open(&mut self, open: bool, cx: &mut Context<RootView>) {
-        for m in self.0.values() {
+    /// Input flows only while environment `env` is connected; typed while disconnected, it is dropped.
+    pub fn set_open(&mut self, env: usize, open: bool, cx: &mut Context<RootView>) {
+        for m in self.0.values().filter(|m| m.env == env) {
             {
                 let mut port = m.port.borrow_mut();
                 let attached = port.is_attached();

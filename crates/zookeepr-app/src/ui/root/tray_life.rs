@@ -163,6 +163,7 @@ impl RootView {
         self.drop_question();
         self.drop_update_card();
         self.leaving.clear();
+        self.tell_keys_lost(None, cx);
         if let Some(s) = self.session.as_mut() {
             s.mirrors = Mirrors::default();
             // Their views went with the window: keys held there are dropped, and the terminals they wait for
@@ -172,7 +173,7 @@ impl RootView {
             }
             s.pending.clear();
             for conn in &mut s.envs {
-                conn.detach_all();
+                conn.detach_all(|_| false);
             }
         }
         self.look(None, None, cx);

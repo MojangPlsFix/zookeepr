@@ -57,7 +57,20 @@ fn a_new_terminal_has_the_variables_of_its_worktree_its_project_and_all() {
     ok(&inst, &["core", "restart"]);
     assert_eq!(seen(&inst, &sub), "<worktree|project|native>");
 
+    // `~` is the home of the one who runs the core, as a shell reads it; in quotes it is what was typed.
     let mut app = TestApp::connect(&inst);
+    let home = inst
+        .env()
+        .iter()
+        .find(|(name, _)| name == "HOME")
+        .expect("a home")
+        .1
+        .clone();
+    app.ok(
+        "core.settings",
+        json!({"variables": {"everywhere": {"A": "~/.claude-work", "B": "'~/x'"}}}),
+    );
+    assert_eq!(seen(&inst, &sub), format!("<{home}/.claude-work|'~/x'|native>"));
     app.ok("core.settings", json!({"variables": {"everywhere": {"B": "all"}}}));
     assert_eq!(seen(&inst, &sub), "<|all|native>");
     // The file before the last write stays beside it, as private as the file itself, until the next one.

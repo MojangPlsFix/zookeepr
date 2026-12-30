@@ -8,6 +8,7 @@ use zookeepr_proto::model::{TermId, TerminalRec, TypedAgent};
 use zookeepr_proto::statefile::StateFile;
 
 use super::Workspace;
+use crate::agent::options;
 use crate::store::Schema;
 
 pub const FILE: &str = "tabs.json";
@@ -82,6 +83,14 @@ impl Tabs {
             options: options.collect(),
             unfinished: lines(ws, true).cloned().collect(),
             finished: lines(ws, false).cloned().collect(),
+        }
+    }
+
+    /// What `ws`, as read from `workspace.json`, lacks when the file cannot be read: nobody knows the options of the agents
+    /// typed by hand, and each says so when it comes back.
+    pub(super) fn lost(ws: &mut Workspace) {
+        for typed in ws.terminals.iter_mut().filter_map(|rec| rec.typed_agent.as_mut()) {
+            typed.options = options::unknown(Vec::new());
         }
     }
 

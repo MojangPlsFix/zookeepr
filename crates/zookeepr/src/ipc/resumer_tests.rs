@@ -45,7 +45,7 @@ fn claimant(n: u32, dir: &str, since_ms: u64) -> TerminalRec {
         }),
         pinned: false,
         pinned_here: false,
-        folders: Default::default(),
+        folders: Some(Default::default()),
         style: Default::default(),
     };
     rec.status.since_ms = since_ms;

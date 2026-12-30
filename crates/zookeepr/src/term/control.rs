@@ -117,10 +117,20 @@ pub fn removal_refusal(shown: impl IntoIterator<Item = Option<Shown>>, force: bo
 
 /// The terminals removing worktree `path` stops, chosen from `records` in the same model lock that checks them:
 /// `busy` ([`removal_refusal`]) while one running there displays `working` or `blocked`, unless `stop_busy`. A
-/// record of an earlier run is not running: its working or blocked status ended with it.
-pub fn removal_set(records: &[TerminalRec], path: &EnvPath, stop_busy: bool) -> Result<Vec<TermId>, ErrorBody> {
+/// record of an earlier run is not running: its working or blocked status ended with it. One whose tab was moved to another
+/// worktree is not stopped, but it refuses too while the folder it runs in goes (`gone`).
+pub fn removal_set(
+    records: &[TerminalRec],
+    path: &EnvPath,
+    gone: impl Fn(&EnvPath) -> bool,
+    stop_busy: bool,
+) -> Result<Vec<TermId>, ErrorBody> {
     let inside = || records.iter().filter(|t| t.worktree == *path);
+    let moved = records
+        .iter()
+        .filter(|t| t.worktree != *path && gone(t.last_cwd.as_ref().unwrap_or(&t.start_cwd)));
     let shown = inside()
+        .chain(moved)
         .filter(|t| t.state == TermState::Running)
         .map(|t| crate::status::shown(&t.status));
     match removal_refusal(shown, stop_busy) {
@@ -267,16 +277,28 @@ mod tests {
         let working = rec(4, "/r/a", TermState::Running, Some(Word::Working));
         let records = [idle.clone(), stale.clone(), other.clone()];
         assert_eq!(
-            removal_set(&records, &path, false),
+            removal_set(&records, &path, |_| false, false),
             Ok(vec![idle.id.clone(), stale.id]),
             "an earlier run's status and another worktree's agent never refuse"
         );
+        // Its tab was moved to another worktree, and its folder goes.
+        let mut moved = other.clone();
+        moved.start_cwd = EnvPath("/r/a/src".to_owned());
+        let gone = |folder: &EnvPath| folder.as_str().starts_with("/r/a/");
+        let away = [idle.clone(), moved];
+        let busy = removal_set(&away, &path, gone, false).map_err(|err| err.code);
+        assert_eq!(busy, Err(ErrorCode::Busy));
+        assert_eq!(
+            removal_set(&away, &path, gone, true),
+            Ok(vec![idle.id.clone()]),
+            "it is not of this worktree"
+        );
         let records = [idle.clone(), working.clone(), other];
         assert_eq!(
-            removal_set(&records, &path, false).map_err(|e| e.code),
+            removal_set(&records, &path, |_| false, false).map_err(|e| e.code),
             Err(ErrorCode::Busy)
         );
-        assert_eq!(removal_set(&records, &path, true), Ok(vec![idle.id, working.id]));
+        assert_eq!(removal_set(&records, &path, gone, true), Ok(vec![idle.id, working.id]));
     }
 
     #[test]

@@ -32,6 +32,7 @@ impl RootView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        debug_assert!(items.is_empty() || !name.trim().is_empty(), "a menu without a name");
         let owner = menu::take(cx);
         self.clear_targets();
         if items.is_empty() {
@@ -83,11 +84,18 @@ impl RootView {
         Some(open)
     }
 
+    /// Closes the open menu when it is about what was current or in front before the user `moved` to another worktree, or the
+    /// visible tab ended; whether it did.
+    pub(super) fn drop_moot_menu(&mut self, moved: bool, cx: &mut Context<Self>) -> bool {
+        !self.menu_has_own(moved) && self.drop_menu(cx).is_some()
+    }
+
     /// Whether the open menu is about a thing it names, whatever is current or in front: a row, an environment or a terminal's
-    /// tab. It goes when that is not drawn any more.
-    pub(super) fn menu_has_own(&self) -> bool {
-        let tab = self.menu_tab.as_ref().is_some_and(|(_, tab)| tab != PAGE);
-        tab || self.menu_row.is_some() || self.menu_env.is_some()
+    /// tab, or a file while its worktree is the current one. It goes when that is not drawn any more.
+    fn menu_has_own(&self, moved: bool) -> bool {
+        let tab = self.menu_tab.as_ref().is_some_and(|(_, tab)| tab != PAGE || !moved);
+        let file = self.files.menu.is_some() && !moved;
+        tab || file || self.menu_row.is_some() || self.menu_env.is_some()
     }
 
     /// Nothing is chosen for a thing of its own: what is in front is meant.

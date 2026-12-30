@@ -435,7 +435,7 @@ impl Terminals {
                     unread_hold: false,
                     pinned: false,
                     pinned_here: false,
-                    folders,
+                    folders: Some(folders),
                     style: Style::default(),
                     typed_agent: None,
                     line_unfinished: None,

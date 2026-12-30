@@ -473,7 +473,7 @@ ours() {
     case $1 in
         core.json* | workspace.json* | usage.json* | agent-versions.json* | setup.json* | errors.json* | app-errors.json* | tabs.json* | notes.json* | clones.json* | marks.json*) ;;
         ui.json* | config.toml* | core.log* | app.log* | holder.log* | core.lock | spawn.lock | errors.lock | app.lock) ;;
-        harness-hooks-noticed | terminal-bin | terminal-bin.new-* | zookeepr-toast.png) ;;
+        harness-hooks-noticed | copilot-usage | terminal-bin | terminal-bin.new-* | zookeepr-toast.png) ;;
         update/zookeepr-* | update/.zookeepr-update | update/SHA256SUMS | update/unpack.* | update/install.*) ;;
         update/ready | update/error.txt) ;;
         files/t_* | files/.staging* | hooks/*.json* | hooks/lock | resume/programs | resume/*.json* | envs/*.json*) ;;
@@ -828,7 +828,7 @@ function Assert-OwnDirs($Loc) {
 # The names zookeepr gives its files and folders below a settings or state folder (`ours` in $WslScript).
 $OwnNames = 'core.json*', 'workspace.json*', 'usage.json*', 'agent-versions.json*', 'setup.json*', 'errors.json*',
     'app-errors.json*', 'tabs.json*', 'notes.json*', 'clones.json*', 'marks.json*', 'ui.json*', 'config.toml*', 'core.log*', 'app.log*', 'holder.log*', 'core.lock', 'spawn.lock',
-    'errors.lock', 'app.lock', 'harness-hooks-noticed', 'terminal-bin', 'terminal-bin.new-*', 'zookeepr-toast.png',
+    'errors.lock', 'app.lock', 'harness-hooks-noticed', 'copilot-usage', 'terminal-bin', 'terminal-bin.new-*', 'zookeepr-toast.png',
     'update\zookeepr-*', 'update\.zookeepr-update', 'update\SHA256SUMS', 'update\unpack.*', 'update\install.*',
     'update\ready', 'update\error.txt', 'files\t_*', 'files\.staging*', 'hooks\*.json*', 'hooks\lock', 'resume\programs',
     'resume\*.json*', 'envs\*.json*', 'core.sock', 'h-??????', 'h-??????.json*', 'run\core.sock', 'run\h-??????',

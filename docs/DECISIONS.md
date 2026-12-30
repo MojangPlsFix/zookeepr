@@ -3785,6 +3785,8 @@ top???"). Amends "Files and changes in a sidebar", "Pinned tabs" and "Tabs out o
   computer's, and those of the distros and servers that are connected), which only the user can read; the app says both where one is set, and takes other users' right to read the file. A keyring was not taken: none is there in WSL and on servers. No log, error or banner has a value, and the list
   hides those whose name says that they are secret.
 - **`PATH` is refused** beside zookeepr's own names. It would replace the one of the user's shell and nothing would be found; no `$NAME` in a value is replaced either.
+- **`~` at the start of a value is the user's home** (Main, 2026-12-30), alone or before a slash (on Windows a backslash too), on the machine where the terminal starts, as a shell reads an assignment: Claude Code does not read it and made a folder named `~`
+  in the repository. Nowhere else in a value, not for `~name`, and not in quotes, which are part of the value. The file and the lists keep what was typed; a terminal gets the path, and its agent's conversations are looked for there.
 - **No command for agents:** they see their own variables, and the others are none of their business.
 
 ## `Tab` completes zookeepr's commands (user, 2026-12-29)
@@ -3802,7 +3804,7 @@ He picked these from pictures; what is not marked is by the agent. Amends D28 (b
 - **Clear everything** **[user]**: `Ctrl+Shift+L`, as `Ctrl+L` clears in a shell, and in the palette. The core does it, so that every window and the next start show the same. The prompt with what is typed there stays, as nobody
   draws it again. An agent draws its screen by its own memory of it, so there only the history goes. On Windows the console keeps a screen of its own that is cleared too, down to the
   row of the cursor. PowerShell and cmd draw their line at a row they remember, so at their prompt they draw it anew at the top: PowerShell when it gets `F24`, a key no keyboard has, which the shell integration binds; cmd when the
-  console is as high as its line for a moment. Another program that has the console read a line (`Read-Host`, `set /p`) goes on where that line was until its end. Not in the CLI: only the user deletes what a terminal shows, and `clear` does it from within.
+  console is as high as its line for a moment. cmd does not say when a command begins: there a line break behind the prompt tells it, not the program in front, as one of `start /b` leaves the prompt as it is. Another program that has the console read a line (`Read-Host`, `set /p`, cmd's own `More?`) goes on where that line was until its end. Not in the CLI: only the user deletes what a terminal shows, and `clear` does it from within.
 - **A button to the newest line** **[user]**, there only while that is out of sight. **The thumb can be dragged** **[user]**: at rest nothing changed (3 px, only while scrolled back), under the pointer it is the thumb of
   the app's other scrollbars, in the padding, so it takes no cell from a program.
 - **Scrolling is smooth** **[user]**: 120 ms for a turn of the wheel, the finger's own way on a touchpad, off with `Reduce motion`. Frames are drawn only while it moves. A program that takes the wheel still gets
@@ -4073,12 +4075,16 @@ row of the tree pressed last, which nothing shows, or the terminal behind a file
 - **`Close other tabs` keeps the list of that moment.** Going elsewhere before the core has answered changes neither which tabs close nor what he looks at. From a row in the panel it is about that tab's worktree.
 - **With a file in front the palette has no `Pin tab`, `Edit tab…`, `Copy path of tab`, `Move tab to worktree…` or `Restart agent`**: they are the terminal's, which he does not see.
 - **What is open stays while what it is about does.** When the current worktree or the tab in front goes by itself (a removal that ends, a program that exits), the palette's list of commands and a menu of what was current close: their
-  rows were about it. The menu of a row, a tab or an environment, a step of the palette and the Edit window stay, with what was typed, unless their own thing went. Going somewhere closes them as before.
+  rows were about it. The menu of a row, a file, a tab or an environment, a step of the palette and the Edit window stay, with what was typed, unless their own thing went. A terminal that ends behind a file was not in front, so nothing closes. Going somewhere closes them as before.
 - **An answer of a core belongs to its environment, wherever the user is by then**: at another worktree or environment, or without a window. One rule for all of them (`ui/root/answers.rs`):
   - What he asked for is done where he asked for it.
   - What would ask him first is not done while he cannot be asked, and a notice says what keeps it (`Linux: Could not close the tab: npm is still running in main.`). A question about another environment would take the keys from what he does now.
   - Every end he waits for is told: a refusal, a request that could not be sent, a connection that ended before the answer. The core may have done it all the same; the lists show that once it is back.
   - Only what comes to the front comes where he is. A worktree made elsewhere is what shows when he goes there, with its shell, and a notice says that it is ready. The app no longer asks the core to bring it to the front, which pulled him out of the environment he had gone to.
+  - **What he does meanwhile stays.** While something of his is open (a step, the Edit window, the palette, a menu, a box he writes in), a worktree that gets ready or a project that was added does not come to the front: it stands in the tree, the worktree with its shell, and a
+    notice says so. A question does not open over it either. The other choice, that what he asked for comes in any case, closed the step in the middle of a word.
+  - **A tab that begins belongs to its worktree.** It took the keys of any other one he went to, so that a command ran in the wrong folder. It comes to the front only where he waits in it. The keys typed into it still reach it when he has gone on: it is
+    attached behind the visible tab, or from another environment until it has them. Only with the window or the connection gone are they lost, and he reads that.
   - A clone that failed elsewhere is told when he comes back, as before, since its step opens again with what was typed.
 - **Pinned tabs first is a rule of the core's model**, for every way a tab comes, moves or returns, and for a file that a build without pins wrote. An index on the other side is the nearest place, no error, as one past the end has always been.
 - **A tab opened again is in the worktree it was in.** It went by its shell's folder, so that one moved to another worktree, or whose shell stood elsewhere, came back somewhere else or in no list at all.
@@ -4109,6 +4115,11 @@ and the sidebar of the files had no movement at all. Amends "Minimal slides" and
 - **In the strip the worktree's name grows as the panel goes**, and the button of the files goes from the sidebar's edge to its place beside the caption buttons, which stand still.
 - **In the rail the search button comes down from the top as the panel goes**, and the environments move along with it by the panel's own progress; before, they dropped at once. A click hits what is seen there in every frame.
 
+## A full rail scrolls its environments (agent, 2026-12-30)
+
+Many environments in a low window pushed the settings button out of it. The environments scroll now, with `+` at their end
+and the same scrollbar as the other lists; the search, the usage and the settings stay in their places.
+
 ## A restriction never goes without a word (Main and agent, 2026-12-30)
 
 Found by the review of Copilot: a tab with six deny rules had none of them after a few comebacks and one restart of the PC. Copilot names every rule by itself, zookeepr took them for others and added its own again each time, until they were too many to
@@ -4119,8 +4130,10 @@ repeat; then all were left out in silence. Amends "An agent typed by hand comes 
 - **One typed by hand keeps them behind the command it reports** (OSC 7577). zookeepr reads the options of the program that reports, once, when it does, and keeps them beside that command in the same private file; so it needs no hook. Where they cannot be repeated the shell comes back alone and says so.
 - **What a reported command allows beyond that was for one session** and is taken out: `--allow-…`, `--yolo` and the like, added folders, and a sandbox, an approval or a permission mode looser than the one the agent was started with. What its user typed at the start comes back as before, where the table lists it.
 - **Not seen**: what stands in environment variables or in a program's own settings, as before.
-- **Known gap** (Main, 2026-12-30): options that nobody could read are not known after a restart of the PC. That is an agent typed by hand whose command line is empty and which told nothing, or one behind a script. `Restart agent` refuses it; the restart of the PC brings it back
-  without them, for else every such tab would be a plain shell.
+- **Options that nobody could read are "unknown", not "none"** (Main, 2026-12-30; before, this was a known gap and silent). That is an agent typed by hand whose command line is empty and which told nothing, or one behind a script; every one typed by hand
+  when `tabs.json` cannot be read; and a tab whose agent was closed under alpha 7, which kept no word of its options. `Restart agent` refuses the first. After a restart of the PC, or opened again, the agent comes back all the same, since it waits for the user
+  anyway and else every such tab would be a plain shell. It has its usual options, and a line above it in its terminal says that zookeepr does not know the ones it was started with. What was typed under alpha 7 without a readable command line is not told apart
+  from one without options: alpha 7 wrote down neither.
 ## Windows finds the text cursor (user, 2026-12-30)
 
 "When I openup windows + v for clipboard manager the manager opens on some other monitor. In windows terminal this works just fine." zookeepr draws its cursor itself and told Windows of it only while an input method composed. How is by the agent.
@@ -4211,3 +4224,9 @@ question came was as bad: Pi trusted the folder and Claude ended. Codex shows it
 - **A message waits until the agent has started.** That is when it shows its composer, or took a turn. Where zookeepr does not know the composer it is when it wrote nothing for 5 s. Before, it went in at once.
 - **A menu he opened later holds as before**: the message waits up to a minute and goes in when he closes it.
 - **Known gap**: the status of Copilot and omp stays `idle` there, so nothing notifies.
+## Smaller things of the third review of alpha 8 (agent, 2026-12-30)
+
+- **Three more options take access away** and come back: `--untrusted-project` (omp), `--pure` (OpenCode 1) and `--sync-session` (Copilot). The `--help` of all six was compared with the tables; no other was missing.
+- **`terminal move --worktree` names a worktree as every other command does**, from where the caller is: `current` and `.` too. Until now it was read as from the tab that moves, so `current` answered ok and moved nothing.
+- **A worktree is not removed under an agent at work whose tab was moved away**: its program stays in the folder that goes, so the removal is refused as if the tab were there still. With `--force` the worktree goes and the agent is left alone: it is not that
+  worktree's any more. Taking a worktree or project off the list deletes no folder and asks nothing of it.

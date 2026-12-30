@@ -8,9 +8,11 @@ use gpui::{
 use zookeepr_app::{
     ui::{
         actions,
+        agents::{AgentsView, PanelAgents},
         close_confirm::ConfirmView,
         edit_modal::EditModal,
         palette::PaletteView,
+        projects::ProjectsView,
         rail::Rail,
         tabs::Tabs,
         theme::{CURATED_ICONS, SWATCHES},
@@ -19,7 +21,8 @@ use zookeepr_app::{
         edit::Edit,
         keymap::Keymap,
         metrics::ZoomStep,
-        palette::{Mode, Palette},
+        new_worktree::Source,
+        palette::{Mode, Palette, Step},
         quit_stop::{Stake, dialog},
         rail::{EnvState, RailInput, RailModel},
         tabs::{Chrome, Harness, StripInput, TabInput, TabRequests, TabStatus},
@@ -457,6 +460,120 @@ path_cases! {
 fn run_path(name: &str, id: &str) {
     let path = POINTER_ONLY.iter().find(|p| p.id == id).expect("a listed path");
     crate::harness::case(name, Some("AC-A11Y-06"), path.scene, "interact", || run(path));
+}
+
+/// The two lists whose rows the arrows go through while the list has the keyboard.
+struct Lists {
+    projects: Entity<ProjectsView>,
+    sessions: Entity<PanelAgents>,
+    agents: Entity<AgentsView>,
+}
+
+impl Render for Lists {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let column = div().size_full().flex().flex_col();
+        column.child(self.projects.clone()).child(self.agents.clone())
+    }
+}
+
+/// AC-A11Y-08: a screen reader hears the row the keyboard is on, not the window.
+#[gpui::test]
+fn ac_a11y_08_the_row_with_the_keyboard_is_reported(cx: &mut TestAppContext) {
+    let (host, cx) = cx.add_window_view(|_, cx| {
+        let model = cx.new(|_| PanelAgents::default());
+        Lists {
+            projects: cx.new(ProjectsView::new),
+            agents: cx.new(|cx| AgentsView::new(model.clone(), cx)),
+            sessions: model,
+        }
+    });
+    let (projects, agents) = cx.read(|cx| (host.read(cx).projects.clone(), host.read(cx).agents.clone()));
+    let listed: Vec<ProjectView> = ["one", "two"]
+        .iter()
+        .enumerate()
+        .map(|(order, name)| {
+            serde_json::from_value(serde_json::json!({
+                "env": "native", "id": format!("p_0000000{order}"), "name": name,
+                "root": format!("/src/{name}"), "kind": "git", "order": order
+            }))
+            .expect("project view")
+        })
+        .collect();
+    let (sessions, now) = crate::copy::fixture_sessions("base-c3");
+    cx.update(|_, cx| {
+        projects.update(cx, |view, cx| view.refresh(&listed, &[], cx));
+        let model = host.read(cx).sessions.clone();
+        model.update(cx, |model, cx| {
+            model.set(sessions, "native", now, cx);
+            model.compute(ZoomStep::default(), 800.0, 800.0, Default::default());
+        });
+    });
+    cx.simulate_accessibility_activation();
+    let heard = |cx: &mut gpui::VisualTestContext| {
+        let tree = strip_tree(cx);
+        let named = |key: &Option<String>| {
+            let node = &tree.nodes[key.as_ref().expect("reported")];
+            (node.role.clone(), node.label.clone().unwrap_or_default())
+        };
+        (named(&tree.focus), named(&tree.active))
+    };
+    let told = |role: &str, name: &str| (role.to_owned(), name.to_owned());
+    cx.update(|window, cx| projects.update(cx, |view, cx| view.focus_tree(window, cx)));
+    assert_eq!(heard(cx), (told("Tree", "Projects"), told("TreeItem", "one")));
+    cx.simulate_keystrokes("down");
+    assert_eq!(heard(cx).1, told("TreeItem", "two"));
+
+    cx.update(|window, cx| assert!(agents.update(cx, |view, cx| view.focus_list(window, cx))));
+    let (list, first) = heard(cx);
+    assert_eq!((list, first.0.as_str()), (told("List", "Agents"), "ListItem"));
+    cx.simulate_keystrokes("down");
+    let (_, second) = heard(cx);
+    assert!(second.0 == "ListItem" && second != first, "{second:?}");
+}
+
+/// AC-A11Y-08: the step of a new worktree that has no placeholder says what it is, and the rows of the custom icons are
+/// named buttons.
+#[gpui::test]
+fn ac_a11y_08_a_field_without_a_placeholder_has_a_name(cx: &mut TestAppContext) {
+    let source = Source {
+        project: "p_00000001".into(),
+        root: "/src/zookeepr".into(),
+        home: "/home/dev".into(),
+        base: None,
+        branches: Vec::new(),
+    };
+    let step = Mode::Text(Step::From(source, "fix-login".into()));
+    assert_eq!(step.name().as_deref(), Some("New worktree › fix-login › from"));
+    let (host, cx) = cx.add_window_view(|_, cx| Picking {
+        palette: cx.new(|cx| PaletteView::new(Palette::open(step, Vec::new()), cx)),
+        modal: cx.new(edit_project),
+    });
+    cx.simulate_accessibility_activation();
+    let modal = cx.read(|cx| host.read(cx).modal.clone());
+    cx.update(|window, cx| window.focus(&gpui::Focusable::focus_handle(modal.read(cx), cx), cx));
+    cx.simulate_input("rocket");
+    let tree = strip_tree(cx);
+    let role = |label: &str| tree.find_label(label).map(|n| n.role.as_str());
+    assert_eq!(role("New worktree › fix-login › from"), Some("TextInput"));
+    assert_eq!(role("Back to icons"), Some("Button"));
+    let first = cx.read(|cx| {
+        modal.read(cx).edit().glyphs().expect("the custom icons").0[0]
+            .name
+            .to_string()
+    });
+    assert_eq!(role(&first), Some("Button"), "{first}");
+}
+
+/// A step of the palette and the custom icons.
+struct Picking {
+    palette: Entity<PaletteView>,
+    modal: Entity<EditModal>,
+}
+
+impl Render for Picking {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().child(self.palette.clone()).child(self.modal.clone())
+    }
 }
 
 /// The strip alone, for the zoom label.

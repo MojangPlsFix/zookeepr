@@ -162,3 +162,52 @@ fn an_undone_removal_brings_back_all_tabs_and_the_comments() {
         app.events.iter().any(told)
     });
 }
+
+/// AC-RESUME-51: alpha 7 kept no word of the options of an agent whose tab was closed. It is opened with none, and says so; one
+/// closed by this build that had none says nothing.
+#[test]
+fn a_tab_that_alpha_7_closed_says_that_its_options_are_not_known() {
+    let inst = Instance::builder().fake_harnesses(&["claude"]).build();
+    inst.fake().plan("[default]\nscript = \"agent.zkfake\"\n");
+    inst.fake().script("agent.zkfake", "print ready\nwait ctl\n");
+    inst.start_daemon_direct();
+    let dir = inst.path("src/w");
+    inst.add_folder(&dir);
+    let args = [
+        "agent",
+        "spawn",
+        "claude",
+        "--cwd",
+        &dir.to_string_lossy(),
+        "--prompt",
+        "hello",
+    ];
+    let of_alpha_7 = id(&ok(&inst, &args)["terminal"]);
+    let ours = id(&ok(&inst, &args)["terminal"]);
+    for t in [&of_alpha_7, &ours] {
+        wait_for("the agent", PATIENCE, || {
+            let read = ok(&inst, &["terminal", "read", t]);
+            read["text"].as_str()?.contains("ready").then_some(())
+        });
+        ok(&inst, &["terminal", "close", t, "--force"]);
+    }
+    ok(&inst, &["core", "stop"]);
+    let file = inst.state().join("tabs.json");
+    let mut tabs: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    let notes = tabs["closed"].as_array_mut().unwrap();
+    let note = notes
+        .iter_mut()
+        .find(|note| note["terminal"]["id"] == of_alpha_7.as_str());
+    note.unwrap()["terminal"]["argv"] = json!([]);
+    std::fs::write(&file, tabs.to_string()).unwrap();
+    inst.start_daemon_direct();
+    for (t, says) in [(&of_alpha_7, true), (&ours, false)] {
+        let opened = id(&ok(&inst, &["terminal", "reopen", t]));
+        let text = wait_for("the agent back", PATIENCE, || {
+            let read = ok(&inst, &["terminal", "read", &opened]);
+            let text = read["text"].as_str()?.replace('\n', " ");
+            text.contains("ready").then_some(text)
+        });
+        assert_eq!(text.contains("could not read which ones"), says, "{text}");
+    }
+}

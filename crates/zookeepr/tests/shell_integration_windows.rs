@@ -563,3 +563,49 @@ fn pwsh_goes_on_typing_behind_a_clear() {
 fn cmd_goes_on_typing_behind_a_clear() {
     typing_goes_on_behind_a_clear(&system32("cmd.exe"));
 }
+
+/// AC-VT-35: a program that runs in cmd loses what it printed, as cmd does not say that a command began, and goes on.
+#[test]
+fn a_program_in_cmd_is_cleared_and_goes_on() {
+    let shown = Shown::start(&system32("cmd.exe"));
+    shown.until("prompt", |text| text.ends_with('>'));
+    for (rows, line) in [
+        // One of its own commands, and a program; fewer rows than the window has, and more.
+        (10, "(for /l %i in (1,1,10) do @echo row %i) & pause & echo done"),
+        (
+            45,
+            "cmd /c \"(for /l %i in (1,1,45) do @echo row %i) & pause & echo done\"",
+        ),
+    ] {
+        shown.types(&format!("{line}\r"));
+        // It says that it waits for a key, in the language of Windows.
+        let last = format!("\nrow {rows}");
+        shown.until("the question", |text| {
+            text.contains(&last) && !text.trim_end().ends_with(&last)
+        });
+        shown.session.clear(Drawer::Cmd).unwrap();
+        let text = shown.text();
+        let question = !text.is_empty() && !text.contains(['\n', '>']) && !text.contains("row");
+        assert!(question, "{rows}:\n{text}");
+        shown.types(" ");
+        let text = shown.until("its end", |text| text.contains("\ndone") && text.ends_with('>'));
+        assert!(!text.contains("row"), "{rows}:\n{text}");
+    }
+}
+
+/// AC-VT-35: a program that cmd started beside itself does not make its prompt another one.
+#[test]
+fn cmd_goes_on_typing_beside_a_program() {
+    let shown = Shown::start(&system32("cmd.exe"));
+    shown.until("prompt", |text| text.ends_with('>'));
+    shown.types("start /b ping -n 60 127.0.0.1 >nul\r");
+    shown.until("the next prompt", |text| text.contains(">nul\n") && text.ends_with('>'));
+    shown.types("echo th");
+    shown.until("typed text", |text| text.ends_with("echo th"));
+    shown.session.clear(Drawer::Cmd).unwrap();
+    shown.types("ere");
+    let text = shown.until("the rest of the line", |text| text.ends_with("echo there"));
+    assert!(!text.contains('\n'), "{text}");
+    shown.types("\r");
+    shown.until("the output", |text| text.contains("\nthere\n") && text.ends_with('>'));
+}

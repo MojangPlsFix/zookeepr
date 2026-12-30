@@ -54,12 +54,14 @@ impl Session {
                 continue;
             }
             // Behind a console a shell's own way to have its line at the top, while it stands at its prompt.
-            let shell = match drawer {
-                Drawer::PowerShell | Drawer::Cmd if pty::CONSOLE_HOST => {
-                    vt.prompt_top().map_err(internal)?.map(|_| drawer)
-                }
-                _ => None,
-            };
+            let at_prompt = pty::CONSOLE_HOST
+                && match drawer {
+                    Drawer::PowerShell => vt.prompt_top().map_err(internal)?.is_some(),
+                    // It does not say when a command begins.
+                    Drawer::Cmd => vt.in_typed_line().map_err(internal)?,
+                    Drawer::Agent | Drawer::Other => false,
+                };
+            let shell = at_prompt.then_some(drawer);
             let keep = match (drawer, shell, pty::CONSOLE_HOST) {
                 (Drawer::Agent, ..) => Keep::Screen,
                 (_, Some(Drawer::Cmd), _) => Keep::Typed,

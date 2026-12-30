@@ -46,12 +46,12 @@ fn terminals(home: &Home) -> Vec<String> {
     ids.map(|t| t["id"].as_str().expect("an id").to_owned()).collect()
 }
 
-fn told(app: &mut App) -> Option<String> {
+pub(crate) fn told(app: &mut App) -> Option<String> {
     app.read(|r, _| r.notice().map(|notice| notice.text.clone()))
 }
 
 /// The notice, which names the environment it is about.
-fn told_of_native(app: &mut App, what: &str) -> String {
+pub(crate) fn told_of_native(app: &mut App, what: &str) -> String {
     let native = zookeepr_app::vm::rail::NativeOs::CURRENT.name();
     app.wait(what, |a| {
         told(a).is_some_and(|text| text.starts_with(&format!("{native}: {what}")))

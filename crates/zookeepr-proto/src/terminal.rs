@@ -244,6 +244,14 @@ pub fn restriction_note(harness: &str) -> String {
     )
 }
 
+/// The line above an agent that comes back although nobody could read which options it was started with, a restriction maybe
+/// among them: in the colours of [`command_note`].
+pub fn options_unknown_note(harness: &str) -> String {
+    format!(
+        "\x1b[38;2;138;138;138m{harness} is back with its usual options: zookeepr could not read which ones you had started it with\x1b[39m\r\n"
+    )
+}
+
 /// The line of a shell whose agent does not come back because its harness is no longer supported (`why`, which may name
 /// a key only another release knows): in the colours of [`command_note`], and as harmless.
 pub fn unsupported_note(why: &str) -> String {
@@ -263,7 +271,7 @@ pub const TERMINAL_TO_WORKTREE: &str = "terminal.to_worktree";
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TerminalUpdate {
     pub id: TerminalId,
-    /// The worktree the tab moves to, after its tabs: a selector, a bare name in the project of the tab. Its program and
+    /// The worktree the tab moves to, after its tabs: a selector, from where the caller is. Its program and
     /// the folder it is in stay as they are.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree: Option<String>,

@@ -115,6 +115,12 @@ impl Mode {
         }
     }
 
+    /// What the field is called for who does not see it, where no placeholder says it.
+    pub fn name(&self) -> Option<String> {
+        let path = self.path().filter(|_| self.placeholder().is_empty())?;
+        Some(path.trim_end_matches([' ', '›']).to_owned())
+    }
+
     /// The rows of a step that derives them from the query; `None` keeps the current rows.
     fn rows_for(&self, query: &str) -> Option<Vec<PaletteItem>> {
         match self {

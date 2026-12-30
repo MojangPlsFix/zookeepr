@@ -59,8 +59,8 @@ pub fn placed(
     Ok(params)
 }
 
-/// `terminal.update`. A worktree is named as from the tab itself, so that a bare name is one of its project's.
-pub fn update(shared: &Shared, params: &TerminalUpdate) -> Result<(), ErrorBody> {
+/// `terminal.update`. A worktree is named as from the caller, as in every other command.
+pub fn update(shared: &Shared, params: &TerminalUpdate, caller: &Caller) -> Result<(), ErrorBody> {
     let choices = Choices {
         icon: params.icon.as_deref(),
         color: params.color.as_deref(),
@@ -73,12 +73,8 @@ pub fn update(shared: &Shared, params: &TerminalUpdate) -> Result<(), ErrorBody>
         Some(guard.as_ref().ok_or_else(|| shared.no_model())?.look(choices)?)
     };
     if let Some(sel) = &params.worktree {
-        let caller = Caller {
-            terminal: Some(params.id.clone()),
-            ..Caller::default()
-        };
-        shared.git.read_branches(shared, Some(sel), &caller);
-        let to = worktree_path(shared, sel, &caller)?;
+        shared.git.read_branches(shared, Some(sel), caller);
+        let to = worktree_path(shared, sel, caller)?;
         shared.terminals.move_to_worktree(&params.id, &EnvPath(to))?;
     }
     shared.terminals.update(params, look)

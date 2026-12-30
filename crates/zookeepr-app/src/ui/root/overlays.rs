@@ -279,16 +279,17 @@ impl RootView {
         open
     }
 
-    /// The current worktree or the visible tab is another one: a menu and a list of the palette about the one before close, and
-    /// so does what is about something that went. The rest stays, with what was typed. True when something was closed.
-    pub(super) fn drop_moot(&mut self, cx: &mut Context<Self>) -> bool {
-        let menu = !self.menu_has_own() && self.drop_menu(cx).is_some();
+    /// The current worktree (`moved`) or the visible tab is another one: what is about something that went closes, and where it
+    /// was in front (`about`) a menu and a list of the palette about it too. The rest stays, with what was typed. True when
+    /// something was closed.
+    pub(super) fn drop_moot(&mut self, about: bool, moved: bool, cx: &mut Context<Self>) -> bool {
+        let menu = about && self.drop_moot_menu(moved, cx);
         let conn = self.session.as_ref().map(|s| s.env());
         let gone = |subject: Subject<'_>| conn.is_some_and(|conn| conn.lacks(subject));
         let palette = self.palette.as_ref().is_some_and(|view| {
             let moved = self.editing.moves().is_some_and(|id| gone(Subject::Worktree(id)));
             match view.read(cx).palette().mode() {
-                Mode::Commands | Mode::Pick(_) => true,
+                Mode::Commands | Mode::Pick(_) => about,
                 Mode::MoveToGroup => moved,
                 Mode::Text(Step::NewWorktree(source) | Step::From(source, _)) => {
                     gone(Subject::Project(&source.project))

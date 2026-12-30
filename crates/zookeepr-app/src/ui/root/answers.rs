@@ -16,6 +16,7 @@ use crate::vm::tabs::PAGE;
 
 const CLOSE_TAB: &str = "close the tab";
 const CLOSE_OTHERS: &str = "close the other tabs";
+const KEYS_LOST: &str = "What you typed into the new tab was not sent.";
 
 impl RootView {
     /// Whether environment `env` is the selected one.
@@ -40,7 +41,8 @@ impl RootView {
         }
     }
 
-    /// Asks `dialog` about something of environment `env`. Where the user cannot be asked nothing happens, and the notice that
+    /// Asks `dialog` about something of environment `env`. Where the user cannot be asked, or has something open that he may
+    /// type in, nothing happens, and the notice that
     /// `untold` makes of the reason says so.
     pub(super) fn ask_at(
         &mut self,
@@ -51,7 +53,7 @@ impl RootView {
         cx: &mut Context<Self>,
     ) {
         match window {
-            Some(window) if self.is_at(env) => self.open_dialog(dialog, window, cx),
+            Some(window) if self.is_at(env) && !self.has_open() => self.open_dialog(dialog, window, cx),
             _ => self.tell_of(env, untold(dialog.why()), cx),
         }
     }
@@ -217,9 +219,18 @@ impl RootView {
         }
     }
 
+    /// The keys that wait to go into a tab of environment `env`, or of any, go nowhere: he reads that they were not used.
+    pub(super) fn tell_keys_lost(&mut self, env: Option<usize>, cx: &mut Context<Self>) {
+        let waiting = self.session.as_ref().map(|s| s.mirrors.waiting_envs(cx));
+        let mut waiting = waiting.into_iter().flatten();
+        if let Some(of) = waiting.find(|of| env.is_none_or(|env| env == *of)) {
+            self.tell_of(of, Notice::new(NoticeKind::Info, KEYS_LOST.to_owned()), cx);
+        }
+    }
+
     /// The core added project `id` to environment `env`: it is opened there, else he reads that it is.
-    pub(super) fn project_added(&mut self, env: usize, id: &str, window: bool, cx: &mut Context<Self>) {
-        if self.is_at(env) && window {
+    pub(super) fn project_added(&mut self, env: usize, id: &str, window: Option<&Window>, cx: &mut Context<Self>) {
+        if self.is_at(env) && window.is_some_and(|window| !self.has_his(window, cx)) {
             self.feed_tree(env, cx);
             self.projects.update(cx, |p, cx| p.select_project(id, cx));
             return;

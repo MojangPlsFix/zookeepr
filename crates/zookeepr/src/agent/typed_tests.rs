@@ -119,7 +119,7 @@ fn a_new_session_replaces_the_record_and_a_stale_one_is_refused() {
         Err(Refused::Stale)
     );
     assert_eq!(
-        accept(None, typed("codex", V, None, 1), None),
+        accept(None, typed("codex", V, None, 1), Some(Vec::new())),
         Ok(typed("codex", V, None, 1))
     );
 }
@@ -236,8 +236,13 @@ fn the_options_are_those_of_the_reporting_process() {
         ..held.clone()
     };
     let after = accept(Some(&told), typed("claude", V, None, 2), None).unwrap();
-    assert!(options::are_told(&told.options) && !options::are_told(&after.options));
-    assert_eq!(after.options, held.options);
+    assert_eq!(after.options, options::unknown(held.options.clone()));
+    let (_, argv, _) = resume_argv(&after, &|_| true).unwrap();
+    assert_eq!(
+        argv,
+        ["claude", "--resume", V, "--model", "a"],
+        "what is known comes back"
+    );
     assert_eq!(
         options(Some(&["--model", "b"]), typed("claude", V, None, 2)),
         ["--model", "b"]
@@ -246,10 +251,16 @@ fn the_options_are_those_of_the_reporting_process() {
         options(Some(&[]), typed("claude", V, None, 2)).is_empty(),
         "started again without any"
     );
-    assert!(
-        options(None, typed("codex", V, None, 2)).is_empty(),
+    let nobody_knows = options::unknown(Vec::new());
+    assert_eq!(
+        options(None, typed("codex", V, None, 2)),
+        nobody_knows,
         "another harness has its own"
     );
+    let first = accept(None, typed("claude", U, None, 1), None).unwrap();
+    assert_eq!(first.options, nobody_knows, "none is not the same as not known");
+    let read = accept(Some(&first), typed("claude", U, None, 2), Some(Vec::new())).unwrap();
+    assert!(read.options.is_empty());
 }
 
 #[test]

@@ -62,6 +62,7 @@ pub(super) const SPEC: Spec = Spec {
         ("--no-lsp", Arg::Switch),
         ("--no-pty", Arg::Switch),
         ("--offline", Arg::Switch),
+        ("--untrusted-project", Arg::Switch),
         ("--no-judge", Arg::Switch),
         ("--no-spotlight", Arg::Switch),
         ("--max-cost", Arg::Name),

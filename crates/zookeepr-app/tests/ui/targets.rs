@@ -13,7 +13,7 @@ use crate::tab_menu::choose;
 use crate::tab_pins::{strip, wide};
 use crate::{menus, pal, tree};
 
-const FILE: &str = "files.tree.row:one.txt";
+pub(crate) const FILE: &str = "files.tree.row:one.txt";
 
 /// Runs action `id`, as a shortcut does.
 pub(crate) fn act(app: &mut App, id: &str) -> bool {
@@ -29,15 +29,15 @@ pub(crate) fn act(app: &mut App, id: &str) -> bool {
     ran
 }
 
-fn active(app: &mut App) -> Option<String> {
+pub(crate) fn active(app: &mut App) -> Option<String> {
     app.read(|r, _| r.active_tab().map(str::to_owned))
 }
 
-fn editing(app: &mut App) -> bool {
+pub(crate) fn editing(app: &mut App) -> bool {
     app.read(|r, _| r.edit_modal().is_some())
 }
 
-fn listed(home: &Home) -> Vec<String> {
+pub(crate) fn listed(home: &Home) -> Vec<String> {
     let list = home.cli(&["terminal", "list"], &[]);
     let ids = list.as_array().expect("a list").iter();
     ids.map(|t| t["id"].as_str().expect("an id").to_owned()).collect()
@@ -58,7 +58,7 @@ fn palette(app: &mut App) -> Vec<(String, String)> {
 }
 
 /// Every worktree: its id and its folder.
-fn worktrees(app: &mut App) -> Vec<(String, String)> {
+pub(crate) fn worktrees(app: &mut App) -> Vec<(String, String)> {
     app.read(|r, cx| {
         let all = r.projects().read(cx).tree().worktrees().iter();
         all.map(|w| (w.id.as_str().to_owned(), w.path.as_str().to_owned()))
@@ -67,7 +67,7 @@ fn worktrees(app: &mut App) -> Vec<(String, String)> {
 }
 
 /// Tabs `one` and `two` with the file `one.txt` in front, opened from the first.
-fn file_in_front(home: &mut Home) -> (App, [String; 2]) {
+pub(crate) fn file_in_front(home: &mut Home) -> (App, [String; 2]) {
     let mut app = wide(home);
     app.connected(home);
     for name in ["one", "two"] {
@@ -258,7 +258,7 @@ fn the_palette_goes_with_the_worktree_it_was_opened_over() {
 }
 
 /// Two projects, the second one's worktree current with a tab where `tab`: the project that stays, its worktree and that tab.
-fn beside_one_that_goes(home: &mut Home, tab: bool) -> (App, String, String) {
+pub(crate) fn beside_one_that_goes(home: &mut Home, tab: bool) -> (App, String, String) {
     let mut app = wide(home);
     app.connected(home);
     app.new_tab_and_run("echo one", "one");
@@ -279,7 +279,7 @@ fn beside_one_that_goes(home: &mut Home, tab: bool) -> (App, String, String) {
     (app, project, here)
 }
 
-fn typed(app: &mut App) -> Option<String> {
+pub(crate) fn typed(app: &mut App) -> Option<String> {
     app.read(|r, cx| Some(r.palette()?.read(cx).palette().query().to_owned()))
 }
 
@@ -447,8 +447,8 @@ fn a_tab_opened_from_a_pinned_one_never_stands_between_them() {
     app.driver.click(&format!("tabs.tab:{}", ids[2]));
     assert!(act(&mut app, "tab.move_left"));
     let want = [&ids[0], &ids[1], &ids[2], &new].map(String::clone);
-    app.wait("the core to follow", |_| listed(&home) == want);
-    assert_eq!(strip(&mut app), want);
+    // The core's answer may come before its list, which the strip then takes.
+    app.wait("the core to follow", |a| listed(&home) == want && strip(a) == want);
 }
 
 /// Drags the last tab before the one left of it; it stays there, for the core too.
@@ -484,7 +484,10 @@ fn a_pinned_tab_that_moved_or_came_back_stands_first_in_the_core_too() {
     let mut home = Home::new();
     let mut app = wide(&home);
     app.connected(&mut home);
-    app.new_tab_and_run("echo one", "one");
+    app.in_project();
+    // Nothing runs in it: the sign of a command that ended would widen it in the middle of a drag.
+    app.driver.keys("ctrl-shift-t").keys("enter");
+    app.wait("the tab", |a| active(a).is_some_and(|id| id.starts_with("t_")));
     let one = active(&mut app).expect("a tab");
     home.cli(&["terminal", "pin", &one], &[]);
     let other = home.add_project();

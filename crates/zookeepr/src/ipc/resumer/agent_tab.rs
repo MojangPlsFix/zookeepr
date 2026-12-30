@@ -31,11 +31,12 @@ pub(super) fn launch(
         plan::agent_start(harness, session, there)
     };
     let fresh = matches!(kind, Kind::New { .. });
-    run.folders = (!fresh).then(|| match session {
-        Some(session) => folders::of(shared, rec, harness, cwd, (session.id(), session.file())),
+    run.folders = match session {
+        _ if fresh => None,
+        Some(session) => Some(folders::of(shared, rec, harness, cwd, (session.id(), session.file()))),
         // The latest one of its folder.
         None => rec.folders.clone(),
-    });
+    };
     let own = match &run.folders {
         Some(folders) => folders.clone(),
         None => shared.terminals.folders(rec.worktree.as_str(), settings),

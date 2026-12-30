@@ -298,8 +298,10 @@ impl RootView {
         self.notice = None;
         let Some(s) = self.session.as_mut() else { return };
         // The old environment's tabs are no longer shown: detached, their mirrors gone (D8). Back on it, the
-        // visible tab attaches again and its paint brings its screen and scrollback.
-        let freed = s.envs[s.selected].detach_all();
+        // visible tab attaches again and its paint brings its screen and scrollback. One that typed keys wait for goes once it
+        // has them ([`Self::let_go`]).
+        let mirrors = &s.mirrors;
+        let freed = s.envs[s.selected].detach_all(|id| mirrors.waits(id, cx));
         s.mirrors.drop_ids(&freed);
         s.selected = i;
         s.active = None;
@@ -308,6 +310,15 @@ impl RootView {
         self.changed(cx);
         self.feed_tree(i, cx);
         self.tell_failed_clone(i, cx);
+    }
+
+    /// The tabs of environment `env`, which does not show, that no typed key waits for any more are detached.
+    pub(super) fn let_go(&mut self, env: usize, cx: &gpui::App) {
+        if let Some(s) = self.session.as_mut().filter(|s| s.selected != env) {
+            let mirrors = &s.mirrors;
+            let freed = s.envs[env].detach_all(|id| mirrors.waits(id, cx));
+            s.mirrors.drop_ids(&freed);
+        }
     }
 
     pub(super) fn open_logs(&mut self, cx: &mut Context<Self>) {

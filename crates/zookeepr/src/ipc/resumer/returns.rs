@@ -6,7 +6,7 @@ use std::path::Path;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::{TermKind, TermState, TerminalRec};
-use zookeepr_proto::terminal::{restriction_note, unsupported_note};
+use zookeepr_proto::terminal::{options_unknown_note, restriction_note, unsupported_note};
 
 use super::{Real, folders};
 use crate::agent::harness::{Harness, no_longer};
@@ -159,6 +159,33 @@ pub(super) fn left_out(shared: &Shared, rec: &TerminalRec) -> Option<String> {
         _ => plan::left_behind(rec, &Real::of(shared)),
     };
     without.map(|harness| restriction_note(harness.name()))
+}
+
+/// What the terminal of `rec` says above its agent of `harness` when nobody knows all the options it was started with.
+pub(super) fn options_note(rec: &TerminalRec, harness: Harness) -> Option<String> {
+    let unknown = match (&rec.kind, &rec.typed_agent) {
+        (TermKind::Agent { .. }, _) => rec.argv.is_empty(),
+        (_, Some(typed)) => typed.harness == harness.key() && options::are_unknown(&typed.options),
+        _ => false,
+    };
+    unknown.then(|| options_unknown_note(harness.name()))
+}
+
+/// The same above the command that its agent of `harness` reported for its resume (OSC 7577), whose options were read then.
+pub(super) fn reported_note(shared: &Shared, rec: &TerminalRec, harness: Harness) -> Option<String> {
+    let held = || {
+        let typed = rec.typed_agent.as_ref();
+        typed.is_some_and(|typed| typed.harness == harness.key() && !options::are_unknown(&typed.options))
+    };
+    let read = || {
+        Real::of(shared)
+            .record(rec)
+            .is_some_and(|reported| reported.options.is_some())
+    };
+    if matches!(rec.kind, TermKind::Agent { .. }) {
+        return options_note(rec, harness);
+    }
+    (!held() && !read()).then(|| options_unknown_note(harness.name()))
 }
 
 /// Why the agent of tab `rec` does not come back at all ([`plan::RESTRICTION_LOST`]).

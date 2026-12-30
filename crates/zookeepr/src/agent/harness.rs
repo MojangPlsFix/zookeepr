@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use zookeepr_proto::error::ErrorBody;
 use zookeepr_proto::handshake::HarnessDescriptor;
 use zookeepr_proto::skill::SkillTarget;
-use zookeepr_proto::variables::{Named, Place, Variables, bad_value, refused};
+use zookeepr_proto::variables::{Named, Place, Variables};
 
 use super::hooks::Roots;
 use super::options::Arg;
@@ -293,12 +293,10 @@ pub struct Spec {
 
 /// Of the user's own `variables` for `place`, those that move a folder of some harness ([`Spec::folder_vars`]) or the home
 /// itself, by the name of the table: what a program in a terminal there finds its conversations by.
-pub fn folders(variables: &Variables, place: &Place, windows: bool) -> Named {
-    let set = variables
-        .at(place, windows)
-        .into_iter()
-        .filter(|entry| !entry.covered && refused(entry.name).is_none() && bad_value(entry.value.reveal()).is_none());
-    set.filter_map(|entry| Some((folder_var(entry.name, windows)?.to_owned(), entry.value.clone())))
+pub fn folders(variables: &Variables, place: &Place, home: &str, windows: bool) -> Named {
+    let given = variables.given(place, home, windows);
+    given
+        .filter_map(|(name, value)| Some((folder_var(name, windows)?.to_owned(), value)))
         .collect()
 }
 

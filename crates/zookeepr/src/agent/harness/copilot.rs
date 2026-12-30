@@ -67,6 +67,7 @@ pub(super) const SPEC: Spec = Spec {
         ("--no-color", Arg::Switch),
         ("--screen-reader", Arg::Switch),
         ("--stream", Arg::Word),
+        ("--sync-session", Arg::Word),
         ("--log-level", Arg::Word),
         ("--mode", Arg::Skipped),
         ("-i", Arg::Skipped),

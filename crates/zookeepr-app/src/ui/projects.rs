@@ -474,6 +474,7 @@ impl ProjectsView {
             .aria_label(name)
             .aria_level(row.level + 1)
             .aria_selected(state.selected)
+            .when(focused, |d| d.aria_active_descendant())
             .when_some(open, |d, open| d.aria_expanded(open))
             .relative()
             .w_full()
@@ -724,6 +725,8 @@ impl Render for ProjectsView {
                 .min_h_0();
             tree = tree.child(ui_id(
                 Self::drop_target(div().id("panel.tree.list"), cx)
+                    .role(Role::Tree)
+                    .aria_label("Projects")
                     .track_focus(&self.focus)
                     .on_key_down(cx.listener(Self::key_down))
                     .relative()

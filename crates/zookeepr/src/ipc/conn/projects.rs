@@ -208,7 +208,7 @@ pub(super) fn project(request: u64, op: ProjectOp, shared: &Shared) -> Response 
                 // Hiding stops the worktree's terminals: `busy` while one of its agents works or waits, unless
                 // `force`; checked in the lock that hides it, so the set it stops is the set it checked.
                 if params.hidden {
-                    control::removal_set(&model.workspace().terminals, &w.path, params.force)?;
+                    control::removal_set(&model.workspace().terminals, &w.path, |_| false, params.force)?;
                 }
                 let done = model.set_worktree_hidden(w.id.as_str(), params.hidden)?;
                 hidden_closed = done.value;

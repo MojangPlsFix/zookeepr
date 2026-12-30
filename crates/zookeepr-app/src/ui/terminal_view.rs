@@ -413,6 +413,11 @@ impl TerminalView {
         self.input_hold.is_held()
     }
 
+    /// Whether something typed waits here for a paint.
+    pub fn input_waits(&self) -> bool {
+        self.input_hold.waits()
+    }
+
     /// The host's [`InputOwner`]: text the platform delivers here while another view has the focus goes there.
     pub fn set_input_owner(&mut self, owner: InputOwner) {
         self.owner = Some(owner);

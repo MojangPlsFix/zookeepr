@@ -187,7 +187,9 @@ impl Model {
     /// choice. Returns the forgotten ids, for the caller to stop; empty without a model.
     pub(crate) fn take_for_removal(&self, path: &EnvPath, stop_busy: bool) -> Result<Vec<TermId>, ErrorBody> {
         self.change(|model| {
-            let ids = control::removal_set(&model.workspace().terminals, path, stop_busy)?;
+            let style = model.workspace().style();
+            let gone = |folder: &EnvPath| crate::model::contains(style, path.as_str(), folder.as_str());
+            let ids = control::removal_set(&model.workspace().terminals, path, gone, stop_busy)?;
             let mut events = Vec::new();
             for id in &ids {
                 match model.forget_terminal(id) {

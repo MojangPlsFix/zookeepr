@@ -152,6 +152,11 @@ impl EnvConn {
         }
     }
 
+    /// This link ended too before the core said how `op` did: the next one asks again.
+    pub(super) fn clone_untold(&mut self, op: OpId, asked: Asked) {
+        self.clones.lost.push((op, asked));
+    }
+
     /// The clones in the snapshot of a new link: each that runs is waited for again, whichever window began it; one that
     /// failed while no window was there says so now; and the core is asked how those ended that it no longer names.
     pub(super) fn clones_found(&mut self, clones: Vec<CloneState>) -> Vec<Update> {
@@ -175,8 +180,8 @@ impl EnvConn {
         }
         updates.extend(self.clones_told(running));
         for (op, asked) in std::mem::take(&mut self.clones.lost) {
-            let ask = params(OpResultParams { op });
-            self.request(OP_RESULT, ask, Pending::CloneEnd(asked));
+            let ask = params(OpResultParams { op: op.clone() });
+            self.request(OP_RESULT, ask, Pending::CloneEnd(op, asked));
         }
         updates
     }

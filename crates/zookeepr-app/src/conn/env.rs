@@ -17,14 +17,12 @@ use zookeepr_proto::error::ErrorCode;
 use zookeepr_proto::errors::KeptError;
 use zookeepr_proto::frame::CloseReason;
 use zookeepr_proto::handshake::Welcome;
-use zookeepr_proto::ids::TerminalId;
+use zookeepr_proto::ids::{OpId, TerminalId};
 use zookeepr_proto::mgmt::CORE_STATUS;
 use zookeepr_proto::model::{ProjectView, StatusView, Worktree};
-use zookeepr_proto::msg::{
-    APP_VIEW, Activate, CORE_RESUME_ALL, DISPLAY_SET, Display, FocusRequested, Settings, TERMINAL_ATTACH, TerminalInfo,
-};
+use zookeepr_proto::msg::{APP_VIEW, Activate, CORE_RESUME_ALL, Display, FocusRequested, Settings, TerminalInfo};
 #[cfg(test)]
-use zookeepr_proto::msg::{TERMINAL_CLOSE, TERMINAL_LIST, TERMINAL_NEW};
+use zookeepr_proto::msg::{TERMINAL_ATTACH, TERMINAL_CLOSE, TERMINAL_LIST, TERMINAL_NEW};
 use zookeepr_proto::notify::{Attention, CommandEnded, Notify};
 use zookeepr_proto::picture::{PictureKey, PicturePart};
 use zookeepr_proto::setup::SetupStatus;
@@ -58,6 +56,7 @@ use link::SetUp;
 pub const TAB_UPDATE_IDS: u64 = 1 << 48;
 
 mod asks;
+mod attaching;
 mod clones;
 mod closed;
 mod core_state;
@@ -144,7 +143,7 @@ enum Pending {
     /// `project.clone` (a long operation), answered as `project.add` or as [`Update::CloneFailed`].
     Clone(clones::Asked),
     /// `op.result` of a clone whose end an earlier link did not bring.
-    CloneEnd(clones::Asked),
+    CloneEnd(OpId, clones::Asked),
     /// `worktree.branches {project}` of the new-worktree step.
     Branches {
         project: String,
@@ -764,82 +763,6 @@ impl EnvConn {
             }
             self.request(APP_VIEW, params, Pending::Fire(APP_VIEW));
         }
-    }
-
-    /// Makes `terminal` the visible tab (or none): attaches it as the size owner at `grid`, detaches the LRU's
-    /// overflow. Returns the tabs whose mirrors are to be dropped.
-    pub fn show(&mut self, terminal: Option<&str>, grid: (u16, u16)) -> Vec<String> {
-        self.taken = None;
-        let step = match terminal {
-            Some(id) => self.plan.show(id),
-            None => self.plan.hide(),
-        };
-        for id in &step.detach {
-            if let Some(stream) = self.stream_of(id) {
-                self.streams.remove(&stream);
-                if let Some(wire) = self.wire() {
-                    wire.close(stream);
-                }
-            }
-        }
-        if let Some(id) = step.attach {
-            self.attach(&id, grid);
-        }
-        step.detach
-    }
-
-    /// The window no longer shows this environment (another one is selected, or the window closed): every attached
-    /// tab is detached (`CLOSE`) and forgotten, so the next [`EnvConn::show`] attaches it again and its paint fills
-    /// a fresh mirror (D8: the app attaches only to the terminals it shows). Returns the tabs whose mirrors are to
-    /// be dropped.
-    pub fn detach_all(&mut self) -> Vec<String> {
-        self.taken = None;
-        let attached: Vec<String> = self.plan.attached().map(str::to_owned).collect();
-        for id in &attached {
-            if let Some(stream) = self.stream_of(id) {
-                self.streams.remove(&stream);
-                if let Some(wire) = self.wire() {
-                    wire.close(stream);
-                }
-            }
-            self.plan.forget(id);
-        }
-        attached
-    }
-
-    fn attach(&mut self, id: &str, grid: (u16, u16)) {
-        self.sync_grid(grid);
-        let params = json!({ "id": id, "cols": grid.0, "rows": grid.1, "owner": true });
-        let request = self.next_id;
-        let pending = Pending::Attach {
-            terminal: id.to_owned(),
-            request,
-        };
-        if self.live_request(TERMINAL_ATTACH, params, pending) {
-            self.attaching.insert(id.to_owned(), request);
-        }
-    }
-
-    /// The grid the app shows terminals at is the one `display.set` reports, so a spawn with no app attached
-    /// starts at it (AC-AGENT-34): a changed grid is sent before the attach that uses it. Without a live
-    /// connection it goes out with the next `welcome`.
-    fn sync_grid(&mut self, grid: (u16, u16)) {
-        let grid = [grid.0, grid.1];
-        if self.display.grid == grid {
-            return;
-        }
-        self.display.grid = grid;
-        let display = serde_json::to_value(&self.display).unwrap_or(Value::Null);
-        self.live_request(DISPLAY_SET, display, Pending::Fire(DISPLAY_SET));
-    }
-
-    /// A new connection is subscribed: the visible tab is attached again (its paint replaces the frozen mirror).
-    pub fn resync(&mut self, grid: (u16, u16)) -> Vec<String> {
-        let step = self.plan.resync();
-        if let Some(id) = step.attach {
-            self.attach(&id, grid);
-        }
-        step.detach
     }
 }
 

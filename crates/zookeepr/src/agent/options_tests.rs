@@ -512,3 +512,17 @@ fn what_a_reported_command_allows_more_does_not_come_back() {
         );
     }
 }
+
+/// AC-RESUME-49: options that keep something out and that the tables did not have (omp 19.9.0, OpenCode 1.19.6, Copilot
+/// 1.0.129).
+#[test]
+fn a_project_not_trusted_no_plugins_and_no_sync_come_back() {
+    for (harness, args) in [
+        (Harness::Omp, &["--untrusted-project", "--model", "opus"][..]),
+        (Harness::OpenCode, &["--pure", "--model", "a/b"]),
+        (Harness::Copilot, &["--sync-session=off", "--deny-tool", "shell"]),
+    ] {
+        assert_eq!(kept(harness, args), s(args));
+        assert!(loses_restriction(harness, &s(&args[..1]), &s(&args[1..])), "{args:?}");
+    }
+}

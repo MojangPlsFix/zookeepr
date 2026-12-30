@@ -11,17 +11,23 @@ use super::returns::transcript;
 use crate::agent::harness::{Harness, session_file};
 use crate::ipc::server::Shared;
 
+/// Those of its start; those of now, where nobody knows them.
+fn of_start(shared: &Shared, rec: &TerminalRec) -> Named {
+    let now = || shared.terminals.folders(rec.worktree.as_str(), &shared.prefs_now().0);
+    rec.folders.clone().unwrap_or_else(now)
+}
+
 /// Where the conversation of `rec` may be: in the folders of its start; in those of now, for a terminal that a build started
 /// which did not write them down; and in the login shell's, whose own settings may have had the last word.
 fn candidates(shared: &Shared, rec: &TerminalRec) -> [Named; 3] {
     let now = shared.terminals.folders(rec.worktree.as_str(), &shared.prefs_now().0);
-    [rec.folders.clone(), now, Named::new()]
+    [of_start(shared, rec), now, Named::new()]
 }
 
 /// Whether the file of session `id` of `rec`'s agent, started in `cwd`, is there, and with which folders; `None` when zookeepr
 /// cannot tell.
 fn find(shared: &Shared, rec: &TerminalRec, harness: Harness, cwd: &str, id: &str) -> (Option<bool>, Named) {
-    let of_start = || rec.folders.clone();
+    let of_start = || of_start(shared, rec);
     let Some(kept) = harness.spec().transcript else {
         return (None, of_start());
     };
@@ -65,5 +71,5 @@ pub(super) fn of(
         roots.is_some_and(|roots| Path::new(file).starts_with((kept.dir)(&roots)))
     };
     let mut candidates = candidates(shared, rec).into_iter();
-    candidates.find(holds).unwrap_or_else(|| rec.folders.clone())
+    candidates.find(holds).unwrap_or_else(|| of_start(shared, rec))
 }

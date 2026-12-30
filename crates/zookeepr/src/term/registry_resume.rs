@@ -41,7 +41,7 @@ impl Taken {
         let before = stored.clone();
         stored.kind.clone_from(&rec.kind);
         stored.argv = argv.to_vec();
-        stored.folders.clone_from(folders);
+        stored.folders = Some(folders.clone());
         stored.size = size;
         stored.state = TermState::Running;
         stored.pid_start = None;

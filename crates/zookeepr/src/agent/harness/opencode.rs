@@ -50,6 +50,7 @@ pub(super) const SPEC: Spec = Spec {
         ("-m", Arg::Name),
         ("--model", Arg::Name),
         ("--agent", Arg::Name),
+        ("--pure", Arg::Switch),
         ("--auto", Arg::Switch),
         ("--yolo", Arg::Switch),
         ("--dangerously-skip-permissions", Arg::Switch),
