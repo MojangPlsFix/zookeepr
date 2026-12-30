@@ -271,6 +271,22 @@ The app hits both whenever bold or italic text falls back to another family, for
 
 **Drop when.** `gpui_platform_linux` makes both optional, or uses one zbus for everything.
 
+## gpui_platform_linux 0.3.0: no KDE blur protocol (licence, 2026-12-30)
+
+| | |
+|---|---|
+| Upstream | The same crate and checksum as above |
+| Copy / diff | The same copy and diff file: `Cargo.toml`, `src/linux/wayland/{client,window}.rs`; lines only go |
+| Upstream | Not reported: GPUI has no feature to leave it out |
+
+**Why.** The bindings for KDE's blur protocol are generated from `blur.xml`, which is under `LGPL-2.1-or-later`, a licence `deny.toml` does not allow, inside the crate `wayland-protocols-plasma`, which says MIT. zookeepr never asks for a blurred window.
+
+**Diff.** The dependency is gone, and with it the fallback to `org_kde_kwin_blur`. A window that asks for a blurred background is blurred where the compositor has `ext-background-effect`, and else is as on a compositor without either.
+
+**Effect.** No LGPL source goes into the Linux app.
+
+**Drop when.** `wayland-protocols-plasma` is optional in a `gpui_platform_linux` release, or the description is under an allowed licence.
+
 ## gpui_platform_linux 0.3.0: a pop-up in a corner of the work area (own notifications, 2026-12-30)
 
 | | |

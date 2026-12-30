@@ -48,7 +48,6 @@ wayland = [
     "wayland-client",
     "wayland-cursor",
     "wayland-protocols",
-    "wayland-protocols-plasma",
     "wayland-protocols-wlr",
     "filedescriptor",
     "xkbcommon/wayland",
@@ -208,11 +207,7 @@ features = [
 ]
 optional = true
 
-[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.wayland-protocols-plasma]
-version = "0.3.9"
-features = ["client"]
-optional = true
-
+# zookeepr patch: `wayland-protocols-plasma` is gone (the KDE blur protocol, src/linux/wayland/window.rs).
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.wayland-protocols-wlr]
 version = "0.3.9"
 features = ["client"]

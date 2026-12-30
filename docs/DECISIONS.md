@@ -2994,6 +2994,8 @@ before Windows PCs as servers are released, together with what alpha 7 had alrea
   review, 2026-12-27; an earlier measurement here said one percent and none). Without that the core would be 0.4 MB larger.
 - **GPUI's keyring and system notifications are left out** of the vendored Linux platform crate. zookeepr never called them, and they
   brought a second D-Bus library. The bug rule of D25 stays: this changes a crate that is patched already.
+  - **The KDE blur protocol too** (2026-12-30): its description is under the LGPL, which `deny.toml` does not allow, and the crate that
+    ships it says MIT. zookeepr never asks for a blurred window.
 - **Unwinding stays** (`panic = "unwind"`, the tables, the backtraces): 1 MB in the core and 3 in the app. Only the C code of aws-lc has no
   tables any more; it calls no Rust.
 - **A check holds the budgets** (`ci/size-check.py`): in `release.yml` on what it packs, and on Mondays in `test-weekly.yml` on a build

@@ -32,6 +32,3 @@ hayro-interpret/assets/CGATS_LICENSE.txt  CC0
 hayro-jpeg2000/assets/LICENSE.txt  CC0
 # Named above with its twin, or in another copy.
 futures-lite/LICENSE-THIRD-PARTY  the text of licenses/crates/atomic-waker-third-party.txt
-# Open (2026-12-30): the KDE protocol files are under several licences, blur.xml, which the app's Linux build is
-# generated from, under LGPL-2.1-or-later. Whether that needs more than the crate's MIT notice is the user's decision.
-wayland-protocols-plasma/plasma-wayland-protocols/COPYING.LIB  open, see above
