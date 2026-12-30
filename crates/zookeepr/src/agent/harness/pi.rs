@@ -30,6 +30,7 @@ pub(super) const SPEC: Spec = Spec {
     uuid_sessions: false,
     unrecorded: Unrecorded::Invalid,
     transcript: None,
+    folder_vars: &["PI_CODING_AGENT_DIR", "PI_CODING_AGENT_SESSION_DIR"],
     hook: Some((Hook::Extension, hook_dir)),
     packages: &["@earendil-works/pi-coding-agent", "@mariozechner/pi-coding-agent"],
     own_version: None,

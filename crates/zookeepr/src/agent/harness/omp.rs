@@ -31,6 +31,13 @@ pub(super) const SPEC: Spec = Spec {
     unrecorded: Unrecorded::Invalid,
     transcript: None,
     // No dir when it shares Pi's: one extension dir cannot tell the two apart.
+    folder_vars: &[
+        "PI_CODING_AGENT_DIR",
+        "PI_CODING_AGENT_SESSION_DIR",
+        "PI_CONFIG_DIR",
+        "XDG_DATA_HOME",
+        "XDG_STATE_HOME",
+    ],
     hook: Some((Hook::Extension, hook_dir)),
     packages: &["@oh-my-pi/pi-coding-agent"],
     own_version: None,

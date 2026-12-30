@@ -221,7 +221,8 @@ fn a_start_drops_a_plain_shells_status_only() {
         rec.status.completion_gen = 1;
         rec.status.seen_gen = u32::from(seen);
         let mut stored = rec.clone();
-        let taken = Taken::take(&mut stored, &rec, &["sh".to_owned()], (80, 24), runs, 9).expect("taken");
+        let taken =
+            Taken::take(&mut stored, &rec, (&["sh".to_owned()], &rec.folders), (80, 24), runs, 9).expect("taken");
         assert_eq!(stored.status.word, word, "{runs:?}, seen: {seen}");
         assert_eq!(taken.after, stored);
     }
@@ -248,6 +249,7 @@ fn a_shell_that_falls_back_keeps_no_unseen_result() {
         let run = super::Resumed {
             inside: Some((None, vec!["codex".to_owned()])),
             reported: false,
+            folders: None,
         };
         let settings = Settings {
             shell: "/bin/bash".to_owned(),

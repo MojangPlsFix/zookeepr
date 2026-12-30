@@ -25,6 +25,7 @@ pub(super) const SPEC: Spec = Spec {
     uuid_sessions: true,
     unrecorded: Unrecorded::Fresh,
     transcript: None,
+    folder_vars: &["OPENCODE_CONFIG_DIR"],
     hook: if cfg!(test) {
         Some((Hook::Extension, |roots| Some(&roots.opencode)))
     } else {

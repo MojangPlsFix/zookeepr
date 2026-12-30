@@ -53,6 +53,7 @@ pub(super) const SPEC: Spec = Spec {
             ("--verbose", false),
         ],
     }),
+    folder_vars: &["CLAUDE_CONFIG_DIR"],
     hook: Some((Hook::SettingsJson, hook_dir)),
     packages: &["@anthropic-ai/claude-code"],
     own_version: None,

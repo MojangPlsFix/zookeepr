@@ -44,7 +44,7 @@ mod imp {
     use super::sys;
 
     /// Variables recorded in `fake.log`.
-    const LOGGED_ENV: [&str; 9] = [
+    const LOGGED_ENV: [&str; 21] = [
         "OSC7577_TOKEN",
         "PATH",
         "FOO",
@@ -54,6 +54,18 @@ mod imp {
         "ZOOKEEPR_BIN_DIR",
         "HOME",
         "USERPROFILE",
+        "CLAUDE_CONFIG_DIR",
+        "CODEX_HOME",
+        "CODEX_SQLITE_HOME",
+        "PI_CODING_AGENT_DIR",
+        "PI_CODING_AGENT_SESSION_DIR",
+        "PI_CONFIG_DIR",
+        "OPENCODE_CONFIG_DIR",
+        "OPENCODE_DB",
+        "COPILOT_HOME",
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+        "XDG_STATE_HOME",
     ];
 
     /// How long a `probe` waits for its one reply.

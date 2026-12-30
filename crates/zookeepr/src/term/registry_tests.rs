@@ -704,6 +704,7 @@ fn earlier(id: u32, kind: TermKind, argv: &[&str], state: TermState) -> Terminal
         typed_agent: None,
         pinned: false,
         pinned_here: false,
+        folders: Default::default(),
         style: Default::default(),
     }
 }

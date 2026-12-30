@@ -24,7 +24,7 @@ fn no_vars(_: &str) -> Option<String> {
 #[test]
 fn an_isolated_instance_only_touches_its_own_provider_roots() {
     let vars = |name: &str| Some(format!("/real/{name}"));
-    let roots = roots(Some(Path::new("/zk")), Path::new("/home/u"), &vars);
+    let roots = login(Some(Path::new("/zk")), Path::new("/home/u"), &vars);
     assert_eq!(
         roots,
         Roots {
@@ -345,4 +345,49 @@ fn an_outdated_group_of_ours_is_updated_where_it_is() {
     assert_eq!(others(&mixed), [(0, 1)]);
     assert_eq!(others(&out), [(0, 0)]);
     assert_eq!(others("{oops"), []);
+}
+
+/// AC-CONFIG-25: whatever moves the config folder of a harness is one of the variables that a terminal writes down for it
+/// ([`Spec::folder_vars`](crate::agent::harness::Spec::folder_vars)), and one the login shell is asked for; the user's own go
+/// before the login shell's, also in an isolated instance.
+#[test]
+fn a_variable_that_moves_a_folder_is_in_the_table() {
+    use crate::agent::harness::{folder_var, supported};
+    use zookeepr_proto::variables::{Named, Secret};
+    let (home, cwd) = (Path::new("/home/u"), Path::new("/w"));
+    let every = supported().flat_map(|harness| harness.spec().folder_vars.iter().copied());
+    let asked = std::cell::RefCell::new(std::collections::BTreeSet::new());
+    let _ = roots(None, home, &|name| {
+        asked.borrow_mut().insert(name.to_owned());
+        None
+    });
+    for name in asked.borrow().iter() {
+        assert!(folder_var(name, false).is_some(), "{name}");
+        assert!(CONFIG_VARS.contains(&name.as_str()), "{name}");
+    }
+    let mut moved = std::collections::BTreeSet::new();
+    for name in every.chain(["HOME"]) {
+        let own = Named::from([(name.to_owned(), Secret::new("/moved"))]);
+        for isolated in [None, Some(Path::new("/instance"))] {
+            let of = |own: &Named| sys::terminal_roots(isolated, home, None, (own, cwd));
+            let (before, after) = (of(&Named::new()), of(&own));
+            for harness in supported() {
+                let (_, dir) = harness.spec().hook.expect("a hook");
+                if dir(&before) == dir(&after) {
+                    continue;
+                }
+                moved.insert(harness);
+                let of_its_own = harness.spec().folder_vars.contains(&name) || name == "HOME";
+                assert!(of_its_own, "{name} moves the folder of {}", harness.key());
+            }
+        }
+    }
+    assert_eq!(moved.len(), supported().count(), "each can be moved");
+    // As the program reads them: a relative one is in the folder it runs in, `~` is no home there, an empty one is none.
+    let claude = |value: &str| {
+        let own = Named::from([("CLAUDE_CONFIG_DIR".to_owned(), Secret::new(value))]);
+        sys::terminal_roots(Some(Path::new("/instance")), home, None, (&own, cwd)).claude
+    };
+    assert_eq!(claude("~/work"), Path::new("/w/~/work"));
+    assert_eq!(claude(""), Path::new("/instance/providers/claude"));
 }

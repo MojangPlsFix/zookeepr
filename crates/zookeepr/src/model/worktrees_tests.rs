@@ -68,6 +68,7 @@ fn term(n: u32, worktree: &str) -> TerminalRec {
         typed_agent: None,
         pinned: false,
         pinned_here: false,
+        folders: Default::default(),
         style: Default::default(),
     }
 }

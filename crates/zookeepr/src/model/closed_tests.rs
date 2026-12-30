@@ -30,6 +30,7 @@ fn rec(n: u32, kind: TermKind, argv: &[&str]) -> TerminalRec {
         unread_hold: true,
         pinned: false,
         pinned_here: false,
+        folders: Default::default(),
         style: Default::default(),
     }
 }

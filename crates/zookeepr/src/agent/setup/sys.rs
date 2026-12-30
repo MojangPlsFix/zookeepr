@@ -10,6 +10,7 @@ use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::layout::{Layout, SkillRoots};
 use zookeepr_proto::setup::{Answer, SetupStatus};
 use zookeepr_proto::skill::{SkillState, SkillStatus, SkillTarget};
+use zookeepr_proto::variables::Named;
 
 use super::{FILE, Facts, HookPart, Left, Record, SCHEMA};
 use crate::agent::harness::{self, Harness, Mark};
@@ -59,10 +60,21 @@ impl Place {
         }
     }
 
-    /// The harness config dirs; it may wait for the login shell's environment, which an isolated instance's do not
-    /// depend on.
+    /// The harness config dirs of the user's login environment, where the setup goes; it may wait for that, which an
+    /// isolated instance's do not depend on.
     pub fn roots(&self) -> Roots {
         hooks::login_roots(self.isolated.as_deref(), &self.home, self.probe.as_deref())
+    }
+
+    /// Those that an agent in `cwd` has in a terminal with `folders` of the user's own variables; it may wait as
+    /// [`Place::roots`] does.
+    pub fn terminal_roots(&self, folders: &Named, cwd: &Path) -> Roots {
+        hooks::terminal_roots(
+            self.isolated.as_deref(),
+            &self.home,
+            self.probe.as_deref(),
+            (folders, cwd),
+        )
     }
 
     /// Where its files are; it waits as [`Place::roots`] does.

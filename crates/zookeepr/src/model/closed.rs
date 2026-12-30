@@ -59,6 +59,7 @@ pub fn note(rec: &TerminalRec, now_ms: u64) -> Option<ClosedRec> {
             unread_hold: false,
             pinned: rec.pinned,
             pinned_here: false,
+            folders: rec.folders.clone(),
             style: rec.style.clone(),
         },
     })

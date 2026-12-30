@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use zookeepr_proto::error::ErrorBody;
 use zookeepr_proto::handshake::HarnessDescriptor;
 use zookeepr_proto::skill::SkillTarget;
+use zookeepr_proto::variables::{Named, Place, Variables, bad_value, refused};
 
 use super::hooks::Roots;
 use super::options::Arg;
@@ -32,7 +33,7 @@ mod test_harness;
 macro_rules! table {
     ($($(#[$only:meta])? $harness:ident = $spec:path,)+) => {
         /// An agent harness of the table. Code beside this module gets only supported ones ([`supported`]).
-        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
         pub enum Harness {
             $($(#[$only])? $harness,)+
         }
@@ -259,6 +260,9 @@ pub struct Spec {
     /// nothing to resume, so it starts fresh. `None`: it
     /// opens or creates the id itself, or zookeepr cannot tell.
     pub transcript: Option<Transcript>,
+    /// The variables that move the folder it keeps its settings, its login or its conversations in ([`folders`]): the names in
+    /// its own code (research/agents.md §Folders).
+    pub folder_vars: &'static [&'static str],
     /// Its session hook: how it is installed and where; `None`: it needs none.
     pub hook: Option<(Hook, HookDir)>,
     /// The skill root it reads ([`crate::skill`]); harnesses that name the same one share the file.
@@ -284,6 +288,26 @@ pub struct Spec {
     /// zookeepr no longer supports it: it is neither offered nor started, its sessions do not resume, and a core's start
     /// takes its hook out. A later release deletes the entry and keeps its mark in [`gone`].
     pub retired: bool,
+}
+
+/// Of the user's own `variables` for `place`, those that move a folder of some harness ([`Spec::folder_vars`]) or the home
+/// itself, by the name of the table: what a program in a terminal there finds its conversations by.
+pub fn folders(variables: &Variables, place: &Place, windows: bool) -> Named {
+    let set = variables
+        .at(place, windows)
+        .into_iter()
+        .filter(|entry| !entry.covered && refused(entry.name).is_none() && bad_value(entry.value.reveal()).is_none());
+    set.filter_map(|entry| Some((folder_var(entry.name, windows)?.to_owned(), entry.value.clone())))
+        .collect()
+}
+
+/// `name` as the table writes it, when it moves such a folder.
+pub fn folder_var(name: &str, windows: bool) -> Option<&'static str> {
+    let home = if windows { "USERPROFILE" } else { "HOME" };
+    let every = supported().flat_map(|harness| harness.spec().folder_vars.iter().copied());
+    every
+        .chain([home])
+        .find(|var| *var == name || windows && var.eq_ignore_ascii_case(name))
 }
 
 /// The prompt as an operand after `--`, so none is read as an option, nor as a Codex or omp subcommand (clap and omp

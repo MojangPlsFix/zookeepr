@@ -25,24 +25,24 @@ use zookeepr_proto::terminal::command_note;
 use super::clock::DaemonClock;
 use super::hub::Hub;
 use super::server::Shared;
-use crate::agent::harness::{Harness, Unrecorded, name_of, no_longer};
-use crate::agent::launch::Kind;
+use crate::agent::harness::{Harness, name_of, no_longer};
 use crate::agent::options;
-use crate::agent::sys::{Request, launch_settings};
 use crate::agent::update::gate::Starting;
 use crate::agent::update::rounds::Rounds;
 use crate::core::info::{DaemonInfo, Waiting};
 use crate::core::startup::Run;
-use crate::resume::plan::{self, AgentSession, Decision, Gate, Respawn};
+use crate::resume::plan::{self, Decision, Gate, Respawn};
 use crate::resume::retry;
-use crate::resume::returns::{there, typed_there};
+use crate::resume::returns::typed_there;
 use crate::resume::sched::{Lane, Sched};
 use crate::term::registry::Resumed;
 use crate::term::{Records, Watch};
 
+mod agent_tab;
+mod folders;
 mod reopen;
 mod restart;
-use restart::{no_terminal, options_again};
+use restart::no_terminal;
 mod returns;
 pub(crate) use returns::{refusal, returning};
 mod rounds;
@@ -545,6 +545,7 @@ impl Resumer {
     fn spawn(&self, shared: &Shared, mut rec: TerminalRec, respawn: Respawn) -> Result<TerminalInfo, ErrorBody> {
         let (settings, display) = shared.prefs_now();
         let agent = respawn.is_agent();
+        let on_disk = |rec: &TerminalRec, harness, cwd: &str, id: &str| folders::on_disk(shared, rec, harness, cwd, id);
         let mut run = Resumed::default();
         let (cwd, argv, note) = match respawn {
             Respawn::Shell { cwd } => {
@@ -555,12 +556,15 @@ impl Resumer {
             Respawn::Command { cwd, command } => (cwd, Vec::new(), Some(command_note(&command))),
             Respawn::Typed { harness, argv, cwd } => {
                 // A session whose transcript is gone has nothing to resume: the shell forgets it.
-                let on_disk = |harness, cwd: &str, id: &str| returns::on_disk(shared, harness, cwd, id);
                 let available = typed_there(harness, &rec, &cwd, &Real::of(shared), &on_disk);
                 run.inside = available
                     .then(|| shared.agents.typed_resume(harness, argv))
                     .flatten()
                     .map(|argv| (Some(harness), argv));
+                if let Some(typed) = rec.typed_agent.as_ref().filter(|_| run.inside.is_some()) {
+                    let session = (typed.session_id.as_str(), typed.path.as_deref());
+                    run.folders = Some(folders::of(shared, &rec, harness, &cwd, session));
+                }
                 if !available {
                     rec.typed_agent = None;
                 }
@@ -583,6 +587,7 @@ impl Resumer {
                 // Until its early window has passed (`recovered`), a loss resumes neither its new records nor the
                 // hand-typed agent the record may also hold. An agent tab falls back to the session it showed.
                 run.reported = true;
+                run.folders = Some(rec.folders.clone());
                 if let Some(typed) = rec.typed_agent.as_mut().filter(|_| in_shell) {
                     typed.resumed = true;
                 }
@@ -594,41 +599,8 @@ impl Resumer {
                 }
             }
             Respawn::Agent { harness, session, cwd } => {
-                let on_disk = |harness, cwd: &str, id: &str| returns::on_disk(shared, harness, cwd, id);
-                let there = session
-                    .as_ref()
-                    .and_then(|session| there(harness, session, &cwd, &Real::of(shared), &on_disk));
-                let kind = if harness.unrecorded() == Unrecorded::Fresh && session.is_none() {
-                    Kind::New { prompt: None }
-                } else {
-                    plan::agent_start(harness, session.as_ref(), there)
-                };
-                let fresh = matches!(kind, Kind::New { .. });
-                let injected = launch_settings(harness, &settings.usage.claude, Some(cwd.as_str()));
-                let flags = options_again(harness, &rec.argv, &cwd, fresh).map_err(ErrorBody::bad_request)?;
-                let launch = shared.agents.plan(&Request {
-                    harness,
-                    kind,
-                    codex_no_daemon: settings.agents.codex_no_daemon,
-                    settings: injected.as_deref(),
-                    extra: &flags,
-                })?;
-                if fresh || !matches!(session, Some(AgentSession::Shown { .. })) {
-                    rec.typed_agent = None;
-                }
-                if session.is_none() && harness.unrecorded() == Unrecorded::Latest {
-                    rec.session_ambiguous = true;
-                }
-                if fresh {
-                    rec.session_ambiguous = false;
-                    tracing::info!(terminal = %rec.id, harness = harness.key(), "no resumable session; the agent starts a fresh session");
-                    rec.kind = TermKind::Agent {
-                        harness: harness.key().to_owned(),
-                        // Codex names its new one itself.
-                        session_id: launch.session_id.clone().unwrap_or_default(),
-                    };
-                }
-                (cwd, launch.argv, None)
+                let argv = agent_tab::launch(shared, &settings, &mut rec, &mut run, (harness, session.as_ref(), &cwd))?;
+                (cwd, argv, None)
             }
         };
         let params = TerminalNew {

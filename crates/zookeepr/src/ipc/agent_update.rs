@@ -45,7 +45,7 @@ fn latest(shared: &Shared, found: &Found) -> Option<(Release, u64)> {
 
 /// The installed ones of `harnesses`, looked at side by side, their publishers asked when an answer is due.
 fn survey(shared: &Shared, harnesses: &[Harness], place: &Place) -> Vec<Found> {
-    let roots = shared.setup.roots();
+    let roots = shared.setup.login_roots();
     let found: Vec<Found> = thread::scope(|scope| {
         let looks: Vec<_> = harnesses
             .iter()
@@ -88,7 +88,7 @@ pub(super) fn in_terminals(shared: &Shared, harness: Harness) -> Vec<RunningIn> 
 /// The installed and the published version of `harness` when an updater of ours can install a newer one. Its version is
 /// read; nobody is asked for the published one.
 pub(super) fn outdated(shared: &Shared, harness: Harness) -> Option<(String, String)> {
-    let roots = shared.setup.roots();
+    let roots = shared.setup.login_roots();
     let locate = || shared.agents.locate(harness);
     let found = shared.updates.look(harness, locate, roots.as_ref(), &place(shared))?;
     let (latest, _) = latest(shared, &found)?;

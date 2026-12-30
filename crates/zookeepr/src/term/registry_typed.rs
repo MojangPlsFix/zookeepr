@@ -11,13 +11,13 @@ use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::{TermKind, TypedAgent};
 use zookeepr_proto::msg::{Settings, TerminalKind};
-use zookeepr_proto::variables::Place;
+use zookeepr_proto::variables::{Named, Place};
 
 use super::super::spawn::{self, EnvFacts, Launch, Os, Program, ShellFacts};
 use super::super::{Facts, Relaunch};
 use super::records::{record, upsert};
 use super::{Files, Origin, PROC, Session, Terminals, lock, passwd_shell, settings};
-use crate::agent::harness::Harness;
+use crate::agent::harness::{self, Harness};
 use crate::agent::relaunch::{self, LaunchFile, Wrapped};
 use crate::agent::{options, relaunch_sys, typed};
 use crate::pty::Foreground;
@@ -153,6 +153,8 @@ pub(super) struct Launched {
     pub(super) plain_env: Option<Vec<(OsString, OsString)>>,
     pub(super) env: Vec<(OsString, OsString)>,
     pub(super) integrated: bool,
+    /// [`TerminalRec::folders`](zookeepr_proto::model::TerminalRec::folders).
+    pub(super) folders: Named,
 }
 
 impl Terminals {
@@ -165,13 +167,24 @@ impl Terminals {
         front_options(&entry.session, harness, told.as_ref().map(|typed| &typed.options[..]))
     }
 
-    /// How `program` starts in terminal `id` under `settings`, with the user's variables of the worktree that holds `folder`.
+    /// The user's own variables of the worktree that holds `folder` that move a harness's folder, as they are now.
+    pub fn folders(&self, folder: &str, settings: &Settings) -> Named {
+        harness::folders(
+            &settings.variables,
+            &self.records.place(folder),
+            Os::HOST == Os::Windows,
+        )
+    }
+
+    /// How `program` starts in terminal `id` under `settings`, with the user's variables of the worktree that holds `folder`;
+    /// those that move a harness's folder are `kept` instead, if given.
     pub(super) fn launch(
         &self,
         program: Program<'_>,
         id: &TerminalId,
         folder: &str,
         settings: &Settings,
+        kept: Option<&Named>,
     ) -> Result<Launched, ErrorBody> {
         let passwd = passwd_shell();
         let shell = ShellFacts {
@@ -182,13 +195,11 @@ impl Terminals {
         let login_path = self.facts.probe.as_deref().and_then(|probe| probe.login_path());
         let mut base = spawn::with_login_path(Os::HOST, crate::pty::base_env(), login_path.map(OsStr::new));
         let variables = &settings.variables;
-        if !variables.is_empty() {
-            let place = match variables.has_places() {
-                true => self.records.place(folder),
-                false => Place::default(),
-            };
-            spawn::set_variables(&mut base, variables, &place, Os::HOST);
-        }
+        let place = match variables.has_places() {
+            true => self.records.place(folder),
+            false => Place::default(),
+        };
+        let folders = spawn::set_variables(&mut base, variables, &place, kept, Os::HOST);
         let mut env = spawn::env(
             base,
             &EnvFacts {
@@ -212,6 +223,7 @@ impl Terminals {
             plain_env,
             env,
             integrated: shell_dir.is_some(),
+            folders,
         })
     }
 
@@ -227,7 +239,7 @@ impl Terminals {
         };
         // Only its shape matters: nothing is started.
         let id = TerminalId::from_u32(0);
-        let Ok(shell) = self.launch(Program::Shell, &id, cwd, settings) else {
+        let Ok(shell) = self.launch(Program::Shell, &id, cwd, settings, None) else {
             return false;
         };
         let plain_env = shell.plain_env.unwrap_or_default();
