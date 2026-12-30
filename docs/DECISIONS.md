@@ -3048,7 +3048,8 @@ Asked for with "What was chosen from Rex and Herdr". Decided while building:
 
 - **A note, not the program**: the core keeps the closed tab's record in `workspace.json`, written with the close
   itself, so closing is not slower. A command line is kept only for an agent started without a prompt; status, message
-  and process are not kept.
+  and process are not kept. (2026-12-30: of one started with a prompt its options are kept, never the prompt. Without
+  them it came back with more access than it had.)
 - **How many**: the last 20, for at most 7 days; `[terminal] closed_tabs` (0 to 100) and `closed_tab_days` (1 to 365).
 - **What comes back**: an agent resumes its conversation as after a restart; a shell, and a tab that ran a command,
   opens a shell in its folder, else in its worktree's. The tab has a new id. A tab whose worktree is gone is not
@@ -3408,7 +3409,12 @@ repoA then I have a location selector. There I chose ~/somefolder and there the 
   the core reads again what it gets. It alone knows its disk. `owner/repo` stays a folder: it is one as often.
 - **An address with a password or a token is refused**, with a sentence that does not repeat it (agent). Passed on, it would stand in `ps`, in the
   repository's config and in what git says when it fails. Git's own sign-in does without. A plain user name is fine; what a copied address
-  has behind `?` or `#` is cut.
+  has behind `?` or `#` is cut. The user of an SSH address may be long and random, as AWS CodeCommit has them: it is an account, and the key
+  signs in (agent, 2026-12-30).
+- **No checkout is or lies in a Git directory** (agent, 2026-12-30). What a repository brings along would be the configuration git reads for the folder
+  around it, and that runs commands. An address whose folder would be `.git` is none, in every spelling some system takes for it: another case,
+  dots and spaces at the end, `git~1`, a stream (`.git::$INDEX_ALLOCATION`). A chosen folder is refused where its path, with links followed, has such a
+  part or lies in a bare repository; looked at when it is chosen and again when the folder is made.
 - **Signing in is git's** (D51). Measured on his machine, a private repository fails over `https` in WSL and works over SSH, so an `http(s)` address
   that wants a sign-in is tried over SSH by itself, and `origin` is what worked. `ssh` may ask nothing there (`BatchMode`), so an unknown host
   fails; zookeepr never accepts a host key. A user's own `core.sshCommand`, `GIT_SSH_COMMAND` or `GIT_SSH` runs as he wrote it. On Windows
@@ -3416,7 +3422,8 @@ repoA then I have a location selector. There I chose ~/somefolder and there the 
   SSH is not tried, because every mistyped address would be.
 - **Nothing half looks whole** (agent). Git works in a folder of the clone's own beside the target, which gets the target's name when git is done;
   in an empty folder that is there, inside it, and `.git` is moved last. A cancel, a failure or a stop deletes that folder and the parents made
-  for it, nothing else. `clones.json` names them, so the core after one that was killed cleans up too.
+  for it, nothing else. `clones.json` names them, so the core after one that was killed cleans up too. In there the checkout has a name of ours,
+  whatever the repository is called. Windows moves no folder with an open file in it, so the move is tried for 2 s (agent, 2026-12-30).
 - **A restart of the core ends a clone** within 3 s; the user who presses the button wants the restart. The silent one after an update waits, as for
   any pending work.
 - **No total limit, but silence has one** (agent): 15 minutes until the server's first word, since a sign-in window waits for a person, then 5.
@@ -3812,7 +3819,8 @@ Chosen by the user from an idea deck with a picture for each. How each is built 
 - **Projects and worktrees are dragged into order**, a worktree within its project or group: another place is a choice with consequences and has its own action (`Move worktree to group…`).
 - **`Undo` after `Remove from list` and `Remove project…`**, in the notice above the terminal for 10 s and as `Undo last removal` in the palette after that. All comes back: the place, the names, the
   groups, and the tabs as closed ones do, an agent with its conversation and a shell in its folder; what ran in a shell is over, which the question before the removal says. The core keeps the last ten
-  removals while it runs. `Delete worktree` has no undo: its folder is gone.
+  removals while it runs. `Delete worktree` has no undo: its folder is gone. All tabs come back however few closed ones are kept, and the comments on the changes; a project whose name another one has by now gets the next (`zoo-2`)
+  (agent, 2026-12-30).
 - **`Copy path of worktree`, `Copy branch of worktree`** in its menu and in the palette. The path as the environment writes it, which is what a terminal there takes.
 
 ## Git's counters have a colour (user, 2026-12-29)
@@ -3883,9 +3891,16 @@ should stay so"). What is not marked is by the agent.
 - **An agent tab keeps the options it was started with**, by the rules of an agent typed by hand (2026-12-27), and so on every resume, not only here: until now a tab that `agent spawn` started with
   `--model` or a restriction of its tools came back without them. Where a restriction cannot be repeated whole, a restart is refused instead of giving the agent more access; what comes back after a restart
   of the PC does so without the options, as before.
+  - (agent, 2026-12-30, first review of alpha 8) **In whichever way the session is named**: by its id, by the file of the one shown since `/resume` (Pi, omp), in a new session in place of one that is gone, in a closed tab opened again, and by an
+    OSC 7577 command. That command is run as reported, with the options of the tab's launch behind it that it does not name itself; its own word on one counts. A command of another program cannot take them: with a restriction among them the tab
+    comes back by its harness's own resume.
+  - **A command that cannot be read counts as a restriction that cannot be repeated**: nobody knows what it held. npm's `.cmd` and `.bat` on Windows are read. One typed by hand is read from its process at that moment, also behind an OSC 7577
+    command, which still comes back by its own words after a restart of the PC: where those leave a restriction out, `Restart agent` is refused.
+  - `Update and resume` ends such an agent as little as one without a session.
 - **A command ended** **[user]**: a notification with the command, how long it ran and whether it worked. On at first, since he picked it, with rules that keep it rare: only a command he typed himself, that ran
   for 30 s or longer, in a tab he is not looking at (the rule of D30); none for one he stopped with `Ctrl+C`, for what an agent or a program started, or in a shell without the integration. The core decides, and says it
-  once, as an event that is never stored: the text of a command is in no list of terminals, words that look like a secret are left out, and it ends after 80 characters.
+  once, as an event that is never stored: the text of a command is in no list of terminals, words that look like a secret are left out, and it ends after 80 characters. So a command that ran while the core was restarted is not told
+  (agent, 2026-12-30): when it began, and that he typed it, went with the core.
 - **Choose which** **[user]**: a switch each for an agent that asks, is done or failed and for a command that ended, below the one for all of them, in a category of its own, `Notifications`; in `config.toml` they stand in
   `[notify]`. What a program says by itself (`zookeepr notify`, OSC 9) goes with the switch for all.
 - **A sound** **[user]**, off at first (on since 2026-12-30), made for zookeepr by `ci/sounds.py`: sixteen, each a third of a second, that he chose by ear from several rounds. Asks: Owl; done: Zookeeper's keys; failed: Turtle. Any of the sixteen can be
@@ -3981,7 +3996,7 @@ agents tab". He approved it on a picture. Amends D31 (icons for projects and gro
 
 - **A selected output goes on with its command.** It ended where the output stood at the third click, so `Ctrl+C` a moment later missed the rest.
 - **A window that fell more than 4 MiB behind gets the history afterwards** (amends D46). It kept the screen alone until the tab was opened again: scrolling back ended there, and so did every selection. The core
-  paints it once more, with the history, when the window has taken everything; at most one such paint for each 4 MiB dropped.
+  paints it once more, with the history, when the window has taken everything; at most one such paint for each 4 MiB dropped. Where the program ended before, that paint is the last thing it sends (agent, 2026-12-30).
 - **`Copied` is true.** Windows gives the clipboard to one program at a time and says nothing about what is lost, so the text is read back there, tried again for a moment, and then refused with a notice.
 - **The log has a line for each copy from a terminal**: how many rows were selected, how many lines and bytes were copied, how many rows the window holds. Never the text.
 ## One setting for notifications, and our own (user, 2026-12-30)

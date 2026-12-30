@@ -4,12 +4,13 @@ use std::io::ErrorKind;
 use std::path::Path;
 
 use zookeepr_proto::ids::TerminalId;
-use zookeepr_proto::model::{TermState, TerminalRec};
+use zookeepr_proto::model::{TermKind, TermState, TerminalRec};
 
 use super::Real;
 use crate::agent::harness::Harness;
+use crate::agent::options;
 use crate::ipc::server::Shared;
-use crate::resume::plan::{Gate, Reported, Respawn, World};
+use crate::resume::plan::{self, Decision, Gate, Reported, Respawn, World};
 use crate::resume::returns::{self, Back};
 
 /// Whether the session file of `id`, started in `cwd`, is there; `None` when zookeepr cannot tell.
@@ -81,20 +82,55 @@ pub(super) fn under(shared: &Shared, running: &[TerminalRec], gate: Gate) -> Vec
     let on_disk = |harness, cwd: &str, id: &str| on_disk(shared, harness, cwd, id);
     let settings = shared.prefs_now().0;
     let inside = |argv: &[String], cwd: &str| shared.terminals.runs_inside(argv, cwd, &settings);
-    let starts = |respawn: &Respawn| match respawn {
-        Respawn::Typed { harness, argv, cwd } => shared
-            .agents
-            .typed_resume(*harness, argv.clone())
-            .is_some_and(|argv| inside(&argv, cwd)),
-        Respawn::Reported {
-            argv,
-            cwd,
-            in_shell: true,
-            ..
-        } => inside(argv, cwd),
-        _ => true,
+    let starts = |rec: &TerminalRec, respawn: &Respawn| {
+        let starts = match respawn {
+            Respawn::Typed { harness, argv, cwd } => shared
+                .agents
+                .typed_resume(*harness, argv.clone())
+                .is_some_and(|argv| inside(&argv, cwd)),
+            Respawn::Reported {
+                argv,
+                cwd,
+                in_shell: true,
+                ..
+            } => inside(argv, cwd),
+            _ => true,
+        };
+        starts && freer(shared, rec, respawn).is_none()
     };
     returns::returning(running, gate, &Running(Real::of(shared)), &on_disk, &starts)
+}
+
+/// Why the running agent of `rec` would have more access than now when it came back as `respawn`. An agent tab's options are
+/// those of its launch, which every resume repeats; those of one typed by hand are its process's.
+fn freer(shared: &Shared, rec: &TerminalRec, respawn: &Respawn) -> Option<&'static str> {
+    if let TermKind::Agent { harness, .. } = &rec.kind {
+        let had = options::launched(Harness::from_key(harness)?, &rec.argv, &|_| true);
+        return options::unrepeatable(had.as_deref());
+    }
+    let (harness, argv) = match respawn {
+        Respawn::Typed { harness, argv, .. } => (*harness, argv),
+        Respawn::Reported { harness, argv, .. } => ((*harness)?, argv),
+        _ => return None,
+    };
+    let had = shared.terminals.front_options(&rec.id, harness);
+    options::unrepeatable(had.as_deref()).or_else(|| {
+        let args = options::arguments(harness, argv).unwrap_or_default();
+        options::loses_restriction(harness, &had?, args).then_some(options::LOST)
+    })
+}
+
+/// Why the agent of `rec` is not restarted: it would come back with more access than it has, or not at all for that.
+pub(super) fn refusal(shared: &Shared, rec: &TerminalRec) -> Option<&'static str> {
+    let rec = returns::lost(rec);
+    let Decision::Respawn(respawn) = plan::decide(&rec, &Running(Real::of(shared))) else {
+        return None;
+    };
+    let left_out = || {
+        let typed = rec.typed_agent.as_ref().filter(|_| !respawn.is_agent())?;
+        options::restriction_lost(&typed.options).then_some(options::LOST)
+    };
+    freer(shared, &rec, &respawn).or_else(left_out)
 }
 
 /// Whether terminal `id`'s agent of `harness`, ended now, comes back under `gate` with its session or has none yet, going by the records

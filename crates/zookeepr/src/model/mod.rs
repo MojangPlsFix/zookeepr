@@ -24,7 +24,7 @@ mod worktrees;
 pub use groups::{Choices, Look};
 pub use names::{unique_name, validate_name};
 pub use path::{PathStyle, base_name, dedupe_key, normalize, resolve};
-pub use removed::Undone;
+pub use removed::{Comments, Undone};
 pub(crate) use service::contains;
 pub use service::{OpenError, Outcome, Service, random_ids};
 pub use workspace::{AddOutcome, RemoveOutcome, VERSION, Workspace};

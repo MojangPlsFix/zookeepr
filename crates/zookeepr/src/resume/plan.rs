@@ -19,7 +19,7 @@ use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::{TermKind, TermState, TerminalRec, TypedAgent};
 
 use super::program::{Identity, codex_thread};
-use crate::agent::harness::{Harness, Unrecorded};
+use crate::agent::harness::{self, Harness, Unrecorded};
 use crate::agent::launch::Kind;
 use crate::agent::options;
 use crate::agent::typed::{self, Session};
@@ -146,10 +146,27 @@ pub struct Reported {
     pub owner_cwd: Option<String>,
 }
 
-/// The harness a reported command starts, by its program's name.
+/// The harness a reported command starts, by its program or the script that node runs.
 pub fn program_harness(argv: &[String]) -> Option<Harness> {
-    let name = argv.first()?.rsplit(['/', '\\']).next().unwrap_or_default();
-    Harness::from_key(name.strip_suffix(".exe").unwrap_or(name))
+    harness::supported().find(|harness| options::arguments(*harness, argv).is_some())
+}
+
+/// The command `argv` that the program of agent tab `rec` reported, with the options the tab was started with that it does
+/// not name itself. `None` for another program's in a tab with a restriction, which nobody could tell that one: the tab
+/// comes back by its harness's own resume.
+fn in_tab(rec: &TerminalRec, argv: Vec<String>, cwd: &str, world: &dyn World) -> Option<Vec<String>> {
+    let TermKind::Agent { harness, .. } = &rec.kind else {
+        return Some(argv);
+    };
+    let Some(harness) = Harness::from_key(harness) else {
+        return Some(argv);
+    };
+    let is_dir = |folder: &str| world.is_dir(&typed::from_cwd(cwd, folder));
+    let kept = options::repeated(harness, &rec.argv, &is_dir);
+    options::added(harness, &argv, &kept).or_else(|| {
+        let lost = options::loses_restriction(harness, &kept, &[]);
+        (!lost).then_some(argv)
+    })
 }
 
 /// The [`Respawn::Reported`] of `rec`, if its program reported one in the terminal's last run: in the reported cwd
@@ -171,10 +188,11 @@ fn reported(rec: &TerminalRec, world: &dyn World, fallback: &[Option<&str>], in_
         },
     };
     reported.argv.first()?;
+    let argv = in_tab(rec, reported.argv, &cwd, world)?;
     Some(Respawn::Reported {
         owner: reported.owner,
-        harness: program_harness(&reported.argv),
-        argv: reported.argv,
+        harness: program_harness(&argv),
+        argv,
         cwd,
         in_shell,
     })

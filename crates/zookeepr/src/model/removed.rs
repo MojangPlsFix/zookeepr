@@ -3,9 +3,11 @@
 
 use zookeepr_proto::closed::{ClosedLimits, ClosedRec};
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
+use zookeepr_proto::ids::WorktreeId;
 use zookeepr_proto::model::{EnvPath, Group, Project, ProjectEvent, ProjectKind, TermId, WorktreeMeta, worktree_id};
+use zookeepr_proto::notes::Note;
 
-use super::{Workspace, closed};
+use super::{Workspace, closed, unique_name};
 
 /// How many removals are kept.
 const KEPT: usize = 10;
@@ -23,21 +25,27 @@ enum What {
     },
 }
 
-/// One removal with the notes of the tabs it closed, in their order.
+/// One removal with the notes of the tabs it closed, in their order, and the user's notes on the changes of its worktrees.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Removed {
     id: String,
     what: What,
     tabs: Vec<ClosedRec>,
+    comments: Vec<Comments>,
 }
+
+/// The notes on the changes of the worktree with that id.
+pub type Comments = (WorktreeId, Vec<Note>);
 
 /// What a removal was undone to.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Undone {
     /// The root of a git project that is back, whose worktrees git is to be asked about.
     pub git_root: Option<String>,
-    /// The notes of its tabs, to be opened again in this order ([`Workspace::closed`]).
-    pub tabs: Vec<TermId>,
+    /// The notes of its tabs, to be opened again in this order. All of them are among the closed ones too, whatever the
+    /// limits, until [`Workspace::settle_undone`].
+    pub tabs: Vec<ClosedRec>,
+    pub comments: Vec<Comments>,
 }
 
 impl Workspace {
@@ -73,6 +81,7 @@ impl Workspace {
             id: project.id.as_str().to_owned(),
             what: What::Project(Box::new(project)),
             tabs,
+            comments: Vec::new(),
         });
     }
 
@@ -83,6 +92,7 @@ impl Workspace {
             id: worktree_id(&self.env, path).as_str().to_owned(),
             what: What::Worktree(path.clone()),
             tabs,
+            comments: Vec::new(),
         });
     }
 
@@ -101,18 +111,32 @@ impl Workspace {
                 group,
             },
             tabs: Vec::new(),
+            comments: Vec::new(),
         });
+    }
+
+    /// `comments` go with the project removed last.
+    pub fn keep_comments(&mut self, comments: Vec<Comments>) {
+        if let Some(removed) = self.removed.last_mut() {
+            removed.comments = comments;
+        }
+    }
+
+    /// The tabs of an undone removal were opened again but for `left`, which stay among the closed ones as far as `limits`
+    /// go.
+    pub fn settle_undone(&mut self, left: Vec<ClosedRec>, now_ms: u64, limits: ClosedLimits) {
+        for note in left {
+            if !self.closed.iter().any(|known| known.terminal.id == note.terminal.id) {
+                self.closed.push(note);
+            }
+        }
+        closed::prune(&mut self.closed, now_ms, limits);
     }
 
     /// `project.undo_remove`: puts project, worktree or group `id` back where it stood, with its names, groups and colours, and the
     /// notes of its tabs among the closed ones, as closed at `now_ms`. `project_not_found` when nothing is known of it
     /// (another core, too long ago), `conflict` when its folder is in the list again.
-    pub fn undo_remove(
-        &mut self,
-        id: &str,
-        now_ms: u64,
-        limits: ClosedLimits,
-    ) -> Result<(Undone, Vec<ProjectEvent>), ErrorBody> {
+    pub fn undo_remove(&mut self, id: &str, now_ms: u64) -> Result<(Undone, Vec<ProjectEvent>), ErrorBody> {
         let at = self
             .removed
             .iter()
@@ -142,14 +166,17 @@ impl Workspace {
                 (None, self.put_group_back(&project, at, group, &members)?)
             }
         };
-        let mut notes = self.removed.remove(at).tabs;
-        for note in &mut notes {
+        let Removed { mut tabs, comments, .. } = self.removed.remove(at);
+        for note in &mut tabs {
             note.closed_ms = now_ms;
         }
-        let tabs = notes.iter().map(|note| note.terminal.id.clone()).collect();
-        self.closed.extend(notes);
-        closed::prune(&mut self.closed, now_ms, limits);
-        Ok((Undone { git_root, tabs }, events))
+        self.closed.extend(tabs.iter().cloned());
+        let undone = Undone {
+            git_root,
+            tabs,
+            comments,
+        };
+        Ok((undone, events))
     }
 
     /// `group` with those of its `members` that are in no other one by now.
@@ -175,13 +202,17 @@ impl Workspace {
         Ok(self.group_events(p, &back))
     }
 
-    fn put_back(&mut self, project: Project) -> Result<(Option<String>, Vec<ProjectEvent>), ErrorBody> {
+    fn put_back(&mut self, mut project: Project) -> Result<(Option<String>, Vec<ProjectEvent>), ErrorBody> {
         let same = |known: &&Project| known.id == project.id || known.root == project.root;
         if let Some(known) = self.projects.iter().find(same) {
             return Err(ErrorBody::new(
                 ErrorCode::Conflict,
                 format!("{} is in the list again", known.name),
             ));
+        }
+        let others = || self.projects.iter().map(|known| known.name.as_str());
+        if others().any(|name| name == project.name) {
+            project.name = unique_name(&project.name, others());
         }
         let git_root = (project.kind == ProjectKind::Git).then(|| project.root.as_str().to_owned());
         let at = usize::try_from(project.order).map_or(self.projects.len(), |at| at.min(self.projects.len()));

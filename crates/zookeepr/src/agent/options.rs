@@ -4,6 +4,7 @@
 //! list and anything that looks like a secret are left out, without an error. Pure.
 
 use super::harness::Harness;
+use super::launch::unwrapped;
 
 /// What an option of a harness's command line is worth on a resume, and the values it takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,7 +30,7 @@ pub enum Arg {
 /// The options that take access away, in every harness's spelling. One that cannot be repeated whole ([`keep`]) leaves
 /// no resume at all: the agent would come back with more access than the user gave it. Environment variables in front
 /// of the command are not seen; an alias is, as the program's own arguments.
-const RESTRICTS: [&str; 48] = [
+const RESTRICTS: [&str; 49] = [
     "--disallowedTools",
     "--disallowed-tools",
     "--tools",
@@ -67,6 +68,7 @@ const RESTRICTS: [&str; 48] = [
     "--trusted-extension",
     "--hook",
     "--no-approve",
+    "-na",
     "--disable-slash-commands",
     "--no-chrome",
     "--no-skills",
@@ -95,6 +97,33 @@ const RESTRICTING_KEYS: [&str; 14] = [
     "sandbox_workspace_write",
     "shell_environment_policy",
     "tools",
+];
+
+/// The short and other spellings of the options above, and of those a program takes once.
+const SPELLINGS: [(&str, &str); 14] = [
+    ("-m", "--model"),
+    ("-p", "--profile"),
+    ("-s", "--sandbox"),
+    ("-a", "--ask-for-approval"),
+    ("-c", "--config"),
+    ("-t", "--tools"),
+    ("-xt", "--exclude-tools"),
+    ("-nt", "--no-tools"),
+    ("-nbt", "--no-builtin-tools"),
+    ("-ne", "--no-extensions"),
+    ("-na", "--no-approve"),
+    ("-e", "--extension"),
+    ("--disallowed-tools", "--disallowedTools"),
+    ("--yolo", "--dangerously-bypass-approvals-and-sandbox"),
+];
+/// Options that count once more with each value, so that another value of one does not stand for it.
+const ADDS_UP: [&str; 6] = [
+    "--add-dir",
+    "--disable",
+    "--disallowedTools",
+    "--extension",
+    "--hook",
+    "--trusted-extension",
 ];
 
 /// What [`keep`] returns in place of the options then: it says so again when filtered again.
@@ -147,11 +176,14 @@ fn base_name(path: &str) -> &str {
 /// with its script, named after it or in its npm package.
 pub fn arguments(harness: Harness, cmdline: &[String]) -> Option<&[String]> {
     let (program, rest) = cmdline.split_first()?;
-    let program = base_name(program);
-    if harness.is_program(program) {
+    let program = base_name(program).to_ascii_lowercase();
+    // npm's shim on Windows, where no program behind it was found.
+    let shim = [".cmd", ".bat"]
+        .iter()
+        .find_map(|extension| program.strip_suffix(extension));
+    if harness.is_program(shim.unwrap_or(&program)) {
         return Some(rest);
     }
-    let program = program.to_ascii_lowercase();
     let program = program.strip_suffix(".exe").unwrap_or(&program);
     if !RUNTIMES.contains(&program) {
         return None;
@@ -171,14 +203,127 @@ pub fn arguments(harness: Harness, cmdline: &[String]) -> Option<&[String]> {
     (packaged || harness.is_program(name)).then_some(&rest[at + 1..])
 }
 
-/// What a resume of the agent tab started with the recorded `argv` repeats of it ([`keep`]): the shell in front of the
-/// harness and what zookeepr adds itself, the session and then the statusline, are none of its options.
-pub fn launched(harness: Harness, argv: &[String], is_dir: &dyn Fn(&str) -> bool) -> Vec<String> {
-    let Some(args) = (0..argv.len()).find_map(|at| arguments(harness, &argv[at..])) else {
-        return Vec::new();
-    };
+/// The options of the agent tab started with the recorded `argv` ([`keep`]): the shell in front of the harness and what
+/// zookeepr adds itself, the session and then the statusline, are none of them. `None` when the command cannot be read:
+/// nobody can say what it restricted.
+pub fn launched(harness: Harness, argv: &[String], is_dir: &dyn Fn(&str) -> bool) -> Option<Vec<String>> {
+    let args = arguments(harness, unwrapped(argv))?;
     let own = args.rsplit(|arg| crate::usage::inject::ours(arg)).next();
-    keep(harness, own.unwrap_or(args), is_dir)
+    Some(keep(harness, own.unwrap_or(args), is_dir))
+}
+
+/// What a resume of that tab repeats: nothing where a restriction cannot be ([`RESTRICTION_LOST`]) or the command cannot
+/// be read. A restart by the user is refused then ([`unrepeatable`]).
+pub fn repeated(harness: Harness, argv: &[String], is_dir: &dyn Fn(&str) -> bool) -> Vec<String> {
+    let kept = launched(harness, argv, is_dir).unwrap_or_default();
+    if restriction_lost(&kept) { Vec::new() } else { kept }
+}
+
+/// Why an agent whose options are `had` ([`launched`]) would come back with more access than it has.
+pub fn unrepeatable(had: Option<&[String]>) -> Option<&'static str> {
+    match had {
+        None => Some("the command the agent was started with cannot be read, so a restart could lose a restriction"),
+        Some(had) => restriction_lost(had).then_some(LOST),
+    }
+}
+
+/// See [`unrepeatable`].
+pub const LOST: &str = "the agent was started with a restriction that a restart cannot repeat";
+
+/// One option of a command line.
+struct Given<'a> {
+    flag: &'a str,
+    arg: Arg,
+    /// It with its values, as typed.
+    words: &'a [String],
+    /// The value that shares a word with it.
+    attached: Option<&'a str>,
+}
+
+impl Given<'_> {
+    fn values(&self) -> impl Iterator<Item = &str> {
+        let own = self.words[1..].iter().map(String::as_str);
+        self.attached.into_iter().chain(own)
+    }
+
+    /// Its one spelling.
+    fn name(&self) -> &str {
+        let long = SPELLINGS.iter().find(|(short, _)| *short == self.flag);
+        long.map_or(self.flag, |(_, long)| long)
+    }
+
+    /// Whether `other` says the same thing, with whichever value: the program takes the option once.
+    fn stands_for(&self, other: &Given<'_>) -> bool {
+        let key = |given: &Given<'_>| {
+            let value = given.values().next().unwrap_or_default();
+            value.split('=').next().unwrap_or_default().trim().to_owned()
+        };
+        self.name() == other.name()
+            && match self.arg {
+                Arg::Config(_) => key(self) == key(other),
+                _ => !ADDS_UP.contains(&self.name()) || self.values().eq(other.values()),
+            }
+    }
+
+    fn restricts(&self) -> bool {
+        takes_access(self.flag, self.arg, self.values().next().unwrap_or_default())
+    }
+}
+
+/// The options among `args` that the table of `harness` lists.
+fn given(harness: Harness, args: &[String]) -> Vec<Given<'_>> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    while let Some(token) = args.get(at).filter(|token| *token != "--") {
+        let from = at;
+        at += 1;
+        if !token.starts_with('-') {
+            continue;
+        }
+        let (flag, attached) = split(harness, token);
+        let Some(arg) = kind(harness, flag) else {
+            continue;
+        };
+        let values = args[at..].iter().take_while(|value| !value.starts_with('-')).count();
+        at += match (arg, attached) {
+            (Arg::Switch, _) | (_, Some(_)) => 0,
+            (Arg::Names | Arg::Folders, None) => values,
+            // Its value may look like an option.
+            (Arg::Skipped, None) => usize::from(at < args.len()),
+            (_, None) => values.min(1),
+        };
+        out.push(Given {
+            flag,
+            arg,
+            words: &args[from..at],
+            attached,
+        });
+    }
+    out
+}
+
+/// Whether an agent with the options `had` has more access when it is started with `args`.
+pub fn loses_restriction(harness: Harness, had: &[String], args: &[String]) -> bool {
+    let args = given(harness, args);
+    let had = given(harness, had).into_iter().filter(Given::restricts);
+    had.into_iter().any(|had| !args.iter().any(|arg| arg.stands_for(&had)))
+}
+
+/// The command `argv` a program of `harness` reported for its own resume, with those of the options `kept` that it does
+/// not name itself; `None` when it runs another program, which has other options.
+pub fn added(harness: Harness, argv: &[String], kept: &[String]) -> Option<Vec<String>> {
+    let args = arguments(harness, argv)?;
+    let named = given(harness, args);
+    let missing = given(harness, kept);
+    let missing = missing
+        .iter()
+        .filter(|kept| !named.iter().any(|arg| arg.stands_for(kept)));
+    // Nothing behind `--` is an option.
+    let end = args.iter().position(|arg| arg == "--").unwrap_or(args.len());
+    let mut out = argv.to_vec();
+    let at = argv.len() - args.len() + end;
+    out.splice(at..at, missing.flat_map(|kept| kept.words.iter().cloned()));
+    Some(out)
 }
 
 /// Whether `value` reads like a key, a token or a password.
@@ -250,21 +395,33 @@ fn kept(arg: Arg, value: &str, is_dir: &dyn Fn(&str) -> bool) -> bool {
     }
 }
 
+/// What the table of `harness` says of the option `flag`.
+fn kind(harness: Harness, flag: &str) -> Option<Arg> {
+    let mut table = harness.spec().options.iter();
+    table.find(|(name, _)| *name == flag).map(|(_, arg)| *arg)
+}
+
+/// The option `token` is, and the value in the same word.
+fn split(harness: Harness, token: &str) -> (&str, Option<&str>) {
+    match short_value(harness, token).or_else(|| token.split_once('=')) {
+        Some((flag, value)) => (flag, Some(value)),
+        None => (token, None),
+    }
+}
+
 /// The option and the value that share one word (`-sread-only`, `-cKEY=VALUE`), where `harness` reads them so.
-fn short_value<'a>(harness: Harness, token: &'a str, kind: &dyn Fn(&str) -> Option<Arg>) -> Option<(&'a str, &'a str)> {
+fn short_value(harness: Harness, token: &str) -> Option<(&str, &str)> {
     if !harness.spec().joined_values || token.starts_with("--") {
         return None;
     }
     let (flag, value) = (token.get(..2)?, token.get(2..)?);
-    let takes = !matches!(kind(flag)?, Arg::Switch);
+    let takes = !matches!(kind(harness, flag)?, Arg::Switch);
     (takes && !value.is_empty()).then(|| (flag, value.strip_prefix('=').unwrap_or(value)))
 }
 
 /// The arguments among `args` (without the program) that a resume of `harness` repeats, as they were typed. `is_dir`
 /// says whether a folder named there is one.
 pub fn keep(harness: Harness, args: &[String], is_dir: &dyn Fn(&str) -> bool) -> Vec<String> {
-    let table = harness.spec().options;
-    let kind = |flag: &str| table.iter().find(|(name, _)| *name == flag).map(|(_, arg)| *arg);
     let lost = || vec![RESTRICTION_LOST.to_owned()];
     if restriction_lost(args) {
         return lost();
@@ -281,15 +438,9 @@ pub fn keep(harness: Harness, args: &[String], is_dir: &dyn Fn(&str) -> bool) ->
         if !token.starts_with('-') {
             continue;
         }
-        let (flag, attached) = match short_value(harness, token, &kind) {
-            Some((flag, value)) => (flag, Some(value)),
-            None => match token.split_once('=') {
-                Some((flag, value)) => (flag, Some(value)),
-                None => (token.as_str(), None),
-            },
-        };
+        let (flag, attached) = split(harness, token);
         // An option the table does not list is left out; a value of it is no option and falls away above.
-        let Some(arg) = kind(flag) else {
+        let Some(arg) = kind(harness, flag) else {
             continue;
         };
         let room = |out: &Vec<String>, more: usize| out.len() + more <= MAX_ARGS;
@@ -301,6 +452,7 @@ pub fn keep(harness: Harness, args: &[String], is_dir: &dyn Fn(&str) -> bool) ->
                     return lost();
                 }
             }
+            (Arg::Switch, Some(_)) if RESTRICTS.contains(&flag) => return lost(),
             (Arg::Switch, Some(_)) => {}
             (Arg::Skipped, None) => at += 1,
             (Arg::Skipped, Some(_)) => {}

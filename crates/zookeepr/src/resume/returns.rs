@@ -35,8 +35,9 @@ pub fn there(
     }
 }
 
-/// Whether what a [`Respawn`] starts can start here: its shell can run an agent inside it, the harness is installed.
-pub type Starts<'a> = &'a dyn Fn(&Respawn) -> bool;
+/// Whether what a [`Respawn`] of a record starts can start here, with no more access than the agent has now: its shell can
+/// run an agent inside it, the harness is installed, its restrictions are repeated.
+pub type Starts<'a> = &'a dyn Fn(&TerminalRec, &Respawn) -> bool;
 
 /// What a running agent comes back as.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,6 +58,17 @@ fn unwritten(rec: &TerminalRec, harness: Harness, id: &str, cwd: &str) -> bool {
         && launch::empty_start(harness, &rec.argv, id).is_some()
 }
 
+/// `rec`, running, as its loss would leave it.
+pub fn lost(rec: &TerminalRec) -> TerminalRec {
+    let mut rec = rec.clone();
+    rec.state = TermState::Lost;
+    if let Some(typed) = &mut rec.typed_agent {
+        // As `Terminals::suspend` leaves it.
+        typed.resumed = false;
+    }
+    rec
+}
+
 /// The terminals of `running` that would come back under `gate`, each with its harness and what it comes back as. A guessed
 /// session is not theirs, nor is a fresh one in place of one that was used. `world` is the one after their end.
 pub fn returning(
@@ -66,18 +78,7 @@ pub fn returning(
     on_disk: OnDisk<'_>,
     starts: Starts<'_>,
 ) -> Vec<(TerminalId, Harness, Back)> {
-    let lost: Vec<TerminalRec> = running
-        .iter()
-        .map(|rec| {
-            let mut rec = rec.clone();
-            rec.state = TermState::Lost;
-            if let Some(typed) = &mut rec.typed_agent {
-                // As `Terminals::suspend` leaves it.
-                typed.resumed = false;
-            }
-            rec
-        })
-        .collect();
+    let lost: Vec<TerminalRec> = running.iter().map(lost).collect();
     let planned = plan(&lost, gate, false, world).harnesses.into_iter();
     let back = planned.filter_map(|(id, harness)| {
         let rec = lost.iter().find(|rec| rec.id == id)?;
@@ -97,7 +98,7 @@ pub fn returning(
             Respawn::Reported { .. } => Some(Back::Session),
             _ => None,
         }?;
-        starts(&respawn).then_some((id, harness, back))
+        starts(rec, &respawn).then_some((id, harness, back))
     });
     back.collect()
 }

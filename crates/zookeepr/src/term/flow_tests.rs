@@ -233,6 +233,45 @@ fn an_ended_program_is_painted_without_waiting_then_closed() {
     assert!(flow.is_closed());
 }
 
+/// A program that ended while its window was behind: the last thing it is sent is the screen with its history,
+/// whatever was on its way.
+#[test]
+fn the_history_comes_before_the_close_of_a_stream_that_fell_behind() {
+    let behind = || {
+        let mut flow = live();
+        assert_eq!(flow.output(&vec![0; WINDOW]), WINDOW);
+        assert_eq!(flow.output(&vec![0; LIVE_BACKLOG_MAX + 1]), 0);
+        flow
+    };
+    let end = CloseReason::Exited { code: 0 };
+    let ends = |mut flow: Flow| {
+        assert_eq!(flow.due_paint(), Some(false));
+        let whole = flow.painted();
+        assert_eq!(flow.paint_written(whole), vec![Emit::Close(end.clone())]);
+        assert!(flow.is_closed());
+    };
+    // The recovery is still due.
+    let mut flow = behind();
+    assert_eq!(flow.due_paint(), Some(true));
+    assert!(flow.close(end.clone()).is_empty());
+    ends(flow);
+    // It is on its way, and more came behind it.
+    let mut flow = behind();
+    let recovery = flow.painted();
+    assert_eq!(flow.output(b"ab"), 0);
+    assert!(flow.close(end.clone()).is_empty());
+    assert_eq!(flow.due_paint(), None, "one paint at a time");
+    assert!(flow.paint_written(recovery).is_empty());
+    ends(flow);
+    // It is written, and the client has yet to take what was sent before.
+    let mut flow = behind();
+    let recovery = flow.painted();
+    assert!(flow.paint_written(recovery).is_empty());
+    assert_eq!(flow.phase(), Phase::Live);
+    assert!(flow.close(end.clone()).is_empty());
+    ends(flow);
+}
+
 #[test]
 fn abort_and_detach_drop_what_waits() {
     let mut flow = live();

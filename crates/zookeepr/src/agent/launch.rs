@@ -60,6 +60,21 @@ pub fn unix_wrap(shell: Option<&str>, tail: &str, argv: Vec<String>) -> Vec<Stri
     out
 }
 
+/// The command that a recorded launch runs: `argv` without the login shell of [`unix_wrap`].
+pub fn unwrapped(argv: &[String]) -> &[String] {
+    let words = match argv {
+        [_, flag, script, ..] if ["-lic", "-c"].contains(&flag.as_str()) => match script.as_str() {
+            POSIX_SCRIPT => 4,
+            POSIX_TAIL_SCRIPT => 5,
+            FISH_SCRIPT => 3,
+            FISH_TAIL_SCRIPT => 4,
+            _ => 0,
+        },
+        _ => 0,
+    };
+    argv.get(words..).unwrap_or_default()
+}
+
 /// The folders a Unix launch of `program` appends to the login shell's `PATH`, `:`-separated: all of `installs`
 /// ([`unix_install_dirs`]) when the lookup found it in one of them, so a `#!/usr/bin/env node` launcher finds the
 /// node beside it (nvm) or in another of them; else none, the login `PATH` having found it.
@@ -453,7 +468,11 @@ pub fn plan(
     let (argv, prompt, session_id) = match kind {
         Kind::New { prompt } => (begin(Start::New { session, prompt }), prompt, session),
         Kind::Resume(id) => (begin(Start::Resume(id)), None, Some(id)),
-        Kind::Reported(value) => (harness::reported_argv(harness, value), None, None),
+        Kind::Reported(value) => {
+            let mut argv = harness::reported_argv(harness, value);
+            argv.extend(opts.extra.iter().cloned());
+            (argv, None, None)
+        }
         Kind::Continue => (begin(Start::Continue), None, None),
     };
     if let Some(prompt) = prompt {

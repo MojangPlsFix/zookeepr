@@ -16,7 +16,7 @@ fn address(text: &str) -> Address {
 
 /// A finished checkout as git leaves it in the working folder of `entry`.
 fn cloned(entry: &Entry) -> PathBuf {
-    let checkout = Path::new(&entry.work).join("zoo");
+    let checkout = Path::new(&entry.work).join(journal::CHECKOUT);
     fs::create_dir_all(checkout.join(".git/refs")).unwrap();
     fs::create_dir_all(checkout.join("src")).unwrap();
     fs::write(checkout.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
@@ -140,6 +140,10 @@ fn the_next_core_ends_what_the_last_one_began() {
     let mut entry = planned(&target, 8);
     make(&entry).unwrap();
     let checkout = cloned(&entry);
+    // The repository git's configuration was read from is none that was cloned.
+    let probe = Path::new(&entry.work).join(journal::PROBE).join(".git");
+    fs::create_dir_all(&probe).unwrap();
+    fs::write(probe.join("HEAD"), "ref: refs/heads/main\n").unwrap();
     entry.filling = true;
     fs::rename(checkout.join("src"), target.join("src")).unwrap();
     assert!(recover(&entry, None));
@@ -147,6 +151,85 @@ fn the_next_core_ends_what_the_last_one_began() {
     // Again, as when it dies before it could forget it.
     assert!(recover(&entry, None));
     assert_eq!(names(&target), [".git", "src"]);
+}
+
+/// Whatever names the folder, and through a link: what a checkout brings along never becomes the configuration of a
+/// repository that git reads.
+#[test]
+fn nothing_is_cloned_into_a_git_directory() {
+    let t = Scratch::new("clone-git-dir");
+    let dir = |name: &str| t.path().join(name);
+    for made in ["app/.git/hooks", "app/src", "bare/objects", "bare/refs", "half/objects"] {
+        fs::create_dir_all(dir(made)).unwrap();
+    }
+    for made in ["bare/HEAD", "half/HEAD"] {
+        fs::write(dir(made), "ref: refs/heads/main\n").unwrap();
+    }
+    for refused in [
+        "app/.git",
+        "app/.git/zoo",
+        "app/.git/hooks/new/zoo",
+        "new/.git",
+        "new/.GIT",
+        "new/.git. ",
+        "new/.git::$INDEX_ALLOCATION/zoo",
+        "new/git~1",
+        "bare",
+        "bare/zoo",
+        "bare/new/zoo",
+    ] {
+        assert!(in_git_dir(&dir(refused)), "{refused}");
+        let entry = planned(&dir(refused), 7);
+        assert_eq!(
+            make(&entry).unwrap_err().kind(),
+            io::ErrorKind::InvalidInput,
+            "{refused}"
+        );
+        assert!(!Path::new(&entry.work).exists() && !dir("new").exists(), "{refused}");
+    }
+    for fine in [
+        "app/zoo",
+        "app/src/zoo",
+        "half/zoo",
+        "new/.github",
+        "new/zoo.git",
+        "new/a.git.b",
+    ] {
+        assert!(!in_git_dir(&dir(fine)), "{fine}");
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(dir("app/.git"), dir("link")).unwrap();
+        assert!(in_git_dir(&dir("link")) && in_git_dir(&dir("link/new/zoo")));
+    }
+}
+
+/// A virus scanner reads a file that was just written: Windows moves no folder with an open file in it.
+#[cfg(windows)]
+#[test]
+fn a_file_that_is_held_for_a_moment_does_not_end_the_clone() {
+    let t = Scratch::new("clone-held");
+    let fill = t.path().join("fill");
+    fs::create_dir(&fill).unwrap();
+    for (target, filling) in [(t.path().join("zoo"), false), (fill, true)] {
+        let mut entry = planned(&target, 7);
+        make(&entry).unwrap();
+        let checkout = cloned(&entry);
+        entry.filling = filling;
+        let held = fs::File::open(checkout.join("src/main.rs")).unwrap();
+        assert!(
+            fs::rename(checkout.join("src"), checkout.join("moved")).is_err(),
+            "it is held"
+        );
+        let scanner = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(100));
+            drop(held);
+        });
+        place(&entry, &checkout).unwrap();
+        scanner.join().unwrap();
+        assert!(clean(&entry));
+        assert_eq!(names(&target), [".git", "src"]);
+    }
 }
 
 /// `clones.json` may say anything: only a folder with a name of ours goes, and no link is followed.

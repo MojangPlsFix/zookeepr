@@ -1,4 +1,5 @@
 use super::*;
+use crate::agent::launch::unix_wrap;
 
 fn s(words: &[&str]) -> Vec<String> {
     words.iter().map(|word| (*word).to_owned()).collect()
@@ -189,6 +190,9 @@ fn a_restriction_that_would_shrink_ends_the_resume() {
     assert_eq!(kept(Harness::Claude, &tools), lost);
     let whole = ["--disallowedTools", "Bash(rm:*)", "--model", "opus"];
     assert_eq!(kept(Harness::Claude, &whole), s(&whole));
+    // A switch takes no value: who gave it one meant to restrict something, or did not.
+    assert_eq!(kept(Harness::Claude, &["--restricted=true"]), lost);
+    assert!(kept(Harness::Claude, &["--dangerously-skip-permissions=1"]).is_empty());
     for switch in ["--restricted", "--strict-mcp-config"] {
         let mut many = ["--effort", "high"].repeat(16);
         many.push(switch);
@@ -201,22 +205,18 @@ fn a_restriction_that_would_shrink_ends_the_resume() {
 #[test]
 fn a_tabs_launch_is_repeated_with_its_own_options_alone() {
     let ours = r#"{"statusLine":{"type":"command","command":"/z/zookeepr usage report-claude"}}"#;
-    let shell = [
-        "/bin/bash",
-        "-lic",
-        "exec \"$@\"",
-        "zookeepr",
-        "/u/.local/bin:/u/.bun/bin",
-    ];
-    let launch = |own: &[&str]| {
-        let argv = [
-            &shell[..],
-            &["/u/.local/bin/claude", "--session-id", "u", "--settings", ours],
-            own,
-        ];
-        launched(Harness::Claude, &s(&argv.concat()), &folders)
-    };
     let own = ["--model", "opus", "--add-dir", "../b"];
+    let claude = ["/u/.local/bin/claude", "--session-id", "u", "--settings", ours];
+    let in_shell = |shell: Option<&str>, tail: &str, words: &[&str]| {
+        launched(Harness::Claude, &unix_wrap(shell, tail, s(words)), &folders)
+    };
+    for shell in [None, Some("/bin/bash"), Some("/usr/bin/fish")] {
+        for tail in ["", "/u/.local/bin:/u/.bun/bin"] {
+            let found = in_shell(shell, tail, &[&claude[..], &own].concat());
+            assert_eq!(found, Some(s(&own)), "{shell:?} {tail}");
+        }
+    }
+    let launch = |own: &[&str]| in_shell(Some("/bin/bash"), "", &[&claude[..], own].concat()).expect("it is read");
     assert_eq!(launch(&[&own[..], &["--", "--model of a prompt"]].concat()), s(&own));
     assert!(launch(&["--", "fix it"]).is_empty());
     let node = [
@@ -227,7 +227,141 @@ fn a_tabs_launch_is_repeated_with_its_own_options_alone() {
         "--model",
         "m",
     ];
-    assert_eq!(launched(Harness::Codex, &s(&node), &folders), s(&["--model", "m"]));
+    assert_eq!(
+        launched(Harness::Codex, &s(&node), &folders),
+        Some(s(&["--model", "m"]))
+    );
     assert!(restriction_lost(&launch(&["--settings", "sk-ant-api03-AbCdEf"])));
-    assert!(launched(Harness::Claude, &s(&shell), &folders).is_empty());
+}
+
+/// AC-RESUME-47: npm's shim on Windows is the harness; a command that cannot be read restricts nobody knows what, and an
+/// argument of it named like the harness does not make it readable.
+#[test]
+fn a_command_that_cannot_be_read_is_not_taken_for_one_without_options() {
+    let read = |argv: &[&str]| launched(Harness::Codex, &s(argv), &folders);
+    let own = ["--sandbox", "read-only"];
+    for shim in [r"C:\npm\codex.CMD", r"C:\npm\codex.cmd", r"C:\npm\Codex.bat"] {
+        assert_eq!(read(&[shim, own[0], own[1]]), Some(s(&own)), "{shim}");
+    }
+    for unread in [
+        &[r"C:\x\codex.vbs", "--sandbox", "read-only"][..],
+        &[r"C:\x\wrapper.exe", "--sandbox", "read-only", "codex"],
+        &["/bin/bash", "-lic", "my-codex --sandbox read-only", "codex"],
+        &[],
+    ] {
+        assert_eq!(read(unread), None, "{unread:?}");
+        assert!(
+            unrepeatable(read(unread).as_deref())
+                .unwrap()
+                .contains("cannot be read")
+        );
+        assert!(repeated(Harness::Codex, &s(unread), &folders).is_empty());
+    }
+    let lost = read(&["codex", "--sandbox", "sk-1", "--model", "m"]);
+    assert_eq!(unrepeatable(lost.as_deref()), Some(LOST));
+    assert_eq!(unrepeatable(read(&["codex", "--model", "m"]).as_deref()), None);
+}
+
+/// AC-RESUME-47: what a program says of its own resume gets the options it leaves out, each once (Codex refuses one that is
+/// given twice), and before a prompt.
+#[test]
+fn a_reported_command_gets_the_options_it_does_not_name() {
+    for (harness, reported, kept, want) in [
+        (
+            Harness::Codex,
+            &["/x/codex", "resume", "u"][..],
+            &["--sandbox", "read-only", "-m", "m"][..],
+            Some(&["/x/codex", "resume", "u", "--sandbox", "read-only", "-m", "m"][..]),
+        ),
+        // Its own word counts, however it is spelled.
+        (
+            Harness::Codex,
+            &["codex", "resume", "u", "-sworkspace-write", "--model=n"],
+            &["--sandbox", "read-only", "-m", "m", "-a", "never"],
+            Some(&["codex", "resume", "u", "-sworkspace-write", "--model=n", "-a", "never"]),
+        ),
+        // Settings and what adds up are told apart by what they say.
+        (
+            Harness::Codex,
+            &["codex", "-c", "tools.x=1", "--disable", "a"],
+            &[
+                "-c",
+                "sandbox_mode=read-only",
+                "-ctools.x=2",
+                "--disable=a",
+                "--disable",
+                "b",
+            ],
+            Some(&[
+                "codex",
+                "-c",
+                "tools.x=1",
+                "--disable",
+                "a",
+                "-c",
+                "sandbox_mode=read-only",
+                "--disable",
+                "b",
+            ]),
+        ),
+        // The value of another option is none, nor is what stands behind `--`.
+        (
+            Harness::Pi,
+            &[
+                "pi",
+                "--session",
+                "f",
+                "--system-prompt",
+                "--no-tools",
+                "--",
+                "--no-tools",
+            ],
+            &["-nt"],
+            Some(&[
+                "pi",
+                "--session",
+                "f",
+                "--system-prompt",
+                "--no-tools",
+                "-nt",
+                "--",
+                "--no-tools",
+            ]),
+        ),
+        (
+            Harness::Pi,
+            &[
+                "node",
+                "/g/node_modules/@mariozechner/pi-coding-agent/dist/cli.js",
+                "--session=f",
+            ],
+            &["--tools", "read"],
+            Some(&[
+                "node",
+                "/g/node_modules/@mariozechner/pi-coding-agent/dist/cli.js",
+                "--session=f",
+                "--tools",
+                "read",
+            ]),
+        ),
+        (Harness::Pi, &["nvim", "--tools"], &["--tools", "read"], None),
+    ] {
+        assert_eq!(added(harness, &s(reported), &s(kept)), want.map(s), "{reported:?}");
+    }
+}
+
+#[test]
+fn a_restriction_is_lost_when_the_command_does_not_name_it() {
+    let loses = |had: &[&str], args: &[&str]| loses_restriction(Harness::Codex, &s(had), &s(args));
+    assert!(loses(&["--sandbox", "read-only"], &["resume", "u"]));
+    assert!(loses(&["-c", "sandbox_mode=read-only"], &["-c", "tools.x=1"]));
+    assert!(!loses(&["--sandbox", "read-only"], &["resume", "u", "-s", "read-only"]));
+    assert!(
+        loses(&["--sandbox", "read-only"], &["resume", "u", "--image"]),
+        "without its value"
+    );
+    assert!(!loses(
+        &["--model", "m", "-c", "model_reasoning_effort=high"],
+        &["resume", "u"]
+    ));
 }

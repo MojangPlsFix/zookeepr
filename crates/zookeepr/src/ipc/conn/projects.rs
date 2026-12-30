@@ -1,11 +1,10 @@
 //! The `project.*`, `worktree.*` and `group.*` requests a connection carries out on the workspace model.
 
 use serde_json::Value;
-use zookeepr_proto::closed::TerminalReopen;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::ids::TerminalId;
-use zookeepr_proto::model::ProjectView;
-use zookeepr_proto::msg::Response;
+use zookeepr_proto::model::{ProjectEvent, ProjectView};
+use zookeepr_proto::msg::{EventBody, Response};
 use zookeepr_proto::workspace::{ProjectAdd, ProjectRemoved};
 
 use crate::core::app;
@@ -13,7 +12,8 @@ use crate::core::dispatch::{ProjectOp, aged, aged_one, result};
 use crate::git::resolve;
 use crate::ipc::clones;
 use crate::ipc::server::{CLOSE_WAIT, Shared};
-use crate::model::{Choices, Outcome};
+use crate::model::{Choices, Comments, Outcome};
+use crate::notes::book::Book;
 use crate::term::{ExitWait, control};
 
 /// The answer to `project.add` once performed: the project plus `focused` (whether the attached app was asked to
@@ -42,29 +42,44 @@ pub(crate) fn shown(done: Outcome<ProjectView>, focus: bool, shared: &Shared) ->
     Ok(value)
 }
 
-/// `project.undo_remove`: the list first, then the tabs one after another. One that cannot be opened stays among the closed
-/// ones, as after `terminal.reopen`.
+/// The comments on the changes of the worktrees that `events` take off the list.
+fn comments(shared: &Shared, events: &[ProjectEvent]) -> Vec<Comments> {
+    let gone = events.iter().filter_map(|event| match event {
+        ProjectEvent::RemoveWorktree { id } => Some((id.clone(), shared.projects.notes.of(id.as_str()))),
+        _ => None,
+    });
+    gone.filter(|(_, notes)| !notes.is_empty()).collect()
+}
+
+/// `project.undo_remove`: the list first, then the comments, then the tabs one after another. One that cannot be opened
+/// stays among the closed ones, as after `terminal.reopen`.
 fn undo_remove(shared: &Shared, id: &str) -> Result<Value, ErrorBody> {
     let undone = {
         let mut guard = shared.projects.lock();
         let Some(model) = guard.as_mut() else {
             return Err(shared.no_model());
         };
-        let done = model.undo_remove(id, shared.clock.wall_ms(), shared.projects.closed_limits())?;
+        let done = model.undo_remove(id, shared.clock.wall_ms())?;
         shared.projects.publish(&done.events);
         done.value
     };
     if let Some(root) = &undone.git_root {
         shared.git.list_again(root);
     }
-    for tab in undone.tabs {
-        let params = TerminalReopen {
-            id: Some(tab.clone()),
-            ..TerminalReopen::default()
+    for (worktree, notes) in undone.comments {
+        let put = |book: &mut Book| {
+            book.put_back(worktree.as_str(), notes);
+            Ok(())
         };
-        if let Err(err) = shared.resumer.reopen(shared, &params) {
-            tracing::warn!(%tab, error = %err.message, "a tab of what is back in the list stays closed");
+        if let Err(err) = shared.projects.notes.change(put) {
+            tracing::warn!(error = %err.message, "comments that are back are not on disk");
         }
+        shared.hub.to_apps_but(None, &EventBody::Notes { worktree });
+    }
+    let tabs = !undone.tabs.is_empty();
+    let left = shared.resumer.open_all(shared, undone.tabs);
+    if tabs && let Some(model) = shared.projects.lock().as_mut() {
+        model.settle_undone(left, shared.clock.wall_ms(), shared.projects.closed_limits())?;
     }
     Ok(Value::Object(serde_json::Map::new()))
 }
@@ -126,6 +141,7 @@ pub(super) fn project(request: u64, op: ProjectOp, shared: &Shared) -> Response 
             .map(|at| model.workspace().projects[at].root.as_str().to_owned())
             .and_then(|root| Ok((root, model.remove_project(&params.id, params.force)?)))
             .map(|(root, done)| {
+                model.keep_comments(comments(shared, &done.events));
                 ended = Some((root, done.value.clone()));
                 let removed = ProjectRemoved {
                     removed: true,

@@ -6,19 +6,28 @@ use zookeepr_proto::model::{AgentStatus, TermId, TermKind, TermState, TerminalRe
 
 use crate::agent::harness::{Harness, name_of};
 use crate::agent::launch::start_flags;
+use crate::agent::options;
 
 const DAY_MS: u64 = 86_400_000;
 
 /// The note of the tab `rec` closed at `now_ms`: its session or folder, not its program. A command's tab comes back as a
-/// shell, and no command line is kept but an agent's that holds no prompt, whose options a session with nothing to
-/// resume starts with. `None` for a kind this build does not know.
+/// shell, and no command line is kept but an agent's: whole when it holds no prompt, as a session with nothing to resume
+/// starts with it, else the options that a resume repeats alone. `None` for a kind this build does not know.
 pub fn note(rec: &TerminalRec, now_ms: u64) -> Option<ClosedRec> {
     let (kind, argv) = match &rec.kind {
         TermKind::Shell | TermKind::Command { .. } => (TermKind::Shell, Vec::new()),
         TermKind::Agent { harness, .. } => {
-            let flags = Harness::from_key(harness).and_then(|harness| start_flags(harness, &rec.argv));
-            let argv = flags.map(|_| rec.argv.clone()).unwrap_or_default();
-            (rec.kind.clone(), argv)
+            let argv = Harness::from_key(harness).map(|harness| match start_flags(harness, &rec.argv) {
+                Some(_) => rec.argv.clone(),
+                None => {
+                    let mut argv = options::repeated(harness, &rec.argv, &|_| true);
+                    if !argv.is_empty() {
+                        argv.insert(0, harness.program().to_owned());
+                    }
+                    argv
+                }
+            });
+            (rec.kind.clone(), argv.unwrap_or_default())
         }
         TermKind::Unknown => return None,
     };

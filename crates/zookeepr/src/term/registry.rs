@@ -311,7 +311,7 @@ impl Terminals {
 
     fn start(
         &self,
-        mut params: TerminalNew,
+        params: TerminalNew,
         origin: Origin,
         settings: &Settings,
         display: Option<&Display>,
@@ -319,10 +319,7 @@ impl Terminals {
         let spawn_failed = |message: String| ErrorBody::new(ErrorCode::SpawnFailed, message);
         let id = match &origin {
             Origin::New { .. } => self.fresh_id(),
-            Origin::Resume { rec, .. } => {
-                params.title = rec.title_user.clone();
-                rec.id.clone()
-            }
+            Origin::Resume { rec, .. } => rec.id.clone(),
         };
         let agent = match &origin {
             Origin::New { agent, .. } => agent.clone(),
@@ -400,10 +397,9 @@ impl Terminals {
         let mut status = AgentStatus::default();
         let now = self.host.wall_ms();
         let mut marks = Marks::default();
-        let (pinned, style) = match &origin {
-            Origin::Resume { rec, .. } => (rec.pinned, rec.style.clone()),
-            Origin::New { .. } => Default::default(),
-        };
+        // The record's as it is now, not as it was when the resume was decided on.
+        let (mut pinned, mut style) = Default::default();
+        let mut title = params.title;
         let (worktree, note) = match origin {
             Origin::New { by, quiet, .. } => {
                 marks.quiet = quiet;
@@ -413,15 +409,13 @@ impl Terminals {
                     kind: match (agent, kind) {
                         (Some(agent), _) => agent,
                         (None, TerminalKind::Shell) => TermKind::Shell,
-                        (None, TerminalKind::Command) => TermKind::Command {
-                            argv: params.argv.clone(),
-                        },
+                        (None, TerminalKind::Command) => TermKind::Command { argv: params.argv },
                         (None, TerminalKind::Unknown) => TermKind::Unknown,
                     },
                     argv: launched,
                     start_cwd,
                     last_cwd: None,
-                    title_user: params.title.clone(),
+                    title_user: title.clone(),
                     size: (cols, rows),
                     state: TermState::Running,
                     status: Default::default(),
@@ -460,7 +454,10 @@ impl Terminals {
                 status.clone_from(&taken.after.status);
                 marks.quiet = taken.after.quiet;
                 marks.unread_hold = taken.after.unread_hold;
-                (rec.worktree, note)
+                pinned = taken.after.pinned;
+                title.clone_from(&taken.after.title_user);
+                style = taken.after.style.clone();
+                (taken.after.worktree.clone(), note)
             }
         };
         let spec = Spawn {
@@ -470,7 +467,7 @@ impl Terminals {
             size: Size::new(cols, rows).with_cell(settings::cell_px(display)),
         };
         let info = Arc::new(Mutex::new(Info {
-            user_title: params.title,
+            user_title: title,
             pinned,
             style,
             vt_title: String::new(),

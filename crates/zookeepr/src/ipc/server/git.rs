@@ -364,7 +364,7 @@ impl Git {
                     .workspace()
                     .worktree_status(wt.as_str())
                     .and_then(|before| before.lines);
-                if focused && lines::dirty(status) {
+                if lines::dirty(status) {
                     to_count.push(lines::Dirty {
                         root: root.to_owned(),
                         id: wt.clone(),
@@ -379,9 +379,12 @@ impl Git {
         }
         // Published under the model lock: a stale record never follows a newer one (`Model::publish`).
         shared.projects.publish(&events);
+        self.outdate(&to_count);
         drop(guard);
         // After the status is out: counting never holds it up.
-        self.count(shared, to_count);
+        if focused {
+            self.count(shared, to_count);
+        }
         shared.terminals.discard(&closed, ExitWait::real(Duration::ZERO));
         if listed {
             lock(&self.listed).insert(root.to_owned());

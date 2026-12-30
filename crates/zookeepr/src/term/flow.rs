@@ -9,7 +9,7 @@
 //!   bytes wait in the backlog. Paint bytes are never credited and never count toward the backlog.
 //! - Live bytes go out while fewer than [`CREDIT_WINDOW`] sent bytes are uncredited; the rest waits. More than
 //!   [`LIVE_BACKLOG_MAX`] waiting bytes are dropped whole: a live stream then waits for a recovery paint (no
-//!   history, which follows once the client has caught up); during an outstanding paint the recovery follows once that paint is written.
+//!   history, which follows once the client has caught up, or the program has ended); during an outstanding paint the recovery follows once that paint is written.
 //! - Uncredited bytes stay counted across paints: the client credits every live byte it received, also those its
 //!   discarded mirror took before a `PAINT_BEGIN`.
 //! - A resize puts `SIZE_APPLIED` behind the bytes parsed before it. A waiting stream gets none: its paint carries
@@ -97,7 +97,8 @@ impl Flow {
     /// The paint due now: `Some(recovery)`.
     pub fn due_paint(&self) -> Option<bool> {
         match self.phase {
-            Phase::Waiting { recovery } => Some(recovery),
+            // The last paint of an ended program has the history: none follows it.
+            Phase::Waiting { recovery } => Some(recovery && self.closing.is_none()),
             _ => None,
         }
     }
@@ -111,7 +112,7 @@ impl Flow {
     /// A paint was queued for the client: returns its `paint_seq`. The backlog it covers is dropped.
     pub fn painted(&mut self) -> u64 {
         self.paint_seq += 1;
-        self.short = self.phase == Phase::Waiting { recovery: true };
+        self.short = self.due_paint() == Some(true);
         self.phase = Phase::Painting { seq: self.paint_seq };
         self.drop_backlog();
         self.overflowed = false;
@@ -250,10 +251,14 @@ impl Flow {
     }
 
     /// What a live stream sends now: held bytes up to the window and the markers between them, then `CLOSE` once
-    /// nothing waits.
+    /// nothing waits. A client whose last paint had no history gets one with it first, which covers what waits.
     fn drain(&mut self) -> Vec<Emit> {
         let mut out = Vec::new();
         if self.phase != Phase::Live {
+            return out;
+        }
+        if self.short && self.closing.is_some() {
+            self.phase = Phase::Waiting { recovery: false };
             return out;
         }
         loop {

@@ -10,6 +10,12 @@ pub const SCHEMA: Schema = Schema::new(StateFile::Clones.version());
 /// What the folder git writes to is called, with 8 hex digits behind it. Nothing else is ever deleted.
 const WORK: &str = ".zookeepr-clone-";
 
+/// What the checkout is called in there, whatever the repository is called: nothing that comes from outside names a folder
+/// there, and a core that follows one that died finds it.
+pub const CHECKOUT: &str = "checkout";
+/// The repository beside it that git's configuration is read from.
+pub const PROBE: &str = "probe";
+
 /// The name of the working folder `bits`.
 #[must_use]
 pub fn work_name(bits: u32) -> String {
