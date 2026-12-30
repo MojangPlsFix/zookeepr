@@ -48,6 +48,7 @@ pub mod git_server;
 pub mod instance;
 #[cfg(any(target_os = "linux", windows))]
 pub mod procs;
+pub mod profile;
 #[cfg(any(target_os = "linux", windows))]
 pub mod relay;
 #[cfg(any(target_os = "linux", windows))]

@@ -20,6 +20,7 @@ use zookeepr::term::{Drawer, Session, Sink, VtEvent};
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::EnvId;
 use zookeepr_proto::msg::{InputRejected, Scrollback, Settings};
+use zookeepr_testkit::profile;
 use zookeepr_vt::Hooks;
 
 const SIZE: Size = Size::new(120, 30);
@@ -155,7 +156,9 @@ fn spec(shell: &Path, daemon_env: &[(&str, &str)]) -> (Temp, Spawn) {
     };
     let mut base: Vec<(OsString, OsString)> = std::env::vars_os().collect();
     // The daemon's variables replace the ones it inherited (names ignore case on Windows).
-    for (key, value) in daemon_env {
+    let profile = profile::vars(&temp.0);
+    let own = profile.iter().map(|(key, value)| (*key, value.as_str()));
+    for (key, value) in own.chain(daemon_env.iter().copied()) {
         base.retain(|(name, _)| !name.eq_ignore_ascii_case(key));
         base.push((OsString::from(key), OsString::from(value)));
     }
@@ -364,6 +367,7 @@ fn powershell_marks(mut rig: Rig) {
     assert_in_order(&tokens, &["C", "D1", "A", "B"]);
     let tokens = marks(&rig.run("cmd /c exit 3"));
     assert_in_order(&tokens, &["C", "D3", "A", "B"]);
+    profile::assert_history_stays_in(&rig.temp.0, &format!("Set-Location '{}'", dir.display()));
 }
 
 /// AC-SHELL-04: pwsh 7.
@@ -382,17 +386,20 @@ fn windows_powershell_restricted_policy() {
 /// are errors, leaves the prompt with its marks.
 #[test]
 fn powershell_under_strict_rules() {
-    for shell in [pwsh7(), windows_powershell()] {
-        let (temp, mut spec) = spec(&shell, &[]);
-        // As the profile, which runs before the script and in the same scope.
-        let script = fs::read_to_string(temp.shell_dir().join("zookeepr.ps1")).unwrap();
-        let strict = temp.0.join("strict.ps1");
-        fs::write(&strict, format!("Set-StrictMode -Version Latest\n{script}")).unwrap();
-        spec.argv.truncate(3);
-        spec.argv.push("-Command".into());
-        spec.argv
-            .push(format!("Invoke-Expression (Get-Content -Raw '{}')", strict.display()).into());
-        powershell_marks(Rig::run_spec(temp, spec));
+    for (shell, folder) in [(pwsh7(), "PowerShell"), (windows_powershell(), "WindowsPowerShell")] {
+        let (temp, spec) = spec(&shell, &[("PSExecutionPolicyPreference", "Bypass")]);
+        let folder = temp.0.join("Documents").join(folder);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(
+            folder.join("Microsoft.PowerShell_profile.ps1"),
+            "Set-StrictMode -Version Latest\n$global:zk_profile = 'ran'\n",
+        )
+        .unwrap();
+        let mut rig = Rig::run_spec(temp, spec);
+        rig.first_prompt();
+        let out = rig.run("\"the profile $zk_profile\"");
+        assert!(String::from_utf8_lossy(&out).contains("the profile ran"));
+        powershell_marks(rig);
     }
 }
 
@@ -450,13 +457,7 @@ struct Shown {
 
 impl Shown {
     fn start(shell: &Path) -> Shown {
-        let (temp, mut spec) = spec(shell, &[("PROMPT", "$P$G")]);
-        // What the user typed elsewhere is not to show here, and nothing of this among it.
-        let quiet = "Set-PSReadLineOption -HistorySaveStyle SaveNothing
-            if ((Get-Module PSReadLine).Version -ge '2.1') { Set-PSReadLineOption -PredictionSource None }";
-        if let Some(command) = spec.argv.get_mut(4) {
-            *command = shell_integration::pwsh_command_then(quiet).into();
-        }
+        let (temp, spec) = spec(shell, &[("PROMPT", "$P$G")]);
         Shown::run(temp, &spec)
     }
 
