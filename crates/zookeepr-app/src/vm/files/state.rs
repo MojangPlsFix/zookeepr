@@ -275,11 +275,10 @@ impl Files {
 
     // What happens to it.
 
-    /// Another worktree is looked at. What is on its way to an agent stays on its way.
-    pub fn leave(&mut self, now: u64) {
-        let sending = self.sending.take();
-        self.set_live(false, now);
-        self.sending = sending;
+    /// Another worktree is looked at. What is on its way to an agent stays on its way, and so does a comment to be saved.
+    pub fn leave(&mut self) {
+        self.live = false;
+        self.forget_asked();
     }
 
     /// The message `serial` arrived, or was refused.
@@ -300,7 +299,13 @@ impl Files {
             }
             return;
         }
-        // What was asked is not answered any more.
+        self.forget_asked();
+        self.sending = None;
+        self.comments.dropped();
+    }
+
+    /// What was asked is not answered any more.
+    fn forget_asked(&mut self) {
         self.asks.clear();
         self.pictures.clear();
         self.tree.dropped();
@@ -314,8 +319,6 @@ impl Files {
         }
         self.looked = None;
         self.comparing = None;
-        self.sending = None;
-        self.comments.dropped();
         self.changes.outdate();
     }
 

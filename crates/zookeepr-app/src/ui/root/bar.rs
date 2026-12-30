@@ -43,10 +43,7 @@ pub(super) fn bar(window: &Window) -> gpui::Div {
 /// wrapped `hold` px wider than its place (`vm::panes`): the bar gets its height once, and so does the terminal below.
 pub(super) fn bar_text(text: impl Into<SharedString>, hold: f32) -> gpui::Div {
     let text = text.into();
-    debug_assert!(
-        text.ends_with(['.', '…', '?', '!']),
-        "a bar says whole sentences: {text}"
-    );
+    debug_assert!(crate::vm::notice::is_ended(&text), "a bar says whole sentences: {text}");
     div()
         .flex_1()
         .min_w_0()

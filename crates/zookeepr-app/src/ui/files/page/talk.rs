@@ -510,7 +510,7 @@ impl FilesPage {
     ) -> Stateful<Div> {
         let (open, discard) = (Item::Writing(writing.id), Item::Writing(writing.id));
         let text = writing.text.trim().lines().next().unwrap_or_default().to_owned();
-        let told = if writing.saving { "Saving…" } else { NOT_SAVED };
+        let told = if writing.is_saving() { "Saving…" } else { NOT_SAVED };
         frame
             .role(Role::Button)
             .aria_label(format!("{told}: {text}"))

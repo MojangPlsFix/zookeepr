@@ -35,10 +35,21 @@ pub fn aside<R: Send + 'static>(
 pub mod fault {
     use std::cell::Cell;
 
-    thread_local!(static BREAKS: Cell<Option<&'static str>> = const { Cell::new(None) });
+    thread_local! {
+        static BREAKS: Cell<Option<&'static str>> = const { Cell::new(None) };
+        static BROKE: Cell<bool> = const { Cell::new(false) };
+    }
 
     pub(super) fn strike(what: &str) {
-        assert_ne!(BREAKS.get(), Some(what), "asked for by the test");
+        if BREAKS.get() == Some(what) {
+            BROKE.set(true);
+            panic!("asked for by the test");
+        }
+    }
+
+    /// Whether one broke since the last call.
+    pub fn broke() -> bool {
+        BROKE.take()
     }
 
     /// What [`super::aside`] makes breaks from now on.

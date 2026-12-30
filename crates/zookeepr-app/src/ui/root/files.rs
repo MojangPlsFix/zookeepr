@@ -545,7 +545,7 @@ impl RootView {
     fn files_event(&mut self, event: HubEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             HubEvent::Ask(..) | HubEvent::Keep(..) => {}
-            HubEvent::Say(why) => self.files_notice(ask::kind(&why), &why, cx),
+            HubEvent::Say(env, why) => self.files_refused(&env, &why, cx),
             HubEvent::Tell(what) => self.files_notice(NoticeKind::Info, what, cx),
             HubEvent::Copied(done) => self.tell_copied(done, cx),
             HubEvent::Went => self.files_told_over(cx),
@@ -644,6 +644,21 @@ impl RootView {
         self.files.told = Some(notice.text.clone());
         self.notice = Some(notice);
         cx.notify();
+    }
+
+    /// Something he did among the files of environment `env` came to nothing: `why`, with its name while another one shows.
+    pub(super) fn files_refused(&mut self, env: &str, why: &str, cx: &mut Context<Self>) {
+        let elsewhere = self
+            .session
+            .as_ref()
+            .map(|s| s.env())
+            .filter(|here| here.spec.id != env);
+        let name = elsewhere.and_then(|_| self.session.as_ref()?.envs.iter().find(|conn| conn.spec.id == env));
+        let text = match name.map(|conn| conn.spec.name.clone()) {
+            Some(name) => Notice::new(ask::kind(why), why.to_owned()).from_elsewhere(&name).text,
+            None => why.to_owned(),
+        };
+        self.files_notice(ask::kind(why), &text, cx);
     }
 
     fn ask_files(&mut self, env: &str, asks: Vec<Ask>, cx: &mut Context<Self>) {

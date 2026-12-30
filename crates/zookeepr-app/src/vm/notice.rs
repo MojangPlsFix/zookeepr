@@ -62,9 +62,14 @@ pub fn could_not(what: &str, why: &str) -> Notice {
     Notice::new(NoticeKind::Error, format!("Could not {what}: {why}"))
 }
 
+/// Whether `text` ends as a sentence does, a quoted one too. A name in quotes is none.
+pub fn is_ended(text: &str) -> bool {
+    text.trim_end_matches(['"', '”']).ends_with(['.', '…', '?', '!'])
+}
+
 /// What the user is told is a sentence, also where a core or a program wrote its end.
 pub fn ended(mut text: String) -> String {
-    if !text.ends_with(['.', '…', '?', '!', '"', '”']) {
+    if !is_ended(&text) {
         text.push('.');
     }
     text
@@ -123,6 +128,20 @@ impl Notice {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_notice_is_a_sentence() {
+        for (why, text) in [
+            (
+                "nothing changed at \"a.rs\"",
+                "Could not stage a.rs: nothing changed at \"a.rs\".",
+            ),
+            ("it asks \"Go on?\"", "Could not stage a.rs: it asks \"Go on?\""),
+            ("read it again.", "Could not stage a.rs: read it again."),
+        ] {
+            assert_eq!(could_not("stage a.rs", why).text, text);
+        }
+    }
 
     #[test]
     fn a_notice_from_elsewhere_names_its_environment_and_opens_no_folder_there() {

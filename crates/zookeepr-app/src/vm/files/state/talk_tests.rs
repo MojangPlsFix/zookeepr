@@ -8,6 +8,9 @@ use crate::vm::files::comments::tests::note;
 use crate::vm::files::doc::Side;
 use crate::vm::files::state::{Showing, Status};
 
+#[path = "saves_tests.rs"]
+mod saves;
+
 const PAGE: Showing = Showing { list: None, page: true };
 
 /// The changes of the file `a`, lines 10 to 14 with a new 12, and the comments `notes`.
@@ -106,6 +109,210 @@ fn a_late_list_of_comments_undoes_nothing() {
     answer(&mut files, &last, Ok(json!({ "notes": [] })));
     answer(&mut files, &again, Ok(json!({ "notes": [made] })));
     assert!(files.comments.notes().is_empty(), "it does not come back");
+}
+
+/// `text` is saved from the box, and that is on its way.
+fn save(files: &mut Files, text: &str) -> Ask {
+    files.write(text);
+    assert!(files.save_writing());
+    one_ask(files, |call| {
+        matches!(call, Call::AddComment { .. } | Call::EditComment { .. })
+    })
+}
+
+/// The comment `id` with `text`, as the core gives it.
+fn made(id: &str, text: &str) -> PlacedNote {
+    let mut made = note(id, ChangeGroup::Unstaged, 12, "new");
+    made.note.text = text.to_owned();
+    made
+}
+
+fn texts(files: &Files) -> Vec<(&str, &str)> {
+    let notes = files.comments.notes().iter();
+    notes
+        .map(|placed| (placed.note.id.as_str(), placed.note.text.as_str()))
+        .collect()
+}
+
+/// AC-FILES-20: words added while a comment is being saved change the comment that was saved: while he still writes, when he
+/// left the box, and when he saved once more, which goes to the core as soon as it knows the first.
+#[test]
+fn words_added_while_a_comment_is_saved_change_it() {
+    for (leaves, again) in [(false, false), (true, false), (true, true)] {
+        for kept in [Vec::new(), vec![made("n1", "old")]] {
+            let changes = !kept.is_empty();
+            let mut files = files(kept);
+            files.changes.step(true);
+            if changes {
+                files.edit(&Item::Note("n1".to_owned()));
+            } else {
+                files.comment_here();
+            }
+            let ask = save(&mut files, "first");
+            let boxed = files.comments.writings().next().expect("the box").id;
+            files.edit(&Item::Writing(boxed));
+            files.write("first and more");
+            if again {
+                assert!(files.save_writing());
+                assert!(
+                    files.take_asks().iter().all(|ask| ask.call == Call::Comments),
+                    "not yet"
+                );
+            } else if leaves {
+                files.close_writing();
+            }
+            let reply = if changes {
+                json!({})
+            } else {
+                serde_json::to_value(made("n1", "first")).expect("json")
+            };
+            assert_eq!(answer(&mut files, &ask, Ok(reply)), None);
+            assert_eq!(texts(&files), [("n1", "first")]);
+            let writing = files.comments.writing(boxed).expect("his words");
+            assert_eq!(
+                (writing.text.as_str(), writing.note.as_deref()),
+                ("first and more", Some("n1"))
+            );
+            assert_eq!((writing.open, writing.is_saving()), (!leaves, again));
+            if !again {
+                files.edit(&Item::Writing(boxed));
+                assert!(files.save_writing());
+            }
+            let ask = one_ask(&mut files, |call| matches!(call, Call::EditComment { .. }));
+            assert_eq!(
+                ask.params(),
+                json!({ "worktree": "w1", "id": "n1", "text": "first and more" })
+            );
+            answer(&mut files, &ask, Ok(json!({})));
+            assert_eq!(texts(&files), [("n1", "first and more")]);
+            assert_eq!(files.comments.writings().count(), 0);
+        }
+    }
+}
+
+/// The list with the new comment comes before the answer: it is there once, and what he adds then changes it.
+#[test]
+fn a_list_may_have_the_comment_before_the_answer() {
+    for more in [false, true] {
+        let mut files = files(Vec::new());
+        files.changes.step(true);
+        files.comment_here();
+        files.take_asks();
+        files.comments_changed(2);
+        let list = one_ask(&mut files, |call| *call == Call::Comments);
+        let ask = save(&mut files, "first");
+        let boxed = files.comments.writings().next().expect("the box").id;
+        if more {
+            files.edit(&Item::Writing(boxed));
+            files.write("first and more");
+        }
+        answer(&mut files, &list, Ok(json!({ "notes": [made("n1", "first")] })));
+        let note = files.comments.writing(boxed).map(|writing| writing.note.as_deref());
+        assert_eq!(note, more.then_some(Some("n1")));
+        if more {
+            assert!(files.save_writing());
+        }
+        // Late, and it says nothing about the change that is on its way.
+        answer(
+            &mut files,
+            &ask,
+            Ok(serde_json::to_value(made("n1", "first")).expect("json")),
+        );
+        assert_eq!(files.comments.writing(boxed).is_some_and(Writing::is_saving), more);
+        assert_eq!(texts(&files), [("n1", "first")]);
+    }
+}
+
+/// What the core refuses opens again, but not over another box he writes in by then.
+#[test]
+fn a_refused_comment_takes_no_keys_from_another() {
+    let mut files = files(vec![made("n1", "old")]);
+    files.edit(&Item::Note("n1".to_owned()));
+    let ask = save(&mut files, "changed");
+    files.changes.step(true);
+    files.comment_here();
+    files.write("another");
+    assert_eq!(answer(&mut files, &ask, Err("no".into())).as_deref(), Some("no"));
+    assert_eq!(files.comments.open().map(|open| open.text.as_str()), Some("another"));
+    let left = files
+        .comments
+        .writings()
+        .find(|writing| !writing.open)
+        .expect("the refused one");
+    assert_eq!((left.text.as_str(), left.is_saving()), ("changed", false));
+}
+
+/// The connection ended before the answer: the comments the core has then say whether it was saved.
+#[test]
+fn a_save_that_was_cut_off_is_known_by_the_comments() {
+    let is_list = |call: &Call| *call == Call::Comments;
+    // Whether the core has it then, what stands in the box, and which comment that is to change after it, if it stays.
+    for (saved, stands, left) in [
+        (true, "first", None),
+        (true, "first and more", Some(Some("n1"))),
+        (false, "first", Some(None)),
+        (false, "first and more", Some(None)),
+    ] {
+        let has = if saved { vec![made("n1", "first")] } else { Vec::new() };
+        let mut files = files(Vec::new());
+        files.changes.step(true);
+        files.comment_here();
+        save(&mut files, "first");
+        let boxed = files.comments.writings().next().expect("the box").id;
+        files.set_live(false, 2);
+        files.set_live(true, 3);
+        files.edit(&Item::Writing(boxed));
+        files.write(stands);
+        files.close_writing();
+        let list = one_ask(&mut files, is_list);
+        answer(&mut files, &list, Ok(json!({ "notes": has })));
+        let writing = files.comments.writing(boxed);
+        assert_eq!(
+            writing.map(|writing| writing.note.as_deref()),
+            left,
+            "{stands}, {has:?}"
+        );
+        assert_eq!(texts(&files).len(), has.len());
+    }
+    // A change of one, and one saved again before that was known.
+    let mut files = files(vec![made("n1", "old")]);
+    files.edit(&Item::Note("n1".to_owned()));
+    save(&mut files, "changed");
+    files.lose_message();
+    files.set_live(false, 2);
+    files.set_live(true, 3);
+    let boxed = files.comments.writings().next().expect("the box").id;
+    files.edit(&Item::Writing(boxed));
+    files.write("changed twice");
+    assert!(files.save_writing());
+    let list = one_ask(&mut files, is_list);
+    answer(&mut files, &list, Ok(json!({ "notes": [made("n1", "changed")] })));
+    let ask = one_ask(&mut files, |call| matches!(call, Call::EditComment { .. }));
+    assert_eq!(ask.params()["text"], "changed twice");
+    answer(&mut files, &ask, Ok(json!({})));
+    assert_eq!(files.comments.writings().count(), 0);
+}
+
+/// He looks at another worktree while it is saved: the answer finds the box, and nothing is saved twice or said not to be.
+#[test]
+fn a_save_goes_on_while_he_is_elsewhere() {
+    for back in [false, true] {
+        let mut files = files(Vec::new());
+        files.changes.step(true);
+        files.comment_here();
+        let ask = save(&mut files, "first");
+        files.leave();
+        let reply = Reply::of(&ask, Ok(serde_json::to_value(made("n1", "first")).expect("json")));
+        if back {
+            files.set_live(true, 3);
+            files.answer(&ask, reply, 4);
+        } else {
+            files.answer_away(&ask, reply);
+            files.set_live(true, 3);
+        }
+        assert_eq!(texts(&files), [("n1", "first")]);
+        assert_eq!(files.comments.writings().count(), 0);
+    }
 }
 
 /// Written under the change, saved, changed and taken away; what the core refuses stays in the box.
@@ -265,7 +472,7 @@ fn a_message_stays_on_its_way_while_he_is_elsewhere() {
     let mut files = files(vec![note("n1", ChangeGroup::Unstaged, 12, "new")]);
     files.send(Message::Explain, agent.clone(), SendWhen::Idle);
     let serial = files.take_asks()[0].serial;
-    files.leave(2);
+    files.leave();
     files.set_live(true, 3);
     assert_eq!(files.sending(), Some(&Message::Explain));
     files.send(Message::Explain, agent.clone(), SendWhen::Idle);
