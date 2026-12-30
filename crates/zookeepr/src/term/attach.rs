@@ -112,6 +112,13 @@ impl Streams {
         self.prune();
     }
 
+    /// The output just given cleared the terminal.
+    pub fn cleared(&mut self) {
+        for att in &mut self.list {
+            att.flow.cleared();
+        }
+    }
+
     /// The program ended with `reason` (after its last output): each stream closes after its last live byte.
     pub fn ended(&mut self, vt: &Terminal, reason: CloseReason) {
         self.ended.get_or_insert_with(|| reason.clone());
@@ -124,10 +131,11 @@ impl Streams {
     }
 
     /// The terminal was resized at this point of its byte stream: `SIZE_APPLIED` follows the bytes before it.
-    pub fn resized(&mut self, size: SizeMsg) {
+    pub fn resized(&mut self, vt: &Terminal, size: SizeMsg) {
         for att in &mut self.list {
             let emits = att.flow.resized(size);
             send(att, emits);
+            paint(vt, att, &self.on_written);
         }
         self.prune();
     }

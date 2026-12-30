@@ -58,13 +58,10 @@ if [[ -o interactive ]]; then
         if [[ $PS1 != $'%{\e]133;A\a%}'* ]]; then
             PS1=$'%{\e]133;A\a%}'$PS1$'%{\e]133;B\a%}'
         fi
-        # A right prompt is part of the prompt, not of what is typed at it. Behind a prompt of several rows it goes on with
-        # the one above: marked as a prompt of its own it would cut off the rows before the last.
-        if [[ -n $RPROMPT ]]; then
-            local kind=r
-            [[ ${(%)PS1} == *$'\n'* ]] && kind=c
-            RPROMPT=${RPROMPT#$'%{\e]133;P;k='[rc]$'\a%}'}
-            RPROMPT=$'%{\e]133;P;k='$kind$'\a%}'${RPROMPT%$'%{\e]133;B\a%}'}$'%{\e]133;B\a%}'
+        # A right prompt is not typed text. The end of a command makes it output and leaves the row the mark it has: it may be
+        # the last of several, which only whoever draws the prompt knows. zookeepr knows this code and ends no command.
+        if [[ -n $RPROMPT && $RPROMPT != $'%{\e]133;D;-133\a%}'* ]]; then
+            RPROMPT=$'%{\e]133;D;-133\a%}'$RPROMPT$'%{\e]133;B\a%}'
         fi
         return $code
     }

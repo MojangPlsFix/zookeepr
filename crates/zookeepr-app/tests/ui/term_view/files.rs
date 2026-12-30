@@ -137,3 +137,25 @@ fn ac_term_38_a_right_click_on_a_link_opens_its_menu() {
     assert_eq!(events(&mut t), [url()]);
     assert!(t.take_sent().is_empty());
 }
+
+/// AC-TERM-38: the menu waits for the answer about what was clicked. One about a text the pointer rested on before, which
+/// comes late, neither opens it nor uses it up.
+#[test]
+fn ac_term_38_a_late_answer_leaves_the_menu_to_the_text_clicked() {
+    let mut t = open();
+    t.feed("one.rs and two.rs");
+    hover(&mut t, (2, 0), PLAIN);
+    rest(&mut t);
+    assert_eq!(asked(&mut t), [["one.rs"]]);
+    t.click(MouseButton::Right, 13, 0, 1);
+    t.driver.advance(Duration::ZERO);
+    assert_eq!(asked(&mut t), [["two.rs"]]);
+    answer(&mut t, &["one.rs"], Some((0, "one.rs")));
+    assert_eq!(events(&mut t), []);
+    answer(&mut t, &["two.rs"], Some((0, "two.rs")));
+    let two = Opens::File {
+        path: "two.rs".into(),
+        line: None,
+    };
+    assert_eq!(events(&mut t), [TerminalEvent::LinkMenu(two)]);
+}

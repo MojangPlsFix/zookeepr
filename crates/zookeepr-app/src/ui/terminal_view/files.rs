@@ -26,8 +26,8 @@ const KEPT: usize = 32;
 pub(super) struct Files {
     asked: Option<Asked>,
     known: Vec<Known>,
-    /// A right click waits for the answer about the texts where it was.
-    menu: Option<Point<Pixels>>,
+    /// A right click waits for the answer about these texts, which stand where it was.
+    menu: Option<(Vec<String>, Point<Pixels>)>,
 }
 
 /// Texts to ask about once the pointer rested, or that the core was asked about.
@@ -127,6 +127,7 @@ impl TerminalView {
         if self.files.asked.as_ref().is_some_and(|asked| asked.names == names) {
             self.files.asked = None;
         }
+        let clicked = self.files.menu.take_if(|(clicked, _)| *clicked == names);
         let known = &mut self.files.known;
         known.retain(|known| known.names != names);
         if known.len() == KEPT {
@@ -141,7 +142,7 @@ impl TerminalView {
         if found {
             self.look_again(cx);
         }
-        if let Some(at) = self.files.menu.take() {
+        if let Some((_, at)) = clicked {
             self.open_menu(at, cx);
         }
     }
@@ -155,7 +156,8 @@ impl TerminalView {
         if !self.open_menu(event.position, cx) {
             // It may be a file nobody asked about yet.
             self.ask_file(event.position, true, cx);
-            self.files.menu = self.files.asked.is_some().then_some(event.position);
+            let asked = self.files.asked.as_ref();
+            self.files.menu = asked.map(|asked| (asked.names.clone(), event.position));
         }
         true
     }

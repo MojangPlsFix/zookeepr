@@ -21,9 +21,11 @@ impl RenderState {
         term.move_viewport(Scroll::Delta(-1))?;
         let row = read?;
         Ok(match before {
-            Some(before) if row.id == before.id && row.cells == before.cells => {
-                Some(Row::new(row.id, false, before.cells.clone()))
-            }
+            Some(before) if row.id == before.id && row.cells == before.cells => Some(Row {
+                dirty: false,
+                cells: before.cells.clone(),
+                ..row
+            }),
             _ => Some(row),
         })
     }
@@ -43,7 +45,23 @@ impl RenderState {
             // SAFETY: `rows_it` was populated by the render state above, which is not updated while it is read.
             unsafe { ghostty_render_state_row_iterator_next(self.rows_it) };
         }
-        let (cells, _) = self.read_cells(&frame.colors)?;
-        Ok(Row::new(self.row_id(), true, cells))
+        let (cells, placeholders) = self.read_cells(&frame.colors)?;
+        Ok(Row {
+            id: self.row_id(),
+            dirty: true,
+            cells,
+            placeholders,
+        })
+    }
+
+    /// Puts `row`, the one below the viewport, under the last row of `frame`, with its part of the pictures the text places.
+    pub fn add_below(&self, frame: &mut Frame, row: Row) {
+        if row.placeholders.is_some() {
+            let mut pictures = frame.pictures.to_vec();
+            self.in_text(frame.rows.len(), &row, &mut pictures);
+            pictures.sort_by_key(|picture| picture.z);
+            frame.pictures = pictures.into();
+        }
+        frame.rows.push(row);
     }
 }

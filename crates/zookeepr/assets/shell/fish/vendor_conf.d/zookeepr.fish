@@ -8,7 +8,6 @@
 
 if status is-interactive; and not set -q __zk_integrated
     set -g __zk_integrated 1
-    set -g __zk_right r
 
     set -l __zk_v (string match -r -- '^(\d+)\.(\d+)' $version)
     set -g __zk_own_marks 1
@@ -32,36 +31,27 @@ if status is-interactive; and not set -q __zk_integrated
         if test -n "$ZOOKEEPR_BIN_DIR"; and test "$PATH[1]" != "$ZOOKEEPR_BIN_DIR"
             set -gx PATH $ZOOKEEPR_BIN_DIR $PATH
         end
-        if functions -q fish_prompt; and begin; set -q __zk_own_marks; or set -q __zk_own_b; or functions -q fish_right_prompt; end
+        # What the user's prompts print is taken first of all: they see $status and $pipestatus of the last command.
+        if functions -q fish_prompt; and begin; set -q __zk_own_marks; or set -q __zk_own_b; end
             functions -c fish_prompt __zk_user_fish_prompt
             function fish_prompt
-                set -l last_status $status
+                set -l shown (__zk_user_fish_prompt $argv | string collect --no-trim-newlines)
                 if set -q __zk_own_marks
                     printf '\e]133;A\a'
                 end
-                # The user's prompt sees the status of the last command.
-                __zk_status $last_status
-                set -l shown (__zk_user_fish_prompt $argv | string collect --no-trim-newlines)
-                set -g __zk_right r
-                if string match -q "*"\n"*" -- "$shown"
-                    set -g __zk_right c
-                end
-                printf "%s" "$shown"
+                printf '%s' "$shown"
                 if set -q __zk_own_b
                     printf '\e]133;B\a'
                 end
             end
         end
-        # A right prompt is part of the prompt, not of what is typed at it. Behind a prompt of several rows it goes on with the
-        # one above: marked as a prompt of its own it would cut off the rows before the last.
+        # A right prompt is not typed text. The end of a command makes it output and leaves the row the mark it has: it may be
+        # the last of several. zookeepr knows this code and ends no command.
         if functions -q fish_right_prompt
             functions -c fish_right_prompt __zk_user_fish_right_prompt
             function fish_right_prompt
-                set -l last_status $status
-                printf '\e]133;P;k=%s\a' $__zk_right
-                __zk_status $last_status
-                __zk_user_fish_right_prompt $argv
-                printf '\e]133;B\a'
+                set -l shown (__zk_user_fish_right_prompt $argv | string collect --no-trim-newlines)
+                printf '\e]133;D;-133\a%s\e]133;B\a' "$shown"
             end
         end
     end
@@ -78,10 +68,6 @@ if status is-interactive; and not set -q __zk_integrated
         end
     end
     complete -c zookeepr -f -a '(__zk_complete)'
-
-    function __zk_status
-        return $argv[1]
-    end
 
     if set -q __zk_own_marks
         function __zk_prompt --on-event fish_prompt

@@ -168,6 +168,9 @@ impl TerminalView {
 
     pub(super) fn mouse_move(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
         let pressed = event.pressed_button == Some(gpui::MouseButton::Left);
+        if event.pressed_button.is_none() {
+            self.released_elsewhere(event);
+        }
         if self.drag.is_none() && self.held.is_empty() && self.lane_moved(Some(event.position), pressed, cx) {
             self.leave_link(cx);
             return;
@@ -188,6 +191,14 @@ impl TerminalView {
         report(result);
         if self.drag.is_some() {
             cx.notify();
+        }
+    }
+
+    /// No button is down: what a press began here ended where this view did not hear of it, as another tab showed by then.
+    fn released_elsewhere(&mut self, event: &MouseMoveEvent) {
+        self.drag = None;
+        while let Some(button) = self.held.pop() {
+            report(self.send_mouse(MouseAction::Release, Some(button.vt()), event.position, event.modifiers));
         }
     }
 

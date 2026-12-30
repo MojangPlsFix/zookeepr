@@ -105,7 +105,9 @@ impl RenderState {
         let mut out = Vec::new();
         if !self.stamps.images.is_empty() {
             self.at_cells(&mut out)?;
-            self.in_text(rows, &mut out);
+            for (y, row) in rows.iter().enumerate() {
+                self.in_text(y, row, &mut out);
+            }
             out.sort_by_key(|picture: &Picture| picture.z);
         }
         Ok(match last {
@@ -172,42 +174,39 @@ impl RenderState {
         Ok(())
     }
 
-    /// Those the text places. Rows that go on one another are one picture.
-    fn in_text(&self, rows: &[Row], out: &mut Vec<Picture>) {
-        let first = out.len();
-        for (y, row) in rows.iter().enumerate() {
-            for run in row.placeholders.iter().flat_map(|runs| runs.iter()) {
-                let Some((stamp, [cols, lines])) = self.stamps.of_run(run) else {
-                    continue;
+    /// Those the text of `row`, the `y`-th, places. Rows that go on one another are one picture.
+    pub(super) fn in_text(&self, y: usize, row: &Row, out: &mut Vec<Picture>) {
+        for run in row.placeholders.iter().flat_map(|runs| runs.iter()) {
+            let Some((stamp, [cols, lines])) = self.stamps.of_run(run) else {
+                continue;
+            };
+            let (x, y) = (i32::from(run.x), y as i32);
+            let picture = Picture {
+                key: stamp.key,
+                width: stamp.width,
+                height: stamp.height,
+                source: stamp.source,
+                area: [
+                    x as f32 - run.col as f32,
+                    y as f32 - run.row as f32,
+                    cols as f32,
+                    lines as f32,
+                ],
+                fit: true,
+                cells: [x, y, u32::from(run.width).min(cols - run.col) as i32, 1],
+                z: -1,
+            };
+            let above = out.iter_mut().rev().find(|above| {
+                let [x, y, width, height] = above.cells;
+                let goes_on = Picture {
+                    cells: [x, y + height, width, 1],
+                    ..**above
                 };
-                let (x, y) = (i32::from(run.x), y as i32);
-                let picture = Picture {
-                    key: stamp.key,
-                    width: stamp.width,
-                    height: stamp.height,
-                    source: stamp.source,
-                    area: [
-                        x as f32 - run.col as f32,
-                        y as f32 - run.row as f32,
-                        cols as f32,
-                        lines as f32,
-                    ],
-                    fit: true,
-                    cells: [x, y, u32::from(run.width).min(cols - run.col) as i32, 1],
-                    z: -1,
-                };
-                let above = out[first..].iter_mut().rev().find(|above| {
-                    let [x, y, width, height] = above.cells;
-                    let goes_on = Picture {
-                        cells: [x, y + height, width, 1],
-                        ..**above
-                    };
-                    goes_on == picture
-                });
-                match above {
-                    Some(above) => above.cells[3] += 1,
-                    None => out.push(picture),
-                }
+                goes_on == picture
+            });
+            match above {
+                Some(above) => above.cells[3] += 1,
+                None => out.push(picture),
             }
         }
     }

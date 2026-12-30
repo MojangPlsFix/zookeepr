@@ -65,6 +65,8 @@ pub struct Flow {
     overflowed: bool,
     /// The last paint had no history: the client gets it in a paint of its own once it has taken everything.
     short: bool,
+    /// The terminal was cleared, and the client may not have taken that yet.
+    cleared: bool,
     /// Why the stream ends once everything before it is out.
     closing: Option<CloseReason>,
 }
@@ -86,6 +88,7 @@ impl Flow {
             uncredited: 0,
             overflowed: false,
             short: false,
+            cleared: false,
             closing: None,
         }
     }
@@ -116,6 +119,7 @@ impl Flow {
         self.phase = Phase::Painting { seq: self.paint_seq };
         self.drop_backlog();
         self.overflowed = false;
+        self.cleared = false;
         self.paint_seq
     }
 
@@ -169,13 +173,25 @@ impl Flow {
     pub fn credit(&mut self, n: u32) -> Vec<Emit> {
         self.uncredited = self.uncredited.saturating_sub(n as usize);
         let out = self.drain();
+        self.cleared &= self.uncredited > 0;
         self.caught_up();
         out
     }
 
-    /// The terminal was resized at this point of its byte stream.
+    /// The bytes just given to [`Flow::output`] clear the terminal.
+    pub fn cleared(&mut self) {
+        self.cleared = matches!(self.phase, Phase::Painting { .. } | Phase::Live);
+    }
+
+    /// The terminal was resized at this point of its byte stream. The client's window changed first: a clear that was under way
+    /// met rows that stood elsewhere, so a paint replaces what became of them.
     pub fn resized(&mut self, size: SizeMsg) -> Vec<Emit> {
         match self.phase {
+            Phase::Live if self.cleared => {
+                self.drop_backlog();
+                self.phase = Phase::Waiting { recovery: false };
+                Vec::new()
+            }
             Phase::Painting { .. } | Phase::Live => {
                 self.backlog.push_back(Held::Size(size));
                 self.drain()

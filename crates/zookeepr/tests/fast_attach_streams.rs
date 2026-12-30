@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use attach_client::{Viewer, screen};
 use zookeepr::term::attach::{Key, Outlet, Streams};
 use zookeepr_proto::frame::{CREDIT_WINDOW, CloseReason, Decoder, Kind, LIVE_BACKLOG_MAX, Origin, SizeMsg};
-use zookeepr_vt::{CONTINUATION_MAX_BYTES, Hooks, Terminal};
+use zookeepr_vt::{CONTINUATION_MAX_BYTES, Hooks, Keep, Terminal};
 
 enum Item {
     Frames(Vec<u8>),
@@ -102,7 +102,7 @@ impl Rig {
 
     fn resize(&mut self, size: SizeMsg) {
         self.vt.resize(size.cols, size.rows, 0, 0).unwrap();
-        self.streams.resized(size);
+        self.streams.resized(&self.vt, size);
     }
 
     /// Delivers everything queued to the viewers (crediting viewers credit as they read) and runs the writers'
@@ -508,4 +508,49 @@ fn detach_and_a_gone_client_end_the_stream_silently() {
     rig.streams.abort_all(&CloseReason::Killed);
     rig.pump();
     assert!(rig.streams.is_empty());
+}
+
+/// AC-VT-35: the window grew while the bytes of a clear were on their way: they meet other rows there than in the core. It is
+/// painted anew, and only then: a clear that was taken before the window changes costs no paint.
+#[test]
+fn a_clear_that_meets_a_resize_leaves_the_mirror_equal() {
+    let prompt = "\x1b]133;A\x07~/shop\r\n> \x1b]133;B\x07ls";
+    let clear = |rig: &mut Rig| {
+        let bytes = rig.vt.clearing(Keep::Prompt).unwrap().unwrap().bytes;
+        rig.write(bytes.as_bytes());
+        rig.streams.cleared();
+    };
+    let lines: String = (0..20).map(|n| format!("line {n}\r\n")).collect();
+    let grown = |seq| SizeMsg {
+        seq,
+        cols: 20,
+        rows: 12,
+    };
+    for crossing in [true, false] {
+        let mut rig = Rig::new(20, 6);
+        rig.attach(KEY, true);
+        rig.write(format!("{lines}{prompt}").as_bytes());
+        rig.pump();
+        clear(&mut rig);
+        if !crossing {
+            rig.pump();
+        }
+        let mirror = rig.viewer_mut(KEY).mirror.as_mut().unwrap();
+        mirror.resize(20, 12, 0, 0).unwrap();
+        rig.resize(grown(1));
+        rig.pump();
+        rig.assert_equal(KEY, "after the clear");
+        assert_eq!(rig.viewer(KEY).mirror().read_text(9).unwrap(), "~/shop\n> ls");
+        assert_eq!(rig.viewer(KEY).paints.len(), if crossing { 2 } else { 1 });
+        // It is over with that.
+        rig.write(b" -l");
+        rig.resize(SizeMsg {
+            seq: 2,
+            cols: 20,
+            rows: 9,
+        });
+        rig.pump();
+        rig.assert_equal(KEY, "later");
+        assert_eq!(rig.viewer(KEY).paints.len(), if crossing { 2 } else { 1 });
+    }
 }

@@ -55,7 +55,12 @@ impl Reporter {
         let this = Arc::clone(self);
         let mark = move |mark: SemanticPrompt<'_>| {
             // A right, continuation or secondary prompt is drawn as part of the one that stands: nothing new began.
-            if !matches!(mark, SemanticPrompt::PromptStart(kind) if kind != PromptKind::Primary) {
+            let part = match mark {
+                SemanticPrompt::PromptStart(kind) => kind != PromptKind::Primary,
+                SemanticPrompt::CommandEnd { exit_code } => exit_code == Some(RIGHT_PROMPT),
+                _ => false,
+            };
+            if !part {
                 this.emit(VtEvent::Mark(Mark::from(mark)));
             }
         };
@@ -155,6 +160,10 @@ impl Reporter {
         self.sink.event(&self.terminal, event);
     }
 }
+
+/// The exit code with which the scripts for zsh and fish begin a right prompt: as output, for no other mark leaves the row
+/// what it is. No program ends with it.
+const RIGHT_PROMPT: i32 = -133;
 
 impl From<SemanticPrompt<'_>> for Mark {
     fn from(mark: SemanticPrompt<'_>) -> Mark {
