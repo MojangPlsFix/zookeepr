@@ -372,6 +372,18 @@ impl Focusable for UsagePopover {
 impl Render for UsagePopover {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let header = self.header(window, cx);
+        let room = f32::from(window.viewport_size().height) - self.bottom - RAIL_GAP;
+        let others = self.model.others.iter().enumerate();
+        // What does not fit into a low window scrolls below the header.
+        let accounts = div()
+            .id("usage.popover.accounts")
+            .min_h_0()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap(px(SECTION_GAP))
+            .child(content(&self.model))
+            .children(others.map(|(n, account)| other(provider_id(self.model.provider), n, account)));
         let pop = div()
             .id(SharedString::from("usage.popover"))
             .absolute()
@@ -379,6 +391,7 @@ impl Render for UsagePopover {
             .bottom(px(self.bottom))
             .w(px(USAGE_WIDTH))
             .max_w(window.viewport_size().width - px(LEFT + RAIL_GAP))
+            .max_h(px(room))
             .p(px(PADDING))
             .flex()
             .flex_col()
@@ -398,14 +411,7 @@ impl Render for UsagePopover {
                 }
             }))
             .child(header)
-            .child(content(&self.model))
-            .children(
-                self.model
-                    .others
-                    .iter()
-                    .enumerate()
-                    .map(|(n, account)| other(provider_id(self.model.provider), n, account)),
-            )
+            .child(accounts)
             .hairline_frame(theme::LINE_STRONG, window);
         ui_id(pop, "usage.popover")
     }

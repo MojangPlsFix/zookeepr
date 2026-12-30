@@ -9,30 +9,55 @@ use crate::agent::update::version::Release;
 
 /// The first version zookeepr asks: older ones put the token into the answer.
 const FIRST: [u32; 3] = [1, 0, 82];
-/// Never an update by the way: the user's own start does that.
-pub const ARGS: [&str; 3] = ["--headless", "--stdio", "--no-auto-update"];
+/// Never an update by the way: the user's own start does that. Alone this runs the version it was installed as, so the one
+/// the user gets is named with it.
+pub const ARGS: [&str; 4] = ["--headless", "--stdio", "--no-auto-update", "--prefer-version"];
 /// Where its log goes: it keeps the newest 50 of the user's, which these would push out.
 pub const LOG_DIR: &str = "--log-dir";
+/// The number of the request for the account in use.
+const AUTH: u32 = 1;
 
 /// Whether the installed `version` answers without its token.
 pub fn may_ask(version: &Release) -> bool {
     version.numbers() >= FIRST
 }
 
-/// The requests, framed as its server mode reads them: what it knows of the account in use, then of the `others` it is signed
-/// in to. Their answer has less in it than its cache, where it leaves them all; it switches no account. Never
-/// `account.getAllUsers`, which hands out the tokens.
-pub fn request(others: &[Login]) -> Vec<u8> {
-    let current = json!({"jsonrpc": "2.0", "id": 1, "method": "account.getCurrentAuth"});
-    let others = others.iter().zip(2..).map(|(who, id)| {
-        let account = format!("https://{}:{}", who.host, who.login);
-        json!({"jsonrpc": "2.0", "id": id, "method": "account.getQuota", "params": {"accountId": account}})
+/// The requests, framed as its server mode reads them, and their numbers: the numbers of the account in use and of the `others`
+/// it is signed in to, then what it knows of the one in use. Only the first kind asks GitHub again when the last answer is some
+/// minutes old, and leaves the whole answer in its cache with its time; the last one alone answers from there for an hour. It
+/// switches no account. Never `account.getAllUsers`, which hands out the tokens.
+pub fn requests(others: &[Login]) -> Vec<(u32, Vec<u8>)> {
+    let others = others
+        .iter()
+        .map(|who| json!({"accountId": format!("https://{}:{}", who.host, who.login)}));
+    let quotas = std::iter::once(json!({})).chain(others);
+    let quotas = (AUTH + 1..).zip(quotas).map(|(id, params)| {
+        (
+            id,
+            json!({"jsonrpc": "2.0", "id": id, "method": "account.getQuota", "params": params}),
+        )
     });
-    let framed = std::iter::once(current).chain(others).map(|request| {
+    let current = json!({"jsonrpc": "2.0", "id": AUTH, "method": "account.getCurrentAuth"});
+    let framed = quotas.chain([(AUTH, current)]).map(|(id, request)| {
         let body = request.to_string();
-        format!("Content-Length: {}\r\n\r\n{body}", body.len())
+        (id, format!("Content-Length: {}\r\n\r\n{body}", body.len()).into_bytes())
     });
-    framed.collect::<String>().into_bytes()
+    framed.collect()
+}
+
+/// The messages in `stdout`, where a startup file of the login shell may have printed before them.
+fn messages(stdout: &str) -> impl Iterator<Item = Value> {
+    stdout.match_indices("\r\n\r\n").filter_map(|(at, end)| {
+        serde_json::Deserializer::from_str(&stdout[at + end.len()..])
+            .into_iter::<Value>()
+            .next()?
+            .ok()
+    })
+}
+
+/// Whether `stdout` has the whole answer to request `id`, an error too.
+pub fn answered(stdout: &str, id: u32) -> bool {
+    messages(stdout).any(|message| message["id"] == id && message.get("method").is_none())
 }
 
 /// What it said.
@@ -50,18 +75,9 @@ pub enum Answer {
     Unreached,
 }
 
-/// Its answer for the account in use in `stdout`, where a startup file of the login shell may have printed before it; `None`: there is none that
-/// can be read.
+/// Its answer for the account in use in `stdout`; `None`: there is none that can be read.
 pub fn parse(stdout: &str) -> Option<Answer> {
-    let mut message = stdout
-        .match_indices("\r\n\r\n")
-        .filter_map(|(at, end)| {
-            serde_json::Deserializer::from_str(&stdout[at + end.len()..])
-                .into_iter::<Value>()
-                .next()?
-                .ok()
-        })
-        .find(|message| message["id"] == 1)?;
+    let mut message = messages(stdout).find(|message| message["id"] == AUTH)?;
     let result = message.get_mut("result")?.take();
     if let Some(auth) = result.get("authInfo") {
         let user = auth.get("copilotUser")?.clone();

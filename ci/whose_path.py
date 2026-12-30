@@ -16,7 +16,7 @@ WHOSE = {
         "log.rs", "serving.rs", "ssh_ask/sys.rs", "store/sys.rs", "term/files.rs",
         "term/registry_program.rs", "term/registry_typed.rs", "update/sys.rs", "usage/fixture_sys.rs",
         "usage/reporter_sys.rs"),
-    "the system's": ("agent/sys.rs", "env/sys.rs", "ipc/ending.rs", "pty/linux.rs", "pty/linux_jobs.rs", "pty/mod.rs",
+    "the system's": ("agent/own_sys.rs", "agent/sys.rs", "env/sys.rs", "ipc/ending.rs", "pty/linux.rs", "pty/linux_jobs.rs", "pty/mod.rs",
                      "pty/unix.rs"),
     "the programs of the user and their files in his home": (
         "agent/hooks/sys.rs", "agent/setup/sys.rs", "agent/update/sys.rs", "ipc/resumer/returns.rs", "pty/windows.rs",

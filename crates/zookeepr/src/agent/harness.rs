@@ -246,6 +246,9 @@ pub struct Spec {
     pub options: &'static [(&'static str, Arg)],
     /// The npm packages that install it, to know it run by `node` or `bun`.
     pub packages: &'static [&'static str],
+    /// The version its `--version` names, where another program has its name: `None` of it is that one, which is not offered
+    /// ([`super::own_sys`]).
+    pub own_version: Option<fn(&str) -> Option<Release>>,
     /// Where the session id of its agent terminals comes from.
     pub session_id: SessionId,
     /// Whether its session ids are UUIDs, not any plain word.

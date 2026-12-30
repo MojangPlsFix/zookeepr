@@ -304,9 +304,10 @@ fn what_is_missing_is_said() {
         });
         assert_eq!(told, want, "{copilot:?}");
     }
-    // Only a sign-in GitHub refused counts towards the hold.
-    let auth = |copilot| fetch(Fake { copilot, ..alone() }).0.unwrap_err().auth;
-    assert!(auth(status(401)) && !auth(status(403)) && !auth(said("{}")));
+    // None stops the polling: the same account signed in again looks like the one before.
+    for copilot in [status(401), status(403), said("{}")] {
+        assert!(!fetch(Fake { copilot, ..alone() }).0.unwrap_err().auth);
+    }
     // Signed out, with no account named either.
     let (result, _) = fetch(Fake {
         config: None,
@@ -323,8 +324,7 @@ fn an_unreachable_github_is_asked_once() {
         (refused("network fetch failed"), 0),
         (refused("Failed (429): x"), 0),
         (refused("Failed (502): x"), 0),
-        (refused("Failed (401): x"), 1),
-        (said("{}"), 1),
+        (refused("Saved sign-in could not be read from credential storage."), 1),
     ] {
         let (reading, calls) = fetch(Fake {
             copilot,
@@ -333,6 +333,67 @@ fn an_unreachable_github_is_asked_once() {
         });
         assert_eq!(reading.unwrap().source, Source::CopilotCache);
         assert_eq!(calls.len(), asks);
+    }
+}
+
+/// Numbers of a sign-in that is gone would hide that it is gone, and `gh` has a sign-in of its own.
+#[test]
+fn a_sign_in_that_is_gone_is_said_and_not_hidden() {
+    for copilot in [refused("Failed (401): x"), said("{}")] {
+        let (reading, calls) = fetch(Fake {
+            copilot,
+            cache: Some(cache("octo", 60)),
+            gh: answer(0, &user("octo", 75), ""),
+            ..alone()
+        });
+        assert_eq!(reading.unwrap_err().failure, Failure::MissingCredentials);
+        assert!(calls.is_empty());
+    }
+}
+
+/// Copilot answers from a copy it keeps for an hour, and can say the old numbers although it has just got new ones.
+#[test]
+fn numbers_have_the_age_they_really_have() {
+    let read = |answer: u32, kept: u32, at: &str| {
+        let kept = cache("octo", kept).replace(FRESH, at);
+        let reading = fetch(Fake {
+            copilot: account(&user("octo", answer)),
+            cache: Some(kept),
+            ..alone()
+        });
+        let reading = reading.0.unwrap();
+        assert_eq!((reading.source, reading.checked_at_ms), (Source::CopilotCli, NOW));
+        (reading.windows[0].used_pct, reading.observed_at_ms)
+    };
+    let old = "2027-01-15T07:40:00Z";
+    let then = NOW - 20 * 60_000;
+    assert_eq!(read(40, 40, old), (40.0, then), "its copy, which it did not renew");
+    let renewed = "it renewed its copy and still says the last";
+    assert_eq!(read(40, 90, "2027-01-15T07:59:00Z"), (90.0, NOW - 60_000), "{renewed}");
+    assert_eq!(read(40, 90, "2027-01-15T08:00:09Z"), (90.0, NOW), "{renewed}");
+    assert_eq!(read(40, 90, old), (40.0, NOW), "it could not write its copy");
+}
+
+/// GitHub says of these that no more requests go through until the reset.
+#[test]
+fn an_account_that_is_blocked_is_used_up() {
+    let used = |more: &str| {
+        let user = user("octo", 40).replacen("\"percent_remaining\"", &format!("{more}\"percent_remaining\""), 1);
+        fetch(Fake {
+            copilot: account(&user),
+            ..alone()
+        })
+        .0
+        .unwrap()
+        .windows[0]
+            .used_pct
+    };
+    for (more, want) in [
+        ("\"has_quota\":false,", 100.0),
+        ("\"has_quota\":true,", 40.0),
+        ("\"has_quota\":false,\"overage_permitted\":true,", 40.0),
+    ] {
+        assert_eq!(used(more), want, "{more}");
     }
 }
 

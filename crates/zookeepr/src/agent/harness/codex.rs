@@ -31,6 +31,7 @@ pub(super) const SPEC: Spec = Spec {
     transcript: None,
     hook: Some((Hook::TrustedHooksJson, hook_dir)),
     packages: &["@openai/codex"],
+    own_version: None,
     options: &[
         ("-m", Arg::Name),
         ("--model", Arg::Name),

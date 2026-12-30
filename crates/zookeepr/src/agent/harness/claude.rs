@@ -55,6 +55,7 @@ pub(super) const SPEC: Spec = Spec {
     }),
     hook: Some((Hook::SettingsJson, hook_dir)),
     packages: &["@anthropic-ai/claude-code"],
+    own_version: None,
     options: &[
         ("--model", Arg::Name),
         ("--fallback-model", Arg::Name),

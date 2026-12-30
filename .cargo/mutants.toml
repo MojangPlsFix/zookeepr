@@ -105,6 +105,7 @@ exclude_globs = [                      # out of scope (D18a); exclusion wins ove
   "crates/zookeepr/src/term/registry_records.rs", # part of the registry shell: wire records of its sessions
   "crates/zookeepr/src/term/registry_program.rs", # IO shell; OSC 7577 token, hook, records file and process reads, decisions in resume/osc7577.rs and resume/program.rs
   "crates/zookeepr/src/layout/sys.rs",     # platform syscalls
+  "crates/zookeepr/src/agent/own_sys.rs",      # IO shell: a harness's `--version` run and its cache; the rule is the harness's
   "crates/zookeepr/src/agent/report_sys.rs",   # IO shell: env, bounded stdin, the reporter connection; decisions in agent/report.rs
   "crates/zookeepr/src/agent/relaunch_sys.rs", # IO shell: launch-file write/claim/sweep and the hand-over (covered by its own unit tests and resume_typed); decisions in agent/relaunch.rs
   "crates/zookeepr/src/agent/hooks/sys.rs",    # IO shell: harness config file reads and writes; decisions in agent/hooks/{mod,codex,ext,jsonc}.rs

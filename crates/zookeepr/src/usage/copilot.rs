@@ -15,10 +15,12 @@ use zookeepr_proto::model::EnvId;
 use zookeepr_proto::usage::{AccountKey, Failure, OtherAccount, Provider, Reading, Source, Status};
 
 use super::copilot_ask::{Answer, parse};
-use super::copilot_files::{CacheMiss, Login, Quota, parse_logins, parse_quota, pick_cache};
+use super::copilot_files::{CacheMiss, Login, Quota, newest, parse_logins, parse_quota, pick_cache};
 use super::creds::Signature;
 use super::provider::{FetchCtx, FetchError, UsageProvider};
 
+/// How long before a fetch began a copy of Copilot's can be from and still be its answer: clocks and rounding.
+const JUST_NOW_MS: i64 = 60_000;
 /// Deadline of the `gh` call.
 pub const GH_TIMEOUT: Duration = Duration::from_secs(8);
 /// Variables removed from the `gh` child: `GH_HOST` would override `--hostname`.
@@ -48,6 +50,8 @@ pub struct Output {
 pub enum RunError {
     /// It is not where the user's terminals look for programs.
     NotFound,
+    /// Its files are being replaced by an update.
+    Updating,
     /// Copilot is older than what zookeepr asks ([`super::copilot_ask::may_ask`]).
     TooOld,
     Timeout,
@@ -71,6 +75,7 @@ enum Why {
     /// An account is named, the program is not found.
     NoProgram,
     TooOld,
+    Updating,
     NoAnswer,
     SignedOut,
     Unreadable,
@@ -104,6 +109,7 @@ impl Why {
                 Failure::CliUnavailable,
                 Some("this Copilot CLI is too old to tell its usage; update it"),
             ),
+            Why::Updating => (Failure::CliUnavailable, Some("Copilot CLI is being updated")),
             Why::NoAnswer => (Failure::CliUnavailable, Some("Copilot CLI gave no answer")),
             Why::SignedOut => (
                 Failure::MissingCredentials,
@@ -131,9 +137,10 @@ impl Why {
         }
     }
 
-    /// Whether GitHub answered for good: no other way to ask it says more.
+    /// Whether nothing else is to be said of the account: GitHub answered for good, or took no sign-in, and older numbers would
+    /// hide that.
     fn is_final(self) -> bool {
-        matches!(self, Why::NoSubscription | Why::NoLimit)
+        matches!(self, Why::NoSubscription | Why::NoLimit | Why::SignedOut | Why::Expired)
     }
 
     /// Whether GitHub itself could not answer now, so asking it once more by `gh` is no use.
@@ -146,7 +153,8 @@ impl Why {
         let mut err = FetchError::new(failure, Source::CopilotCli);
         err.account = who.map(Login::account);
         err.message = message.map(Into::into);
-        err.auth = self == Why::Expired;
+        // Never `auth`: that waits for another sign-in to begin, and one of the same account looks like the last. No token of
+        // the user's is sent here, and the usual backoff is slow enough.
         err
     }
 }
@@ -213,12 +221,16 @@ impl<S: System> Copilot<S> {
         let stdout = self.system.copilot(others).map_err(|err| match err {
             RunError::NotFound => (Why::NoProgram, None),
             RunError::TooOld => (Why::TooOld, None),
+            RunError::Updating => (Why::Updating, None),
             RunError::Timeout | RunError::Failed => (Why::NoAnswer, None),
         })?;
         let why = match parse(&stdout) {
             Some(Answer::Account { who, user }) => {
                 let read = parse_quota(&user).ok_or(Why::NoAnswer);
-                let read = read.and_then(|quota| live(ctx, &who, quota, Source::CopilotCli));
+                let read = read.and_then(|quota| {
+                    let (quota, at) = self.dated(ctx, &who, quota);
+                    live(ctx, &who, quota, Source::CopilotCli, at)
+                });
                 return read.map_err(|why| (why, Some(who)));
             }
             Some(Answer::SignedOut) => Why::SignedOut,
@@ -230,6 +242,16 @@ impl<S: System> Copilot<S> {
         Err((why, None))
     }
 
+    /// `answer`, Copilot's of `who`, and when GitHub gave it: it may be Copilot's own copy, and older than the one it has just
+    /// put into its cache. One that differs from an old copy there is no copy.
+    fn dated(&self, ctx: &FetchCtx<'_>, who: &Login, answer: Quota) -> (Quota, i64) {
+        let held = self.system.caches().iter().find_map(|text| newest(text, who));
+        match held {
+            Some((held, at)) if held == answer || at >= ctx.now_ms - JUST_NOW_MS => (held, at.min(ctx.now_ms)),
+            _ => (answer, ctx.now_ms),
+        }
+    }
+
     /// What GitHub says through `gh`, if that is signed in as `who`; `Err(None)`: `gh` cannot tell.
     fn by_gh(&self, ctx: &FetchCtx<'_>, who: &Login) -> Result<Reading, Option<Why>> {
         let step = |step: &str| tracing::info!(step, "usage: gh gave no Copilot usage");
@@ -237,7 +259,7 @@ impl<S: System> Copilot<S> {
             step(match err {
                 RunError::NotFound => "not installed",
                 RunError::Timeout => "timed out",
-                RunError::TooOld | RunError::Failed => "did not run",
+                RunError::TooOld | RunError::Updating | RunError::Failed => "did not run",
             });
             None
         })?;
@@ -260,7 +282,7 @@ impl<S: System> Copilot<S> {
             step("signed in as someone else");
             return Err(None);
         }
-        live(ctx, who, quota, Source::CopilotGh).map_err(Some)
+        live(ctx, who, quota, Source::CopilotGh, ctx.now_ms).map_err(Some)
     }
 
     /// The numbers of the account in use, or why there are none.
@@ -346,15 +368,15 @@ fn reading(ctx: &FetchCtx<'_>, who: &Login, quota: Quota, source: Source, observ
     }
 }
 
-/// GitHub's answer of now: a reset that is past says nothing about when these numbers end.
-fn live(ctx: &FetchCtx<'_>, who: &Login, mut quota: Quota, source: Source) -> Result<Reading, Why> {
+/// GitHub's answer of `at`: a reset that is past says nothing about when these numbers end.
+fn live(ctx: &FetchCtx<'_>, who: &Login, mut quota: Quota, source: Source, at: i64) -> Result<Reading, Why> {
     if quota.windows.is_empty() {
         return Err(Why::NoLimit);
     }
     for window in &mut quota.windows {
         window.resets_at_ms = window.resets_at_ms.filter(|at| *at > ctx.now_ms);
     }
-    Ok(reading(ctx, who, quota, source, ctx.now_ms))
+    Ok(reading(ctx, who, quota, source, at))
 }
 
 impl<S: System> UsageProvider for Copilot<S> {

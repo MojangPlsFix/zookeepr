@@ -13,6 +13,7 @@ use zookeepr_proto::skill::SkillTarget;
 use super::{Hook, Published, SessionId, Setup, Spec, Unrecorded, Updates, Version, session_id_launch};
 use crate::agent::hooks::Roots;
 use crate::agent::options::Arg;
+use crate::agent::update::version::{self, Release};
 use crate::term::look::{Around, Look};
 
 pub(super) const SPEC: Spec = Spec {
@@ -36,6 +37,7 @@ pub(super) const SPEC: Spec = Spec {
     transcript: None,
     hook: Some((Hook::HooksFile, hook_dir)),
     packages: &["@github/copilot"],
+    own_version: Some(own_version),
     // What allows more (`--allow-…`, `--yolo`, `--autopilot`) is not in the list, so it never comes back; nor is what takes a
     // value or none, whose next word may be an option.
     options: &[
@@ -117,6 +119,15 @@ fn published(_: &Setup<'_>) -> Published {
     }
 }
 
+/// The version in `GitHub Copilot CLI 1.0.129.`; the first releases print the number alone. AWS has a `copilot` too, which
+/// says `copilot version: v1.34.1`.
+fn own_version(printed: &str) -> Option<Release> {
+    let named = printed.split_once("GitHub Copilot CLI ").map(|(_, rest)| rest);
+    let line = named.unwrap_or(printed).lines().next()?;
+    let release = version::find(line)?;
+    (named.is_some() || line.trim() == release.to_string()).then_some(release)
+}
+
 fn hook_dir(roots: &Roots) -> Option<&Path> {
     Some(&roots.copilot)
 }
@@ -125,6 +136,7 @@ fn hook_dir(roots: &Roots) -> Option<&Path> {
 mod tests {
     use super::super::tests::{Case, NPM_FILE, U, kept, new, plays, s, source};
     use super::super::*;
+    use super::own_version;
     use crate::agent::options::{RESTRICTION_LOST, restriction_lost};
 
     const H: Harness = Harness::Copilot;
@@ -164,6 +176,22 @@ mod tests {
     #[test]
     fn its_composer() {
         plays(H, include_str!("../../../tests/fixtures/composers/copilot.json"));
+    }
+
+    #[test]
+    fn another_program_of_its_name_is_not_it() {
+        let own = |text: &str| own_version(text).map(|release| release.to_string());
+        let real = "Loading nvm 0.40.1\nGitHub Copilot CLI 1.0.129.\nRun 'copilot update' to check for updates.\n";
+        assert_eq!(own(real).as_deref(), Some("1.0.129"));
+        assert_eq!(own("0.0.360\n").as_deref(), Some("0.0.360"));
+        for other in [
+            "copilot version: v1.34.1\n",
+            "",
+            "Error: unknown flag: --version",
+            "1.0",
+        ] {
+            assert_eq!(own(other), None, "{other}");
+        }
     }
 
     /// The same for each install; never the npm registry, which can be ahead of what `copilot update` installs.

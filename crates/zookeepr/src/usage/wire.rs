@@ -10,6 +10,7 @@ use zookeepr_proto::layout::{Layout, ProviderRoots};
 use zookeepr_proto::usage::{Failure, Provider, Reading, Source};
 
 use crate::agent::sys::Agents;
+use crate::agent::update::gate::Gate;
 
 use super::claude::Claude;
 use super::codex::Codex;
@@ -127,7 +128,7 @@ impl UsageProvider for Offline {
 
 /// The providers this daemon runs: [`Offline`] ones while outbound calls are off.
 #[must_use]
-pub fn providers(plan: &Plan, transport: &Arc<dyn Transport>, agents: &Arc<Agents>) -> Providers {
+pub fn providers(plan: &Plan, transport: &Arc<dyn Transport>, agents: &Arc<Agents>, gate: &Arc<Gate>) -> Providers {
     if !plan.network {
         return Provider::ALL
             .iter()
@@ -153,6 +154,7 @@ pub fn providers(plan: &Plan, transport: &Arc<dyn Transport>, agents: &Arc<Agent
             only: plan.only.clone(),
             scratch: plan.scratch.clone(),
             agents: Arc::clone(agents),
+            gate: Arc::clone(gate),
         })),
     ]
 }
@@ -226,7 +228,7 @@ mod tests {
     fn while_calls_are_off_every_provider_reports_unavailable_and_touches_nothing() {
         let fixture = Arc::new(super::super::http::Fixture::new());
         let transport: Arc<dyn Transport> = fixture.clone();
-        let offline = providers(&plan(false), &transport, &agents());
+        let offline = providers(&plan(false), &transport, &agents(), &Arc::default());
         let kinds: Vec<Provider> = offline.iter().map(|p| p.provider()).collect();
         assert_eq!(kinds, [Provider::Claude, Provider::Codex, Provider::Copilot]);
         let switches = zookeepr_proto::msg::UsageSwitches::default();
@@ -256,22 +258,42 @@ mod tests {
     #[test]
     fn all_three_run_while_calls_are_on() {
         let transport: Arc<dyn Transport> = Arc::new(super::super::http::Fixture::new());
-        let kinds: Vec<Provider> = providers(&plan(true), &transport, &agents())
+        let kinds: Vec<Provider> = providers(&plan(true), &transport, &agents(), &Arc::default())
             .iter()
             .map(|p| p.provider())
             .collect();
         assert_eq!(kinds, [Provider::Claude, Provider::Codex, Provider::Copilot]);
         assert!(
-            !providers(&plan(true), &transport, &agents())[0]
+            !providers(&plan(true), &transport, &agents(), &Arc::default())[0]
                 .credential_files()
                 .is_empty()
         );
     }
 
+    /// While its files are replaced Copilot is not run, and the reading says why there are no numbers.
+    #[test]
+    fn a_copilot_that_is_being_updated_is_not_asked() {
+        let transport: Arc<dyn Transport> = Arc::new(super::super::http::Fixture::new());
+        let gate = Arc::new(Gate::default());
+        let all = providers(&plan(true), &transport, &agents(), &gate);
+        let ctx = FetchCtx {
+            env: &zookeepr_proto::model::EnvId::Native,
+            now_ms: 7,
+            switches: &zookeepr_proto::msg::UsageSwitches::default(),
+            manual: true,
+        };
+        let told = || all[2].fetch(&ctx).unwrap_err().message;
+        let copilot = crate::agent::harness::Harness::from_key("copilot").unwrap();
+        let updating = gate.update(copilot).unwrap();
+        assert_eq!(told().as_deref(), Some("Copilot CLI is being updated"));
+        drop(updating);
+        assert_eq!(told(), None, "none is installed under /h");
+    }
+
     #[test]
     fn credential_files_follow_the_plan() {
         let transport: Arc<dyn Transport> = Arc::new(super::super::http::Fixture::new());
-        let all = providers(&plan(true), &transport, &agents());
+        let all = providers(&plan(true), &transport, &agents(), &Arc::default());
         assert!(
             all[0]
                 .credential_files()

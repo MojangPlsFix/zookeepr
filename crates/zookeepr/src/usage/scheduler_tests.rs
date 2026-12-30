@@ -421,6 +421,17 @@ fn manual_joins_in_flight() {
     assert_eq!(s.due(T0 + S, &NONE), [Provider::Codex, Provider::Copilot]);
 }
 
+/// Copilot's refused sign-in: nothing here shows that the same account signed in again, so asking never ends.
+#[test]
+fn a_sign_in_that_cannot_be_seen_to_return_is_asked_for_ever() {
+    let mut sim = codex_only();
+    sim.script[ix(Provider::Codex)] = Err(fail(Failure::MissingCredentials, false, None));
+    sim.s.set_watched(true, T0);
+    sim.run_until(T0 + 10 * 60 * MIN);
+    let next = sim.s.next_deadline(&sim.seen).expect("asked again");
+    assert!(next <= sim.now + 16 * MIN);
+}
+
 #[test]
 fn auth_hold_strikes_and_manual_retry() {
     let all = UsageSwitches::default();

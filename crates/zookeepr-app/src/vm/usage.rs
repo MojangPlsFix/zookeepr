@@ -18,9 +18,7 @@
 //!
 //! No `gpui` import: `ui/rail.rs` and `ui/usage_popover.rs` paint these.
 
-use zookeepr_proto::usage::{
-    self, Failure, Provider, Reading, RefreshResult, Source, Status, Throttled, WinKind, Window,
-};
+use zookeepr_proto::usage::{self, Failure, Provider, Reading, RefreshResult, Status, Throttled, WinKind, Window};
 
 use crate::icons::Icon;
 
@@ -398,9 +396,9 @@ fn account(reading: &Reading) -> Option<String> {
     (reading.provider == Provider::Copilot).then(|| key.0.rsplit(':').next().unwrap_or(&key.0).to_owned())
 }
 
-/// When what a reading shows was true: at its last check, but for Copilot's own copy, which can be days old.
+/// When what a reading shows was true: at its last check, but for Copilot's, whose answer can be a copy it kept.
 fn as_of(reading: &Reading) -> i64 {
-    if reading.source == Source::CopilotCache {
+    if reading.provider == Provider::Copilot {
         reading.observed_at_ms
     } else {
         reading.checked_at_ms

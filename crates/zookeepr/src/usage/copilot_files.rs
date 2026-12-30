@@ -154,7 +154,11 @@ fn bucket(name: &str, snap: &Value, resets_at_ms: Option<i64>) -> Option<Window>
     if snap.get("unlimited").and_then(Value::as_bool) == Some(true) || entitlement.is_some_and(|e| e <= 0.0) {
         return None;
     }
+    // GitHub takes no more requests until the reset, whatever share it names: a budget can end before the allowance does.
+    let says = |key: &str| snap.get(key).and_then(Value::as_bool);
+    let blocked = says("has_quota") == Some(false) && says("overage_permitted") != Some(true);
     let used_pct = match (number("percent_remaining"), entitlement, number("remaining")) {
+        _ if blocked => 100.0,
         (Some(left), _, _) => 100.0 - left,
         (None, Some(ent), Some(rem)) => (ent - rem) / ent * 100.0,
         _ => return None,
@@ -252,6 +256,17 @@ fn of_host(entry: &Value, resp: &Value, host: &str) -> bool {
         Some(api) => !api.ends_with(COMPANY_HOSTS),
         None => true,
     }
+}
+
+/// The newest entry for `who` in the cache file `text`, whatever its age and reset, and when it was retrieved.
+pub fn newest(text: &str, who: &Login) -> Option<(Quota, i64)> {
+    let root = parse_jsonc(text)?;
+    let own = entries(&root).into_iter().filter_map(|entry| {
+        let resp = entry.get("response").unwrap_or(entry);
+        let quota = parse_quota(resp).filter(|quota| quota.login.eq_ignore_ascii_case(&who.login))?;
+        of_host(entry, resp, &who.host).then_some((quota, retrieved_at(entry)?))
+    });
+    own.max_by_key(|(_, at)| *at)
 }
 
 /// The freshest valid cache entry for `who` at `now_ms`: same login and host ([`of_host`]), `retrievedAt` under 7 days

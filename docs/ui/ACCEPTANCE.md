@@ -535,6 +535,7 @@ Each is a base scenario plus a delta. Counts, ids and values are those of the sc
 | AC-USAGE-15 | A second click or `Enter` on the trigger of the shown provider closes its popover; a press on a rail usage button is no outside click. | `c3-usage` | interact, unit | user 2026-12-22 | M4 |
 | AC-USAGE-16 | Where the core says what Copilot lacks, its button stands in the rail without a number, as any error, and its popover and tooltip say that sentence; another provider that is not there or signed out shows nothing (AC-RAIL-10). | `s-usage-accounts` | probe, unit | user 2026-12-30 | M4 |
 | AC-USAGE-17 | Copilot's other accounts stand in its popover below the one in use, one block each: the name, the age of its numbers beside it, then its window lines and bars, all as those of the account in use. The rail's number and colour are those of the account in use alone. | `s-usage-accounts` | layout, probe, unit | user 2026-12-30 | M4 |
+| AC-USAGE-18 | The usage popover is never higher than the window: with more accounts than fit, all below its header scrolls, and the name, the age and the reload stay. | `s-usage-accounts` | layout, probe | agent 2026-12-30 | M4 |
 
 ### PAL · Palette, pickers, go-to
 

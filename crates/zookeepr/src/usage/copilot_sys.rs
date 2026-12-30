@@ -5,16 +5,16 @@
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use super::copilot::{Copilot, GhCall, Output, RunError, System};
 use super::copilot_ask as ask;
 use super::copilot_files::Login;
+use crate::agent::harness::Harness;
 use crate::agent::sys::{Agents, Located};
-use crate::agent::update::version;
+use crate::agent::update::gate::Gate;
 use crate::env::probe::RESOLVING_VAR;
-use crate::exec::{ExecError, ExecRequest, run};
+use crate::exec::{Dialogue, ExecError, ExecOutput, ExecRequest, run};
 
 /// Config and cache files are tiny; anything bigger is not ours.
 const MAX_FILE: u64 = 1024 * 1024;
@@ -32,12 +32,12 @@ pub struct Place {
     /// An own folder that may come and go.
     pub scratch: PathBuf,
     pub agents: Arc<Agents>,
+    /// Its files are not run while they are being replaced.
+    pub gate: Arc<Gate>,
 }
 
 struct Machine {
     place: Place,
-    /// A version that may be asked was seen; it only ever gets newer.
-    new_enough: AtomicBool,
 }
 
 fn read(path: &Path) -> Option<String> {
@@ -100,9 +100,8 @@ impl Machine {
         own.into_iter().chain(shared).chain([root]).collect()
     }
 
-    /// The program `name` where the user's terminals find it.
-    fn locate(&self, name: &str) -> Result<Located, RunError> {
-        let located = self.place.agents.locate_program(name);
+    /// A program found where the user's terminals find it, if it counts.
+    fn ours(&self, located: Option<Located>) -> Result<Located, RunError> {
         located
             .filter(|found| {
                 let only = self.place.only.as_deref();
@@ -111,20 +110,39 @@ impl Machine {
             .ok_or(RunError::NotFound)
     }
 
-    fn may_ask(&self, copilot: &Located) -> Result<(), RunError> {
-        if self.new_enough.load(Ordering::Relaxed) {
-            return Ok(());
+    /// Runs `copilot <args>` in the scratch folder, where no project's settings are, as the user's terminals would.
+    fn run(
+        &self,
+        copilot: &Located,
+        args: &[&str],
+        ask: impl FnOnce(ExecRequest) -> ExecRequest,
+    ) -> Result<ExecOutput, RunError> {
+        let mut req = ExecRequest::new(copilot.launched(args))
+            .cwd(&self.place.scratch)
+            .env(RESOLVING_VAR, "1");
+        if self.place.only.is_some() {
+            req = req.env("COPILOT_HOME", self.place.root.to_string_lossy());
         }
-        let req = ExecRequest::new(copilot.direct(&["--no-auto-update", "--version"]))
-            .env("PATH", copilot.path())
-            .timeout(VERSION_TIMEOUT);
-        let out = run(req).map_err(|err| error(&err))?;
-        let version = version::find(&out.stdout).ok_or(RunError::Failed)?;
+        run(ask(req)).map_err(|err| error(&err))
+    }
+
+    /// What `copilot`, the program of `harness`, says of the account in use and of `others`.
+    fn ask(&self, harness: Harness, copilot: &Located, others: &[Login]) -> Result<String, RunError> {
+        // The version the user gets may be another than the installed one: it updates itself beside it.
+        let out = self.run(copilot, &["--version"], |req| req.timeout(VERSION_TIMEOUT))?;
+        let version = harness.spec().own_version.and_then(|own| own(&out.stdout));
+        let version = version.ok_or(RunError::Failed)?;
         if !ask::may_ask(&version) {
             return Err(RunError::TooOld);
         }
-        self.new_enough.store(true, Ordering::Relaxed);
-        Ok(())
+        let (version, logs) = (version.to_string(), self.place.scratch.to_str());
+        let args = [&ask::ARGS[..], &[&version, ask::LOG_DIR, logs.ok_or(RunError::Failed)?]].concat();
+        let dialogue = Dialogue {
+            requests: ask::requests(others),
+            answered: ask::answered,
+        };
+        let out = self.run(copilot, &args, |req| req.dialogue(dialogue).timeout(ASK_TIMEOUT))?;
+        Ok(out.stdout)
     }
 }
 
@@ -142,29 +160,21 @@ impl System for Machine {
 
     fn copilot(&self, others: &[Login]) -> Result<String, RunError> {
         // harness-name: the usage provider's own program
-        let copilot = self.locate("copilot")?;
-        self.may_ask(&copilot)?;
-        // Its log goes with the run, and it starts where no project's settings are.
-        let logs = &self.place.scratch;
-        std::fs::create_dir_all(logs).map_err(|_| RunError::Failed)?;
-        let dir = logs.to_str().ok_or(RunError::Failed)?;
-        let mut req = ExecRequest::new(copilot.launched(&[&ask::ARGS[..], &[ask::LOG_DIR, dir]].concat()))
-            .cwd(logs)
-            .stdin(ask::request(others))
-            .env(RESOLVING_VAR, "1")
-            .timeout(ASK_TIMEOUT);
-        if self.place.only.is_some() {
-            req = req.env("COPILOT_HOME", self.place.root.to_string_lossy());
-        }
-        let out = run(req);
-        if let Err(err) = std::fs::remove_dir_all(logs) {
+        let harness = Harness::from_key("copilot").ok_or(RunError::NotFound)?;
+        let _looking = self.place.gate.look(harness).ok_or(RunError::Updating)?;
+        let copilot = self.ours(self.place.agents.locate(harness))?;
+        // Its log goes with the run.
+        let scratch = &self.place.scratch;
+        std::fs::create_dir_all(scratch).map_err(|_| RunError::Failed)?;
+        let said = self.ask(harness, &copilot, others);
+        if let Err(err) = std::fs::remove_dir_all(scratch) {
             tracing::debug!(%err, "Copilot's log of a usage read stays until the next");
         }
-        out.map(|out| out.stdout).map_err(|err| error(&err))
+        said
     }
 
     fn gh(&self, call: &GhCall) -> Result<Output, RunError> {
-        let gh = self.locate("gh")?;
+        let gh = self.ours(self.place.agents.locate_program("gh"))?;
         let args: Vec<&str> = call.argv.iter().skip(1).map(String::as_str).collect();
         let mut req = ExecRequest::new(gh.launched_without(call.unset_env, &args))
             .env(RESOLVING_VAR, "1")
@@ -184,8 +194,5 @@ impl System for Machine {
 /// The real Copilot provider.
 #[must_use]
 pub fn provider(place: Place) -> Copilot<impl System> {
-    Copilot::new(Machine {
-        place,
-        new_enough: AtomicBool::new(false),
-    })
+    Copilot::new(Machine { place })
 }

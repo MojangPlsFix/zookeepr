@@ -195,6 +195,7 @@ impl Shared {
         let probe = terminals.as_ref().map(|(_, probe)| Arc::clone(probe));
         let wsl = config.info.env.kind == zookeepr_proto::handshake::EnvKind::Wsl;
         let agents = Arc::new(Agents::new(probe.clone(), wsl));
+        agents.warm();
         let setup = setup::Setup::new(PathBuf::from(&config.info.env.home), probe.clone(), &agents);
         let facts = facts::term_facts(&config.info, &config.socket, terminals, &hub);
         let usage = Arc::new(usage::service(&facts.env, &hub, &clock));

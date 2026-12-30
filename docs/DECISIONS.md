@@ -4055,6 +4055,10 @@ since they basically contradict themselves". He approved both on pictures. Amend
   Not a version whose answer has the token in it (before 1.0.82).
 - **It says what is missing.** A Copilot that is there and gives no numbers has its button, and the popover says in one sentence which step failed. Where there is none at all nothing is shown, as before.
 - **Every account it knows is in the popover** **[user]**, the one in use first, each with its own numbers, and with their age where they are not of now. The rail follows the one in use alone. zookeepr never switches the account to ask, and never shows numbers under a name they do not belong to.
+- **The numbers have their own age, and come from the version he uses** (review, 2026-12-30). Copilot answers from a copy for up to an hour, which read as "just now". It is asked to renew it, and the popover shows the age of what came. It also runs newer versions than the
+  installed one; zookeepr asks the one he gets.
+- **A sign-in that is gone is said at once** (review, 2026-12-30), and neither older numbers nor `gh` hide it. zookeepr goes on asking at its usual pace: nothing shows it that the same account signed in again. So the numbers come back without a restart.
+- **AWS's `copilot` is not it** (review, 2026-12-30), here or among the agents. npm's package is known by its folder; any other `copilot` is asked for its version, once for each file. Until it has answered it counts as Copilot, since AWS's answers at once and GitHub's can take seconds.
 - **What has no limit has no bar.** It stood there as 0 %, which reads as "nothing used" and says nothing. An account with no limit at all says so.
 
 ## An action means what was seen (agent, 2026-12-30)
@@ -4113,6 +4117,8 @@ repeat; then all were left out in silence. Amends "An agent typed by hand comes 
 - **One typed by hand keeps them behind the command it reports** (OSC 7577). zookeepr reads the options of the program that reports, once, when it does, and keeps them beside that command in the same private file; so it needs no hook. Where they cannot be repeated the shell comes back alone and says so.
 - **What a reported command allows beyond that was for one session** and is taken out: `--allow-…`, `--yolo` and the like, added folders, and a sandbox, an approval or a permission mode looser than the one the agent was started with. What its user typed at the start comes back as before, where the table lists it.
 - **Not seen**: what stands in environment variables or in a program's own settings, as before.
+- **Known gap** (Main, 2026-12-30): options that nobody could read are not known after a restart of the PC. That is an agent typed by hand whose command line is empty and which told nothing, or one behind a script. `Restart agent` refuses it; the restart of the PC brings it back
+  without them, for else every such tab would be a plain shell.
 ## Windows finds the text cursor (user, 2026-12-30)
 
 "When I openup windows + v for clipboard manager the manager opens on some other monitor. In windows terminal this works just fine." zookeepr draws its cursor itself and told Windows of it only while an input method composed. How is by the agent.

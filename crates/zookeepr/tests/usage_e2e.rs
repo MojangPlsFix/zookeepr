@@ -92,7 +92,7 @@ fn copilot_is_asked_with_its_own_sign_in() {
     let scratch = lines[1];
     assert_eq!(
         lines[0],
-        format!("--headless --stdio --no-auto-update --log-dir {scratch}")
+        format!("--headless --stdio --no-auto-update --prefer-version 1.0.129 --log-dir {scratch}")
     );
     assert!(std::path::Path::new(scratch).starts_with(inst.path("")), "{scratch}");
     assert!(!std::path::Path::new(scratch).exists(), "its log is gone");
@@ -107,6 +107,49 @@ fn copilot_is_asked_with_its_own_sign_in() {
         ),
         "{out}"
     );
+}
+
+/// AC-USE-49, AC-AGENT-58: AWS's `copilot` is no Copilot CLI: nothing of it shows, and one of GitHub's in its place does.
+#[cfg(unix)]
+#[test]
+fn another_program_named_copilot_shows_nothing() {
+    use zookeepr_testkit::usage::{another_copilot, fake_copilot};
+    let inst = Instance::builder().virtual_clock().build();
+    http_script(&inst, &json!({}));
+    another_copilot(&inst);
+    let mut app = TestApp::connect(&inst);
+    let mut read = || {
+        inst.clock().advance(std::time::Duration::from_secs(31));
+        let (_, reply) = app.call_op("usage.refresh", json!({"provider": "copilot"}));
+        let Reply::Ok(value) = reply else { panic!("{reply:?}") };
+        value["readings"][0].clone()
+    };
+    let offered = || {
+        let harnesses = inst.daemon().core_status()["harnesses"].clone();
+        harnesses.as_array().expect("a list").contains(&json!("copilot"))
+    };
+    let none = read();
+    assert_eq!(
+        (&none["status"], &none["message"]),
+        (&json!("unavailable"), &Value::Null),
+        "{none}"
+    );
+    assert!(!offered());
+    let agent = |args: &[&str]| inst.cli().args(args.iter().copied()).run();
+    assert!(
+        !agent(&["agent", "update", "--check"])
+            .assert_ok()
+            .to_string()
+            .contains("copilot")
+    );
+    let dir = inst.path("src/w");
+    inst.add_folder(&dir);
+    let cwd = dir.to_str().expect("UTF-8");
+    agent(&["agent", "spawn", "copilot", "--cwd", cwd]).assert_err("harness_not_found");
+
+    fake_copilot(&inst, "1.0.129", &json!({}));
+    assert_eq!(read()["message"], "not signed in here; run copilot login");
+    assert!(offered());
 }
 
 #[test]

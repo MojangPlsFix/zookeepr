@@ -602,6 +602,37 @@ fn ac_usage_17_the_other_accounts_stand_below_the_one_in_use() {
 }
 
 #[test]
+fn ac_usage_18_accounts_that_do_not_fit_scroll() {
+    case(
+        "ac_usage_18_accounts_that_do_not_fit_scroll",
+        Some("AC-USAGE-18"),
+        "s-usage-accounts",
+        "layout, probe",
+        || {
+            let mut d = Scenario::new("s-usage-accounts").size(800.0, 500.0).open();
+            let mut many = usage_fixture::of("s-usage-accounts", "wsl:Ubuntu", "usage");
+            let copilot = many.iter_mut().find(|reading| !reading.others.is_empty()).unwrap();
+            copilot.others = vec![copilot.others[0].clone(); 12];
+            d.deliver(usage_fixture::changed(&many));
+            d.cx.run_until_parked();
+            d.click("rail.usage:copilot");
+            let shot = d.capture();
+            shot.assert_inside("usage.popover", "window.root");
+            shot.assert_inside("usage.popover.refresh", "usage.popover");
+            let before = shot.bounds_of("usage.popover.account:copilot").y;
+            d.wheel("usage.popover.account:copilot", -5000.0);
+            let shot = d.capture();
+            shot.assert_inside("usage.popover.bar:copilot.11:1", "usage.popover");
+            shot.assert_inside("usage.popover.refresh", "usage.popover");
+            assert!(
+                !shot.has_id("usage.popover.account:copilot")
+                    || shot.bounds_of("usage.popover.account:copilot").y < before
+            );
+        },
+    );
+}
+
+#[test]
 fn ac_usage_13_c3_usage_golden() {
     case(
         "ac_usage_13_c3_usage_golden",
