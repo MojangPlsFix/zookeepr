@@ -1,5 +1,7 @@
 use super::*;
 
+mod strange;
+
 fn page(text: &str) -> Page {
     read(text, &|| false).expect("read")
 }

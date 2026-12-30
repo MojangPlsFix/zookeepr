@@ -18,7 +18,7 @@ use crate::conn::App;
 use crate::harness::Backend;
 use crate::harness::render::{Driver, new_context};
 
-#[path = "../../../src/vm/markdown/strange.rs"]
+#[path = "../../../src/vm/markdown/tests/strange.rs"]
 mod pages;
 
 fn files<R>(app: &mut App, act: impl FnOnce(&mut Files) -> R) -> R {

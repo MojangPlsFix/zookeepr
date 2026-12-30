@@ -280,6 +280,4 @@ pub fn unmarked(text: &str) -> &str {
 }
 
 #[cfg(test)]
-mod strange;
-#[cfg(test)]
 mod tests;
