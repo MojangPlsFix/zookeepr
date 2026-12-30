@@ -66,10 +66,12 @@ pub fn is_share(target: &str) -> bool {
     let Some(rest) = target.strip_prefix(r"\\").or_else(|| target.strip_prefix(r"\?")) else {
         return false;
     };
-    // `\\?\C:\…` is the long form of a local path, and `\??\C:\…` what the system makes of one.
-    !rest
-        .strip_prefix(r"?\")
-        .is_some_and(|local| local.as_bytes().get(1) == Some(&b':'))
+    // `\\?\C:\…` is the long form of a local path, `\??\C:\…` what the system makes of one, and `\\?\Volume{…}\` a disk of
+    // this computer without its letter, as a folder that one is mounted in leads to.
+    !rest.strip_prefix(r"?\").is_some_and(|local| {
+        let volume = local.get(..7).is_some_and(|name| name.eq_ignore_ascii_case("Volume{"));
+        volume || local.as_bytes().get(1) == Some(&b':')
+    })
 }
 
 /// Links on one way, as Linux counts them.
@@ -236,6 +238,9 @@ mod tests {
         }
     }
 
+    /// A disk that is mounted in a folder, as Windows names where that leads.
+    const VOLUME: &str = r"\\?\Volume{26a21bda-a627-11d7-9931-806e6f6e6963}\";
+
     #[test]
     fn a_share_is_not_followed() {
         for target in [
@@ -249,7 +254,7 @@ mod tests {
         ] {
             assert!(is_share(target), "{target}");
         }
-        for target in [r"\\?\C:\x", "//?/C:/x", r"\??\C:\x", r"C:\x", "../x", "/home/x"] {
+        for target in [r"\\?\C:\x", "//?/C:/x", r"\??\C:\x", r"C:\x", "../x", "/home/x", VOLUME] {
             assert!(!is_share(target), "{target}");
         }
     }

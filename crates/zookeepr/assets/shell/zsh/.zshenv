@@ -73,9 +73,10 @@ if [[ -o interactive ]]; then
 
     __zk_preexec() {
         __zk_ran=1
-        # What was typed, as it was: a theme may draw the prompt anew, so the screen does not tell. A notice shows its begin.
+        # What was typed, as it was: a theme may draw the prompt anew, so the screen does not tell. A notice shows its begin;
+        # a mark of over 2048 bytes would not be heard at all, and a character takes up to 12.
         local REPLY
-        __zk_urlencode "${1[1,400]}"
+        __zk_urlencode "${1[1,160]}"
         printf '\e]133;C;cmdline_url=%s\a' "$REPLY"
     }
 
