@@ -99,27 +99,40 @@ fn it_is_asked_of_every_account_without_a_token() {
         login: login.into(),
         host: host.into(),
     };
-    let request = request(&[who("mona", "github.com"), who("mona", "acme.ghe.com")]);
-    let mut rest = std::str::from_utf8(&request).unwrap();
     let mut asked = Vec::new();
-    while let Some((head, tail)) = rest.split_once("\r\n\r\n") {
-        let length = head.strip_prefix("Content-Length: ").unwrap().parse().unwrap();
-        let (body, next) = tail.split_at(length);
+    for (id, request) in requests(&[who("mona", "github.com"), who("mona", "acme.ghe.com")]) {
+        let request = String::from_utf8(request).unwrap();
+        let (head, body) = request.split_once("\r\n\r\n").unwrap();
+        assert_eq!(head, format!("Content-Length: {}", body.len()));
         let body: Value = serde_json::from_str(body).unwrap();
+        assert_eq!(body["id"], id);
         asked.push((
             body["id"].clone(),
             body["method"].clone(),
             body["params"]["accountId"].clone(),
         ));
-        rest = next;
     }
     let quota = |id: u32, account: &str| (json!(id), json!("account.getQuota"), json!(account));
     assert_eq!(
         asked,
         [
+            (json!(2), json!("account.getQuota"), Value::Null),
+            quota(3, "https://github.com:mona"),
+            quota(4, "https://acme.ghe.com:mona"),
+            // Last: what it says of the account in use has the numbers that were just asked for.
             (json!(1), json!("account.getCurrentAuth"), Value::Null),
-            quota(2, "https://github.com:mona"),
-            quota(3, "https://acme.ghe.com:mona"),
         ]
     );
+}
+
+/// The next question waits for the whole answer, an error too, and not for a request or a notice of Copilot's own.
+#[test]
+fn an_answer_counts_once_it_is_whole() {
+    let message = |body: &str| format!("Content-Length: {}\r\n\r\n{body}", body.len());
+    let notice = message(r#"{"jsonrpc":"2.0","id":2,"method":"ping"}"#);
+    let error = message(r#"{"jsonrpc":"2.0","id":2,"error":{"code":-32603}}"#);
+    let answer = message(r#"{"jsonrpc":"2.0","id":3,"result":{}}"#);
+    assert!(!super::answered(&notice, 2) && !super::answered(&error[..error.len() - 1], 2));
+    let both = format!("Hi!\n{notice}{error}{answer}");
+    assert!(super::answered(&both, 2) && super::answered(&both, 3) && !super::answered(&both, 1));
 }

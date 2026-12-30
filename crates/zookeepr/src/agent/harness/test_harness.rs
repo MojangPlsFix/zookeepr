@@ -31,6 +31,7 @@ pub(super) const SPEC: Spec = Spec {
         None
     },
     packages: &[],
+    own_version: None,
     options: &[("--model", Arg::Name), ("--tools", Arg::Name)],
     skill: SkillTarget::Agents,
     install_dir: None,

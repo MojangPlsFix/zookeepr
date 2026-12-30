@@ -32,6 +32,7 @@ pub(super) const SPEC: Spec = Spec {
     transcript: None,
     hook: Some((Hook::Extension, hook_dir)),
     packages: &["@earendil-works/pi-coding-agent", "@mariozechner/pi-coding-agent"],
+    own_version: None,
     options: &[
         ("--model", Arg::Name),
         ("--models", Arg::Name),

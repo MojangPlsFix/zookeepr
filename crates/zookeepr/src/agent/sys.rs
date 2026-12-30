@@ -10,6 +10,7 @@ use zookeepr_proto::msg::{AutoBool, ClaudeUsage};
 
 use super::harness::{self, Harness, Options};
 use super::launch::{self, Access, Fence, Kind, LaunchError, Plan, Resolved, Target};
+use super::own_sys::Own;
 use super::probe::CodexProbe;
 use crate::env::Probe;
 use crate::exec::{self, ExecRequest};
@@ -18,6 +19,10 @@ use crate::term::spawn::Os;
 
 /// Bound on `codex --help`.
 pub const HELP_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// What a list that the app waits for gives a program to say who it is; one that is needed gets as long as it takes.
+const SOON: Duration = Duration::from_millis(150);
+const LONG: Duration = Duration::from_secs(21);
 
 /// The agent launch facts of this daemon's environment.
 #[derive(Debug)]
@@ -30,6 +35,7 @@ pub struct Agents {
     /// which an isolated instance's audit forbids until a harness file is actually checked.
     fence: LazyLock<Fence>,
     codex: CodexProbe,
+    own: Own,
 }
 
 /// Where harnesses are looked up.
@@ -122,25 +128,30 @@ pub struct Request<'a> {
 }
 
 impl Agents {
-    /// Facts over `probe`; its login shell is awaited on a thread of its own, so the `harnesses` lists of
-    /// `welcome`/`core.status`, which never wait, use the login `PATH` as soon as it is known.
+    /// Facts over `probe`.
     pub fn new(probe: Option<Arc<Probe>>, wsl: bool) -> Agents {
-        if let Some(probe) = probe.as_ref().map(Arc::clone) {
-            let warm = std::thread::Builder::new()
-                .name("zk-login-path".to_owned())
-                .spawn(move || {
-                    probe.login_path();
-                });
-            if let Err(err) = warm {
-                tracing::warn!(%err, "cannot await the login shell early; harness lists use the daemon's PATH");
-            }
-        }
         let skip = wsl.then(|| probe.as_ref().map(|p| p.automount_root.clone())).flatten();
         Agents {
             probe,
             skip,
             fence: LazyLock::new(fence),
             codex: CodexProbe::default(),
+            own: Own::default(),
+        }
+    }
+
+    /// Awaits the login shell on a thread of its own and looks for the harnesses once, so the `harnesses` lists of
+    /// `welcome`/`core.status`, which hardly wait, use the login `PATH` and know each program as soon as that can be.
+    pub fn warm(self: &Arc<Self>) {
+        if self.probe.is_none() {
+            return;
+        }
+        let agents = Arc::clone(self);
+        let warm = std::thread::Builder::new()
+            .name("zk-login-path".to_owned())
+            .spawn(move || agents.found());
+        if let Err(err) = warm {
+            tracing::warn!(%err, "cannot await the login shell early; harness lists use the daemon's PATH");
         }
     }
 
@@ -242,18 +253,28 @@ impl Agents {
         }
     }
 
+    /// Where `harness` itself is installed, not another program of its name ([`Own`]).
+    fn installed(&self, harness: Harness, search: &Search, patience: Duration) -> Option<Located> {
+        let located = Located {
+            program: harness.program().to_owned(),
+            target: self.find(harness.program(), search)?,
+            path: search.path.clone(),
+        };
+        self.own.is(harness, &located, patience).then_some(located)
+    }
+
     /// `welcome` / `core.status` `harnesses`: the harnesses installed now. Never waits for the login shell.
     pub fn harnesses(&self) -> Vec<String> {
         let search = self.search(false);
-        harness::available(|h| self.find(h.program(), &search).is_some())
+        harness::available(|h| self.installed(h, &search, SOON).is_some())
     }
 
     /// Where `harness` is installed now, for a run outside a terminal (it may wait for the login shell's `PATH`).
     pub fn locate(&self, harness: Harness) -> Option<Located> {
-        self.locate_program(harness.program())
+        self.installed(harness, &self.search(true), LONG)
     }
 
-    /// Where a program that need be no harness is installed, as [`Agents::locate`] looks.
+    /// Where a program that is no harness is installed, as [`Agents::locate`] looks.
     pub fn locate_program(&self, program: &str) -> Option<Located> {
         let search = self.search(true);
         Some(Located {
@@ -274,7 +295,7 @@ impl Agents {
     pub fn found(&self) -> Vec<Harness> {
         let search = self.search(true);
         harness::supported()
-            .filter(|h| self.find(h.program(), &search).is_some())
+            .filter(|h| self.installed(*h, &search, LONG).is_some())
             .collect()
     }
 
@@ -297,20 +318,12 @@ impl Agents {
     /// The table resume `argv` of a hand-typed `harness` session ([`launch::typed_resume`]) at the program a typed
     /// command would find; `None` when the harness is not installed.
     pub fn typed_resume(&self, harness: Harness, argv: Vec<String>) -> Option<Vec<String>> {
-        let target = self.find(harness.program(), &self.search(true))?;
-        Some(launch::typed_resume(argv, &target))
+        Some(launch::typed_resume(argv, &self.locate(harness)?.target))
     }
 
     /// The launch of `req`, or why there is none (no terminal may be created then).
     pub fn plan(&self, req: &Request<'_>) -> Result<Plan, LaunchError> {
-        let search = self.search(true);
-        let located = Located {
-            program: req.harness.program().to_owned(),
-            target: self
-                .find(req.harness.program(), &search)
-                .ok_or(LaunchError::NotFound(req.harness))?,
-            path: search.path,
-        };
+        let located = self.locate(req.harness).ok_or(LaunchError::NotFound(req.harness))?;
         let codex_no_daemon =
             req.harness.spec().shared_daemon && self.codex.no_daemon(req.codex_no_daemon, || daemon_help(&located));
         let session = match req.kind {

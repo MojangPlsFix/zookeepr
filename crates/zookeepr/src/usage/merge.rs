@@ -285,6 +285,8 @@ pub fn same_view(a: Option<&Reading>, b: Option<&Reading>) -> bool {
         && a.failure == b.failure
         && a.message == b.message
         && a.source == b.source
+        // Copilot's numbers can be older than their check, and their own age shows.
+        && (a.provider != zookeepr_proto::usage::Provider::Copilot || a.observed_at_ms == b.observed_at_ms)
         && a.others == b.others
         && a.windows.len() == b.windows.len()
         && a.windows.iter().zip(&b.windows).all(|(x, y)| {

@@ -406,8 +406,12 @@ mod imp {
 
         // The question for its usage (`usage/copilot.rs`): it is signed out. No launch of an agent.
         if name == "copilot" && argv.first().is_some_and(|first| first == "--headless") {
-            let body = r#"{"jsonrpc":"2.0","id":1,"result":{}}"#;
-            print!("Content-Length: {}\r\n\r\n{body}", body.len());
+            for body in [
+                r#"{"jsonrpc":"2.0","id":2,"error":{"code":-32603}}"#,
+                r#"{"jsonrpc":"2.0","id":1,"result":{}}"#,
+            ] {
+                print!("Content-Length: {}\r\n\r\n{body}", body.len());
+            }
             return Ok(0);
         }
         let inv = invocation(&name, &argv);

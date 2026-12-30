@@ -369,8 +369,10 @@ fn the_age_is_that_of_the_numbers() {
             .ago
     };
     assert_eq!(of(&copy), "2d ago");
+    // Its own answer can be a copy too.
     copy.source = Source::CopilotCli;
-    assert_eq!(of(&copy), "just now");
+    copy.observed_at_ms = NOW - 20 * 60_000;
+    assert_eq!(of(&copy), "20m ago");
 }
 
 #[test]

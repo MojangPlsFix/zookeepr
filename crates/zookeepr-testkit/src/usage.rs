@@ -156,25 +156,58 @@ pub fn copilot_with_fake_gh(home: &TestHome, login: &str, used: f64) {
     fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).must("chmod fakebin/gh");
 }
 
-/// A Copilot CLI of `version` on the daemon's `PATH` that answers its server mode with the JSON-RPC result `result`, behind a
-/// line of its own, and appends its arguments, its folder and `COPILOT_HOME` to `<h>/fake/copilot.log`.
+/// A Copilot CLI of `version` on the daemon's `PATH` that answers its server mode, one request after another until its input
+/// ends, with the JSON-RPC result `result` for the account in use and an error else, behind a line of its own. It appends its
+/// arguments, its folder and `COPILOT_HOME` to `<h>/fake/copilot.log`.
 #[cfg(unix)]
 pub fn fake_copilot(home: &TestHome, version: &str, result: &Value) {
-    use std::os::unix::fs::PermissionsExt;
-    let body = json!({"jsonrpc": "2.0", "id": 1, "result": result}).to_string();
     let answer = home.path("fake/copilot-answer.txt");
-    let text = format!("Welcome back!\nContent-Length: {}\r\n\r\n{body}", body.len());
-    fs::write(&answer, text).must("write the copilot answer");
-    let program = home.path("fakebin/copilot");
-    let script = format!(
-        "#!/bin/sh\ncase \"$*\" in *--version) echo 'GitHub Copilot CLI {version}.'; exit;; esac\n\
-         printf '%s\\n' \"$*\" \"$PWD\" \"$COPILOT_HOME\" >> {}\ngrep -q account.getCurrentAuth && cat {}\n",
-        crate::sh_quote(home.path("fake/copilot.log").to_str().must("UTF-8")),
-        crate::sh_quote(answer.to_str().must("UTF-8"))
+    fs::write(&answer, result.to_string()).must("write the copilot answer");
+    program(
+        home,
+        &format!(
+            r#"case "$*" in *--version) echo 'GitHub Copilot CLI {version}.'; exit;; esac
+printf '%s\n' "$*" "$PWD" "$COPILOT_HOME" >> {log}
+echo 'Welcome back!'
+while read -r _ length; do
+    read -r _
+    asked=$(dd bs=1 count="$(printf %s "$length" | tr -d '\r')" 2>/dev/null)
+    id=${{asked#*\"id\":}}
+    id=${{id%%[!0-9]*}}
+    case "$asked" in
+        *account.getCurrentAuth*) said="\"result\":$(cat {answer})" ;;
+        *) said='"error":{{"code":-32603}}' ;;
+    esac
+    body="{{\"jsonrpc\":\"2.0\",\"id\":$id,$said}}"
+    printf 'Content-Length: %s\r\n\r\n%s' "${{#body}}" "$body"
+done
+"#,
+            log = crate::sh_quote(home.path("fake/copilot.log").to_str().must("UTF-8")),
+            answer = crate::sh_quote(answer.to_str().must("UTF-8"))
+        ),
     );
+}
+
+/// Another program named `copilot` on the daemon's `PATH`: AWS's, as 1.34.1 answers.
+#[cfg(unix)]
+pub fn another_copilot(home: &TestHome) {
+    program(
+        home,
+        r#"[ "$*" = --version ] && echo 'copilot version: v1.34.1' && exit
+echo "Error: unknown command" >&2
+exit 1
+"#,
+    );
+}
+
+/// The shell script `lines` as `fakebin/copilot`.
+#[cfg(unix)]
+fn program(home: &TestHome, lines: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let program = home.path("fakebin/copilot");
     // It may be a link to the fake harness.
     let _ = fs::remove_file(&program);
-    fs::write(&program, script).must("write fakebin/copilot");
+    fs::write(&program, format!("#!/bin/sh\n{lines}")).must("write fakebin/copilot");
     fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).must("chmod fakebin/copilot");
 }
 

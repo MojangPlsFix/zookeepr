@@ -33,6 +33,7 @@ pub(super) const SPEC: Spec = Spec {
     // No dir when it shares Pi's: one extension dir cannot tell the two apart.
     hook: Some((Hook::Extension, hook_dir)),
     packages: &["@oh-my-pi/pi-coding-agent"],
+    own_version: None,
     options: &[
         ("--model", Arg::Name),
         ("--smol", Arg::Name),

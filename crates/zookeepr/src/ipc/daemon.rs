@@ -151,7 +151,8 @@ fn register_network(server: &Server, layout: &Layout) {
         }
         None => Arc::new(crate::usage::UreqTransport::new()),
     };
-    server.register_usage(crate::usage::wire::providers(&plan, &transport, server.agents()));
+    let gate = &server.updates().gate;
+    server.register_usage(crate::usage::wire::providers(&plan, &transport, server.agents(), gate));
     server.updates().connect(plan.network.then_some(transport));
 }
 

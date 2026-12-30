@@ -38,6 +38,7 @@ pub(super) const SPEC: Spec = Spec {
     transcript: None,
     hook: Some((Hook::TuiPlugin, hook_dir)),
     packages: &["opencode-ai", "@opencode/cli"],
+    own_version: None,
     options: &[
         ("-m", Arg::Name),
         ("--model", Arg::Name),

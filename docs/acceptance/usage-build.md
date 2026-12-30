@@ -221,10 +221,10 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 - **Milestone:** M4
 
 #### AC-USE-19 — Copilot through `gh`
-- **Statement:** Where the installed Copilot CLI gives no answer (AC-USE-49) for another reason than that it is signed out, was refused by GitHub or did not reach it:
+- **Statement:** Where the installed Copilot CLI gives no answer (AC-USE-49) for another reason than that it is signed out, that GitHub no longer takes its sign-in, or that GitHub was not reached:
   - **Spawn.** The Copilot config fixture has login `Octo` on host `github.com`. The runner receives argv exactly `gh api --hostname github.com /copilot_internal/user`, with a timeout of 8 s and `GH_HOST` absent from the child's env. The program is looked for where the login shell looks.
   - **Login check.** A response whose `.login` is `octo` (case-insensitive match) yields these buckets: `AIC` (headline), `Chat` and `Completions`.
-  - **Bucket rules.** A bucket without a limit, or with entitlement 0, is omitted: it has no share to show. An account with no other says so.
+  - **Bucket rules.** A bucket without a limit, or with entitlement 0, is omitted: it has no share to show. One with `has_quota: false`, no limitless plan and `overage_permitted` not `true` is used up, whatever share it names: GitHub blocks further requests until the reset. An account with no other says so.
   - **No gh credentials.** zookeepr never opens `gh`'s `hosts.yml`.
 - **Verify:** unit
 - **Test:** `crates/zookeepr/src/usage/copilot_tests.rs::gh_api_path`, `crates/zookeepr/src/usage/copilot_files_tests.rs::bucket_math`
@@ -233,25 +233,26 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 
 #### AC-USE-20 — Copilot cache fallback, and what is missing
 - **Statement:**
-  - **Cache fallback.** If Copilot gives no answer and `gh` returns `ENOENT`, a different `.login`, or 401 stderr, the reading comes from `copilot-user-cache.json` as Copilot 1.0.129 writes it, and its `source` is `CopilotCache`. Its newest entry of the login and host counts.
+  - **Cache fallback.** If Copilot gives no answer, does not reach GitHub or is just being updated, and `gh` returns `ENOENT`, a different `.login`, or 401 stderr, the reading comes from `copilot-user-cache.json` as Copilot 1.0.129 writes it, and its `source` is `CopilotCache`. Its newest entry of the login and host counts.
   - **Cache rejected.** The cache entry is rejected when it has another login or host, when `retrievedAt` is 7 days old or older, or when its reset is in the past.
   - **No login.** Without a login in the config and an answer of Copilot, neither `gh` nor the cache is asked: no account is guessed.
   - **It says why.** Where no way gives numbers the reading is an error with one sentence naming the step that failed. Only where Copilot is not there at all (no program, no account) it is `unavailable`, and nothing is shown. The log has the failed step without a name or a token.
+  - **A sign-in that is gone is said.** Signed out, or refused by GitHub (401): neither `gh` nor older numbers stand in for it. It never holds the polling, so the numbers come back by themselves after the next sign-in, of the same account too.
   - **Parsing.** The JSONC config with comments and trailing commas parses.
   - **Not a new sign-in.** Copilot rewrites its config at each fetch; only another login or host counts as a credential change (AC-USE-31).
 - **Verify:** unit
-- **Test:** `crates/zookeepr/src/usage/copilot_tests.rs::cache_fallback_rules`, `::what_is_missing_is_said`, `::only_another_sign_in_is_a_credential_change`, `crates/zookeepr/src/usage/copilot_files_tests.rs::what_the_real_program_writes_is_read`
+- **Test:** `crates/zookeepr/src/usage/copilot_tests.rs::cache_fallback_rules`, `::what_is_missing_is_said`, `::a_sign_in_that_is_gone_is_said_and_not_hidden`, `crates/zookeepr/src/usage/scheduler_tests.rs::a_sign_in_that_cannot_be_seen_to_return_is_asked_for_ever`, `::only_another_sign_in_is_a_credential_change`, `crates/zookeepr/src/usage/copilot_files_tests.rs::what_the_real_program_writes_is_read`
 - **Source:** D48; user 2026-12-30; PLAN §Sources and priority; M4.Q12
 - **Milestone:** M4
 
 #### AC-USE-49 — Copilot itself is asked first
 - **Statement:**
-  - **Spawn.** The installed `copilot`, found where the user's terminals find it, runs through the login shell as `copilot --headless --stdio --no-auto-update --log-dir <own folder>`, 30 s at most. The folder is removed afterwards, and no agent session is started. An isolated instance runs only one inside its own home.
-  - **Request.** `account.getCurrentAuth`, and `account.getQuota` for each other account of its `loggedInUsers`. Never `account.getAllUsers`, which answers with tokens, and no version before 1.0.82, whose answer has one: such a one is told to be too old.
-  - **Reading.** The account and buckets of the answer, with `source` `CopilotCli`. Where it is signed out or GitHub refused, no other way is tried under its name.
+  - **Spawn.** The installed `copilot`, found where the user's terminals find it, runs through the login shell as `copilot --headless --stdio --no-auto-update --prefer-version <version> --log-dir <own folder>`, 30 s at most, where the version is the one that `copilot --version` names there at that moment: the one the user gets. The folder is removed afterwards, and no agent session is started. An isolated instance runs only one inside its own home. Not while it is being updated, and no other program named `copilot` (AC-AGENT-58).
+  - **Request.** `account.getQuota` for the account in use and for each other one of its `loggedInUsers`, then `account.getCurrentAuth`, each once the one before is answered. Its input stays open until the last answer: up to 1.0.117 it stops at the end of its input. Never `account.getAllUsers`, which answers with tokens, and no version before 1.0.82, whose answer has one: such a one is told to be too old.
+  - **Reading.** The account and buckets of the answer, with `source` `CopilotCli`. Copilot may answer from a copy it keeps: the numbers and their time are those of its newest cache entry where that is the same or from now, and the popover shows that age. Where it is signed out or GitHub refused, no other way is tried under its name.
   - **Every account.** `others` has each other account of `loggedInUsers`, with its newest cache entry by the rules of AC-USE-20 and the time of that entry. One without such an entry is left out. An answer replaces them all, an error too, and a window past its reset goes. The user's account in Copilot is never switched.
 - **Verify:** unit, int
-- **Test:** `crates/zookeepr/src/usage/copilot_ask_tests.rs`, `crates/zookeepr/src/usage/copilot_tests.rs::copilot_itself_is_asked_first_and_needs_nothing_else`, `::every_account_copilot_is_signed_in_to_is_read`, `crates/zookeepr/src/usage/merge_tests.rs::the_other_accounts_are_those_of_the_last_answer`, `crates/zookeepr/tests/usage_e2e.rs::copilot_is_asked_with_its_own_sign_in`
+- **Test:** `crates/zookeepr/src/usage/copilot_ask_tests.rs`, `crates/zookeepr/src/usage/copilot_tests.rs::copilot_itself_is_asked_first_and_needs_nothing_else`, `::every_account_copilot_is_signed_in_to_is_read`, `::numbers_have_the_age_they_really_have`, `crates/zookeepr/tests/fast_exec.rs::a_dialogue_goes_on_with_each_answer_and_ends_with_the_last`, `crates/zookeepr/src/usage/wire.rs::tests::a_copilot_that_is_being_updated_is_not_asked`, `crates/zookeepr/src/usage/merge_tests.rs::the_other_accounts_are_those_of_the_last_answer`, `crates/zookeepr/tests/usage_e2e.rs::copilot_is_asked_with_its_own_sign_in`, `::another_program_named_copilot_shows_nothing`
 - **Source:** user 2026-12-30; D48, D51
 - **Milestone:** M4
 

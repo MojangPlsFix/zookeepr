@@ -192,3 +192,26 @@ fn tempfile_dir(tag: &str) -> Temp {
     std::fs::create_dir_all(&dir).unwrap();
     Temp(dir)
 }
+
+/// Copilot up to 1.0.117 stops at the end of its input, whatever it was asked: the pipe stays open until it has answered.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_dialogue_goes_on_with_each_answer_and_ends_with_the_last() {
+    let ask = |script: &str| {
+        let dialogue = zookeepr::exec::Dialogue {
+            requests: vec![(1, b"one\n".to_vec()), (2, b"two\n".to_vec())],
+            answered: |said, number| said.contains(&format!("answer {number}.")),
+        };
+        run(sh(script).dialogue(dialogue).timeout(Duration::from_secs(20))).unwrap()
+    };
+    // While it thinks, nothing comes and nothing ends (124).
+    let think = "read q; timeout 0.1 head -c 1; echo \"$q $?\"; echo answer";
+    let out = ask(&format!("{think} 1.; {think} 2.; read q || echo closed"));
+    assert_eq!(out.stdout, "one 124\nanswer 1.\ntwo 124\nanswer 2.\nclosed\n");
+    assert_eq!(out.code, Some(0));
+    // One that stays after its last answer does not keep us, and one that ends early is no error.
+    let stays = ask("echo answer 1. answer 2.; exec sleep 20");
+    assert_eq!((stays.stdout.as_str(), stays.code), ("answer 1. answer 2.\n", None));
+    assert!(stays.elapsed < Duration::from_secs(10), "{:?}", stays.elapsed);
+    assert_eq!(ask("echo no").stdout, "no\n");
+}

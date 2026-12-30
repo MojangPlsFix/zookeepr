@@ -127,6 +127,7 @@ must_exclude = [
   "crates/zookeepr/src/usage/cred_fs_sys.rs", # IO shell: credential file read; rules live in usage/claude.rs and usage/codex.rs
   "crates/zookeepr/src/env/sys.rs",        # platform syscalls
   "crates/zookeepr/src/agent/sys.rs",      # IO shell: PATH/file lookup, `codex --help`, OS randomness
+  "crates/zookeepr/src/agent/own_sys.rs",      # IO shell: a harness's `--version` run and its cache; the rule is the harness's
   "crates/zookeepr/src/agent/report_sys.rs",   # IO shell: env, bounded stdin, the reporter connection
   "crates/zookeepr/src/agent/relaunch_sys.rs", # IO shell: launch-file write/claim/sweep and the hand-over
   "crates/zookeepr/src/agent/hooks/sys.rs",    # IO shell: harness config file reads and writes
