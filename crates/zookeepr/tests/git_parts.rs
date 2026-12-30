@@ -12,6 +12,9 @@ use zookeepr_proto::files::{Against, Block, ChangeGroup, ChangeId, ChangesDiff, 
 
 use ChangeGroup::{Staged, Unstaged};
 
+/// Of the random walk.
+const CASES: usize = 60;
+
 #[track_caller]
 fn diff(repo: &Repo, group: ChangeGroup, path: &str, ignore_spacing: bool) -> FileDiff {
     let params = ChangesDiff {
@@ -154,6 +157,111 @@ fn a_line_before_a_last_one_that_lost_its_newline_keeps_its_place() {
         moved(&repo, "f", false, |line| line == "x").unwrap();
         assert_eq!(text(&repo), out, "{old:?} to {new:?}, taken back");
     }
+}
+
+/// `text` with the lines that `blocks` name of `diff` taken over, as the view shows them: each of its lines stays or goes
+/// where it stands there. `text` is the old side when staging, the new one when unstaging.
+fn as_shown(diff: &FileDiff, [old, new]: [&str; 2], blocks: &[Block], stage: bool) -> Vec<String> {
+    let [old, new] = [old, new].map(|side| side.split_terminator('\n').collect::<Vec<_>>());
+    let from = if stage { &old } else { &new };
+    let named =
+        |side: fn(&Block) -> Option<(u32, u32)>, number| blocks.iter().any(|b| side(b) == Some((number, number)));
+    let (mut result, mut done) = (Vec::new(), 0);
+    for hunk in &diff.hunks {
+        // A side without a line names the one before.
+        let first = |start: u32, other| start + u32::from(hunk.lines.iter().all(|line| line.kind == other));
+        let mut at_old = first(hunk.old_start, LineKind::Added);
+        let mut at_new = first(hunk.new_start, LineKind::Removed);
+        let start = if stage { at_old } else { at_new } as usize - 1;
+        result.extend_from_slice(&from[done..start]);
+        done = start;
+        for line in &hunk.lines {
+            let (of_old, of_new) = (line.kind != LineKind::Added, line.kind != LineKind::Removed);
+            let chosen = match line.kind {
+                LineKind::Same => false,
+                LineKind::Removed => named(|b| b.old, at_old),
+                LineKind::Added => named(|b| b.new, at_new),
+            };
+            let there = if stage { of_old } else { of_new };
+            if there != chosen {
+                let side = if there {
+                    from
+                } else if of_old {
+                    &old
+                } else {
+                    &new
+                };
+                result.push(side[if of_old && (stage || !of_new) { at_old } else { at_new } as usize - 1]);
+            }
+            done += usize::from(there);
+            at_old += u32::from(of_old);
+            at_new += u32::from(of_new);
+        }
+    }
+    result.extend_from_slice(&from[done..]);
+    result.into_iter().map(str::to_owned).collect()
+}
+
+/// Random small files whose lines repeat, move and differ in spacing and endings: the index is as the view shows it with
+/// the lines taken, or it is as it was and the answer says to take the whole file.
+#[test]
+fn lines_are_taken_as_shown_or_not_at_all() {
+    let repo = Repo::with(&[("f", "")]);
+    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut roll = |sides: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state % sides as u64) as usize
+    };
+    let (mut taken, mut refused) = (0, 0);
+    for case in 0..CASES {
+        // Every third with lines that a view without spacing holds for the same.
+        let odd = case % 3 == 0;
+        let words: &[&str] = if odd {
+            &["a", "b", "c", " a", "b\r"]
+        } else {
+            &["a", "b", "c", "d"]
+        };
+        let mut text = || {
+            let lines: Vec<&str> = (0..1 + roll(5)).map(|_| words[roll(words.len())]).collect();
+            lines.join("\n") + ["", "\n"][roll(2)]
+        };
+        let (old, new, stage) = (text(), text(), case % 2 == 0);
+        repo.write("f", &old);
+        repo.git(&["add", "f"]);
+        if !stage {
+            repo.git(&["commit", "-qm", "old", "--allow-empty"]);
+        }
+        repo.write("f", &new);
+        if !stage {
+            repo.git(&["add", "f"]);
+        }
+        let shown = diff(&repo, if stage { Unstaged } else { Staged }, "f", odd);
+        let all = roll(2) == 0;
+        let mut blocks = lines(&shown, |_| true);
+        blocks.retain(|_| all || roll(2) == 0);
+        if blocks.is_empty() {
+            continue;
+        }
+        let what = format!("case {case}, {old:?} to {new:?}, stage {stage}: {blocks:?}");
+        let before = index(&repo, "f");
+        let expected = as_shown(&shown, [&old, &new], &blocks, stage);
+        match changes::stage_part(&repo.view(), "f", &part(&shown, odd, blocks), stage) {
+            Ok(()) => {
+                // A newline at the end is a change of its own.
+                let now = String::from_utf8(index(&repo, "f")).unwrap();
+                assert_eq!(now.split_terminator('\n').collect::<Vec<_>>(), expected, "{what}");
+                taken += 1;
+            }
+            Err(err) => {
+                assert!(err.message.contains("take the whole file"), "{what}: {}", err.message);
+                assert_eq!(index(&repo, "f"), before, "{what}");
+                refused += 1;
+            }
+        }
+    }
+    assert!(taken > 2 * refused, "{taken} taken, {refused} refused");
 }
 
 #[test]

@@ -4154,3 +4154,5 @@ The second round of the review of alpha 8 found words lost and files left behind
   cross, fail and get lost, holds that every file ends up as it is on disk.
 - **A last line that differs in its newline alone is one line for `+` and `−` too.** git has it as removed and as added, all removed lines first, so that a line taken alone landed behind it in the index and not before it, and one of several
   lines with the same text could be taken for it. The lines around it are now put in the order of the view first; its newline is a change of its own.
+- **Lines are taken as the view shows them or not at all** (round 3). Where git, with the endings, holds other lines for the ones that stayed than the view does, `+` and `−` refuse and say to take the whole file. Before, a part was taken and
+  the rest left without a word. A seeded walk against real git compares the index with the view.
