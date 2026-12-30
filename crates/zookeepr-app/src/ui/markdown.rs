@@ -20,6 +20,7 @@ mod paint;
 mod rows;
 mod scene;
 
+pub use line::Places;
 pub use scene::{Named, Scene, Under};
 
 /// Lengths of a page at 100 % (`ui-spec [metrics.markdown]`), all of which go along with the size of the text.

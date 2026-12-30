@@ -5,6 +5,7 @@ use gpui::{BorderStyle, Font, Hsla, ShapedLine, TextAlign, TextRun, fill, outlin
 
 use super::*;
 use crate::ui::fonts::mono_text_font;
+use crate::ui::guard::masked;
 use crate::vm::drawn::{Drawn, columns};
 use crate::vm::table::shown;
 use crate::vm::table::view::{Lengths, TableView};
@@ -185,7 +186,7 @@ impl Cells {
             if mask.size.height <= px(0.0) {
                 continue;
             }
-            window.with_content_mask(Some(gpui::ContentMask { bounds: mask }), |window| {
+            masked(mask, window, |window| {
                 if let Err(err) = line.paint(origin, height, TextAlign::Left, None, window, cx) {
                     tracing::debug!("a cell was not painted: {err:#}");
                 }
@@ -197,7 +198,7 @@ impl Cells {
                 mask.origin.y += height;
                 mask.size.height -= height;
             }
-            window.with_content_mask(Some(gpui::ContentMask { bounds: mask }), |window| {
+            masked(mask, window, |window| {
                 window.paint_quad(outline(at(cell), theme::FG_STRONG, BorderStyle::Solid));
             });
         }
@@ -232,7 +233,7 @@ impl FilesPage {
             margin: look::PADDING,
         };
         let font = m.font;
-        let (cells, most, offset) = self.hub.update(cx, |hub, _| {
+        let (cells, most, offset) = held(&self.hub, cx, |hub, _| {
             hub.lay_out_table(|table| {
                 table.set_size(lengths, width, height);
                 if let Some(to) = moved {
@@ -249,7 +250,7 @@ impl FilesPage {
             to: None,
         });
         let hairline = theme::hairline(window);
-        let (scroll, page) = (self.scroll.clone(), cx.entity());
+        let (scroll, page, hub) = (self.scroll.clone(), cx.entity(), self.hub.clone());
         let painted = canvas(
             move |bounds, _, _| {
                 let now = scroll.0.get();
@@ -259,7 +260,7 @@ impl FilesPage {
                 });
             },
             move |bounds, (), window, cx| {
-                cells.paint(bounds, hairline, window, cx);
+                guarded(&hub, window, cx, |window, cx| cells.paint(bounds, hairline, window, cx));
                 // Heard in the whole window: the pointer may leave the table with the button down.
                 let (moved, up) = (page.clone(), page);
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {

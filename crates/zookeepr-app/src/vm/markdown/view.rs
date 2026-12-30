@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use super::diagrams::Diagrams;
 use super::{Block, Inks, Kind, Marker, Page};
-use crate::vm::drawn::word_at;
+use crate::vm::drawn::{BYTES_MAX, word_at};
 use crate::vm::needle::{Hits, Needle};
 
 /// What lays the blocks out.
@@ -395,10 +395,26 @@ impl View {
     pub fn found(&self, at: usize) -> (Vec<Range<usize>>, Option<Range<usize>>) {
         let all = self.hits.all();
         let first = all.partition_point(|(pos, _)| pos.block < at);
-        let here = all[first..].iter().take_while(|(pos, _)| pos.block == at);
+        let last = all.partition_point(|(pos, _)| pos.block <= at);
+        let here = &all[first..last];
+        // A line of code may have megabytes, of which only the beginning is drawn.
+        let code = |block: &&Block| matches!(block.kind, Kind::Code { .. } | Kind::Meta { .. });
+        let mut drawn = Vec::new();
+        match self.page.blocks.get(at).filter(code) {
+            Some(block) if !here.is_empty() => {
+                let mut start = 0;
+                for line in block.text.split('\n') {
+                    let from = here.partition_point(|(pos, _)| pos.byte < start);
+                    let to = here.partition_point(|(pos, _)| pos.byte < start + line.len().min(BYTES_MAX));
+                    drawn.extend_from_slice(&here[from..to]);
+                    start += line.len() + 1;
+                }
+            }
+            _ => drawn.extend_from_slice(here),
+        }
         let gone = self.hits.gone_to().filter(|(pos, _)| pos.block == at);
         (
-            here.map(|(pos, end)| pos.byte..*end).collect(),
+            drawn.into_iter().map(|(pos, end)| pos.byte..end).collect(),
             gone.map(|(pos, end)| pos.byte..end),
         )
     }

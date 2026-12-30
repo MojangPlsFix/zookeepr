@@ -29,6 +29,7 @@ mod places;
 mod rendered;
 mod sought;
 mod start;
+mod strange;
 mod tabled;
 mod talk;
 mod tray;

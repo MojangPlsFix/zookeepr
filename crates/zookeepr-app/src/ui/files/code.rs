@@ -5,15 +5,17 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use gpui::{
-    App, BorderStyle, Bounds, ContentMask, Font, Hsla, Pixels, Point, ShapedLine, SharedString, TextAlign, TextRun,
-    Window, fill, outline, point, px, size,
+    App, BorderStyle, Bounds, Font, Hsla, Pixels, Point, ShapedLine, SharedString, TextAlign, TextRun, Window, fill,
+    outline, point, px, size,
 };
 use zookeepr_proto::files::LineKind;
 
 use super::{ansi, look};
 use crate::ui::fonts::{mono_text_font, ui_font};
+use crate::ui::guard::masked;
+use crate::ui::markdown::Places;
 use crate::ui::theme;
-use crate::vm::drawn::Drawn;
+use crate::vm::drawn::{BYTES_MAX, Drawn};
 use crate::vm::files::code::Dress;
 use crate::vm::files::doc::{Doc, Found, Row, Side};
 use crate::vm::files::view::CodeView;
@@ -122,7 +124,12 @@ pub fn pieces(view: &CodeView, marked: impl Fn(usize, usize, Side) -> bool) -> V
                 let (hits, gone) = view.hits(seen.block, line);
                 let bytes = |hit: &Found| hit.from as usize..hit.to as usize;
                 pieces.push(Piece {
-                    found: hits.iter().map(bytes).collect(),
+                    // One of megabytes may be found at every byte, and only its beginning is drawn.
+                    found: hits
+                        .iter()
+                        .take_while(|hit| (hit.from as usize) < BYTES_MAX)
+                        .map(bytes)
+                        .collect(),
                     gone: gone.map(|hit| bytes(&hits[hit])),
                     y,
                     side,
@@ -184,6 +191,10 @@ fn runs(piece: &Piece, drawn: &Drawn) -> Vec<TextRun> {
     let inks = piece.dress.as_deref().map_or(&[][..], |dress| dress.inks(piece.line));
     for (range, ink) in inks {
         let (from, to) = (drawn.place(range.start as usize), drawn.place(range.end as usize));
+        // No more of it is drawn.
+        if from >= drawn.text.len() {
+            break;
+        }
         if from < at || to <= from {
             continue;
         }
@@ -260,23 +271,25 @@ pub fn paint(pieces: &[Piece], bounds: Bounds<Pixels>, left: f32, m: &Measure, w
         let code = shape(drawn.text.clone(), &runs, m.font, window);
         let start = point(origin.x + px(m.code - left * m.advance), origin.y);
         let mask = Bounds::from_corners(point(origin.x + px(m.code), origin.y), whole.bottom_right());
-        window.with_content_mask(Some(ContentMask { bounds: mask }), |window| {
+        masked(mask, window, |window| {
             if runs.iter().any(|run| run.background_color.is_some())
                 && let Err(err) = code.paint_background(start, height, TextAlign::Left, None, window, cx)
             {
                 tracing::debug!("a line's background was not painted: {err:#}");
             }
+            let places = Places::of(&code);
+            let x = |byte: usize| start.x + px(places.x(drawn.place(byte)));
             let stretch = |range: Range<usize>| {
-                let x = |byte: usize| code.x_for_index(drawn.place(byte));
-                Bounds::from_corners(
-                    point(start.x + x(range.start), origin.y),
-                    point(start.x + x(range.end), origin.y + height),
-                )
+                Bounds::from_corners(point(x(range.start), origin.y), point(x(range.end), origin.y + height))
             };
             for words in piece.dress.iter().flat_map(|dress| dress.words(piece.line)) {
                 window.paint_quad(fill(stretch(words.start as usize..words.end as usize), word));
             }
-            for found in &piece.found {
+            let first = piece.found.partition_point(|found| x(found.end) <= mask.left());
+            let found = piece.found[first..].iter();
+            for found in found.take_while(|found| x(found.start) < mask.right()) {
+                #[cfg(feature = "ui-test")]
+                crate::ui::guard::work::add(1);
                 window.paint_quad(fill(stretch(found.clone()), theme::INPUT_SELECTION));
             }
             if let Some(selected) = piece.selected.clone() {
@@ -309,5 +322,24 @@ pub fn paint(pieces: &[Piece], bounds: Bounds<Pixels>, left: f32, m: &Measure, w
 fn draw(line: &ShapedLine, at: Point<Pixels>, height: Pixels, window: &mut Window, cx: &mut App) {
     if let Err(err) = line.paint(at, height, TextAlign::Left, None, window, cx) {
         tracing::debug!("a line of code was not painted: {err:#}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::vm::needle::Needle;
+
+    /// A minified file is found at every byte of a line, of which the first thousands are drawn.
+    #[test]
+    fn a_line_of_megabytes_brings_no_more_than_is_drawn_of_it() {
+        let mut view = CodeView::default();
+        view.show_file("a.js");
+        view.read(Ok(Arc::new(Doc::plain(&"e".repeat(1 << 20), false))));
+        view.set_size(view.metrics(), 100.0);
+        view.look_for(Needle::new("e").as_ref());
+        let pieces = pieces(&view, |_, _, _| false);
+        assert_eq!((view.tally().total, pieces[0].found.len()), (1 << 20, BYTES_MAX));
+        assert_eq!(pieces[0].gone, Some(0..1));
     }
 }

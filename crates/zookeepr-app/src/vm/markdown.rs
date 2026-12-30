@@ -9,7 +9,7 @@ use std::hash::{Hash as _, Hasher as _};
 use std::ops::Range;
 use std::sync::Arc;
 
-use crate::vm::syntax::{CODE_MAX, Ink, Syntax};
+use crate::vm::syntax::{CODE_MAX, Ink, Syntax, weight};
 
 mod build;
 pub mod diagrams;
@@ -252,7 +252,8 @@ impl Page {
         let mut size = 0;
         let of = |code: &Code| {
             let blocks = &self.blocks[code.blocks.start as usize..code.blocks.end as usize];
-            size += blocks.iter().map(|block| block.text.len()).sum::<usize>();
+            let lines = blocks.iter().flat_map(|block| block.text.split('\n'));
+            size += lines.map(weight).sum::<usize>();
             let syntax = Syntax::of_language(&code.language).filter(|_| size <= CODE_MAX);
             // Each block is whole lines, the last one without its end.
             syntax.map_or_else(Vec::new, |syntax| {
@@ -265,12 +266,17 @@ impl Page {
 
 /// Reads `text`, or says in a line why it is not shown. `late` is asked now and then whether it took too long.
 pub fn read(text: &str, late: &dyn Fn() -> bool) -> Result<Page, &'static str> {
-    build::page(text, late)
+    build::page(unmarked(text), late)
 }
 
 /// The diagram `text`, which is a file of its own.
 pub fn diagram(text: &str) -> Result<Page, &'static str> {
-    build::diagram(text)
+    build::diagram(unmarked(text))
+}
+
+/// `text` without the byte order mark that some editors begin a file with.
+pub fn unmarked(text: &str) -> &str {
+    text.strip_prefix('\u{feff}').unwrap_or(text)
 }
 
 #[cfg(test)]

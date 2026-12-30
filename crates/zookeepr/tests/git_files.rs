@@ -137,6 +137,42 @@ fn a_file_is_text_a_picture_or_binary() {
     }
 }
 
+/// Windows signs in at the server that a link names as soon as something looks at what is behind it. Here it is this computer, so
+/// that a look costs nothing; one that follows the link would tell a file that is not there from one that is refused.
+#[cfg(windows)]
+#[test]
+fn a_link_to_a_share_is_refused_behind_other_links_too() {
+    use std::os::windows::fs::{symlink_dir, symlink_file};
+    let repo = Repo::with(&[("a.txt", "a\n"), ("old/x", "x\n")]);
+    let at = |name: &str| std::path::Path::new(&repo.root).join(name);
+    let share = r"\\localhost\zk-no-share\x";
+    symlink_file(share, at("far")).expect("a link: it needs an administrator, as the runners are, or developer mode");
+    symlink_file("far", at("near")).unwrap();
+    symlink_file("a.txt", at("own")).unwrap();
+    fs::remove_dir_all(at("old")).unwrap();
+    symlink_dir(r"\\localhost\zk-no-share", at("old")).unwrap();
+    let listed = files::list(&repo.root, "", None).unwrap();
+    use EntryKind::{File, Other};
+    assert_eq!(
+        rows(&listed),
+        [
+            ("a.txt", File, false),
+            ("own", File, false),
+            ("far", Other, false),
+            ("near", Other, false),
+            ("old", Other, false)
+        ]
+    );
+    for path in ["far", "near", "old/x"] {
+        let err = files::read(&repo.root, path).unwrap_err();
+        assert_eq!(err.code, ErrorCode::BadRequest, "{path}: {}", err.message);
+        assert_eq!(files::locate::locate(&repo.root, None, None, &[path.to_owned()]), None);
+    }
+    // git still knows `old/x`.
+    let found = files::find(&repo.root, "x", Some(&repo.view())).unwrap();
+    assert!(!found.paths.contains(&"old/x".to_owned()), "{found:?}");
+}
+
 /// A large file comes in parts, begins anew when it is written meanwhile, and one that did not change is not sent again.
 #[test]
 fn a_file_comes_in_parts() {

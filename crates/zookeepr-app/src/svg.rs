@@ -19,6 +19,8 @@ const NODES_MAX: u32 = 200_000;
 const SIDE: f32 = 320.0;
 /// What is drawn at most, in device pixels.
 const PIXELS_MAX: f32 = 16_000_000.0;
+/// Each way: a graphics card takes no larger picture.
+const SIDE_MAX: f32 = 16_384.0;
 /// A colour with less contrast than that is lost on the page (WCAG asks 3 of a graphic).
 const CONTRAST: f32 = 2.2;
 
@@ -224,7 +226,8 @@ fn pixels((width, height): (f32, f32), fit: &Fit) -> (u32, u32) {
         .scale
         .min((fit.width as f32 / width).max(fit.scale * fit.least))
         .min(fit.height as f32 / height)
-        .min((PIXELS_MAX / (width * height)).sqrt());
+        .min((PIXELS_MAX / (width * height)).sqrt())
+        .min(SIDE_MAX / width.max(height));
     let side = |length: f32| (length * scale).round().max(1.0) as u32;
     (side(width), side(height))
 }
@@ -398,6 +401,19 @@ mod tests {
             },
         );
         assert_eq!(huge.expect("drawn").width, 4_000);
+        // A graphics card takes no picture of more on one side, and shows nothing of it.
+        let endless = Fit {
+            width: u32::MAX,
+            height: u32::MAX,
+            ..FIT
+        };
+        for (attributes, size) in [
+            (r#"width="100" height="32768""#, (50, 16_384)),
+            (r#"width="32768" height="100""#, (16_384, 50)),
+        ] {
+            let drawing = draw(&svg(attributes, rect), &endless).expect("drawn");
+            assert_eq!((drawing.width, drawing.height), size);
+        }
     }
 
     /// Black lines on nothing need a ground; what brings its own, or is bright enough, does not.

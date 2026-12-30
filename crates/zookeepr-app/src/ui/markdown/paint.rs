@@ -3,21 +3,21 @@
 use std::ops::Range;
 
 use gpui::{
-    App, BorderStyle, Bounds, ContentMask, Corners, Pixels, Rgba, TransformationMatrix, Window, fill, outline, point,
-    px, quad,
+    App, BorderStyle, Bounds, Corners, Pixels, Rgba, TransformationMatrix, Window, fill, outline, point, px, quad,
 };
 
 use super::GROUND;
 use super::line::{Line, text_align};
 use super::scene::{Laid, Marks, Scene};
 use crate::ui::animation::{self, Moving};
+use crate::ui::guard::masked;
 use crate::ui::theme;
 use crate::vm::markdown::view::Pos;
 
 impl Scene {
     /// Paints it in `bounds`.
     pub fn paint(&self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
-        window.with_content_mask(Some(ContentMask { bounds }), |window| {
+        masked(bounds, window, |window| {
             let marks = self.selected.iter().zip(&self.found);
             for ((_, y, laid), (selected, found)) in self.blocks.iter().zip(marks) {
                 let origin = bounds.origin + point(px(self.x), px(*y));
@@ -79,7 +79,15 @@ impl Scene {
         }
         for (range, link) in &self.links[index] {
             let range = range.start as usize..range.end as usize;
-            if let Some(first) = laid.lines.iter().find_map(|line| line.boxes(&range).first().copied()) {
+            // One that is written in two ways has two pieces.
+            let mut before = self.links[..=index].iter().flatten();
+            if before
+                .find(|(_, other)| other == link)
+                .is_some_and(|(first, _)| first.start as usize != range.start)
+            {
+                continue;
+            }
+            if let Some(first) = laid.boxes_of(&range).next() {
                 record(cx, window, format!("page.text.link:{link}"), moved(first));
             }
         }
@@ -108,7 +116,7 @@ fn paint_block(laid: &Laid, origin: gpui::Point<Pixels>, marked: &Marked<'_>, wi
         point(origin.x + px(wide.to), origin.y + px(laid.height)),
     );
     // What stands before it in a list is not scrolled.
-    window.with_content_mask(Some(ContentMask { bounds: seen }), |window| {
+    masked(seen, window, |window| {
         let origin = origin - point(px(wide.left), px(0.0));
         paint_boxes(laid, true, origin, window);
         paint_inside(laid, origin, marked, window, cx);
@@ -148,8 +156,7 @@ fn paint_lines(lines: &[Line], origin: gpui::Point<Pixels>, window: &mut Window,
 
 fn paint_inside(laid: &Laid, origin: gpui::Point<Pixels>, marked: &Marked<'_>, window: &mut Window, cx: &mut App) {
     let boxes = |range: &Range<usize>| {
-        let boxes = laid.lines.iter().flat_map(|line| line.boxes(range));
-        let moved = boxes.map(|of| Bounds::new(origin + of.origin, of.size));
+        let moved = laid.boxes_of(range).map(|of| Bounds::new(origin + of.origin, of.size));
         moved.collect::<Vec<_>>()
     };
     let (found, gone) = marked.found;
@@ -162,6 +169,7 @@ fn paint_inside(laid: &Laid, origin: gpui::Point<Pixels>, marked: &Marked<'_>, w
         window.paint_quad(fill(bounds, theme::INPUT_SELECTION));
     }
     paint_lines(&laid.lines, origin, window, cx);
+    paint_lines(&laid.instead, origin, window, cx);
     for bounds in gone.iter().flat_map(boxes) {
         window.paint_quad(outline(bounds, theme::FG_STRONG, BorderStyle::Solid));
     }

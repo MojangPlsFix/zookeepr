@@ -6,6 +6,8 @@ use zookeepr_proto::text::hidden;
 
 /// Lines are read as this many columns at most: one that is longer (a minified file) would stall the window.
 pub const COLUMNS_MAX: usize = 4_000;
+/// No character of a line that begins at this byte or behind it is drawn.
+pub const BYTES_MAX: usize = 4 * COLUMNS_MAX;
 const TAB: usize = 4;
 
 /// How many columns `c` takes: two for the characters of East Asia and emoji.
@@ -39,7 +41,7 @@ pub struct Drawn {
 impl Drawn {
     pub fn of(line: &str) -> Drawn {
         let mut drawn = Drawn {
-            text: String::with_capacity(line.len()),
+            text: String::with_capacity(line.len().min(BYTES_MAX)),
             at: Vec::new(),
         };
         let mut column = 0;

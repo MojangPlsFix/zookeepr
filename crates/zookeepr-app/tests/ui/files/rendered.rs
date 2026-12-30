@@ -358,6 +358,25 @@ fn pictures_come_from_the_worktree_alone() {
     assert!(shot.has_id("page.text.link:0"), "the one in the web");
 }
 
+/// AC-FILES-47: a picture that is written anew is drawn anew, though the text beside it is the same.
+#[test]
+fn a_picture_that_changes_is_drawn_anew() {
+    let svg = |width: u32| format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="40"/>"#);
+    let mut repo = with(&[("a.md", "![x](x.svg)\n"), ("x.svg", &svg(80))]);
+    open(&mut repo, "a.md");
+    let wide = |a: &mut App| {
+        let shot = a.driver.layout();
+        shot.id("page.text.picture:x").map(|picture| picture.bounds.w)
+    };
+    repo.wait("the picture", |a| wide(a) == Some(80.0));
+    write(&repo, &[("x.svg", &svg(120))]);
+    open(&mut repo, "a.md");
+    repo.wait("the new one", |a| wide(a) == Some(120.0));
+    std::fs::remove_file(repo.dir.join("x.svg")).expect("removed");
+    open(&mut repo, "a.md");
+    repo.wait("its text", |a| wide(a).is_none());
+}
+
 /// AC-FILES-49: what cannot be drawn is shown as its code, with one line that says why, and the app goes on.
 #[test]
 fn a_file_that_cannot_be_drawn_shows_its_code_and_why() {

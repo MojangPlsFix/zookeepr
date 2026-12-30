@@ -253,18 +253,8 @@ impl<'a> Shaper<'a> {
             .shape_text(text, px(base.size), &runs, Some(px(place.width)), None);
         let (mut start, mut y) = (range.start, place.y);
         for shaped in shaped.unwrap_or_default() {
-            let line = Line {
-                start,
-                len: shaped.len(),
-                x: place.x,
-                y,
-                width: place.width,
-                align: place.align,
-                row: base.line,
-                shaped,
-                drawn: None,
-                foreign: false,
-            };
+            let of = (start, shaped.len());
+            let line = Line::new(shaped, of, (place.x, y), place.width, base.line, place.align);
             start += line.len + 1;
             y += line.height();
             laid.lines.push(line);
@@ -277,25 +267,25 @@ impl<'a> Shaper<'a> {
         let code = |style: &Style| style.code || style.key;
         for span in block.spans.iter().filter(|span| code(&span.style)) {
             let range = span.range.start as usize..span.range.end as usize;
-            for line in &laid.lines {
-                for of in line.boxes(&range) {
-                    let room = f32::from(of.size.height);
-                    let inset = (room * 0.09).round();
-                    let around = self.px(3.0);
-                    laid.boxes.push(Boxed {
-                        bounds: rect(
-                            f32::from(of.left()) - around,
-                            f32::from(of.top()) + inset,
-                            f32::from(of.size.width) + 2.0 * around,
-                            room - 2.0 * inset,
-                        ),
-                        fill: Some(theme::FILL_SELECTED.into()),
-                        line: span.style.key.then(|| Rgba::from(theme::LINE_STRONG)),
-                        round: theme::RADIUS_MAX,
-                        inside: true,
-                    });
+            let boxed = |of: Bounds<Pixels>| {
+                let room = f32::from(of.size.height);
+                let inset = (room * 0.09).round();
+                let around = self.px(3.0);
+                Boxed {
+                    bounds: rect(
+                        f32::from(of.left()) - around,
+                        f32::from(of.top()) + inset,
+                        f32::from(of.size.width) + 2.0 * around,
+                        room - 2.0 * inset,
+                    ),
+                    fill: Some(theme::FILL_SELECTED.into()),
+                    line: span.style.key.then(|| Rgba::from(theme::LINE_STRONG)),
+                    round: theme::RADIUS_MAX,
+                    inside: true,
                 }
-            }
+            };
+            let boxes: Vec<Boxed> = laid.boxes_of(&range).map(boxed).collect();
+            laid.boxes.extend(boxes);
         }
     }
 
@@ -411,19 +401,9 @@ impl<'a> Shaper<'a> {
                         self.window
                             .text_system()
                             .shape_text(text, px(base.size), &[run], Some(px(width)), Some(1));
-                    laid.lines
-                        .extend(shaped.unwrap_or_default().into_iter().map(|shaped| Line {
-                            start: 0,
-                            len: 0,
-                            x,
-                            y: place.y + high - height,
-                            width,
-                            align: place.align,
-                            row: base.line,
-                            shaped,
-                            drawn: None,
-                            foreign: true,
-                        }));
+                    let at = (x, place.y + high - height);
+                    let line = |shaped| Line::beside(shaped, at, width, base.line, place.align);
+                    laid.instead.extend(shaped.unwrap_or_default().into_iter().map(line));
                 }
                 _ => {}
             }
@@ -527,17 +507,10 @@ impl<'a> Shaper<'a> {
                 None,
             );
             if let Some(shaped) = shaped.unwrap_or_default().into_iter().next() {
+                let (at, room) = ((place.x + around, y), place.width - 2.0 * around);
                 laid.lines.push(Line {
-                    start,
-                    len: text.len(),
-                    x: place.x + around,
-                    y,
-                    width: place.width - 2.0 * around,
-                    align: Align::Left,
-                    row: sizes.code_line,
-                    shaped,
                     drawn: Some(drawn),
-                    foreign: false,
+                    ..Line::new(shaped, (start, text.len()), at, room, sizes.code_line, Align::Left)
                 });
             }
             start += text.len() + 1;
@@ -643,22 +616,16 @@ impl<'a> Shaper<'a> {
         let shaped = system.shape_text(text.into(), px(self.px(look::TEXT)), &[run], None, None);
         // A number ends where a bullet would, however long it is.
         let room = self.px(look::ITEM) - self.px(8.0);
-        laid.marks
-            .extend(shaped.unwrap_or_default().into_iter().map(|shaped| Line {
-                start: 0,
-                len: 0,
-                x: x - self.px(8.0) - room.max(f32::from(shaped.unwrapped_layout.width)),
-                y,
-                width: room.max(f32::from(shaped.unwrapped_layout.width)),
-                align: Align::Right,
-                row: base.line,
-                shaped,
-                drawn: None,
-                foreign: true,
-            }));
+        laid.marks.extend(shaped.unwrap_or_default().into_iter().map(|shaped| {
+            let wide = room.max(f32::from(shaped.unwrapped_layout.width));
+            Line::beside(shaped, (x - self.px(8.0) - wide, y), wide, base.line, Align::Right)
+        }));
     }
 
     fn lay_out(&mut self, at: usize) -> Laid {
+        // As much as a line of text.
+        #[cfg(feature = "ui-test")]
+        crate::ui::guard::work::add(100);
         let page = Arc::clone(&self.page);
         let block = &page.blocks[at];
         let before = at.checked_sub(1).map(|before| &page.blocks[before]);
@@ -740,8 +707,7 @@ impl Measure for Shaper<'_> {
 
     fn place(&mut self, at: usize, range: Range<usize>) -> (f32, f32) {
         let height = self.measure(at);
-        let lines = self.laid.get(&at).into_iter().flat_map(|laid| &laid.lines);
-        let place = lines.flat_map(|line| line.boxes(&range)).next();
+        let place = self.laid.get(&at).and_then(|laid| laid.boxes_of(&range).next());
         // One that shows nothing of its text, as a diagram, is shown whole.
         place.map_or((0.0, height), |of| (f32::from(of.top()), f32::from(of.size.height)))
     }

@@ -49,17 +49,18 @@ impl Table {
         self.rows.len()
     }
 
+    /// How many cells `row` has itself.
+    pub fn count(&self, row: usize) -> usize {
+        let first = |row: usize| self.rows.get(row).map_or(self.ends.len(), |row| row.first as usize);
+        first(row + 1) - first(row)
+    }
+
     /// The text of the cell, empty where the row is shorter than the table is wide.
     pub fn cell(&self, row: usize, column: usize) -> &str {
-        let Some(at) = self.rows.get(row) else { return "" };
-        let next = self
-            .rows
-            .get(row + 1)
-            .map_or(self.ends.len(), |next| next.first as usize);
-        let index = at.first as usize + column;
-        if index >= next {
+        if column >= self.count(row) {
             return "";
         }
+        let index = self.rows[row].first as usize + column;
         let start = index.checked_sub(1).map_or(0, |before| self.ends[before] as usize);
         &self.text[start..self.ends[index] as usize]
     }
@@ -78,7 +79,7 @@ impl Table {
     pub fn read(text: &str, separator: char, more: bool) -> Table {
         let mut table = Table::default();
         let mut reader = Reader {
-            rest: text.strip_prefix('\u{feff}').unwrap_or(text),
+            rest: super::markdown::unmarked(text),
             line: 1,
             separator,
         };
@@ -126,12 +127,8 @@ impl Table {
             words: u32,
         }
         let mut seen: Vec<Seen> = Vec::new();
-        for (row, at) in self.rows.iter().enumerate() {
-            let next = self
-                .rows
-                .get(row + 1)
-                .map_or(self.ends.len(), |next| next.first as usize);
-            let count = next - at.first as usize;
+        for row in 0..self.rows.len() {
+            let count = self.count(row);
             if count > seen.len() {
                 seen.resize(count, Seen::default());
             }

@@ -219,6 +219,10 @@ fn a_file_that_cannot_be_compared_says_why_and_keeps_what_was_read() {
         (vec!["git failed".to_owned()], 1)
     );
     assert_eq!(view.tops[1], 20.0 + 14.0, "no room for lines that do not come");
+    let asks = |view: &CodeView| view.wanted().is_some_and(|(ids, _)| ids.contains(&id("a")));
+    assert!(!asks(&view), "not over and over");
+    view.outdate();
+    assert!(asks(&view));
     arrive(&mut view, "a", &text(8));
     view.asked(&[id("a")], 2);
     view.compared(&[id("a")], 2, vec![], Some("git failed"));

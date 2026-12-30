@@ -69,6 +69,10 @@ pub fn runs(styles: &[(Range<u32>, Style)], drawn: &Drawn) -> Vec<TextRun> {
     let mut at = 0;
     for (range, style) in styles {
         let (from, to) = (drawn.place(range.start as usize), drawn.place(range.end as usize));
+        // No more of it is drawn.
+        if from >= drawn.text.len() {
+            break;
+        }
         if from < at || to <= from {
             continue;
         }
