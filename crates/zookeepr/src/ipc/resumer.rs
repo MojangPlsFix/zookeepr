@@ -45,7 +45,7 @@ mod reopen;
 mod restart;
 use restart::options_again;
 mod returns;
-pub(crate) use returns::returning;
+pub(crate) use returns::{refusal, returning};
 mod rounds;
 mod world;
 use world::Real;

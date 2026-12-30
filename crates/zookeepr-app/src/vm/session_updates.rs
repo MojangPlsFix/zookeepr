@@ -155,16 +155,33 @@ pub fn waits_for(at: &[RunningIn]) -> String {
     format!("Starts once {} {is} done. Waits 10 minutes at most.", titles(at.iter()))
 }
 
-/// `copy.skills_sessions_stuck`: the tabs among `at` that keep an update from ending the others, and what helps.
+/// `copy.skills_sessions_stuck` and `copy.skills_sessions_limited`: the tabs among `at` that keep an update from ending the
+/// others, why, and what helps.
 pub fn stands_in_the_way(at: &[RunningIn]) -> String {
-    let stuck: Vec<&RunningIn> = at.iter().filter(|at| !at.comes_back()).collect();
-    let (has, it) = if stuck.len() == 1 {
-        ("has", "it")
-    } else {
-        ("have", "them")
-    };
-    let names = titles(stuck.into_iter());
-    format!("{names} {has} no session to come back to. Send {it} a message or close {it}, then update.")
+    let stuck = at.iter().filter(|at| !at.comes_back());
+    let (limited, without): (Vec<&RunningIn>, Vec<&RunningIn>) = stuck.partition(|at| at.limited);
+    let mut why = Vec::new();
+    if !without.is_empty() {
+        let (has, it) = match without.len() {
+            1 => ("has", "it"),
+            _ => ("have", "them"),
+        };
+        let names = titles(without.into_iter());
+        why.push(format!(
+            "{names} {has} no session to come back to. Send {it} a message or close {it}, then update."
+        ));
+    }
+    if !limited.is_empty() {
+        let (keeps, was, it) = match limited.len() {
+            1 => ("keeps running as it is", "it was", "it"),
+            _ => ("keep running as they are", "they were", "them"),
+        };
+        let names = titles(limited.into_iter());
+        why.push(format!(
+            "{names} {keeps}: the limits {was} started with cannot be set again. Close {it}, then update."
+        ));
+    }
+    why.join(" ")
 }
 
 /// `copy.skills_runs_in_restart` or `copy.skills_runs_in`: where the harness runs under a core that cannot say what would

@@ -3896,7 +3896,7 @@ should stay so"). What is not marked is by the agent.
     comes back by its harness's own resume.
   - **A command that cannot be read counts as a restriction that cannot be repeated**: nobody knows what it held. npm's `.cmd` and `.bat` on Windows are read. One typed by hand is read from its process at that moment, also behind an OSC 7577
     command, which still comes back by its own words after a restart of the PC: where those leave a restriction out, `Restart agent` is refused.
-  - `Update and resume` ends such an agent as little as one without a session.
+  - `Update and resume` ends such an agent as little as one without a session, and the Agents page says that it keeps running as it is because its limits cannot be set again.
 - **A command ended** **[user]**: a notification with the command, how long it ran and whether it worked. On at first, since he picked it, with rules that keep it rare: only a command he typed himself, that ran
   for 30 s or longer, in a tab he is not looking at (the rule of D30); none for one he stopped with `Ctrl+C`, for what an agent or a program started, or in a shell without the integration. The core decides, and says it
   once, as an event that is never stored: the text of a command is in no list of terminals, words that look like a secret are left out, and it ends after 80 characters. So a command that ran while the core was restarted is not told
