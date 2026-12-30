@@ -29,13 +29,14 @@ pub fn shells() -> Vec<PathBuf> {
 }
 
 /// Every shell's startup file, with a short prompt (the project's path is long): it waits for whoever opens `~/gate`, when that pipe is there, and draws a right prompt.
+/// The core's own look at the login shell passes: it may come late, and a new terminal waits for it.
 /// fish's is under `config`, where its history goes too: the home's `.config` is read-only.
 fn startup(inst: &Instance, config: &Path) {
     let home = inst.path("home");
     fs::create_dir_all(config.join("fish")).unwrap();
     let gate = home.join("gate").display().to_string();
     // Two lines, colour and no ASCII, as starship draws them.
-    let posix = format!("[ -p {gate} ] && cat {gate} >/dev/null\n");
+    let posix = format!("[ -z \"$ZOOKEEPR_RESOLVING_ENVIRONMENT\" ] && [ -p {gate} ] && cat {gate} >/dev/null\n");
     let bash = r"PS1='\[\e[32m\]╭ proj\[\e[0m\]\n\[\e[36m\]❯\[\e[0m\] '";
     fs::write(home.join(".bashrc"), format!("{posix}{bash}\n")).unwrap();
     let zsh = r"PS1=$'%F{green}╭ proj%f\n%F{cyan}❯%f '";
@@ -44,7 +45,7 @@ fn startup(inst: &Instance, config: &Path) {
                 function fish_right_prompt; echo '[right]'; end\n";
     fs::write(
         config.join("fish/config.fish"),
-        format!("test -p {gate}; and cat {gate} >/dev/null\n{fish}"),
+        format!("test -z \"$ZOOKEEPR_RESOLVING_ENVIRONMENT\"; and test -p {gate}; and cat {gate} >/dev/null\n{fish}"),
     )
     .unwrap();
 }
