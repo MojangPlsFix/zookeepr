@@ -10,6 +10,8 @@ mod agents;
 mod answers;
 mod app_asks;
 mod ask;
+#[cfg(unix)]
+mod begins;
 mod close;
 mod command_notice;
 mod config;
