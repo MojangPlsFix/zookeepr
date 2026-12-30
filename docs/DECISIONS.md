@@ -4057,6 +4057,12 @@ row of the tree pressed last, which nothing shows, or the terminal behind a file
 - **With a file in front the palette has no `Pin tab`, `Edit tab…`, `Copy path of tab`, `Move tab to worktree…` or `Restart agent`**: they are the terminal's, which he does not see.
 - **What is open stays while what it is about does.** When the current worktree or the tab in front goes by itself (a removal that ends, a program that exits), the palette's list of commands and a menu of what was current close: their
   rows were about it. The menu of a row, a tab or an environment, a step of the palette and the Edit window stay, with what was typed, unless their own thing went. Going somewhere closes them as before.
+- **An answer of a core belongs to its environment, wherever the user is by then**: at another worktree or environment, or without a window. One rule for all of them (`ui/root/answers.rs`):
+  - What he asked for is done where he asked for it.
+  - What would ask him first is not done while he cannot be asked, and a notice says what keeps it (`Linux: Could not close the tab: npm is still running in main.`). A question about another environment would take the keys from what he does now.
+  - Every end he waits for is told: a refusal, a request that could not be sent, a connection that ended before the answer. The core may have done it all the same; the lists show that once it is back.
+  - Only what comes to the front comes where he is. A worktree made elsewhere is what shows when he goes there, with its shell, and a notice says that it is ready. The app no longer asks the core to bring it to the front, which pulled him out of the environment he had gone to.
+  - A clone that failed elsewhere is told when he comes back, as before, since its step opens again with what was typed.
 - **Pinned tabs first is a rule of the core's model**, for every way a tab comes, moves or returns, and for a file that a build without pins wrote. An index on the other side is the nearest place, no error, as one past the end has always been.
 - **A tab opened again is in the worktree it was in.** It went by its shell's folder, so that one moved to another worktree, or whose shell stood elsewhere, came back somewhere else or in no list at all.
 - **What cannot be sent is not lost.** The Edit window stays with what was typed, and `Undo` can be done later.

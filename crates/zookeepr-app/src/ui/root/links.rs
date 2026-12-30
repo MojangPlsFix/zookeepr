@@ -159,7 +159,9 @@ impl RootView {
         }
         if label == RESUME_ALL {
             if let Some(s) = self.session.as_mut() {
-                s.envs[s.selected].resume_all();
+                let env = s.selected;
+                let sent = s.envs[env].resume_all();
+                self.tell_unsent(env, sent, "resume the terminals", cx);
             }
             return;
         }

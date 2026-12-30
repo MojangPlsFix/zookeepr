@@ -148,7 +148,7 @@ impl RootView {
             }
             return self.start_program(name, window, cx);
         }
-        self.tab_move_pick(key)
+        self.tab_move_pick(key, cx)
             || self.variable_pick(key, window, cx)
             || self.comment_pick(key, cx)
             || self.file_pick(key, window, cx)
@@ -378,6 +378,7 @@ impl RootView {
                     Some(at) => (at, path),
                     None => (s.selected, text.to_owned()),
                 };
+                self.typed_since = false;
                 // Nothing is sent to an environment that is not connected (a stopped distro): say so (P2-2).
                 if !s.envs[at].add_project(&path) {
                     let message = not_connected(&s.envs[at].spec.name);

@@ -66,6 +66,8 @@ pub const RESTART_CORE: &str = "Restart core";
 pub fn not_connected(env: &str) -> String {
     format!("{env} is not connected")
 }
+/// Why something has no answer: its connection ended first.
+pub const LINK_ENDED: &str = "the connection ended";
 /// `copy.stopped_elsewhere` and `copy.stopped_elsewhere_action`: another app on this computer stopped everything.
 pub const STOPPED_TEXT: &str = "All terminals were stopped outside this window.";
 pub const START_AGAIN: &str = "Start again";

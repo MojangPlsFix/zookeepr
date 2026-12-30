@@ -77,7 +77,7 @@ pub(crate) fn reading(name: &str, text: impl AsRef<[u8]>, backend: Backend) -> (
     (app, home)
 }
 
-pub(super) fn git(home: &Home, dir: &Path, args: &[&str]) -> String {
+pub(crate) fn git(home: &Home, dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
         .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.autocrlf=false"])
         .args(args)

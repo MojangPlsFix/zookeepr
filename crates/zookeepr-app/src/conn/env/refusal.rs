@@ -27,7 +27,7 @@ use zookeepr_proto::worktree::{WORKTREE_BRANCHES, WORKTREE_CREATE, WORKTREE_REMO
 
 use super::harnesses::HarnessCall;
 use super::{Pending, Update};
-use crate::vm::notice::{Notice, NoticeKind};
+use crate::vm::notice;
 use crate::vm::setup::SetupCall;
 
 /// What the user could not do when `method`, whose answer nothing else waits for, fails; `None` for one the app sends
@@ -63,10 +63,12 @@ fn closed_already(method: &str, code: ErrorCode) -> bool {
 
 /// The notice for `method` failing with `err`, when the user started it.
 pub(super) fn refused(method: &str, err: &ErrorBody) -> Vec<Update> {
-    let notice = action(method)
-        .filter(|_| !closed_already(method, err.code))
-        .map(|what| Notice::new(NoticeKind::Error, format!("Could not {what}: {}", err.message)));
-    notice.map(Update::Refused).into_iter().collect()
+    let what = action(method).filter(|_| !closed_already(method, err.code));
+    what.map_or_else(Vec::new, |what| could_not(what, err))
+}
+
+pub(super) fn could_not(what: &str, err: &ErrorBody) -> Vec<Update> {
+    vec![Update::Refused(notice::could_not(what, &err.message))]
 }
 
 /// The method `pending` waits for.
@@ -129,9 +131,6 @@ fn in_background(pending: &Pending) -> bool {
         | Pending::TerminalList
         | Pending::ProjectList
         | Pending::WorktreeList { .. }
-        | Pending::CloseCheck(_)
-        | Pending::OthersCheck(_)
-        | Pending::RemovalCheck(_)
         | Pending::QuitCheck
         | Pending::Peek(_)
         | Pending::Detached
@@ -143,6 +142,26 @@ fn in_background(pending: &Pending) -> bool {
         Pending::Fire(method) => action(method).is_none(),
         _ => false,
     }
+}
+
+/// Whether the user hears of `pending` when its link ends before the answer. Not of what the end of the link itself tells of, or
+/// is what was asked for; pending tabs, files and updates have their own ways.
+pub(super) fn is_waited_for(pending: &Pending) -> bool {
+    let told_elsewhere = matches!(
+        pending,
+        Pending::Attach { .. }
+            | Pending::Picture { .. }
+            | Pending::FsComplete { .. }
+            | Pending::Files(_)
+            | Pending::TerminalNew { .. }
+            | Pending::AgentSpawn { .. }
+            | Pending::RestartIfIdle
+            | Pending::RestartHere
+            | Pending::Linger
+            | Pending::Harness(_)
+            | Pending::Fire(CORE_RESTART)
+    );
+    !told_elsewhere && !in_background(pending)
 }
 
 /// How a refusal is logged: `None` for one that is an answer like any other.
@@ -192,6 +211,7 @@ pub(super) fn log_refusal(pending: &Pending, err: &ErrorBody) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vm::notice::{Notice, NoticeKind};
 
     /// AC-ERR-05: what the user started says why it failed; what the app does on its own shows nothing there.
     #[test]

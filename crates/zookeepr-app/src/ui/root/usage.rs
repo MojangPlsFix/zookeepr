@@ -58,9 +58,11 @@ impl RootView {
     }
 
     /// `usage.refresh` to the selected environment's core (↻, palette `Reload usage`, AC-USAGE-07).
-    pub(super) fn reload_usage(&mut self) {
+    pub(super) fn reload_usage(&mut self, cx: &mut Context<Self>) {
         if let Some(s) = self.session.as_mut() {
-            s.envs[s.selected].usage_refresh();
+            let env = s.selected;
+            let sent = s.envs[env].usage_refresh();
+            self.tell_unsent(env, sent, "reload the usage", cx);
         }
     }
 
@@ -90,7 +92,7 @@ impl RootView {
         let view = cx.new(|cx| UsagePopover::new(model, bottom, cx));
         let subs = [
             cx.subscribe_in(&view, window, |this, _, event: &PopoverEvent, window, cx| match event {
-                PopoverEvent::Refresh => this.reload_usage(),
+                PopoverEvent::Refresh => this.reload_usage(cx),
                 PopoverEvent::Dismiss => this.close_usage(window, cx),
                 PopoverEvent::PressedOutside(at) => {
                     if !this.on_usage_button(*at, window, cx) {

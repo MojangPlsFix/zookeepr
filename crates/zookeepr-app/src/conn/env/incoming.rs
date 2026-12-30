@@ -2,24 +2,20 @@
 //! `op.done` of long operations, and the event stream folded into the cached terminals, projects and worktrees.
 
 use serde_json::{Value, json};
-use zookeepr_proto::agent::{AGENT_RESTART, AgentSpawned};
-use zookeepr_proto::closed::TERMINAL_CLOSED;
+use zookeepr_proto::agent::AgentSpawned;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::errors::ErrorsList;
 use zookeepr_proto::handshake::{PROTO, Persistence};
-use zookeepr_proto::mgmt::{CORE_RESTART, CORE_STOP, CoreStatus};
+use zookeepr_proto::mgmt::{CORE_RESTART, CoreStatus};
 use zookeepr_proto::model::{ProjectView, Worktree};
 use zookeepr_proto::msg::{
-    CORE_RESUME_ALL, CoreEvent, DaemonMsg, EventBody, RecordKind, Reply, TERMINAL_ATTACH, TERMINAL_CLOSE,
-    TERMINAL_LIST, TerminalInfo, TerminalText,
+    CoreEvent, DaemonMsg, EventBody, RecordKind, Reply, TERMINAL_ATTACH, TERMINAL_LIST, TerminalInfo, TerminalText,
 };
 use zookeepr_proto::terminal::{Detached, Located, TerminalFilePut};
-use zookeepr_proto::usage::USAGE_REFRESH;
 use zookeepr_proto::workspace::{PROJECT_LIST, WORKTREE_HIDE, WORKTREE_LIST};
 use zookeepr_proto::worktree::{WORKTREE_BRANCHES, WorktreeCreated, WorktreeRemoved};
 
-use super::clones;
-use super::features::{self, LINK_ENDED};
+use super::features;
 use super::files;
 use super::refusal::{log_refusal, refused};
 use super::{EnvConn, Item, Pending, SetUp, StreamFrame, TAB_UPDATE_IDS, Update};
@@ -27,7 +23,6 @@ use crate::vm::close::StopResult;
 use crate::vm::network_login;
 use crate::vm::palette::completion_answer;
 use crate::vm::server::End;
-use crate::vm::server_state::Linger;
 use crate::vm::tabs::Harness;
 use crate::vm::tabs::Peek;
 use crate::vm::upgrade::{Upgrade, Welcomed};
@@ -84,71 +79,9 @@ impl EnvConn {
         }
     }
 
-    /// The current link is over: every stream and request with it.
-    pub(super) fn end_link(&mut self, now: u64) -> Vec<Update> {
-        let unanswered: Vec<Update> = self
-            .pending
-            .values()
-            .filter_map(|p| match p {
-                Pending::StopReady => Some(Update::Stopped(StopResult::Unconfirmed)),
-                Pending::Stop => Some(Update::Stopped(StopResult::Unreachable)),
-                Pending::QuitCheck => Some(Update::QuitChecked),
-                Pending::PutFile { terminal } => Some(Update::FilePut {
-                    terminal: terminal.clone(),
-                    result: Err(LINK_ENDED.to_owned()),
-                }),
-                Pending::PutPart { terminal } => Some(Update::PartPut {
-                    terminal: terminal.clone(),
-                    result: Err(LINK_ENDED.to_owned()),
-                }),
-                // The new-worktree step holds a Create until this answer.
-                Pending::Branches { project } => Some(Update::BranchesFailed {
-                    project: project.clone(),
-                    message: LINK_ENDED.to_owned(),
-                }),
-                Pending::Setup(call) => Some(Update::Setup {
-                    call: call.clone(),
-                    result: Err(LINK_ENDED.to_owned()),
-                    void: false,
-                }),
-                _ => None,
-            })
-            .collect();
-        self.clones_lost();
-        self.watchdog = None;
-        self.link = None;
-        self.answered = false;
-        self.terminals_listed = false;
-        self.reads_programs = false;
-        self.tab_move = None;
-        self.welcome = None;
-        self.refused_build = None;
-        self.setup = None;
-        self.upgrade = Upgrade::Current;
-        self.held_view = None;
-        self.link_build = None;
-        self.installing = None;
-        self.set_up.asks = false;
-        self.linger = Linger::Untold;
-        self.pending.clear();
-        self.ops.clear();
-        self.streams.clear();
-        self.attaching.clear();
-        self.versions.lost();
-        self.state.lost(now);
-        let mut updates = vec![
-            Update::Lost {
-                freed: self.plan.lost(),
-            },
-            Update::Phase,
-        ];
-        updates.extend(unanswered);
-        updates
-    }
-
     /// The reply to attach `request` of `terminal` came: whether it is the tab's latest attach (which is then no
     /// longer awaited) rather than one superseded by a later attach.
-    fn attach_answered(&mut self, terminal: &str, request: u64) -> bool {
+    pub(super) fn attach_answered(&mut self, terminal: &str, request: u64) -> bool {
         let current = self.attaching.get(terminal) == Some(&request);
         if current {
             self.attaching.remove(terminal);
@@ -227,117 +160,7 @@ impl EnvConn {
             Reply::Op(_) => return Vec::new(),
             Reply::Err(err) => {
                 log_refusal(&pending, &err);
-                return match pending {
-                    Pending::RestartIfIdle => self.guarded_answer(Err(&err)),
-                    // The guard's refusal names the way past it; a core that is stopping is `busy` without one.
-                    Pending::Close { terminal } if err.code == ErrorCode::Busy && err.hint.is_some() => {
-                        vec![Update::CloseRefused(terminal)]
-                    }
-                    Pending::AgentRestart { terminal } if err.code == ErrorCode::Busy && err.hint.is_some() => {
-                        vec![Update::RestartRefused(terminal, err.message)]
-                    }
-                    Pending::ProjectAdd { path, folder: false }
-                        if err.code == ErrorCode::NotARepo && err.detail.is_none() && self.send_add(&path, true) =>
-                    {
-                        Vec::new()
-                    }
-                    Pending::ProjectAdd { path, .. } => vec![Update::ProjectAddFailed {
-                        path,
-                        message: err.message,
-                    }],
-                    Pending::ClonePlan(question) => vec![self.clone_planned(question, Err(err))],
-                    Pending::Clone(asked) => clones::failed(asked, err).into_iter().collect(),
-                    Pending::CloneEnd(asked) => self.clone_end(asked, Err(err)),
-                    Pending::Branches { project } => vec![Update::BranchesFailed {
-                        project,
-                        message: err.message,
-                    }],
-                    Pending::FsComplete { typed, .. } => vec![Update::Completed {
-                        prefix: typed,
-                        paths: Vec::new(),
-                    }],
-                    Pending::Attach { terminal, request } => {
-                        if !self.attach_answered(&terminal, request) {
-                            // A later attach of the tab is on its way: its reply decides.
-                            return Vec::new();
-                        }
-                        self.plan.forget(&terminal);
-                        if err.code == ErrorCode::TerminalNotFound {
-                            // Nothing runs in the tab: its own bar says so, or it attaches again once its terminal is back.
-                            return Vec::new();
-                        }
-                        refused(TERMINAL_ATTACH, &err)
-                    }
-                    Pending::StopReady | Pending::Stop => vec![Update::Stopped(StopResult::Failed(err.message))],
-                    Pending::RestartHere => {
-                        self.moving = false;
-                        refused(CORE_STOP, &err).into_iter().collect()
-                    }
-                    Pending::QuitCheck => vec![Update::QuitChecked],
-                    Pending::TerminalNew { request } | Pending::AgentSpawn { request } => {
-                        vec![Update::TerminalNewFailed {
-                            request,
-                            message: err.message,
-                        }]
-                    }
-                    Pending::WorktreeCreate { branch } => vec![Update::WorktreeCreateFailed {
-                        branch,
-                        message: err.message,
-                    }],
-                    Pending::WorktreeRemove(request) => vec![Update::WorktreeRemoveFailed {
-                        request,
-                        code: err.code,
-                        message: err.message,
-                    }],
-                    Pending::Hide { name, .. } => vec![Update::WorktreeHideFailed {
-                        name,
-                        code: err.code,
-                        message: err.message,
-                    }],
-                    Pending::UndoRemove { name } => vec![Update::UndoFailed {
-                        name,
-                        message: err.message,
-                    }],
-                    Pending::ProjectRemove { name, .. } | Pending::GroupRemove { name, .. } => {
-                        vec![Update::ProjectRemoveFailed {
-                            name,
-                            message: err.message,
-                        }]
-                    }
-                    Pending::Harness(call) => self.harness_answer(call, Err(err.message)),
-                    Pending::Setup(call) => self.setup_answered(id, call, Err(err.message)),
-                    Pending::PutFile { terminal } => {
-                        let result = Err(features::not_put(err));
-                        vec![Update::FilePut { terminal, result }]
-                    }
-                    Pending::PutPart { terminal } => {
-                        let result = Err(features::not_put(err));
-                        vec![Update::PartPut { terminal, result }]
-                    }
-                    Pending::Picture { key } => vec![Update::Picture { key, part: None }],
-                    Pending::Files(ask) => vec![files::answered(ask, Err(err))],
-                    Pending::Locate { terminal, names } => vec![Update::Located {
-                        terminal,
-                        names,
-                        file: None,
-                    }],
-                    Pending::UsageRefresh => {
-                        self.usage.answered(None);
-                        let mut updates = vec![Update::Usage];
-                        updates.extend(refused(USAGE_REFRESH, &err));
-                        updates
-                    }
-                    // The project list waited for this one: the tree shows the projects without their worktrees.
-                    Pending::WorktreeList { project: None } => vec![Update::Projects],
-                    Pending::Close { .. } => refused(TERMINAL_CLOSE, &err),
-                    Pending::AgentRestart { .. } => refused(AGENT_RESTART, &err),
-                    Pending::ClosedTabs => refused(TERMINAL_CLOSED, &err),
-                    Pending::ResumeAll => refused(CORE_RESUME_ALL, &err),
-                    Pending::Linger => self.lingers(Err(&err)),
-                    Pending::Fire(CORE_RESTART) => self.restart_refused(&err),
-                    Pending::Fire(method) => refused(method, &err),
-                    _ => Vec::new(),
-                };
+                return self.failed(id, pending, err);
             }
         };
         match pending {

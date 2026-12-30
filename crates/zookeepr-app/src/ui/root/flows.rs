@@ -4,6 +4,7 @@
 //! (`term.notice`), and `worktree.reveal`. The decisions are `vm/remove.rs`'s.
 
 use gpui::{AnyElement, Context, IntoElement as _, ParentElement as _, Styled as _, Window, div};
+use zookeepr_proto::model::Worktree;
 
 use super::bar::{bar, bar_action, bar_text, sign};
 use super::status::{tab_close_status, tab_harness};
@@ -180,10 +181,11 @@ impl RootView {
     /// [`delete_step`]).
     pub(super) fn send_removal(&mut self, action: Action, env: &str, cx: &mut Context<Self>) {
         let Some(s) = self.session.as_mut() else { return };
-        let selected = s.env().spec.id == env;
-        let Some(conn) = s.envs.iter_mut().find(|e| e.spec.id == env) else {
+        let Some(at) = s.envs.iter().position(|e| e.spec.id == env) else {
             return;
         };
+        let selected = s.selected == at;
+        let conn = &mut s.envs[at];
         let notice = match action {
             // Unconfirmed, the programs and agents in its tabs are read first (`Update::RemovalChecked`).
             Action::RemoveWorktree(RemoveWorktree { checked: false, .. })
@@ -218,9 +220,8 @@ impl RootView {
             | Action::Agents(_)
             | Action::UpdateFirst { .. } => return,
         };
-        if selected {
-            self.notice = Some(notice);
-            cx.notify();
+        if selected || notice.kind != NoticeKind::Progress {
+            self.tell_of(at, notice, cx);
         }
     }
 
@@ -239,9 +240,7 @@ impl RootView {
         cx.notify();
     }
 
-    /// The end of a create or remove from environment `env`. The notice and the dialogs belong to the selected
-    /// environment: a result from another one (its notice was cleared when the user moved away) shows nothing. Without a
-    /// window the notice waits for the next one, and what a dialog would ask or a tab would show is dropped.
+    /// The end of a create or remove from environment `env`, by the rule of `answers.rs`.
     pub(super) fn flow_update(
         &mut self,
         env: usize,
@@ -249,112 +248,124 @@ impl RootView {
         window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) {
-        let selected = self.session.as_ref().is_some_and(|s| s.selected == env);
-        if !selected {
-            // A removal was confirmed: it still goes to its own core when nothing runs there.
-            if let (Update::RemovalChecked(removal), Some(window)) = (update, window) {
-                self.removal_checked(env, removal, window, cx);
-            }
-            return;
+        let selected = self.is_at(env);
+        // Its progress is over.
+        let ends = matches!(
+            update,
+            Update::WorktreeCreated { .. } | Update::WorktreeRemoved { .. } | Update::WorktreeRemoveFailed { .. }
+        );
+        if selected && ends {
+            self.notice = None;
         }
         match update {
-            Update::WorktreeCreated { worktree, created } => {
-                self.notice = None;
-                self.feed_tree(env, cx);
-                let Some(window) = window else { return };
-                self.open_worktree(worktree.id.as_str(), window, cx);
-                // A new worktree opens one focused shell tab (user 2026-12-14); a reused one is only opened.
-                if created {
-                    self.open_tab(Some(worktree.path.as_str()), &[], window, cx);
-                } else {
-                    self.focus_shown(window, cx);
-                }
-            }
+            Update::WorktreeCreated { worktree, created } => self.worktree_came(env, &worktree, created, window, cx),
             Update::WorktreeCreateFailed { branch, message } => {
-                self.notice = Some(remove::create_failed(&branch, &message));
+                self.tell_of(env, remove::create_failed(&branch, &message), cx);
             }
             Update::WorktreeRemoved { request, result } => {
                 let reveals = self.reveals();
-                self.notice = on_removed(&request, &result).map(|notice| Notice {
-                    reveal: notice.reveal.filter(|_| reveals),
-                    ..notice
-                });
+                if let Some(notice) = on_removed(&request, &result) {
+                    let reveal = notice.reveal.clone().filter(|_| reveals);
+                    self.tell_of(env, Notice { reveal, ..notice }, cx);
+                }
             }
             Update::WorktreeRemoveFailed { request, code, message } => {
-                self.notice = None;
                 match on_remove_error(&request, code, &message) {
                     Refusal::Confirm(dialog) => {
-                        if let Some(window) = window {
-                            self.open_dialog(dialog, window, cx);
-                        }
+                        let untold = |why: &str| remove::delete_failed(&request.name, why);
+                        self.ask_at(env, dialog, untold, window, cx);
                     }
-                    Refusal::Notice(notice) => self.notice = Some(notice),
+                    Refusal::Notice(notice) => self.tell_of(env, notice, cx),
                 }
             }
             Update::ProjectRemoveFailed { name, message } => {
-                self.notice = Some(remove::remove_failed(&name, &message));
+                self.tell_of(env, remove::remove_failed(&name, &message), cx)
             }
             Update::OffList { id, name } => {
-                let Some(env) = self.session.as_ref().map(|s| s.envs[env].spec.id.clone()) else {
+                let Some(of) = self.session.as_ref().map(|s| s.envs[env].spec.id.clone()) else {
                     return;
                 };
-                let removed = OffList { env, id, name };
+                let removed = OffList { env: of, id, name };
                 self.removed = Some(removed.clone());
-                self.notice = Some(notice::off_list(removed));
+                self.tell_of(env, notice::off_list(removed), cx);
             }
-            Update::UndoFailed { name, message } => {
-                self.notice = Some(notice::undo_failed(&name, &message));
-            }
-            Update::RemovalChecked(removal) => {
-                if let Some(window) = window {
-                    self.removal_checked(env, removal, window, cx);
-                }
-            }
+            Update::UndoFailed { name, message } => self.tell_of(env, notice::undo_failed(&name, &message), cx),
+            Update::RemovalChecked(removal) => self.removal_checked(env, removal, window, cx),
             Update::WorktreeShown(id) => {
-                self.feed_tree(env, cx);
-                if let Some(window) = window {
-                    self.open_worktree(&id, window, cx);
+                let worktrees = self.session.as_ref().map_or(&[][..], |s| s.envs[env].worktrees());
+                if let Some(worktree) = worktrees.iter().find(|w| w.id.as_str() == id).cloned() {
+                    self.worktree_came(env, &worktree, false, window, cx);
                 }
             }
             Update::WorktreeHideFailed { name, code, message } => {
-                self.notice = Some(on_hide_error(&name, code, &message));
+                self.tell_of(env, on_hide_error(&name, code, &message), cx);
             }
             _ => {}
         }
         cx.notify();
     }
 
+    /// `worktree` of environment `env`, which the user made (`created`) or listed again, is there: it opens where he is, one
+    /// that was made with one focused shell tab (user 2026-12-14). Elsewhere it is what shows when he goes there.
+    fn worktree_came(
+        &mut self,
+        env: usize,
+        worktree: &Worktree,
+        created: bool,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
+        let (selected, path) = (self.is_at(env), worktree.path.as_str());
+        if selected && let Some(window) = window {
+            self.feed_tree(env, cx);
+            self.open_worktree(worktree.id.as_str(), window, cx);
+            if created {
+                self.open_tab(Some(path), &[], window, cx);
+            } else {
+                self.focus_shown(window, cx);
+            }
+            return;
+        }
+        self.shows_next(env, worktree, cx);
+        if created && let Some(s) = self.session.as_mut() {
+            s.envs[env].new_terminal(Some(path), &[], None);
+        }
+        if selected {
+            // The next window shows it.
+            self.feed_tree(env, cx);
+        } else {
+            self.tell_of(env, remove::ready(worktree.display_name()), cx);
+        }
+    }
+
     /// The terminals were read again before "Remove from list" or "Delete worktree" (`removal`): a busy agent or a
-    /// program running in one of the worktree's tabs asks first (only in the selected environment; elsewhere the
-    /// removal is dropped), else the removal is sent now.
-    fn removal_checked(&mut self, env: usize, removal: Action, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((id, selected)) = self
-            .session
-            .as_ref()
-            .map(|s| (s.envs[env].spec.id.clone(), s.selected == env))
-        else {
+    /// program running in one of the worktree's tabs asks first, else the removal is sent now.
+    fn removal_checked(&mut self, env: usize, removal: Action, window: Option<&mut Window>, cx: &mut Context<Self>) {
+        let Some(id) = self.session.as_ref().map(|s| s.envs[env].spec.id.clone()) else {
             return;
         };
-        let (step, checked) = match removal {
+        let (step, checked, (name, failed)) = match removal {
             Action::HideWorktree(request) => (
                 self.stop_step(env, &request.id, |tabs| hide_step(&request, tabs)),
                 Action::HideWorktree(HideWorktree {
                     checked: true,
-                    ..request
+                    ..request.clone()
                 }),
+                (request.name, remove::remove_failed as fn(&str, &str) -> Notice),
             ),
             Action::RemoveWorktree(request) => (
                 self.stop_step(env, &request.id, |tabs| delete_step(&request, tabs)),
                 Action::RemoveWorktree(RemoveWorktree {
                     checked: true,
-                    ..request
+                    ..request.clone()
                 }),
+                (request.name, remove::delete_failed as fn(&str, &str) -> Notice),
             ),
             _ => return,
         };
         match step {
-            Ok(Some(dialog)) if selected => self.open_dialog(dialog, window, cx),
-            Ok(Some(_)) | Err(()) => {}
+            Ok(Some(dialog)) => self.ask_at(env, dialog, |why| failed(&name, why), window, cx),
+            Err(()) => {}
             Ok(None) => self.send_removal(checked, &id, cx),
         }
     }
@@ -382,13 +393,6 @@ impl RootView {
                 self.notice = Some(remove::remove_failed(&name, &not_connected(&env)));
                 cx.notify();
             }
-        }
-    }
-
-    /// The link of a running create or remove ended: no result comes for it.
-    pub(super) fn flows_lost(&mut self) {
-        if self.notice.as_ref().is_some_and(|n| n.kind == NoticeKind::Progress) {
-            self.notice = None;
         }
     }
 

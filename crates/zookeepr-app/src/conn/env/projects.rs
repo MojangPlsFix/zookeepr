@@ -103,7 +103,8 @@ impl EnvConn {
     }
 
     /// `worktree.create` from the palette's new-worktree step: a new `branch` from `from`, or the existing branch
-    /// `existing` (a remote one checks out its tracking branch); UI creates focus (PLAN §Create flow).
+    /// `existing` (a remote one checks out its tracking branch). The app brings it to the front on the answer, where the
+    /// user still is (PLAN §Create flow); the core is not asked to.
     pub fn create_worktree(&mut self, project: &str, branch: &str, from: Option<&str>, existing: bool) -> bool {
         let named = |wanted: bool| wanted.then(|| branch.to_owned());
         let create = WorktreeCreate {
@@ -112,7 +113,6 @@ impl EnvConn {
             branch: named(!existing),
             existing: named(existing),
             from: from.filter(|_| !existing).map(str::to_owned),
-            focus: true,
             ..WorktreeCreate::default()
         };
         let pending = Pending::WorktreeCreate {

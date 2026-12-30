@@ -93,7 +93,7 @@ impl RootView {
                     self.ask_remove(action, key, window, cx);
                 }
             }
-            ProjectsEvent::Reorder(reorder) => self.reorder(reorder),
+            ProjectsEvent::Reorder(reorder) => self.reorder(reorder, cx),
             ProjectsEvent::Folded(keys) => {
                 self.ui.collapsed_projects.clone_from(keys);
                 self.changed(cx);
@@ -143,13 +143,15 @@ impl RootView {
 
     /// `project.update` / `worktree.update {id, order}` to the selected environment; the rows move when its
     /// events arrive (AC-TREE-17).
-    fn reorder(&mut self, reorder: &Reorder) {
+    fn reorder(&mut self, reorder: &Reorder, cx: &mut Context<Self>) {
         let Some(s) = self.session.as_mut() else { return };
-        let conn = &mut s.envs[s.selected];
-        match reorder {
-            Reorder::Project { id, order } => conn.update_project_order(id, *order),
-            Reorder::Worktree { id, order } => conn.update_worktree_order(id, *order),
+        let env = s.selected;
+        let conn = &mut s.envs[env];
+        let (sent, what) = match reorder {
+            Reorder::Project { id, order } => (conn.update_project_order(id, *order), "move the project"),
+            Reorder::Worktree { id, order } => (conn.update_worktree_order(id, *order), "move the worktree"),
         };
+        self.tell_unsent(env, sent, what, cx);
     }
 
     /// `sidebar.focus` (AC-TREE-15): shows the panel when hidden and puts keyboard focus on the current row.
@@ -182,7 +184,7 @@ impl RootView {
             self.meant_worktree(cx)
         };
         if let Some(reorder) = row.and_then(|row| self.projects.read(cx).move_request(&row, down)) {
-            self.reorder(&reorder);
+            self.reorder(&reorder, cx);
         }
     }
 }

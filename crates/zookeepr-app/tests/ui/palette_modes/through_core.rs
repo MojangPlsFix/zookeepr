@@ -109,7 +109,14 @@ fn every_palette_row_runs() {
         assert_eq!(rows.iter().any(|r| r == action.id), handled, "{}", action.id);
     }
     dismiss(&mut app);
-    for id in &rows {
+    // Last what brings another tab to the front, or none, whenever the core answers: the others need this one.
+    let fronts = |id: &String| {
+        ["tab.new", "tab.close", "tab.reopen"]
+            .iter()
+            .any(|of| id.starts_with(of))
+    };
+    let (last, first): (Vec<&String>, Vec<&String>) = rows.iter().partition(|id| fronts(id));
+    for id in first.into_iter().chain(last) {
         assert!(with_root(&mut app, |r, w, cx| r.run_action("palette.open", w, cx)));
         assert!(
             with_root(&mut app, |r, w, cx| r.run_row(id, w, cx)),

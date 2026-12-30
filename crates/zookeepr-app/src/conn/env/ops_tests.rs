@@ -1,6 +1,7 @@
 //! Worktree, project and usage operations over a live connection: replies, `op` progress and refusals.
 
-use zookeepr_proto::agent::AGENT_MARK_UNREAD;
+use zookeepr_proto::agent::{AGENT_MARK_UNREAD, AGENT_RESTART};
+use zookeepr_proto::closed::TERMINAL_CLOSED;
 use zookeepr_proto::picture::{PictureFormat, PictureKey, PicturePart, TERMINAL_PICTURE};
 use zookeepr_proto::terminal::{TERMINAL_PUT_FILE, TERMINAL_PUT_PART};
 use zookeepr_proto::workspace::{PROJECT_REMOVE, PROJECT_UNDO_REMOVE};
@@ -8,6 +9,8 @@ use zookeepr_proto::worktree::WORKTREE_CREATE;
 use zookeepr_proto::worktree::WORKTREE_REMOVE;
 
 use super::*;
+use crate::vm::close::Action;
+use crate::vm::close_others::Beside;
 use crate::vm::notice::NoticeKind;
 use crate::vm::paste::send::Part;
 
@@ -19,7 +22,7 @@ fn worktree_create_ends_on_op_done_or_the_final_reply_once() {
     assert_eq!(req.m, WORKTREE_CREATE);
     assert_eq!(
         req.p,
-        json!({"name": "login-fix", "project": "p_00000001", "focus": true, "branch": "login-fix",
+        json!({"name": "login-fix", "project": "p_00000001", "focus": false, "branch": "login-fix",
                "from": "origin/main"})
     );
     // The op reply starts it; `op.done` ends it; the final reply on the same id is then a duplicate.
@@ -43,7 +46,7 @@ fn worktree_create_ends_on_op_done_or_the_final_reply_once() {
     let req = last_request(&rx);
     assert_eq!(
         req.p,
-        json!({"name": "x", "project": "p_00000001", "focus": true, "existing": "x"})
+        json!({"name": "x", "project": "p_00000001", "focus": false, "existing": "x"})
     );
     c.on_item(link, op(req.id, 8), 5);
     let err = ErrorBody::new(ErrorCode::PathExists, "taken");
@@ -111,8 +114,89 @@ fn worktree_remove_reports_result_and_refusal() {
     assert!(c.remove_worktree(&request));
     let req = last_request(&rx);
     c.on_item(link, op(req.id, 3), 6);
-    c.on_item(link, Item::Ended("gone".into()), 7);
+    let updates = c.on_item(link, Item::Ended("gone".into()), 7);
+    let failed = Update::WorktreeRemoveFailed {
+        request,
+        code: ErrorCode::Internal,
+        message: "the connection ended".into(),
+    };
+    assert_eq!(updates[2..], [failed]);
     assert!(c.ops.is_empty());
+}
+
+/// AC-ERR-05: whatever the user asked for says what became of it, also when the core could not tell what runs, and when the link
+/// ended before the answer; what the app asks on its own says nothing.
+#[test]
+fn no_question_of_the_users_stays_without_an_answer() {
+    type Ask = fn(&mut EnvConn);
+    let hide = || {
+        Action::HideWorktree(crate::vm::remove::HideWorktree {
+            id: "w_1".into(),
+            name: "fix".into(),
+            ..Default::default()
+        })
+    };
+    let asks: [(Ask, &str); 7] = [
+        (|c| assert!(c.check_close("t_1")), "Could not close the tab: "),
+        (
+            |c| {
+                assert!(c.check_close_others(Beside {
+                    kept: "t_1".into(),
+                    worktree: None,
+                    tabs: vec!["t_2".into()],
+                }));
+            },
+            "Could not close the other tabs: ",
+        ),
+        (|c| assert!(c.try_close("t_1")), "Could not close the tab: "),
+        (|c| assert!(c.closed_tabs()), "Could not list the closed tabs: "),
+        (
+            |c| assert!(c.move_to_worktree("t_1", "w_1")),
+            "Could not change the tab: ",
+        ),
+        (
+            |c| assert!(c.restart_agent("t_1", false)),
+            "Could not restart the agent: ",
+        ),
+        (|c| assert!(c.resume_all()), "Could not resume the terminals: "),
+    ];
+    for (ask, text) in asks {
+        for ends in [false, true] {
+            let (mut c, rx, link) = live();
+            let features = &mut c.welcome.as_mut().unwrap().features;
+            features.extend([AGENT_RESTART, TERMINAL_CLOSED].map(str::to_owned));
+            ask(&mut c);
+            let id = last_request(&rx).id;
+            c.core_status();
+            c.peek("t_1");
+            let updates = if ends {
+                c.on_item(link, Item::Ended("gone".into()), 2)
+            } else {
+                let err = ErrorBody::new(ErrorCode::Internal, "gone");
+                c.on_item(
+                    link,
+                    Item::Msg(DaemonMsg::Response(Response {
+                        id,
+                        reply: Reply::Err(err),
+                    })),
+                    2,
+                )
+            };
+            let told: Vec<&str> = updates
+                .iter()
+                .filter_map(|update| match update {
+                    Update::Refused(notice) => Some(notice.text.as_str()),
+                    _ => None,
+                })
+                .collect();
+            let why = if ends { "the connection ended." } else { "gone." };
+            assert_eq!(told, [format!("{text}{why}")]);
+        }
+    }
+    let (mut c, _rx, link) = live();
+    assert!(c.check_removal(&hide()));
+    let updates = c.on_item(link, Item::Ended("gone".into()), 2);
+    assert!(matches!(&updates[2..], [Update::WorktreeHideFailed { name, .. }] if name == "fix"));
 }
 
 #[test]
