@@ -3,7 +3,6 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use zookeepr_app::ui::motion;
 use zookeepr_app::ui::root::RootView;
 use zookeepr_app::ui::theme;
 
@@ -26,7 +25,7 @@ fn open(scenario: &str, size: (f32, f32), slides: bool) -> Driver {
         .backend(Backend::NoGpu)
         .open();
     settle(&mut d);
-    d.cx.update(|cx| motion::set_test_slides(cx, slides));
+    d.slides(slides);
     d
 }
 
@@ -40,10 +39,10 @@ fn run(d: &mut Driver, action: &str) {
 
 /// `action` without motion.
 fn at_once(d: &mut Driver, action: &str) {
-    d.cx.update(|cx| motion::set_test_slides(cx, false));
+    d.slides(false);
     run(d, action);
     d.layout();
-    d.cx.update(|cx| motion::set_test_slides(cx, true));
+    d.slides(true);
 }
 
 /// What one frame shows: the panes' edges, and what stands beside them.
@@ -601,6 +600,31 @@ fn wrapped_once(name: &str, scenario: &'static str, first: Option<&'static str>)
 #[test]
 fn ac_panel_64_a_terminal_is_wrapped_once() {
     wrapped_once("ac_panel_64_a_terminal_is_wrapped_once", "s-files", None);
+}
+
+/// AC-PANEL-64: nor does a bar above the terminal that wraps in the narrower place give its program a size in between.
+#[test]
+fn ac_panel_64_a_bar_that_wraps_gives_no_size_in_between() {
+    case(
+        "ac_panel_64_a_bar_that_wraps_gives_no_size_in_between",
+        Some("AC-PANEL-64"),
+        "s-config-problem",
+        "interact",
+        || {
+            let mut d = open("s-config-problem", (820.0, 700.0), true);
+            for way_of in ["out", "in"] {
+                let mut grids = vec![seen(&mut d).grid];
+                run(&mut d, PANEL);
+                grids.push(seen(&mut d).grid);
+                while after_next(&mut d) {
+                    grids.push(seen(&mut d).grid);
+                }
+                grids.dedup();
+                assert_eq!(grids.len(), 2, "{way_of}: {grids:?}");
+                assert_ne!(grids[0].1, grids[1].1, "{way_of}: the bar wraps with the panel only");
+            }
+        },
+    );
 }
 
 #[test]

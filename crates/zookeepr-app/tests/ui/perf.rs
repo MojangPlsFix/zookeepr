@@ -111,7 +111,7 @@ fn perf_focused_idle_only_the_minute_tick_repaints() {
         || {
             let mut d = Scenario::new("c3-main").backend(Backend::NoGpu).open();
             crate::stat::focus(&mut d);
-            d.cx.update(|cx| zookeepr_app::ui::motion::set_test_slides(cx, true));
+            d.slides(true);
             let run = |d: &mut crate::harness::render::Driver, action: &str| {
                 let root = root_of(d);
                 let ran =

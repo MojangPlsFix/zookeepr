@@ -16,9 +16,7 @@ fn motion_ms(key: &str) -> u64 {
 /// An unfocused c3-main (no spinner timer) with slides on, or off as every other test has them.
 fn open(slides: bool) -> Driver {
     let mut driver = Scenario::new(SCENARIO).backend(Backend::NoGpu).open();
-    driver
-        .cx
-        .update(|cx| zookeepr_app::ui::motion::set_test_slides(cx, slides));
+    driver.slides(slides);
     driver
 }
 
@@ -237,7 +235,7 @@ fn a_row_under_a_closing_dialog_takes_the_click() {
                 .size(640.0, 800.0)
                 .backend(Backend::NoGpu)
                 .open();
-            slid.cx.update(|cx| zookeepr_app::ui::motion::set_test_slides(cx, true));
+            slid.slides(true);
             let root = root_of(&mut slid);
             let selected = |d: &mut Driver| {
                 d.cx.update(|cx| {

@@ -24,25 +24,26 @@ pub fn reduced(cx: &App) -> bool {
     status_vm::reduce_motion(cx.reduce_motion(), config)
 }
 
-/// Set by the UI harness: slides start only in the tests that ask for them, so every other capture right after
-/// an open or a toggle reads the end state.
-struct NoSlides;
+/// Set by the UI harness: whether slides start.
+#[cfg(feature = "ui-test")]
+struct TestSlides(bool);
 
-impl Global for NoSlides {}
+#[cfg(feature = "ui-test")]
+impl Global for TestSlides {}
 
 /// Under the UI harness: whether slides start (they do unless turned off here).
 #[cfg(feature = "ui-test")]
 pub fn set_test_slides(cx: &mut App, on: bool) {
-    if on {
-        cx.remove_global::<NoSlides>();
-    } else {
-        cx.set_global(NoSlides);
-    }
+    cx.set_global(TestSlides(on));
 }
 
 /// Whether something may move on the way to its end now.
 pub fn moves(cx: &App) -> bool {
-    !reduced(cx) && !cx.has_global::<NoSlides>()
+    #[cfg(feature = "ui-test")]
+    if cx.try_global::<TestSlides>().is_some_and(|slides| !slides.0) {
+        return false;
+    }
+    !reduced(cx)
 }
 
 pub struct Slide {

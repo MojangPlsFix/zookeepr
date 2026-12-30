@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use gpui::{Modifiers, MouseButton, PlatformInput, Point, ScrollDelta, ScrollEvent, point, px};
 use zookeepr_app::ui::root::UiZoom;
-use zookeepr_app::ui::{motion, theme};
+use zookeepr_app::ui::theme;
 use zookeepr_app::vm::glide::WHEEL_MS;
 use zookeepr_app::vm::metrics::{TerminalFont, ZoomStep};
 use zookeepr_vt::text::Scrollbar;
@@ -31,7 +31,7 @@ fn history(t: &mut Term) {
 
 pub(super) fn smooth() -> Term {
     let mut t = open();
-    t.driver.cx.update(|cx| motion::set_test_slides(cx, true));
+    t.driver.slides(true);
     history(&mut t);
     t
 }
@@ -123,7 +123,7 @@ fn ac_term_31_a_finger_leaves_the_terminal_between_two_rows() {
         || {
             for scale in [1.0, 1.5] {
                 let mut t = Term::open(scale, SMALL, zookeepr_app::vm::keymap::Keymap::defaults(), false);
-                t.driver.cx.update(|cx| motion::set_test_slides(cx, true));
+                t.driver.slides(true);
                 let blocks: String = (0..60).map(|_| "\x1b[31m█████\x1b[0m\r\n").collect();
                 t.feed(&format!("{}\x1b[?25l", blocks.trim_end()));
                 t.driver.capture();

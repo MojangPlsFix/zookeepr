@@ -158,6 +158,7 @@ impl RootView {
         self.skills = None;
         self.passing = None;
         self.errors.close();
+        self.drop_usage(cx);
         self.drop_edit_modal();
         self.drop_server_dialog();
         self.drop_question();
