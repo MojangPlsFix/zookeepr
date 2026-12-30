@@ -275,6 +275,12 @@ mod tests {
         ] {
             assert_eq!(away(path, links), is, "{path} {links:?}");
         }
+        // As many as Linux follows, and one more.
+        let chain = |links: usize| {
+            let next = |at: &Path| at.file_name()?.to_str()?.parse::<usize>().ok().filter(|at| *at < links);
+            leads_away(root, "0", |at| next(at).map(|at| PathBuf::from((at + 1).to_string())))
+        };
+        assert_eq!((chain(LINKS_MAX), chain(LINKS_MAX + 1)), (false, true));
     }
 
     /// Follows `links` on the way to `path`; `None` when one leads out.
