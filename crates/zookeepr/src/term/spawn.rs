@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::EnvId;
-use zookeepr_proto::variables::{Named, Place, Variables, bad_value, refused};
+use zookeepr_proto::variables::{Named, Place, Variables};
 
 use crate::agent::harness::{folder_var, folders};
 use crate::core::info::VERSION;
@@ -251,29 +251,29 @@ pub fn with_login_path(
 
 /// Puts the user's `variables` for `place` into `base`, in the place of what has their name there. [`env`] still sets and
 /// strips what is zookeepr's. Those that move a harness's folder ([`folders`]) are `kept` instead, if given: a program that
-/// comes back to a conversation needs the ones it had. Returns the ones of them that it set.
+/// comes back to a conversation needs the ones it had, as they were. `home` is the user's ([`Variables::given`]). Returns the ones of them that it set.
 pub fn set_variables(
     base: &mut Vec<(OsString, OsString)>,
     variables: &Variables,
     place: &Place,
     kept: Option<&Named>,
-    os: Os,
+    (home, os): (&str, Os),
 ) -> Named {
     let windows = os == Os::Windows;
     let mut set = |name: &str, value: &str| {
         base.retain(|(key, _)| key.to_str().is_none_or(|key| !os.is(key, name)));
         base.push((name.into(), value.into()));
     };
-    let entries = variables.at(place, windows).into_iter().filter(|entry| !entry.covered);
-    for entry in entries.filter(|entry| refused(entry.name).is_none() && bad_value(entry.value.reveal()).is_none()) {
-        if kept.is_none() || folder_var(entry.name, windows).is_none() {
-            set(entry.name, entry.value.reveal());
+    for (name, value) in variables.given(place, home, windows) {
+        if kept.is_none() || folder_var(name, windows).is_none() {
+            set(name, value.reveal());
         }
     }
     for (name, value) in kept.into_iter().flatten() {
         set(name, value.reveal());
     }
-    kept.cloned().unwrap_or_else(|| folders(variables, place, windows))
+    kept.cloned()
+        .unwrap_or_else(|| folders(variables, place, home, windows))
 }
 
 /// The file `program` runs from in the child environment `env`: a name with a directory part as given, a bare
@@ -594,7 +594,7 @@ mod tests {
 
 #[cfg(test)]
 mod variables_tests {
-    use zookeepr_proto::variables::Secret;
+    use zookeepr_proto::variables::{Secret, refused};
 
     use super::*;
 
@@ -607,19 +607,41 @@ mod variables_tests {
             ("ZOOKEEPR_SOCKET", "/x"),
             ("BAD", "a\0b"),
             ("new", ""),
+            ("CODEX_HOME", "~/codex"),
         ] {
             variables.everywhere.insert(name.to_owned(), Secret::new(value));
         }
         let set = |os: Os| -> Vec<String> {
             let base = [("Editor", "vi"), ("EDITOR", "vim"), ("HOME", "/h")];
             let mut base: Vec<(OsString, OsString)> = base.map(|(name, value)| (name.into(), value.into())).into();
-            set_variables(&mut base, &variables, &Place::default(), None, os);
+            let folders = set_variables(&mut base, &variables, &Place::default(), None, ("/h", os));
+            assert_eq!(
+                folders["CODEX_HOME"].reveal(),
+                "/h/codex",
+                "where its conversations are looked for"
+            );
+            // One from before a `~` was read keeps the folder it made.
+            let kept = Named::from([("CODEX_HOME".to_owned(), Secret::new("~/codex"))]);
+            let again = set_variables(
+                &mut base.clone(),
+                &variables,
+                &Place::default(),
+                Some(&kept),
+                ("/h", os),
+            );
+            assert_eq!(again, kept);
             let all = base.iter();
             all.map(|(name, value)| format!("{}={}", name.to_string_lossy(), value.to_string_lossy()))
                 .collect()
         };
-        assert_eq!(set(Os::Unix), ["Editor=vi", "HOME=/h", "EDITOR=nvim", "new="]);
-        assert_eq!(set(Os::Windows), ["HOME=/h", "EDITOR=nvim", "new="]);
+        assert_eq!(
+            set(Os::Unix),
+            ["Editor=vi", "HOME=/h", "CODEX_HOME=/h/codex", "EDITOR=nvim", "new="]
+        );
+        assert_eq!(
+            set(Os::Windows),
+            ["HOME=/h", "CODEX_HOME=/h/codex", "EDITOR=nvim", "new="]
+        );
     }
 
     /// What a terminal's environment never takes from outside is refused where the user sets it, too.

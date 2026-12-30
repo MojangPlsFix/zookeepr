@@ -111,6 +111,28 @@ impl Variables {
         }
         all
     }
+
+    /// The names and values that a terminal of `place` gets where the user's home is `home`: those in force that may be set,
+    /// a `~` at the start of a value read as that home. The settings and the lists show what was typed.
+    pub fn given(&self, place: &Place, home: &str, windows: bool) -> impl Iterator<Item = (&str, Secret)> {
+        let set = self.at(place, windows).into_iter().filter(|entry| !entry.covered);
+        set.filter(|entry| refused(entry.name).is_none() && bad_value(entry.value.reveal()).is_none())
+            .map(move |entry| (entry.name, expanded(entry.value, home, windows)))
+    }
+}
+
+/// `value` with the home of the user, `home`, for a `~` alone or in front of a slash at its start, as a shell reads it in an
+/// assignment; every other `~` stays, and so does one in quotes.
+fn expanded(value: &Secret, home: &str, windows: bool) -> Secret {
+    let slash = |rest: &str| rest.starts_with('/') || windows && rest.starts_with('\\');
+    match value.reveal().strip_prefix('~') {
+        Some("") => Secret::new(home),
+        Some(rest) if slash(rest) => {
+            let home = home.trim_end_matches(|c| c == '/' || windows && c == '\\');
+            Secret::new(format!("{home}{rest}"))
+        }
+        _ => value.clone(),
+    }
 }
 
 fn folder<'a>(all: &'a BTreeMap<String, Named>, at: Option<&str>, windows: bool) -> Option<&'a Named> {
@@ -217,6 +239,43 @@ mod tests {
             in_force((Some("/P"), Some("\\W")), true),
             ["A=worktree", "C=all", "b=worktree"]
         );
+    }
+
+    #[test]
+    fn a_tilde_at_the_start_is_the_home_as_in_a_shell() {
+        // AC-CONFIG-24
+        let read = |value: &str, home: &str, windows: bool| {
+            let everywhere = Named::from([("A".to_owned(), Secret::new(value))]);
+            let set = Variables {
+                everywhere,
+                ..Variables::default()
+            };
+            let given: Vec<_> = set.given(&Place::default(), home, windows).collect();
+            assert_eq!(set.everywhere["A"].reveal(), value, "what was typed stays");
+            given[0].1.reveal().to_owned()
+        };
+        for (value, want) in [
+            ("~", "/home/u"),
+            ("~/", "/home/u/"),
+            ("~/.claude-work", "/home/u/.claude-work"),
+        ] {
+            assert_eq!(read(value, "/home/u", false), want);
+        }
+        for typed in [
+            "'~/x'", "\"~/x\"", " ~/x", "a:~/b", "/x/~/y", "~name", "~name/x", "~\\x", "~~", "\\~/x", "",
+        ] {
+            assert_eq!(read(typed, "/home/u", false), typed);
+        }
+        assert_eq!(read("~/x", "/", false), "/x");
+        for (value, want) in [
+            ("~", r"C:\Users\u"),
+            (r"~\x", r"C:\Users\u\x"),
+            ("~/x", r"C:\Users\u/x"),
+            ("~u", "~u"),
+        ] {
+            assert_eq!(read(value, r"C:\Users\u", true), want);
+        }
+        assert_eq!(read(r"~\x", r"C:\", true), r"C:\x");
     }
 
     #[test]
