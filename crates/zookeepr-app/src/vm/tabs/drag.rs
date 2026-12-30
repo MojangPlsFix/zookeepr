@@ -55,8 +55,8 @@ impl TabStrip {
     fn places(&self, at: usize) -> std::ops::Range<usize> {
         let pinned = self.tabs.iter().filter(|tab| tab.pinned).count();
         if self.tabs[at].id.starts_with(PENDING_PREFIX) {
-            // The core has no terminal to move yet.
-            at..at + 1
+            // None: the core has no terminal to move yet.
+            0..0
         } else if self.tabs[at].pinned {
             0..pinned
         } else {
