@@ -370,6 +370,21 @@ fn zsh_runs_the_users_prompt_once() {
     assert_eq!(times(), 2);
 }
 
+/// AC-NOTIF-23: zsh says what was typed, as it was, whatever the prompt around it is.
+#[test]
+fn zsh_says_the_command_it_runs() {
+    let Some(path) = Shell::Zsh.path() else {
+        return Shell::Zsh.missing();
+    };
+    let mut rig = Rig::start(Temp::new(), &Options::new(path));
+    rig.first_prompt();
+    for typed in ["KEY='a b' true; true %41", "true käse 日本"] {
+        let out = String::from_utf8_lossy(&rig.run(typed)).into_owned();
+        let (_, said) = out.split_once("\x1b]133;C;cmdline_url=").expect("the command");
+        assert_eq!(percent_decode(said.split_once('\x07').unwrap().0), typed);
+    }
+}
+
 /// AC-SHELL-10, pwsh on Linux (when installed).
 #[test]
 fn pwsh_user_prompt_preserved() {

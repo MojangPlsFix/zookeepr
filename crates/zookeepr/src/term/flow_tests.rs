@@ -309,3 +309,19 @@ fn ended_maps_lost_killed_and_exit_codes() {
     assert_eq!(ended(exit(Some(0), None), true, true), CloseReason::Lost);
     assert_eq!(ended(exit(None, Some(9)), true, false), CloseReason::Lost);
 }
+
+/// A clear waits behind a paint while credit for what came before arrives: it is still one that a resize may meet.
+#[test]
+fn a_clear_behind_a_paint_is_not_over_with_earlier_credit() {
+    let mut flow = live();
+    flow.output(b"first");
+    flow.cleared();
+    assert!(flow.resized(SIZE).is_empty());
+    let paint = flow.painted();
+    assert_eq!(flow.output(b"second"), 0);
+    flow.cleared();
+    flow.credit(5);
+    flow.paint_written(paint);
+    assert!(flow.resized(SIZE).is_empty());
+    assert_eq!(flow.phase(), Phase::Waiting { recovery: false });
+}

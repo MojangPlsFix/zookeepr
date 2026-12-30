@@ -2,6 +2,7 @@
 
 use ghostty_vt_sys::*;
 
+use super::pictures::Stamps;
 use super::{Frame, RenderState, Row};
 use crate::terminal::{Error, Terminal, check};
 use crate::text::Scroll;
@@ -17,7 +18,7 @@ impl RenderState {
         }
         let mut state = RenderState::new()?;
         term.move_viewport(Scroll::Delta(1))?;
-        let read = state.last_row(term, last);
+        let read = state.last_row(term, last, &self.stamps);
         term.move_viewport(Scroll::Delta(-1))?;
         let row = read?;
         Ok(match before {
@@ -30,8 +31,9 @@ impl RenderState {
         })
     }
 
-    /// The last row of what `term` shows, as `frame` is coloured.
-    fn last_row(&mut self, term: &mut Terminal, frame: &Frame) -> Result<Row, Error> {
+    /// The last row of what `term` shows, as `frame` is coloured, with the pictures of `stamps` that begin there, as a view a
+    /// row further up places them.
+    fn last_row(&mut self, term: &mut Terminal, frame: &Frame, stamps: &Stamps) -> Result<Row, Error> {
         // SAFETY: both handles are live and `term` is exclusively borrowed.
         check("ghostty_render_state_update", unsafe {
             ghostty_render_state_update(self.state, term.raw_terminal())
@@ -46,19 +48,31 @@ impl RenderState {
             unsafe { ghostty_render_state_row_iterator_next(self.rows_it) };
         }
         let (cells, placeholders) = self.read_cells(&frame.colors)?;
+        let mut begins = Vec::new();
+        if !stamps.is_empty() {
+            self.at_cells(Some(stamps), &mut begins)?;
+            begins.retain_mut(|picture| {
+                picture.cells[1] += 1;
+                picture.area[1] += 1.0;
+                usize::try_from(picture.cells[1]) == Ok(frame.rows.len())
+            });
+        }
         Ok(Row {
             id: self.row_id(),
             dirty: true,
             cells,
             placeholders,
+            begins,
         })
     }
 
-    /// Puts `row`, the one below the viewport, under the last row of `frame`, with its part of the pictures the text places.
+    /// Puts `row`, the one below the viewport, under the last row of `frame`, with its part of the pictures the text places
+    /// and those that begin there.
     pub fn add_below(&self, frame: &mut Frame, row: Row) {
-        if row.placeholders.is_some() {
+        if row.placeholders.is_some() || !row.begins.is_empty() {
             let mut pictures = frame.pictures.to_vec();
             self.in_text(frame.rows.len(), &row, &mut pictures);
+            pictures.extend_from_slice(&row.begins);
             pictures.sort_by_key(|picture| picture.z);
             frame.pictures = pictures.into();
         }

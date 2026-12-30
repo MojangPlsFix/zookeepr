@@ -54,6 +54,10 @@ pub(super) struct Stamps {
 }
 
 impl Stamps {
+    pub(super) fn is_empty(&self) -> bool {
+        self.images.is_empty()
+    }
+
     pub(super) fn read(&mut self, term: &Terminal) -> Result<(), Error> {
         let generation = term.stamps_generation();
         if generation == self.generation {
@@ -103,8 +107,8 @@ impl RenderState {
             return Ok(Arc::clone(last));
         }
         let mut out = Vec::new();
-        if !self.stamps.images.is_empty() {
-            self.at_cells(&mut out)?;
+        if !self.stamps.is_empty() {
+            self.at_cells(None, &mut out)?;
             for (y, row) in rows.iter().enumerate() {
                 self.in_text(y, row, &mut out);
             }
@@ -117,7 +121,8 @@ impl RenderState {
     }
 
     /// Those placed at a cell, the newest last: it is drawn over the others of its z. libghostty has them in a hash map.
-    fn at_cells(&mut self, out: &mut Vec<Picture>) -> Result<(), Error> {
+    /// `stamps`: those of another state of the same terminal.
+    pub(super) fn at_cells(&mut self, stamps: Option<&Stamps>, out: &mut Vec<Picture>) -> Result<(), Error> {
         let mut found = Vec::new();
         if self.images_it.is_null() {
             // SAFETY: NULL selects the default allocator and the out pointer is valid.
@@ -135,7 +140,7 @@ impl RenderState {
             let kind: GhosttyRenderStateKittyPlacementKind =
                 self.image_get(GhosttyRenderStateImageData_GHOSTTY_RENDER_STATE_IMAGE_DATA_KITTY_KIND)?;
             let id: u32 = self.image_get(GhosttyRenderStateImageData_GHOSTTY_RENDER_STATE_IMAGE_DATA_IMAGE_ID)?;
-            let Some(stamp) = self.stamps.images.get(&id).filter(|_| {
+            let Some(stamp) = stamps.unwrap_or(&self.stamps).images.get(&id).filter(|_| {
                 kind == GhosttyRenderStateKittyPlacementKind_GHOSTTY_RENDER_STATE_KITTY_PLACEMENT_KIND_FIXED
             }) else {
                 continue;

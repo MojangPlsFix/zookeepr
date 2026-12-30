@@ -173,7 +173,7 @@ impl Flow {
     pub fn credit(&mut self, n: u32) -> Vec<Emit> {
         self.uncredited = self.uncredited.saturating_sub(n as usize);
         let out = self.drain();
-        self.cleared &= self.uncredited > 0;
+        self.cleared &= self.uncredited > 0 || !self.backlog.is_empty();
         self.caught_up();
         out
     }

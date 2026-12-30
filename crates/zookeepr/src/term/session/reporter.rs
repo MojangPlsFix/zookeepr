@@ -1,5 +1,6 @@
 //! Turns what a session's VT reports into sink events ([`Sink`]), coalesced and quiet while a replay runs.
 
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
@@ -9,6 +10,7 @@ use zookeepr_proto::notify::Notify;
 use zookeepr_vt::{Hooks, Notification, PromptKind, ReportedCwd, SemanticPrompt};
 
 use super::{Clock, Mark, Sink, VtEvent};
+use crate::files::here::Here;
 use crate::files::path::is_share;
 use crate::term::coalesce::{self, Coalescer, Copy};
 use crate::term::signals::Signals;
@@ -62,7 +64,16 @@ impl Reporter {
                 _ => false,
             };
             if !part {
+                let runs = match &mark {
+                    SemanticPrompt::OutputStart { command } if !command.is_empty() => {
+                        Some(command.clone().into_owned())
+                    }
+                    _ => None,
+                };
                 this.emit(VtEvent::Mark(Mark::from(mark)));
+                if let Some(runs) = runs {
+                    this.signals.runs(&runs);
+                }
             }
         };
         let this = Arc::clone(self);
@@ -114,8 +125,8 @@ impl Reporter {
             return;
         }
         // Any text in a terminal can report a folder, and a new terminal is started in it: for one on a share Windows would
-        // sign in to whatever computer a printed file names. Where the program is, is then asked of the system.
-        if cfg!(windows) && is_share(&cwd.path) {
+        // sign in to whatever computer a printed file names, by a link too. Where the program is, is then asked of the system.
+        if cfg!(windows) && (is_share(&cwd.path) || Here::named(Path::new(&cwd.path)).is_err()) {
             self.lock().cwd = None;
             return;
         }
