@@ -111,7 +111,8 @@ impl RootView {
         if changed && went {
             self.show_tab(active.clone(), window, cx);
         } else if changed {
-            self.put_tab(active.clone(), window, cx);
+            let focus = went || !self.has_his(window, cx);
+            self.put_tab(active.clone(), focus, window, cx);
         }
         let label = self.worktree_label(cx);
         let toggle = !self.squeezed();
@@ -192,11 +193,18 @@ impl RootView {
         {
             self.dismiss_overlays(cx);
         }
-        self.put_tab(id, window, cx);
+        self.put_tab(id, true, window, cx);
+    }
+
+    /// The visible tab `id` has its terminal, or has it again; the keyboard goes there unless he is at something else since.
+    pub(super) fn tab_came(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        let focus = !self.has_his(window, cx);
+        self.put_tab(Some(id), focus, window, cx);
     }
 
     /// Makes `id` the visible tab: its mirror exists before the attach goes out; the attach plan detaches the LRU's overflow.
-    fn put_tab(&mut self, id: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+    /// `focus`: the keyboard goes there.
+    fn put_tab(&mut self, id: Option<String>, focus: bool, window: &mut Window, cx: &mut Context<Self>) {
         let keymap = self.keymap.clone();
         let zoom = self.ui.zoom_state().terminal;
         let font = self.font;
@@ -216,7 +224,8 @@ impl RootView {
         // A mirror whose stream ended (a relaunched program, an exited one shown again) is attached anew: keys
         // typed until that attach paints wait for it, as they do for a new mirror, instead of going nowhere.
         let reattach = attach.filter(|id| !conn.plan.is_attached(id));
-        let freed = conn.show(attach, grid);
+        let mirrors = &s.mirrors;
+        let freed = conn.show(attach, grid, |id| mirrors.waits(id, cx));
         if let Some(id) = reattach {
             s.mirrors.hold(id, cx);
         }
@@ -233,7 +242,7 @@ impl RootView {
             .as_deref()
             .and_then(|id| conn.terminals.iter().find(|t| t.id.as_str() == id))
             .cloned();
-        if self.settings.is_none() {
+        if focus && self.settings.is_none() {
             self.focus_shown(window, cx);
         }
         let worktree = self.projects.read(cx).tree().selected().cloned();
@@ -292,6 +301,7 @@ impl RootView {
         };
         let key = s.pending.open((env, worktree), request, s.active.clone());
         self.select_tab(Some(key), window, cx);
+        self.note_asked(window, cx);
         self.refresh_tabs(window, cx);
         true
     }
@@ -579,6 +589,7 @@ impl RootView {
             .pending
             .open_agent((env, worktree), request, s.active.clone(), replaces);
         self.select_tab(Some(key), window, cx);
+        self.note_asked(window, cx);
         self.refresh_tabs(window, cx);
         true
     }

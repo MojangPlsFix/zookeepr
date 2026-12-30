@@ -226,6 +226,103 @@ fn typed_keys_reach_their_tab_from_another_environment() {
     assert!(text.contains("What you typed into the new tab was not sent"), "{text}");
 }
 
+/// AC-TABS-48: however many tabs begin at once, each runs what was typed into it.
+#[test]
+fn every_tab_that_begins_runs_its_command() {
+    let (mut app, _native, _fake) = two_envs();
+    app.new_tab_and_run("echo one", "one");
+    let here = app.read(|r, cx| r.selected_worktree(cx)).expect("a worktree");
+    let dir = folder(&mut app, &here);
+    let held = Held::new(&mut app);
+    for n in 0..6 {
+        begin(&mut app);
+        run(&mut app, &format!("echo {n} > many-{n}.txt"));
+    }
+    drop(held);
+    for n in 0..6 {
+        assert_eq!(written(&mut app, &dir.join(format!("many-{n}.txt"))), n.to_string());
+    }
+    assert_eq!(told(&mut app), None);
+}
+
+/// Several lines pasted into a tab that is not drawn yet, whose program marks no pasted text, ask over nothing else: he reads that
+/// they were not sent.
+#[test]
+fn lines_pasted_into_a_tab_he_has_left_are_told() {
+    const NOT_SENT: &str = "The lines you pasted into another tab were not sent. Paste them there again.";
+    let (mut app, _native, _fake) = two_envs();
+    app.new_tab_and_run("echo one", "one");
+    app.new_tab_and_run("echo ready; exec cat", "ready");
+    let cat = active(&mut app).expect("a tab");
+    let paste = |app: &mut App| {
+        switch(app, FAKE);
+        let held = Held::new(app);
+        switch(app, "native");
+        assert_eq!(active(app).as_ref(), Some(&cat));
+        app.driver
+            .cx
+            .update(|cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string("a\nb".to_owned())));
+        app.driver.keys("ctrl-shift-v");
+        held
+    };
+    let asks = |app: &mut App| app.read(|r, cx| r.dialog(cx).is_some());
+
+    let held = paste(&mut app);
+    drop(held);
+    app.wait("the question", asks);
+    app.driver.keys("escape");
+
+    let held = paste(&mut app);
+    switch(&mut app, FAKE);
+    drop(held);
+    app.wait("the word from elsewhere", |a| {
+        told(a).is_some_and(|text| text.ends_with(NOT_SENT) && text != NOT_SENT)
+    });
+    assert!(!asks(&mut app));
+
+    let held = paste(&mut app);
+    app.driver.keys("ctrl-shift-p").type_text("wo");
+    drop(held);
+    app.wait("the word over the palette", |a| told(a).as_deref() == Some(NOT_SENT));
+    assert!(!asks(&mut app));
+    app.driver.type_text("r");
+    assert_eq!(typed(&mut app).as_deref(), Some("wor"));
+}
+
+/// He reads that typed keys were lost only where he typed any, and into a tab that would have had them.
+#[test]
+fn only_keys_that_were_typed_for_a_tab_are_told_lost() {
+    let close = |app: &mut App| {
+        let root = app.root.clone();
+        app.driver.cx.update(|cx| root.update(cx, |r, cx| r.detach_window(cx)));
+        told(app)
+    };
+    let (mut app, _native, _fake) = two_envs();
+    app.in_project();
+    let held = Held::new(&mut app);
+    app.driver.keys("ctrl-shift-t");
+    assert!(active(&mut app).is_some_and(|key| key.starts_with(PENDING_PREFIX)));
+    // Of the key that chose it, which it did not get.
+    let keystroke = gpui::Keystroke::parse("enter").expect("a key");
+    app.driver
+        .dispatch(gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }));
+    assert_eq!(close(&mut app), None, "a release alone");
+    drop(held);
+
+    let (mut app, _native, _fake) = two_envs();
+    app.new_tab_and_run("echo one", "one");
+    run(&mut app, "exit 3");
+    let tab = active(&mut app).expect("a tab");
+    app.wait("its end", |a| {
+        a.read(|r, _| r.terminals().iter().any(|t| t.id.as_str() == tab && !t.running))
+    });
+    switch(&mut app, FAKE);
+    let _held = Held::new(&mut app);
+    switch(&mut app, "native");
+    app.driver.type_text("x");
+    assert_eq!(close(&mut app), None, "its program had ended");
+}
+
 /// DECISIONS "An action means what was seen": a worktree that gets ready does not take away what the user writes meanwhile.
 #[test]
 fn a_worktree_that_gets_ready_leaves_a_step_open() {

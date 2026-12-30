@@ -209,6 +209,40 @@ fn a_flood_of_a_server_leaves_the_window_its_turns() {
     });
 }
 
+/// AC-SSH-35: nor has what it sends for a tab no bound while another environment shows, where keys that wait keep the tab attached.
+#[test]
+fn a_flood_behind_another_environment_has_a_bound() {
+    let (mut app, _native, _server) = open(true);
+    app.new_tab_and_run("echo ready", "ready");
+    let tab = shown(&mut app).1.expect("a tab");
+    let stream = app.read(|r, _| r.stream_of(&tab)).expect("attached");
+    let item = |frame: StreamFrame| Item::Stream { stream, frame };
+    let paint = json!({"paint_seq": 1, "cols": 80, "rows": 24, "history_lines": 0, "recovery": false});
+    let paint = StreamFrame::PaintBegin(serde_json::from_value(paint).expect("a paint"));
+    deliver(&mut app, 0, vec![item(paint)]);
+    app.wait("the paint", |a| {
+        a.read(|r, cx| {
+            r.active_tab()
+                .and_then(|id| r.terminal_view(id))
+                .is_some_and(|view| view.read(cx).input_held())
+        })
+    });
+    app.driver.type_text("x");
+    crate::env_switch::switch(&mut app, "native");
+
+    let mib = 1 << 20;
+    let line = "evil\r\n".repeat(mib / 6).into_bytes();
+    let items = (0..96).map(|_| item(StreamFrame::Data(line.clone())));
+    deliver(&mut app, 0, items.collect());
+    let mut most = 0;
+    while app.read(|r, _| r.inbox_pending()) {
+        app.driver.cx.background_executor().tick();
+        most = most.max(app.read(|r, _| r.output_waiting(0)));
+    }
+    assert!(most > 0, "the tab is still attached");
+    assert!(most <= 33 * mib, "{} MiB wait", most / mib);
+}
+
 /// AC-SSH-74: a `--focus` of a server is answered the same whatever the user does, so it cannot tell when he types or
 /// what is open; and it takes the place of nothing of this computer that waits for him to stop.
 #[test]

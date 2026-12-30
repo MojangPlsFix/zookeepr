@@ -289,7 +289,7 @@ fn a_tab_without_a_terminal_is_no_error() {
         let (mut c, rx, link) = live(vec![record("t_00000001", state.clone())]);
         c.on_item(link, core(false, waiting), 1);
         requests(&rx);
-        c.show(Some("t_00000001"), (80, 24));
+        c.show(Some("t_00000001"), (80, 24), |_| false);
         let attach = requests(&rx).pop().expect("an attach");
         assert_eq!(attach.m, TERMINAL_ATTACH);
         let refused = Item::Msg(DaemonMsg::Response(Response {

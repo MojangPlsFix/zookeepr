@@ -184,9 +184,10 @@ impl Mirrors {
         }
     }
 
-    /// The bytes of output the views have not parsed yet.
-    pub fn waiting(&self) -> usize {
-        self.0.values().map(|m| m.port.borrow().waiting()).sum()
+    /// The bytes of output of environment `env` that the views have not parsed yet.
+    pub fn waiting(&self, env: usize) -> usize {
+        let of = self.0.values().filter(|m| m.env == env);
+        of.map(|m| m.port.borrow().waiting()).sum()
     }
 
     /// The end of a batch: the mirrors take the output it brought.
@@ -216,10 +217,15 @@ impl Mirrors {
         self.0.get(id).is_some_and(|m| m.view.read(cx).input_waits())
     }
 
-    /// The environments with a tab that something typed waits to go into.
-    pub fn waiting_envs(&self, cx: &gpui::App) -> Vec<usize> {
-        let waiting = self.0.values().filter(|m| m.view.read(cx).input_waits());
-        waiting.map(|m| m.env).collect()
+    /// The tabs that something typed waits to go into, each with its environment.
+    pub fn all_waiting(&self, cx: &gpui::App) -> impl Iterator<Item = (usize, &str)> {
+        let waiting = self.0.iter().filter(|(_, m)| m.view.read(cx).input_waits());
+        waiting.map(|(id, m)| (m.env, id.as_str()))
+    }
+
+    /// The environment of tab `id`.
+    pub fn env_of(&self, id: &str) -> Option<usize> {
+        self.0.get(id).map(|m| m.env)
     }
 
     /// The link of environment `env` ended: nothing is sent until the next attach, whose paint releases what is typed after the

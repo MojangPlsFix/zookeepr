@@ -302,3 +302,44 @@ fn what_he_does_since_he_asked_stays() {
         assert!(!terminal_focused(&mut repo.app.driver), "{what}");
     }
 }
+
+/// A new tab whose terminal comes, and a closed one that opens again, leave him where he writes, and in the settings.
+#[cfg(unix)]
+#[test]
+fn a_tab_that_comes_leaves_him_where_he_writes() {
+    use crate::answers::told;
+    use crate::begins::Held;
+
+    let mut repo = open();
+    let came = |a: &mut App| a.read(|r, cx| r.tab_ids(cx).iter().all(|id| id.starts_with("t_")));
+    for (what, does) in [PLACES[1], PLACES[3], PLACES[5]] {
+        at_home(&mut repo);
+        let held = Held::new(&mut repo.app);
+        repo.app.driver.keys("ctrl-shift-t").keys("enter");
+        does(&mut repo);
+        drop(held);
+        repo.app.wait(what, came);
+        assert!(!terminal_focused(&mut repo.app.driver), "{what}");
+    }
+    for (n, (what, does)) in [PLACES[1], PLACES[6], PLACES[7]].into_iter().enumerate() {
+        at_home(&mut repo);
+        let here = current(&mut repo.app);
+        let name = format!("left-{n}");
+        close_one_in(&mut repo, &name);
+        repo.app.wait("the project", |a| {
+            worktrees(a).iter().any(|(_, path)| path.ends_with(&name))
+        });
+        let held = Held::new(&mut repo.app);
+        assert!(act(&mut repo.app, "tab.reopen"));
+        does(&mut repo);
+        drop(held);
+        let word = format!("The closed tab is open again in {name}.");
+        repo.app.wait(what, |a| told(a).as_ref() == Some(&word));
+        assert_eq!(current(&mut repo.app), here, "{what}");
+        assert!(!terminal_focused(&mut repo.app.driver), "{what}");
+        assert_eq!(repo.app.read(|r, _| r.settings().is_some()), n == 1, "{what}");
+        assert_eq!(repo.app.read(|r, _| r.palette().is_some()), n == 2, "{what}");
+        repo.app
+            .wait("a tab he had", |a| active(a).is_some_and(|id| id.starts_with("t_")));
+    }
+}
