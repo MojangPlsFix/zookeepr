@@ -128,7 +128,7 @@ pub fn usage_json(layout: &Layout) -> PathBuf {
 fn attach_usage(server: &Server, env: &store::Env, path: PathBuf, claude_root: PathBuf) {
     let (saves, loaded) = crate::usage::open_file(env, &path);
     let file = loaded.and_then(|loaded| {
-        report(&path, &loaded.report);
+        loaded.report.log(&path);
         loaded.value
     });
     server.attach_usage(saves, file, Some(claude_root));
@@ -311,23 +311,13 @@ struct RealStart {
     losses: Vec<Loss>,
 }
 
-fn report(file: &Path, report: &store::LoadReport) {
-    for problem in &report.problems {
-        if report.source == store::Source::Empty {
-            tracing::error!(file = %file.display(), %problem, "state file unusable; starting empty");
-        } else {
-            tracing::warn!(file = %file.display(), %problem, "state file recovered");
-        }
-    }
-}
-
 impl StartIo for RealStart {
     type Bound = Server;
 
     fn read_core(&mut self) -> Result<Option<CoreRecord>, String> {
         let loaded = store::load::<CoreRecord>(&self.env, &self.core_path, &Schema::new(CORE_VERSION))
             .map_err(|err| err.to_string())?;
-        report(&self.core_path, &loaded.report);
+        loaded.report.log(&self.core_path);
         let mut record = loaded.value;
         self.losses = record.as_mut().map(|it| ending::take(&mut it.rest)).unwrap_or_default();
         Ok(record)
@@ -343,7 +333,7 @@ impl StartIo for RealStart {
             ids,
         )
         .map_err(|err| err.to_string())?;
-        report(&self.workspace, &loaded);
+        loaded.log(&self.workspace);
         let home = std::env::var(if self.windows_host { "USERPROFILE" } else { "HOME" });
         service.set_home(home.as_deref().unwrap_or_default());
         self.service = Some(service);
@@ -629,6 +619,7 @@ fn serve() -> i32 {
         files::FILES_PART,
         files::FILES_ICON,
         files::CHANGES_FILE,
+        files::CHANGES_COMPARED,
         zookeepr_proto::closed::TERMINAL_CLOSED,
         zookeepr_proto::since::WHEEL,
         terminal::TERMINAL_LINE_EMPTY,

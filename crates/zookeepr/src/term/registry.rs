@@ -567,13 +567,13 @@ impl Terminals {
             program: resume_watch,
             seen: compress::Seen::default(),
         });
-        let replaced = self.insert(Arc::clone(&entry));
+        // Before the new one is told: a change of the old one is told before that or not at all.
+        if let Some(old) = self.insert(Arc::clone(&entry)) {
+            lock(&old.info).removed = true;
+        }
         let record = report::publish(&*self.host, &entry.id, &lock(&entry.info), &self.facts);
         // A title whose window ended before the listing was left pending by the timer: it follows the record.
         flush_due(&entry, Some(Instant::now()));
-        if let Some(old) = replaced {
-            lock(&old.info).removed = true;
-        }
         Ok(record)
     }
 

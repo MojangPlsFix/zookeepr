@@ -11,6 +11,7 @@ fn report(harness: &str, id: Option<&str>, path: Option<&str>, seq: u64) -> Sess
         session_id: id.map(str::to_owned),
         path: path.map(str::to_owned),
         source: Some("startup".to_owned()),
+        options: None,
         seq,
     }
 }
@@ -229,6 +230,14 @@ fn the_options_are_those_of_the_reporting_process() {
         accept(Some(&held), new, found).unwrap().options
     };
     assert_eq!(options(None, typed("claude", V, None, 2)), held.options);
+    // What another process told of itself is no longer all there is to know.
+    let told = TypedAgent {
+        options: options::told(held.options.clone()),
+        ..held.clone()
+    };
+    let after = accept(Some(&told), typed("claude", V, None, 2), None).unwrap();
+    assert!(options::are_told(&told.options) && !options::are_told(&after.options));
+    assert_eq!(after.options, held.options);
     assert_eq!(
         options(Some(&["--model", "b"]), typed("claude", V, None, 2)),
         ["--model", "b"]

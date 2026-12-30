@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
+use zookeepr_proto::error::ErrorCode;
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::{AgentStatus, TermKind, TermState, TerminalRec, Word};
 use zookeepr_proto::msg::{EventBody, InputRejected, TerminalInfo, TerminalKind};
@@ -373,7 +374,10 @@ impl Sink for Report {
                 }
             })
         };
-        if let Err(err) = &ended {
+        // It may have been closed meanwhile.
+        if let Err(err) = &ended
+            && err.code != ErrorCode::TerminalNotFound
+        {
             tracing::error!(%terminal, error = %err.message, "cannot record the exit");
         }
         self.status(terminal, Event::Exited);

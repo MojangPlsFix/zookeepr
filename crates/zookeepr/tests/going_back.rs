@@ -214,6 +214,81 @@ fn the_released_build_starts_after_a_restart_with_a_line_half_typed() {
     assert_eq!(count(&ok(&inst, &["terminal", "closed"])), 1);
 }
 
+/// AC-CLI-69: this build's core lists all that its own command and app ask for first.
+#[test]
+fn this_core_lists_what_is_asked_of_it() {
+    let inst = Instance::builder().build();
+    inst.start_daemon_direct();
+    let features = TestApp::connect(&inst).welcome["features"].clone();
+    let features: Vec<String> = serde_json::from_value(features).expect("features");
+    let of_params = since::PARAMS.iter().map(|(_, _, feature)| feature);
+    for feature in since::METHODS.iter().map(|(_, feature)| feature).chain(of_params) {
+        assert!(features.iter().any(|listed| listed == feature), "{feature}");
+    }
+}
+
+/// AC-CLI-69: after an update the command is new while the released core runs on. What that one does not know, or would
+/// leave out and call done, is refused with a word on it; what it knows goes on.
+#[test]
+fn a_command_the_released_core_cannot_do_says_so() {
+    let Some(previous) = std::env::var_os("ZOOKEEPR_PREVIOUS_BIN") else {
+        return zookeepr_testkit::skip_without("previous-release", "ZOOKEEPR_PREVIOUS_BIN names no released zookeepr");
+    };
+    let previous = previous.to_str().expect("a UTF-8 path").to_owned();
+    let inst = Instance::builder().build();
+    let dir = inst.path("src/w");
+    std::fs::create_dir_all(&dir).expect("a folder");
+    old(&inst, &previous, &["project", "add", dir.to_str().unwrap(), "--folder"]);
+    let cwd = dir.to_string_lossy().into_owned();
+    let t = old(&inst, &previous, &["terminal", "new", "--cwd", &cwd]);
+    let t = t["id"].as_str().expect("an id");
+    let features = TestApp::connect(&inst).welcome["features"].clone();
+    let features: Vec<String> = serde_json::from_value(features).expect("features");
+    for (args, method, params) in [
+        (&["terminal", "pin", t][..], "terminal.update", json!({"pinned": true})),
+        (&["terminal", "unpin", t], "terminal.update", json!({"pinned": false})),
+        (
+            &["terminal", "rename", t, "--icon", "md-owl"],
+            "terminal.update",
+            json!({"icon": ""}),
+        ),
+        (
+            &["terminal", "move", t, "1", "--worktree", "w"],
+            "terminal.update",
+            json!({"worktree": ""}),
+        ),
+        (
+            &["worktree", "rename", "w", "--color", "teal"],
+            "worktree.rename",
+            json!({"color": ""}),
+        ),
+        (&["agent", "restart", t], "agent.restart", json!({})),
+        (
+            &["project", "clone", "https://zk.invalid/a/b"],
+            "project.clone",
+            json!({}),
+        ),
+    ] {
+        // Once a release has it, this is no older core for it.
+        if since::lacks(&features, method, &params).is_none() {
+            continue;
+        }
+        let error = inst
+            .cli()
+            .args(args.iter().copied())
+            .run()
+            .assert_err("not_available")
+            .clone();
+        assert!(
+            error["message"].as_str().unwrap().contains("older"),
+            "{args:?}: {error}"
+        );
+    }
+    assert_eq!(ok(&inst, &["terminal", "rename", t, "Mine"]), json!({}));
+    assert_eq!(ok(&inst, &["terminal", "list"])[0]["title"], "Mine");
+    old(&inst, &previous, &["core", "stop"]);
+}
+
 /// The methods of this build that the released core does not have and the app never sends: the command line's alone.
 const COMMAND_LINE_ONLY: [&str; 2] = ["terminal.send_key", "terminal.wait"];
 

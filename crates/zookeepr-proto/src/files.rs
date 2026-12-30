@@ -23,6 +23,8 @@ pub const CHANGES_LIST: &str = "changes.list";
 pub const CHANGES_DIFF: &str = "changes.diff";
 /// `changes.bases` [`ChangesBases`] → [`Bases`]: what the worktree can be compared with.
 pub const CHANGES_BASES: &str = "changes.bases";
+/// The `welcome.features` entry of a daemon that takes [`ChangesBases::against`]; an older one leaves it out in silence.
+pub const CHANGES_COMPARED: &str = "changes.bases.against";
 /// `changes.stage` [`ChangesStage`] → `{}`: into the index or out of it. No file on disk changes.
 pub const CHANGES_STAGE: &str = "changes.stage";
 

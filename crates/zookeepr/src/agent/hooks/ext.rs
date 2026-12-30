@@ -17,7 +17,7 @@ pub const FILE: &str = "zookeepr-session.ts";
 pub const HOOKS_DIR: &str = "hooks";
 pub const HOOKS_FILE: &str = "zookeepr-session.json";
 /// Bumped whenever the asset changes in a way a reader of an installed copy should notice.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 const EXTENSION: &str = include_str!("../../../assets/hooks/zookeepr-session.ts");
 const TUI_PLUGIN: &str = include_str!("../../../assets/hooks/zookeepr-session.tui.js");
 
@@ -84,7 +84,7 @@ mod tests {
     fn each_harness_gets_its_own_copy() {
         let ours = text(&Harness::Test.mark());
         assert!(ours.contains("const HARNESS = \"zk-test-harness\";"));
-        assert!(ours.contains("// ZOOKEEPR_INTEGRATION=zk-test-harness\n// ZOOKEEPR_INTEGRATION_VERSION=1\n"));
+        assert!(ours.contains("// ZOOKEEPR_INTEGRATION=zk-test-harness\n// ZOOKEEPR_INTEGRATION_VERSION=2\n"));
         assert!(!ours.contains("@HARNESS@") && !ours.contains("@VERSION@"));
         assert!(is_ours(&ours));
         assert!(!is_ours("export default function (pi) {}\n// ZOOKEEPR_INTEGRATION=x"));
