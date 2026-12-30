@@ -58,9 +58,13 @@ if [[ -o interactive ]]; then
         if [[ $PS1 != $'%{\e]133;A\a%}'* ]]; then
             PS1=$'%{\e]133;A\a%}'$PS1$'%{\e]133;B\a%}'
         fi
-        # A right prompt is part of the prompt, not of what is typed at it.
-        if [[ -n $RPROMPT && $RPROMPT != $'%{\e]133;P;k=r\a%}'* ]]; then
-            RPROMPT=$'%{\e]133;P;k=r\a%}'$RPROMPT$'%{\e]133;B\a%}'
+        # A right prompt is part of the prompt, not of what is typed at it. Behind a prompt of several rows it goes on with
+        # the one above: marked as a prompt of its own it would cut off the rows before the last.
+        if [[ -n $RPROMPT ]]; then
+            local kind=r
+            [[ ${(%)PS1} == *$'\n'* ]] && kind=c
+            RPROMPT=${RPROMPT#$'%{\e]133;P;k='[rc]$'\a%}'}
+            RPROMPT=$'%{\e]133;P;k='$kind$'\a%}'${RPROMPT%$'%{\e]133;B\a%}'}$'%{\e]133;B\a%}'
         fi
         return $code
     }

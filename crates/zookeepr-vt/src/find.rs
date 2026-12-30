@@ -12,7 +12,7 @@
 //! libghostty would read the hidden main screen's scrollback with it, and misses a match that ends in the first cell.
 
 use crate::terminal::{Error, Terminal, check};
-use crate::text::optional;
+use crate::text::{Pos, Scroll, optional};
 use ghostty_vt_sys::*;
 use std::ptr;
 
@@ -37,7 +37,7 @@ pub struct Found {
     pub selected: Option<usize>,
     /// Whether the scrollback was read to its top.
     pub complete: bool,
-    /// The matches in the viewport, from its top.
+    /// The matches in the viewport, from its top, and in the row below it where that was asked for.
     pub matches: Vec<Match>,
     /// The match stepped to, when the viewport shows it.
     pub current: Option<Match>,
@@ -62,6 +62,8 @@ pub(crate) struct Finder {
     raw: GhosttySearch,
     /// The terminal changed since the search was last fed.
     pub(crate) stale: bool,
+    /// The matches were read with the row below the viewport.
+    below: bool,
     /// Selections read from the search, kept for their allocation. Their references are dead between calls.
     buffer: Vec<GhosttySelection>,
     found: Found,
@@ -83,6 +85,7 @@ impl Finder {
         let finder = Finder {
             raw,
             stale: true,
+            below: false,
             buffer: Vec::new(),
             found: Found::default(),
             needle: String::new(),
@@ -270,17 +273,26 @@ impl Terminal {
 
     /// What was found, with the matches in the viewport as it is now; `None` without a search.
     pub fn found(&mut self) -> Result<Option<&Found>, Error> {
+        self.found_in_view(false)
+    }
+
+    /// [`Terminal::found`] for a view that shows a part of the row `below` the viewport too.
+    pub fn found_in_view(&mut self, below: bool) -> Result<Option<&Found>, Error> {
         let (_, rows) = self.size()?;
         let Some(mut finder) = self.finder.take() else {
             return Ok(None);
         };
+        finder.stale |= finder.below != below;
+        finder.below = below;
         let read = self.refresh(&mut finder, rows);
         let finder = self.finder.insert(finder);
         read.map(|()| Some(&finder.found))
     }
 
-    fn refresh(&self, finder: &mut Finder, rows: u16) -> Result<(), Error> {
+    fn refresh(&mut self, finder: &mut Finder, rows: u16) -> Result<(), Error> {
         let alternate = self.shows_alternate()?;
+        let below = finder.below && !self.scrollbar()?.at_bottom();
+        let rows = rows.saturating_add(u16::from(below));
         if finder.stale {
             finder.feed()?;
             if !alternate {
@@ -295,6 +307,18 @@ impl Terminal {
             finder.found.matches.clear();
             finder.found.matches.extend(finder.buffer.iter().filter_map(shown));
             finder.found.current = finder.selected()?.as_ref().and_then(shown);
+            if below && self.page(rows - 2)? != self.page(rows - 1)? {
+                // The search reads the pages of the viewport alone: what begins in the row below is on the next one.
+                self.move_viewport(Scroll::Delta(1))?;
+                let read = finder.feed().and_then(|()| finder.read_viewport());
+                self.move_viewport(Scroll::Delta(-1))?;
+                read?;
+                let begins = |sel: &GhosttySelection| self.in_viewport(sel, rows).filter(|m| m.start.1 == rows - 1);
+                let there = finder.found.matches.iter().any(|m| m.start.1 == rows - 1);
+                if !there {
+                    finder.found.matches.extend(finder.buffer.iter().filter_map(begins));
+                }
+            }
             finder.stale = false;
         }
         if !alternate {
@@ -309,6 +333,13 @@ impl Terminal {
         finder.found.current = finder.on_alternate;
         finder.found.complete = true;
         Ok(())
+    }
+
+    /// The page that row `y` from the viewport's top is on, to be compared before the terminal changes.
+    fn page(&self, y: u16) -> Result<usize, Error> {
+        let top = self.scrollbar()?.offset;
+        let row = u32::try_from(top.saturating_add(u64::from(y))).unwrap_or(u32::MAX);
+        Ok(self.grid_ref(Pos::screen(0, row))?.node as usize)
     }
 
     /// Whether a full-screen program has the screen.

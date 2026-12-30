@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 
 use zookeepr::env::shell_integration;
 use zookeepr::term::spawn::{self, Os, Program, ShellFacts};
+use zookeepr_vt::{Hooks, Terminal};
 
 #[path = "shell_integration/rig.rs"]
 mod rig;
@@ -274,6 +275,56 @@ fn fish_user_prompt_preserved() {
     let dirs = format!("{}:/zk-a:/zk-b", rig.temp.shell_dir().display());
     let out = rig.run_until("echo DIRS=$XDG_DATA_DIRS", &format!("DIRS={dirs}"));
     assert!(count(&out, &format!("DIRS={dirs}")) >= 1);
+}
+
+/// AC-VT-35: a right prompt stands in the last row of the prompt and begins none, whether the prompt has one row or two: what is
+/// kept of a cleared terminal is all of it.
+#[test]
+fn a_right_prompt_begins_no_prompt() {
+    for (shell, file, one, two) in [
+        (
+            Shell::Zsh,
+            ".zshrc",
+            "PROMPT='TOP> '\nRPROMPT=RIGHT\n",
+            "PROMPT=$'TOP%1(j.jobs.)\\n> '\nRPROMPT=RIGHT\n",
+        ),
+        (
+            Shell::Fish,
+            ".config/fish/config.fish",
+            "function fish_prompt; echo -n 'TOP> '; end\nfunction fish_right_prompt; echo -n RIGHT; end\n",
+            "function fish_prompt; echo TOP; echo -n '> '; end\nfunction fish_right_prompt; echo -n RIGHT; end\n",
+        ),
+    ] {
+        let Some(path) = shell.path() else {
+            shell.missing();
+            continue;
+        };
+        for config in [one, two] {
+            let temp = Temp::new();
+            temp.write_home(file, config);
+            let mut rig = Rig::start(temp, &Options::new(path.clone()));
+            rig.first_prompt();
+            rig.run("true");
+            let screen = |bytes: &[u8]| {
+                let mut vt = Terminal::new(SIZE.cols, SIZE.rows, Hooks::new()).unwrap();
+                vt.write(bytes);
+                vt
+            };
+            rig.input.send(b"echo typed".to_vec()).unwrap();
+            let bytes = rig.step_from(0, "the text at the prompt", |bytes| {
+                let text = screen(bytes).read_text(1).unwrap();
+                text.contains("echo typed") && text.ends_with("RIGHT")
+            });
+            let vt = screen(&bytes);
+            let top = vt.prompt_top().unwrap().expect("the cursor stands in the prompt");
+            let prompt = vt.text_from(top as usize).unwrap();
+            assert!(
+                prompt.starts_with("TOP") && prompt.contains("RIGHT"),
+                "{shell:?}:\n{prompt}"
+            );
+            assert_eq!(prompt.matches("TOP").count(), 1, "{shell:?}:\n{prompt}");
+        }
+    }
 }
 
 /// AC-SHELL-10, pwsh on Linux (when installed).

@@ -3,10 +3,13 @@
 use std::time::Duration;
 
 use gpui::{Modifiers, MouseButton, PlatformInput, Point, ScrollDelta, ScrollEvent, point, px};
+use zookeepr_app::ui::root::UiZoom;
 use zookeepr_app::ui::{motion, theme};
 use zookeepr_app::vm::glide::WHEEL_MS;
+use zookeepr_app::vm::metrics::{TerminalFont, ZoomStep};
 use zookeepr_vt::text::Scrollbar;
 
+use super::links::{HINT, PLAIN, hover, tells};
 use super::{SMALL, Term, is, open, rgb};
 use crate::harness::case;
 
@@ -26,7 +29,7 @@ fn history(t: &mut Term) {
     t.driver.capture();
 }
 
-fn smooth() -> Term {
+pub(super) fn smooth() -> Term {
     let mut t = open();
     t.driver.cx.update(|cx| motion::set_test_slides(cx, true));
     history(&mut t);
@@ -34,7 +37,7 @@ fn smooth() -> Term {
 }
 
 /// The display's next frame, `ms` later.
-fn frame(t: &mut Term, ms: u64) {
+pub(super) fn frame(t: &mut Term, ms: u64) {
     t.driver.advance(Duration::from_millis(ms));
     t.driver
         .cx
@@ -43,7 +46,7 @@ fn frame(t: &mut Term, ms: u64) {
     t.driver.capture();
 }
 
-fn finger(t: &mut Term, down: f32) {
+pub(super) fn finger(t: &mut Term, down: f32) {
     let position = t.at(2, 2);
     t.dispatch(PlatformInput::Scroll(ScrollEvent {
         position,
@@ -267,4 +270,123 @@ fn ac_term_29_a_button_goes_to_the_newest_line() {
             assert_eq!(t.take_sent(), [b"a".to_vec()]);
         },
     );
+}
+
+/// The cut row at the bottom is a row as the others: a press there selects in it, and the view stays.
+#[test]
+fn a_press_in_the_cut_bottom_row_stays_there() {
+    let mut t = smooth();
+    finger(&mut t, 40.0 + 5.0);
+    let stood = stands(&mut t);
+    let rows = usize::from(t.update(|v, _| v.grid().1));
+    // The row the bottom edge cuts, 2 px above that.
+    let (origin, (width, cell)) = t.geometry();
+    let cut = t.update(|v, _| v.cut());
+    let at = origin + point(px(width * 1.5), px(cell * rows as f32 + cut - 2.0));
+    assert!(cut > 4.0, "{cut}");
+    let last = bar(&mut t).offset + rows as u64;
+    for (clicks, want) in [(2, Some("line".to_owned())), (1, Some("i".to_owned()))] {
+        t.press(MouseButton::Left, at, clicks, Modifiers::default());
+        t.drag(MouseButton::Left, at + point(px(1.0), px(0.0)));
+        assert!(near(stands(&mut t), stood), "{clicks} clicks moved the view");
+        if clicks == 1 {
+            t.drag(MouseButton::Left, at + point(px(width * 4.0), px(0.0)));
+            let text = t.update(|v, _| v.selection_text().expect("selection")).expect("cells");
+            assert!(
+                format!("line {last}").contains(&text) && text.starts_with(&*want.unwrap()),
+                "{text}"
+            );
+        } else {
+            assert_eq!(t.update(|v, _| v.selection_text().expect("selection")), want);
+        }
+        t.release(MouseButton::Left, at, clicks);
+    }
+}
+
+/// While a program holds its frame (synchronized output) the picture stands still, also between two rows, and a press finds what
+/// is seen; what was scrolled meanwhile shows when the hold ends.
+#[test]
+fn a_held_frame_stands_still_while_the_view_scrolls() {
+    let mut t = smooth();
+    finger(&mut t, 45.0);
+    let before = t.driver.capture();
+    let (seen, stood) = (t.at(6, 3), stands(&mut t));
+    let word = |t: &mut Term| {
+        t.press(MouseButton::Left, seen, 2, Modifiers::default());
+        t.release(MouseButton::Left, seen, 2);
+        t.update(|v, _| v.selection_text().expect("selection"))
+    };
+    let under = word(&mut t).expect("a word");
+    t.update(|v, cx| v.deselect(cx));
+    t.feed("\x1b[?2026h");
+    for by in [3.0, 9.0, 40.0] {
+        finger(&mut t, by);
+        let held = t.driver.capture();
+        if held.backend.has_pixels() {
+            // The text; the thumb may move.
+            let (width, height) = (held.pixels().width() - 20, held.pixels().height() - 40);
+            for (x, y) in (0..width).step_by(3).flat_map(|x| (0..height).map(move |y| (x, y))) {
+                assert_eq!(held.pixel(x, y), before.pixel(x, y), "({x}, {y}) after {by} px");
+            }
+        }
+    }
+    assert_eq!(word(&mut t).as_deref(), Some(&*under));
+    t.feed("\x1b[?2026l");
+    t.driver.capture();
+    assert!(near(stands(&mut t), stood - 52.0));
+    assert_ne!(word(&mut t), Some(under));
+}
+
+/// Other rows of another height: a part of one of the old ones is no measure for them, and the grid stays full.
+#[test]
+fn a_zoom_leaves_no_gap_in_a_view_between_two_rows() {
+    let mut t = smooth();
+    let (_, (_, cell)) = t.geometry();
+    finger(&mut t, cell * 30.0 - 16.0);
+    assert!(near(t.update(|v, _| v.cut()), 16.0));
+    t.update(|v, cx| v.set_font(TerminalFont::DEFAULT, ZoomStep::MIN, cx));
+    t.driver.capture();
+    let (cut, (_, (_, cell))) = (t.update(|v, _| v.cut()), t.geometry());
+    assert!(cell < 16.0 && cut < cell, "{cut} of {cell}");
+}
+
+/// AC-TERM-15: an address the edge of the grid cuts is not all to be seen, neither at the top nor under the button to the
+/// newest line at any zoom of the app.
+#[test]
+fn ac_term_15_an_address_that_is_cut_tells_itself() {
+    let mut t = smooth();
+    t.feed("\x1b[2J\x1b[3J\x1b[H");
+    let cols = usize::from(t.update(|v, _| v.grid().0));
+    let rows = usize::from(t.update(|v, _| v.grid().1));
+    let head = "https://evil.example/?";
+    let url = format!("{head}{}=https://good.example/login", "x".repeat(cols - head.len() - 1));
+    t.feed(&format!("{url}\r\n{}", "\r\n".repeat(rows + 5)));
+    t.update(|v, cx| v.scroll_step(zookeepr_app::vm::scroll_step::ScrollStep::Top, cx));
+    t.driver.capture();
+    hover(&mut t, (3, 1), PLAIN);
+    assert!(tells(&mut t, HINT) && !tells(&mut t, head), "all of it shows");
+    let (_, (_, cell)) = t.geometry();
+    finger(&mut t, -(cell - 1.0));
+    assert_eq!(bar(&mut t).offset, 0, "its first row shows by 1 px");
+    hover(&mut t, (30, 4), PLAIN);
+    hover(&mut t, (3, 1), PLAIN);
+    assert!(tells(&mut t, head));
+
+    // The button to the newest line grows with the zoom of the app.
+    let mut t = smooth();
+    let lines: Vec<String> = (0..30).map(|n| format!("https://a.example/{n}")).collect();
+    t.feed(&lines.join("\r\n"));
+    t.update(|v, cx| v.scroll_step(zookeepr_app::vm::scroll_step::ScrollStep::PageUp, cx));
+    for zoom in [ZoomStep::DEFAULT, ZoomStep::MAX] {
+        t.driver.cx.update(|cx| cx.set_global(UiZoom(zoom)));
+        t.update(|_, cx| cx.notify());
+        let button = t.driver.capture().id("term.newest").expect("the button").bounds;
+        for row in 1..rows {
+            hover(&mut t, (30, row), PLAIN);
+            hover(&mut t, (3, row), PLAIN);
+            let (at, (_, (_, cell))) = (t.at(3, row), t.geometry());
+            let under = f32::from(at.y) + cell / 2.0 > button.y + 0.5;
+            assert_eq!(tells(&mut t, "https://a.example/"), under, "row {row} at {zoom:?}");
+        }
+    }
 }

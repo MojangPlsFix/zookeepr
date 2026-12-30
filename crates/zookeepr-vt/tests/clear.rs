@@ -1,7 +1,7 @@
 //! Taking away the history and what stands above the prompt (`Terminal::clearing`), and which rows are one command's
 //! output (`Terminal::output_rows`).
 
-use zookeepr_vt::text::Scroll;
+use zookeepr_vt::text::{Gesture, Pos, Scroll};
 use zookeepr_vt::{Hooks, Keep, Terminal};
 
 const PROMPT: &str = "\x1b]133;A\x1b\\$ \x1b]133;B\x1b\\";
@@ -64,6 +64,21 @@ fn a_program_that_runs_keeps_the_line_it_is_writing() {
     assert_eq!(cleared(&mut t, Keep::Prompt), ("a\nb".to_owned(), (1, 0), 0));
 }
 
+/// AC-VT-35: what cmd reads goes to the top from the row it begins in, with all of its rows.
+#[test]
+fn a_console_that_draws_the_line_again_keeps_all_of_it() {
+    for (typed, left, cursor, height) in [
+        ("", "$", (2, 0), 1),
+        ("dir", "$ dir", (5, 0), 1),
+        ("copy one.txt two.txt", "$ copy one.txt two.txt", (2, 1), 2),
+        ("copy one.txt two.txt\x1b[A", "$ copy one.txt two.txt", (2, 0), 2),
+    ] {
+        let mut t = terminal(&format!("{}{PROMPT}{typed}", lines(20)));
+        assert_eq!(cleared(&mut t, Keep::Typed), (left.to_owned(), cursor, 0), "{typed:?}");
+        assert_eq!(t.typed_height().unwrap(), height, "{typed:?}");
+    }
+}
+
 /// AC-VT-35: ConPTY keeps the row of its cursor alone.
 #[test]
 fn a_console_keeps_the_row_of_the_cursor() {
@@ -96,6 +111,24 @@ fn a_screen_that_cannot_be_moved_loses_its_history_only() {
     cleared(&mut t, Keep::Prompt);
     t.write(b"y");
     assert!(t.read_text(1).unwrap().ends_with("xy"));
+}
+
+/// AC-VT-35: what is selected goes with the text it was, and moves with the prompt's.
+#[test]
+fn a_selection_above_the_prompt_goes_with_it() {
+    let select = |t: &mut Terminal, first: u32, last: u32| {
+        let (first, last) = (Pos::active(0, first), Pos::active(19, last));
+        assert!(t.select(Gesture::Cell, first, last, false).unwrap());
+    };
+    let mut t = terminal(&format!("{}{PROMPT}ls", lines(20)));
+    select(&mut t, 1, 3);
+    cleared(&mut t, Keep::Prompt);
+    assert_eq!(t.selection_format_alloc().unwrap(), None);
+
+    let mut t = terminal(&format!("{}{PROMPT}ls", lines(20)));
+    select(&mut t, 5, 5);
+    cleared(&mut t, Keep::Prompt);
+    assert_eq!(t.selection_format_alloc().unwrap().as_deref(), Some("$ ls"));
 }
 
 /// AC-VT-35

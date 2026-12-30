@@ -18,6 +18,7 @@ mod terminal;
 pub mod text;
 mod wraps;
 
+pub use anchor::Place;
 pub use callbacks::{
     CLIPBOARD_MAX, Hooks, Notification, OscTerminator, ProgramStatus, PromptKind, ReportedCwd, SemanticPrompt,
     StatusKind, StatusState, UNKNOWN_OSC_MAX_PAYLOAD, UnknownOsc,

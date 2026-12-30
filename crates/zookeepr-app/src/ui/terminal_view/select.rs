@@ -4,15 +4,24 @@
 use gpui::Context;
 use zookeepr_vt::{
     Error,
-    text::{Gesture, Pos},
+    text::{Gesture, Pos, Selection},
 };
 
 use super::{TerminalEvent, TerminalView, report};
 use crate::ui::{clipboard, window::AppConfig};
 use crate::vm::{file_links, links};
 
-/// The first and the last cell of a selected unit, as screen cells.
+/// The first and the last cell of a selected unit, as screen cells: good until the terminal takes output, which may drop rows
+/// of the history. What is kept of it is the terminal's selection.
 pub(super) type Unit = ((u16, u32), (u16, u32));
+
+/// The marks of commands (OSC 133) that came.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Marks {
+    came: bool,
+    /// While an agent had the terminal, which marks its own messages so: they stand there after it too.
+    agents: bool,
+}
 
 impl TerminalView {
     /// What the `clicks`-th press on screen cell `at` takes whole; `None`: the word or the line, as the terminal knows them.
@@ -37,12 +46,22 @@ impl TerminalView {
         Ok(ends.map(|(first, last)| ((first.x, first.y), (last.x, last.y))))
     }
 
-    /// An agent marks its own messages like prompts: there it is the line.
+    /// Looks for marks in output that the mirror takes.
+    pub(super) fn note_marks(&mut self, output: &[u8]) {
+        let agents = !self.marks.agents && self.target().harness.is_some();
+        if (agents || !self.marks.came) && has_marks(output) {
+            self.marks.came = true;
+            self.marks.agents |= agents;
+        }
+    }
+
+    /// An agent marks its own messages like prompts: there it is the line, and behind it where the shell marks nothing.
     fn output_at(&self, row: u32) -> Result<Option<Unit>, Error> {
-        if self.target().harness.is_some() {
+        let target = self.target();
+        if target.harness.is_some() || self.marks.agents && !target.marks {
             return Ok(None);
         }
-        let rows = self.term.output_rows(row, self.marks)?;
+        let rows = self.term.output_rows(row, self.marks.came)?;
         Ok(rows.map(|(first, last)| ((0, first), (self.grid.0 - 1, last))))
     }
 
@@ -113,7 +132,7 @@ impl TerminalView {
 }
 
 /// Whether a shell marks its commands in `bytes` (OSC 133).
-pub(super) fn has_marks(bytes: &[u8]) -> bool {
+fn has_marks(bytes: &[u8]) -> bool {
     let mut rest = bytes;
     while let Some(at) = rest.iter().position(|byte| *byte == 0x1b) {
         rest = &rest[at + 1..];
@@ -124,8 +143,8 @@ pub(super) fn has_marks(bytes: &[u8]) -> bool {
     false
 }
 
-/// Whether `at` is in `unit`, from left to right and from top to bottom.
-pub(super) fn holds(unit: Unit, at: (u16, u32)) -> bool {
+/// Whether `at` is in `selected`, from left to right and from top to bottom.
+pub(super) fn holds(selected: &Selection, at: (u16, u32)) -> bool {
     let place = |(x, y): (u16, u32)| (y, x);
-    (place(unit.0)..=place(unit.1)).contains(&place(at))
+    (place(selected.start)..=place(selected.end)).contains(&place(at))
 }

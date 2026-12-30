@@ -3777,14 +3777,16 @@ He picked these from pictures; what is not marked is by the agent. Amends D28 (b
   the 600 of the app is for its own text.
 - **Clear everything** **[user]**: `Ctrl+Shift+L`, as `Ctrl+L` clears in a shell, and in the palette. The core does it, so that every window and the next start show the same. The prompt with what is typed there stays, as nobody
   draws it again. An agent draws its screen by its own memory of it, so there only the history goes. On Windows the console keeps a screen of its own that is cleared too, down to the
-  row of the cursor. Not in the CLI: only the user deletes what a terminal shows, and `clear` does it from within.
+  row of the cursor. PowerShell and cmd draw their line at a row they remember, so at their prompt they draw it anew at the top: PowerShell when it gets `F24`, a key no keyboard has, which the shell integration binds; cmd when the
+  console is as high as its line for a moment. Another program that has the console read a line (`Read-Host`, `set /p`) goes on where that line was until its end. Not in the CLI: only the user deletes what a terminal shows, and `clear` does it from within.
 - **A button to the newest line** **[user]**, there only while that is out of sight. **The thumb can be dragged** **[user]**: at rest nothing changed (3 px, only while scrolled back), under the pointer it is the thumb of
   the app's other scrollbars, in the padding, so it takes no cell from a program.
 - **Scrolling is smooth** **[user]**: 120 ms for a turn of the wheel, the finger's own way on a touchpad, off with `Reduce motion`. Frames are drawn only while it moves. A program that takes the wheel still gets
-  lines; the protocol has nothing finer.
+  lines; the protocol has nothing finer. While a program holds its frame the picture stands still, and shows where the view went when the hold ends. A zoom goes to whole rows.
 - **Selected text is copied at once**: a switch, off **[user]**, `[terminal] copy_on_select`, on the settings page as `Copy when selecting`.
 - **A double click takes the whole path or address, three clicks a command's whole output** **[user]**. The number of a line stays out, since a path is mostly pasted where it would not work.
-  Three clicks need a shell that marks its commands (the shell integration does); in an agent's tab they take the line, as its marks are not commands' output.
+  Three clicks need a shell that marks its commands (the shell integration does); in an agent's tab they take the line, as its marks are not commands' output, and so they do behind an agent in a shell
+  without marks.
 - **A short "Copied"** **[user]**: the word of the settings page, in the pill of the zoom level.
 - **No line breaks from the window's edge** **[user]**: it was so already, and is held by a test now.
 - **File names are links** **[user]**, only what exists. The core looks, as it knows the shell's folder and is where the files are; the app asks when the pointer rests on a text (60 ms) or `Ctrl` is held. Only files of the

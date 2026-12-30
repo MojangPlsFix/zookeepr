@@ -503,6 +503,11 @@ impl Terminal {
     }
 
     fn install(&mut self, selection: Option<&GhosttySelection>) -> Result<(), Error> {
+        if let Some(sel) = selection {
+            let (start, end) = (self.screen_pos(&sel.start)?, self.screen_pos(&sel.end)?);
+            let (x, y) = if logic::is_forward(start, end) { end } else { start };
+            self.put(&self.selected, Pos::screen(x, y))?;
+        }
         let value = selection.map_or(ptr::null(), |s| (s as *const GhosttySelection).cast());
         // SAFETY: the terminal is live; OPT_SELECTION takes a GhosttySelection pointer (copied and tracked by the
         // terminal) or NULL to clear, and the refs in `selection` are current.
@@ -515,7 +520,12 @@ impl Terminal {
         })
     }
 
+    /// The selection, while any of its text is there: libghostty leaves one that fell out of the history whole as the
+    /// first cell of what is left.
     fn raw_selection(&self) -> Result<Option<GhosttySelection>, Error> {
+        if self.selected.lost() {
+            return Ok(None);
+        }
         let mut sel = blank_selection();
         // SAFETY: the terminal is live; DATA_SELECTION writes a GhosttySelection.
         let rc = unsafe {
