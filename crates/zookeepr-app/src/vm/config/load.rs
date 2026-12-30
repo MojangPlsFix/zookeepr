@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use super::check::{Problem, check};
-use super::edit::{Edit, EditError, Key, change};
+use super::edit::{Edit, EditError, Key, ProgramEdit, change, change_program};
 use super::keys;
 use super::servers::{self, Listed, Step};
 use super::{Config, ConfigDiff, FILE_NAME, TEMPLATE};
@@ -409,6 +409,14 @@ impl<F: ConfigFs> ConfigLoader<F> {
             servers::apply(text, &steps, &now.environments)
                 .map(Some)
                 .map_err(not_edited)
+        })
+    }
+
+    /// [`ConfigLoader::change`] for `[[programs]]`: `edit` over the entries the file has now.
+    pub fn change_program(&self, edit: &ProgramEdit) -> Result<bool, ChangeError> {
+        self.rewrite(|text, now| match edit.refusal(&now.programs) {
+            Some(why) => Err(ChangeError::Refused(why)),
+            None => change_program(text, edit).map(Some).map_err(not_edited),
         })
     }
 

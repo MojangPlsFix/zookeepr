@@ -13,6 +13,10 @@ use toml_edit::{Array, Document, InlineTable, Item, Table, Value as Node};
 use super::TEMPLATE;
 use super::check::{Unparsable, line_of};
 
+mod programs;
+
+pub use programs::{ProgramEdit, change_program};
+
 /// The section of the shortcuts.
 const KEYS: &str = "keys";
 
