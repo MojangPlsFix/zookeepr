@@ -285,7 +285,7 @@ scripted model server. The plugin was tried on 1.15.0, 1.17.0, 1.18.0, 1.19.6, 2
 - **Folders**: `$COPILOT_HOME`, else `~/.copilot`; cache `$COPILOT_CACHE_HOME`, else `$XDG_CACHE_HOME/copilot`, `~/.cache/copilot` or `%LOCALAPPDATA%\copilot`. Skills also from `~/.agents/skills`.
 - **Images**: a pasted path of an image is attached (`copilot help input`; not tried).
 - **Updates**: `copilot update` asks nothing and reads `api.github.com/repos/github/copilot-cli/releases/latest` for npm and standalone alike (its program text); `tag_name` is `v<version>`. By itself it also downloads newer versions into its cache and runs those.
-- **`--version`**: `GitHub Copilot CLI 1.0.129.`
+- **`--version`**: `GitHub Copilot CLI 1.0.129.` It asks no network, writes no log and nothing into its folder (traced with 1.0.107 and 1.0.129), with or without `--no-auto-update`. Where that version was never started it unpacks itself into its cache first, as its first start does.
 - **Installs**: npm (a node entry, `npm-loader.js`; a `.cmd` on Windows), winget and its own script (one program file).
 
 ### 2d. Options a hand-typed agent comes back with (checked 2026-12-27)

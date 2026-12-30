@@ -109,6 +109,14 @@ fn a_message_that_stays_in_the_composer_was_not_taken() {
         let cli = inst.cli().args(["agent", "send", &t, "hello"]);
         let call = std::thread::spawn(move || cli.run().envelope.unwrap());
         shows(&inst, &t, "hello");
+        // The Enter comes a moment behind the text, and its echo leaves the row: only then is all of the message there. Behind
+        // what the program draws next it would move the cursor out of the composer, and nobody could say what stands in it.
+        wait_for("the echo of the Enter", PATIENCE, || {
+            let read = ok(&inst, &["terminal", "read", &t]);
+            let rows = read["text"].as_str()?.lines();
+            let text = rows.enumerate().find(|(_, row)| row.contains("hello"))?.0;
+            (read["cursor"][1].as_u64()? > text as u64).then_some(())
+        });
         inst.fake()
             .ctl(inst.fake().launches()[0]["pid"].as_u64().unwrap())
             .next();
