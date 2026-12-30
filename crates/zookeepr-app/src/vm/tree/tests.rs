@@ -200,7 +200,16 @@ fn icons_resolve_codepoints_and_curated_names() {
         icon_draw(Some(&nf("flask")), &curated),
         Some(IconDraw::Glyph('\u{f0096}'))
     );
-    assert_eq!(icon_draw(Some(&nf("md-dog")), &curated), None);
+    // Any name of the bundled font, curated or not (AC-PROJ-13).
+    assert_eq!(
+        icon_draw(Some(&nf("md-rocket_launch")), &curated),
+        Some(IconDraw::Glyph('\u{f14de}'))
+    );
+    assert_eq!(
+        icon_draw(Some(&nf("cod-beaker")), &curated),
+        Some(IconDraw::Glyph('\u{ea79}'))
+    );
+    assert_eq!(icon_draw(Some(&nf("md-no_such_glyph")), &curated), None);
 }
 
 #[test]
