@@ -6,6 +6,9 @@ use super::super::changes::tests::change;
 use super::super::pace::POLL_MS;
 use super::*;
 
+#[path = "state/walk_tests.rs"]
+mod walk;
+
 const TREE: Showing = Showing {
     list: Some(Side::Files),
     page: false,

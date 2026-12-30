@@ -483,8 +483,32 @@ impl Shown {
         }
     }
 
+    fn cwd(&self) -> String {
+        self.session.cwd(Path::new("")).unwrap()
+    }
+
     fn types(&self, keys: &str) {
         self.session.send(keys.as_bytes().to_vec()).unwrap();
+    }
+}
+
+/// AC-VT-15: a printed file cannot name a folder on another computer for the next terminal to start in.
+#[test]
+fn a_share_that_a_text_reports_is_no_folder_of_the_terminal() {
+    let shown = Shown::start(&system32("cmd.exe"));
+    shown.until("prompt", |text| text.ends_with('>'));
+    let own = shown.cwd();
+    let far = r"\\localhost\zk-no-share";
+    for (at, report) in [r"C:\Windows", far, r"/\localhost\zk-no-share"].iter().enumerate() {
+        let text = format!("\x1b]9;9;{report}\x07printed {at}\r\n");
+        fs::write(shown._temp.0.join("text"), text).unwrap();
+        // No prompt behind it, which would report a folder itself. Not `pause`: it drops what was typed before it reads.
+        shown.types("type text & set /p x=\r");
+        shown.until("the text", |text| text.contains(&format!("\nprinted {at}")));
+        let expected = if at == 0 { report } else { &*own };
+        assert_eq!(Path::new(&shown.cwd()), Path::new(expected), "{report}");
+        shown.types("\r");
+        shown.until("prompt", |text| text.ends_with('>'));
     }
 }
 

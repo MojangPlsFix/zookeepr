@@ -36,8 +36,11 @@ Rules (each violation prints `test-policy: <rule>: <message>`):
                    the app draws those of `[signs]` in the spec, and no dot of its own
   site-demo        the window on the website (site/demo*) uses the app's words, colours, lengths and signs: the table of
                    demo-words.js, the variables of the style sheets and the names of the signs are compared with the spec
+  whose-path       no source of the core looks at a path of a repository by itself, only through `files::here`, which asks no
+                   other computer for a link's sake; whose paths the other files look at is in ci/whose_path.py
   Exceptions sit on the line or the line above, with a reason: `// root-safe: <reason>`, `// sleep: <reason>`,
-  `// harness-name: <reason>`, `// not-a-skip: <reason>`, `// defaulted: <reason>`, `// one-look: <reason>`.
+  `// harness-name: <reason>`, `// not-a-skip: <reason>`, `// defaulted: <reason>`, `// one-look: <reason>`,
+  `// whose-path: <reason>`.
 The testkit boundary rule (`just boundary-check`), `just no-test-hooks` and the `just e2e-coverage`/`just ui-coverage`
 lints (ci/e2e-coverage.py, ci/ui-coverage.py) run next to this script in the job; the quarantine checks join in M2.B1.
 """
@@ -51,6 +54,7 @@ import tomllib
 from pathlib import Path
 
 import affected
+import whose_path
 from e2e_acs import block_end
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -903,6 +907,23 @@ def selftest() -> int:
             failures.append(f"site-demo found {got}, expected {want}")
         if not any("take it out" in p for p in check_site_demo(root, {"save"})):
             failures.append("site-demo did not say that what it waits for has come")
+
+        core = root / whose_path.CORE
+        for name in ("changes", "files", "store"):
+            (core / name).mkdir(parents=True, exist_ok=True)
+        (core / "files/here.rs").write_text("fn f() { std::fs::read(p); }\n")
+        (core / "store/sys.rs").write_text("fn f() { std::fs::read(p); }\n")
+        (core / "changes/new.rs").write_text(
+            "fn f() {\n    std::fs::read(p);\n    // whose-path: git's own\n    fs::remove_file(p);\n"
+            "    let at = Path::new(view.root).join(rel);\n    Path::new(p).is_dir();\n    File::open(p);\n"
+            "    here.meta().is_ok_and(|meta| meta.is_file());\n    at.exists();\n    lines.join(x);\n}\n"
+            "#[cfg(test)]\nmod tests {\n    fn g() { fs::write(p, x); }\n}\n")
+        found = whose_path.check(root, test_sources(root), globals())
+        got = [m.group(1) for p in found if (m := re.search(r"src/(\S+:\d+):", p))]
+        if got != [f"changes/new.rs:{line}" for line in (2, 5, 6, 7, 9)]:
+            failures.append(f"whose-path found {got}")
+        if any("store/sys.rs" in p for p in found) or not any("log.rs looks at nothing" in p for p in found):
+            failures.append("whose-path does not hold its own table to the sources")
     for f in failures:
         print(f"test-policy: selftest: {f}", file=sys.stderr)
     if failures:
@@ -924,6 +945,7 @@ def main() -> int:
     problems += check_harness_names(ROOT, test_sources(ROOT))
     problems += check_silent_skip(ROOT, test_sources(ROOT))
     problems += check_defaulted_assert(ROOT, test_sources(ROOT))
+    problems += whose_path.check(ROOT, test_sources(ROOT), globals())
     problems += check_one_look(ROOT)
     problems += check_site_demo(ROOT)
     for p in problems:

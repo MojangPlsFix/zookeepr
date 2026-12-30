@@ -414,9 +414,9 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 - **Milestone:** M1
 
 #### AC-VT-15 · OSC 7 and friends become the terminal's cwd
-- **Statement:** Writing `ESC]7;file://<hostname>/tmp/a%20b ESC\` sets the terminal's cwd (event `upsert` terminal `cwd`) to `/tmp/a b`, and `file://<hostname>/tmp/zk-%C3%BC` sets `/tmp/zk-ü`. `ESC]9;9;C:\x ESC\` sets `C:\x`, and `ESC]1337;CurrentDir=/srv ESC\` sets `/srv`. A malformed OSC 7 (`ESC]7;not a url ESC\`) leaves the cwd unchanged.
-- **Verify:** unit (`zookeepr-vt` hooks), secondary integration (daemon event)
-- **Test:** `crates/zookeepr-vt/tests/hooks.rs::osc7_9_9_1337_cwd_decoding`, `crates/zookeepr/tests/term_events.rs::cwd_event_from_osc7`
+- **Statement:** Writing `ESC]7;file://<hostname>/tmp/a%20b ESC\` sets the terminal's cwd (event `upsert` terminal `cwd`) to `/tmp/a b`, and `file://<hostname>/tmp/zk-%C3%BC` sets `/tmp/zk-ü`. `ESC]9;9;C:\x ESC\` sets `C:\x`, and `ESC]1337;CurrentDir=/srv ESC\` sets `/srv`. A malformed OSC 7 (`ESC]7;not a url ESC\`) leaves the cwd unchanged. On Windows a reported share (`\\server\share`, with either slash) is not taken: the cwd is then that of the program in front, as the system tells it.
+- **Verify:** unit (`zookeepr-vt` hooks), secondary integration (daemon event); windows
+- **Test:** `crates/zookeepr-vt/tests/hooks.rs::osc7_9_9_1337_cwd_decoding`, `crates/zookeepr/tests/term_events.rs::cwd_event_from_osc7`, `crates/zookeepr/tests/shell_integration_windows.rs::a_share_that_a_text_reports_is_no_folder_of_the_terminal`
 - **Source:** D21, D36; PLAN §`zookeepr-vt` usage
 - **Milestone:** M1
 

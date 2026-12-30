@@ -12,9 +12,7 @@ mod side;
 mod stage;
 
 use std::collections::HashMap;
-use std::fs;
 use std::io::Read;
-use std::path::Path;
 
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::files::{Against, ChangeGroup};
@@ -28,6 +26,7 @@ pub use side::{Sides, content, file, renames};
 pub use stage::{stage, stage_part};
 
 use crate::files;
+use crate::files::here::Entry;
 use crate::git::view::{DIFF, View, succeeded};
 
 /// The most files one comparison answers.
@@ -60,15 +59,12 @@ fn content_ids<'a>(view: &View<'_>, paths: &[&'a str]) -> Result<HashMap<&'a str
     let mut ids = HashMap::new();
     let mut files = Vec::new();
     for &path in paths {
-        let full = Path::new(view.root).join(path);
-        let Ok(meta) = fs::symlink_metadata(&full) else {
+        let Some(own) = Entry::at(view.root, path) else {
             continue;
         };
-        if meta.is_file() {
+        if own.meta.is_file() {
             files.push(path);
-        } else if meta.is_symlink()
-            && let Ok(target) = fs::read_link(&full)
-        {
+        } else if let Some(target) = own.link() {
             let args = ["hash-object", "--stdin", "--no-filters"];
             let request = view
                 .request(view.root, &[], &args)?
@@ -237,14 +233,13 @@ enum New {
 /// Reads the new file `rel` of the worktree into `bytes`, at most `cap` of it.
 fn read_new(view: &View<'_>, rel: &str, cap: usize, bytes: &mut Vec<u8>) -> New {
     bytes.clear();
-    let full = Path::new(view.root).join(rel);
-    let Ok(own) = fs::symlink_metadata(&full) else {
+    let Some(own) = Entry::at(view.root, rel) else {
         return New::Nothing;
     };
-    if own.is_symlink() {
-        return fs::read_link(&full).map_or(New::Nothing, |target| New::Link(target.to_string_lossy().into_owned()));
+    if let Some(target) = own.link() {
+        return New::Link(target.to_string_lossy().into_owned());
     }
-    let Ok(Some((file, _))) = files::open(&full) else {
+    let Some(Ok(Some((file, _)))) = own.file().map(|file| file.open()) else {
         return New::Nothing;
     };
     if file.take(cap as u64 + 1).read_to_end(bytes).is_err() {

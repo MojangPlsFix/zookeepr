@@ -19,6 +19,7 @@ use super::{place, value};
 use crate::changes::{self, Sides};
 use crate::core::dispatch::NoteOp;
 use crate::files;
+use crate::files::here::Here;
 use crate::git::view::View;
 use crate::ipc::agent_verbs;
 use crate::ipc::hub::ClientId;
@@ -62,7 +63,7 @@ fn beyond(group: ChangeGroup, side: Side) -> Option<ChangeGroup> {
 
 /// The notes of a file that was renamed are on it under its new name, as git tells it.
 fn follow_renames(view: &View<'_>, notes: &mut [Note]) {
-    let there = |path: &str| files::inside(view.root, path).is_ok_and(|full| full.is_file());
+    let there = |path: &str| Here::inside(view.root, path).is_ok_and(|full| full.is_file());
     let mut renames = None;
     for note in notes.iter_mut().filter(|note| !there(&note.path)) {
         let renames = renames.get_or_insert_with(|| changes::renames(view));

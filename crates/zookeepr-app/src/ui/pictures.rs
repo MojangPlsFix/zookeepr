@@ -3,10 +3,11 @@
 
 use std::sync::Arc;
 
-use gpui::{AppContext as _, Bounds, Context, EventEmitter, Pixels, RenderImage, Task};
+use gpui::{Bounds, Context, EventEmitter, Pixels, RenderImage, Task};
 use image::{Frame, RgbaImage};
 use zookeepr_proto::picture::{PictureKey, PicturePart};
 
+use crate::ui::guard::aside;
 pub use crate::vm::pictures::Ask;
 use crate::vm::pictures::{Pictures, REST_AFTER, Size, Want, decode, framed};
 
@@ -82,8 +83,10 @@ impl PictureStore {
         let Some(job) = self.pictures.next_job() else { return };
         self.making = Some(cx.spawn(async move |this, cx| {
             let (file, size) = (Arc::clone(&job.file), job.size);
-            let made = cx.background_spawn(async move { image(decode(&file, size)?, size) });
-            let image = made.await;
+            let make = move || image(decode(&file, size)?, size);
+            let image = aside(cx.background_executor(), "terminal picture", make)
+                .await
+                .flatten();
             // The window may be gone.
             let _ = this.update(cx, |this, cx| {
                 for gone in this.pictures.made(&job, image) {

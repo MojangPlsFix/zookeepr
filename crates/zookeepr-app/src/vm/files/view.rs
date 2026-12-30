@@ -650,6 +650,13 @@ impl CodeView {
         }
     }
 
+    /// The answer `serial` will not be heard.
+    pub fn unheard(&mut self, serial: u64) {
+        for block in self.blocks.iter_mut().filter(|block| block.asked == Some(serial)) {
+            (block.asked, block.stale) = (None, true);
+        }
+    }
+
     /// The answer `serial` about `ids`: the diffs of them that came, the others are gone or could not be made (`why`).
     pub fn compared(&mut self, ids: &[ChangeId], serial: u64, docs: Vec<(ChangeId, Arc<Doc>)>, why: Option<&str>) {
         self.keeping(|view| {

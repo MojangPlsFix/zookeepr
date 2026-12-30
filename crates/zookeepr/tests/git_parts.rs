@@ -117,6 +117,45 @@ fn endings_missing_newlines_and_bytes_stay_as_the_file_has_them() {
     assert_eq!(index(&repo, "latin1"), b"x\ncaf\xe9\n");
 }
 
+/// The last line loses its newline, and others above it read the same: it is the last one that stays, and what is gone in
+/// between can be taken.
+#[test]
+fn the_last_line_without_its_newline_is_no_change_of_another() {
+    let repo = Repo::with(&[("f", "top\na {\n1\n}\nb {\n2\n}\n"), ("g", "}\n}\n")]);
+    repo.write("f", "top\nc {\n3\n}");
+    moved(&repo, "f", true, |line| line == "c {" || line == "3").unwrap();
+    assert_eq!(index(&repo, "f"), b"top\na {\n1\n}\nb {\n2\nc {\n3\n}\n");
+    moved(&repo, "f", true, |_| true).unwrap();
+    assert_eq!(
+        index(&repo, "f"),
+        b"top\nc {\n3\n}\n",
+        "the newline is a change of its own"
+    );
+    repo.write("g", "}");
+    moved(&repo, "g", true, |_| true).unwrap();
+    assert_eq!(index(&repo, "g"), b"}\n");
+}
+
+/// A line put in before the last one, whose newline changed too, goes in there and comes out from there.
+#[test]
+fn a_line_before_a_last_one_that_lost_its_newline_keeps_its_place() {
+    for (old, new, taken, out) in [
+        ("a\nb\n", "a\nx\nb", "a\nx\nb\n", "a\nb"),
+        ("a\nb", "a\nx\nb\n", "a\nx\nb", "a\nb\n"),
+        ("a\nb\nc\n", "a\nx\nb", "a\nx\nb\nc\n", "a\nb"),
+        ("a\nb", "a\nx\nb\nc\n", "a\nx\nb", "a\nb\nc\n"),
+    ] {
+        let repo = Repo::with(&[("f", old)]);
+        let text = |repo: &Repo| String::from_utf8(index(repo, "f")).unwrap();
+        repo.write("f", new);
+        moved(&repo, "f", true, |line| line == "x").unwrap();
+        assert_eq!(text(&repo), taken, "{old:?} to {new:?}");
+        repo.git(&["add", "f"]);
+        moved(&repo, "f", false, |line| line == "x").unwrap();
+        assert_eq!(text(&repo), out, "{old:?} to {new:?}, taken back");
+    }
+}
+
 #[test]
 fn new_deleted_and_renamed_files_in_part() {
     let ten = "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n";
@@ -182,6 +221,13 @@ fn an_outdated_diff_moves_nothing() {
     let new = diff(&repo, Unstaged, "n", false);
     let asked = part(&new, false, lines(&new, |_| true));
     repo.write("n", "1\n2\n");
+    stale(changes::stage_part(&view, "n", &asked, true));
+    // A link in its place, which nobody follows: where it leads, nothing is.
+    fs::remove_file(repo.path("n")).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("gone", repo.path("n")).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_file(r"\\localhost\zk-no-share\x", repo.path("n")).unwrap();
     stale(changes::stage_part(&view, "n", &asked, true));
 }
 

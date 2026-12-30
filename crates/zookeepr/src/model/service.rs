@@ -23,6 +23,7 @@ use super::removed::{Comments, Undone};
 use super::workspace::{AddOutcome, RemoveOutcome, Workspace};
 use super::worktrees::{Admitted, GitRoot, Listed, SyncOutcome};
 use crate::agent::typed;
+use crate::files::here::Here;
 use crate::git::{find, resolve};
 use crate::status::same_turn;
 use crate::store::{DEBOUNCE_MS, Env, LoadError, LoadReport, PublishError, Schema, Source, Writer, load, to_bytes};
@@ -548,9 +549,9 @@ impl<I: FnMut() -> u32> Service<I> {
     }
 }
 
-/// Whether `path` names an existing file (symlinks followed): an image icon's check.
+/// Whether `path` names an existing file (symlinks followed, to a share alone not): an image icon's check.
 fn is_file(path: &str) -> bool {
-    Path::new(path).is_file()
+    Here::named(Path::new(path)).is_ok_and(|path| path.is_file())
 }
 
 /// Whether `path` is `root` or below it, component-wise in `style`: `\` separates only on Windows, where case

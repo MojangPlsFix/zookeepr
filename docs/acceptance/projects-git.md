@@ -437,9 +437,9 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 - **Milestone:** M5
 
 #### AC-PROJ-44 · A picture chosen as an icon elsewhere
-- **Statement:** A `.png` or `.svg` that is the icon of a project, a group, a worktree or a tab in a WSL distro or on a server is drawn like one of this computer. The core there gives it out over the connection (`files.icon`), 64 KiB at a time, up to 6 MiB; no path from elsewhere is opened here. It is asked for once per connection, one after the other, at most 64 for an environment. Until it is here, and where it cannot be drawn, the icon is the thing's own. With a core that does not give it out there is none, and `Choose image…` is not offered in a distro; for a server it is not, as before.
+- **Statement:** A `.png` or `.svg` that is the icon of a project, a group, a worktree or a tab in a WSL distro or on a server is drawn like one of this computer. The core there gives it out over the connection (`files.icon`), 64 KiB at a time, up to 6 MiB; no path from elsewhere is opened here. On Windows a picture that a link leads to on another computer is refused; one chosen on a share by its own path is not. It is asked for once per connection, one after the other, at most 64 for an environment. Until it is here, and where it cannot be drawn, the icon is the thing's own. With a core that does not give it out there is none, and `Choose image…` is not offered in a distro; for a server it is not, as before.
 - **Verify:** unit; integration; e2e
-- **Test:** `crates/zookeepr-app/src/vm/far_picture.rs`; `crates/zookeepr/tests/git_files.rs::an_icon_is_given_out_and_nothing_else`; `crates/zookeepr-app/tests/ui/own_icons.rs::ac_tree_32_a_picture_of_a_distro_or_a_server_is_drawn`; E2E-42
+- **Test:** `crates/zookeepr-app/src/vm/far_picture.rs`; `crates/zookeepr/tests/git_files.rs::an_icon_is_given_out_and_nothing_else`, `::nothing_of_a_repository_leads_to_a_share`; `crates/zookeepr-app/tests/ui/own_icons.rs::ac_tree_32_a_picture_of_a_distro_or_a_server_is_drawn`; E2E-42
 - **Source:** DECISIONS "One window to edit a project, group, worktree or tab"
 - **Milestone:** M5
 
@@ -737,7 +737,7 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 - **Milestone:** M5
 
 #### AC-GIT-29 · Lines of a file into the index and out
-- **Statement:** `changes.stage` with a `part` moves the chosen changed lines of one file into the index, or out of it, by `git apply --cached` of a patch made from git's bytes of a fresh diff: CRLF, a missing final newline and bytes that are no UTF-8 stay as the file has them, a new, deleted or renamed file in part; no file on disk changes. A diff that no longer fits the file is `conflict` with `stale_diff`; lines beside a difference the view left out (spacing, line endings), and binary files, links and submodules, are refused. `FileDiff.stamp` is absent where nothing can be taken alone.
+- **Statement:** `changes.stage` with a `part` moves the chosen changed lines of one file into the index, or out of it, by `git apply --cached` of a patch made from git's bytes of a fresh diff: CRLF, a missing final newline and bytes that are no UTF-8 stay as the file has them, a new, deleted or renamed file in part; they stand in the index where the view has them, also beside a last line whose newline changed; no file on disk changes. A diff that no longer fits the file is `conflict` with `stale_diff`; lines beside a difference the view left out (spacing, line endings), and binary files, links and submodules, are refused. `FileDiff.stamp` is absent where nothing can be taken alone.
 - **Verify:** integration; unit
 - **Test:** `crates/zookeepr/tests/git_parts.rs`; `crates/zookeepr/src/changes/part.rs::tests`
 - **Source:** DECISIONS "Files and changes" (user: `+` and `−`, in a second step one block)
