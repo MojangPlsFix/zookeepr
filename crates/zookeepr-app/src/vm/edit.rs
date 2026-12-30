@@ -17,6 +17,7 @@ use serde_json::Value;
 use zookeepr_proto::model::{Icon, ProjectView, Worktree};
 use zookeepr_proto::msg::TerminalInfo;
 
+use crate::vm::close::Subject;
 use crate::vm::env_look::{EnvEdit, Look};
 use crate::vm::rail::EnvIcon;
 use crate::vm::tabs::sanitize_title;
@@ -420,6 +421,17 @@ impl Edit {
 
     pub fn kind(&self) -> &Kind {
         &self.kind
+    }
+
+    /// What it changes: once that is gone there is nothing to save it for.
+    pub fn subject(&self) -> Subject<'_> {
+        match &self.kind {
+            Kind::Project { id, .. } => Subject::Project(id),
+            Kind::Group { project, .. } | Kind::NewGroup { project } => Subject::Project(project),
+            Kind::Worktree { id, .. } => Subject::Worktree(id),
+            Kind::Tab { id, .. } => Subject::Tab(id),
+            Kind::Env { .. } => Subject::App,
+        }
     }
 
     pub fn title(&self) -> &str {

@@ -25,6 +25,11 @@ pub struct MoveToGroup {
 }
 
 impl MoveToGroup {
+    /// The worktree it moves.
+    pub fn worktree(&self) -> &str {
+        &self.worktree
+    }
+
     /// The step for `worktree` of `project`; `None` when there is nowhere to move it (no other group, not grouped).
     /// Group rows lead with the group's icon as the tree has it.
     pub fn new(project: &ProjectView, worktree: &Worktree) -> Option<MoveToGroup> {
@@ -153,6 +158,7 @@ mod tests {
     fn a_grouped_worktree_leaves_out_its_group_and_offers_no_group() {
         let step = MoveToGroup::new(&project(), &worktree(Some("Later"))).expect("step");
         let keys: Vec<String> = rows(&step).into_iter().map(|(k, _, _)| k).collect();
+        assert_eq!(step.worktree(), "w_1");
         assert_eq!(keys, ["group:Experiments", "group:Pics", "nogroup"]);
         assert_eq!(rows(&step)[2], ("nogroup".into(), NO_GROUP.into(), Lead::Blank));
         assert_eq!(

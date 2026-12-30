@@ -67,6 +67,13 @@ pub(super) struct Editing {
     move_to: Option<MoveToGroup>,
 }
 
+impl Editing {
+    /// The worktree of the open `Move worktree to group…` step.
+    pub(super) fn moves(&self) -> Option<&str> {
+        self.move_to.as_ref().map(MoveToGroup::worktree)
+    }
+}
+
 impl RootView {
     /// The row Edit action `id` acts on now ([`Self::meant_row`]). `New group…` targets a project.
     fn edit_target(&self, id: &str, cx: &gpui::App) -> Option<RowKey> {

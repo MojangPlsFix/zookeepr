@@ -7,10 +7,20 @@ use zookeepr_proto::msg::{TERMINAL_CLOSE, TERMINAL_LIST, TERMINAL_NEW, TERMINAL_
 use zookeepr_proto::terminal::{TERMINAL_TO_WORKTREE, TERMINAL_UPDATE};
 
 use super::{EnvConn, Pending, Place, Update};
+use crate::vm::close::Subject;
 use crate::vm::close_others::Beside;
-use crate::vm::tabs::PEEK_ASKED;
+use crate::vm::tabs::{PAGE, PEEK_ASKED};
 
 impl EnvConn {
+    /// Whether `subject` is in none of its lists.
+    pub fn lacks(&self, subject: Subject<'_>) -> bool {
+        subject.gone(
+            |id| id == PAGE || self.terminals.iter().any(|t| t.id.as_str() == id),
+            |id| self.worktrees.iter().any(|w| w.id.as_str() == id),
+            |id| self.projects.iter().any(|p| p.project.id.as_str() == id),
+        )
+    }
+
     /// Lists `info`: nothing to tell for a record that arrives equal. A terminal that was not running and now is, under
     /// the same id (a retried or resumed program), is relaunched: the daemon dropped the old program's streams, so
     /// nothing is attached to it.
