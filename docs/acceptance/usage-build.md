@@ -241,7 +241,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   - **Parsing.** The JSONC config with comments and trailing commas parses.
   - **Not a new sign-in.** Copilot rewrites its config at each fetch; only another login or host counts as a credential change (AC-USE-31).
 - **Verify:** unit
-- **Test:** `crates/zookeepr/src/usage/copilot_tests.rs::cache_fallback_rules`, `::what_is_missing_is_said`, `::a_sign_in_that_is_gone_is_said_and_not_hidden`, `crates/zookeepr/src/usage/scheduler_tests.rs::a_sign_in_that_cannot_be_seen_to_return_is_asked_for_ever`, `::only_another_sign_in_is_a_credential_change`, `crates/zookeepr/src/usage/copilot_files_tests.rs::what_the_real_program_writes_is_read`
+- **Test:** `crates/zookeepr/src/usage/copilot_tests.rs::cache_fallback_rules`, `::what_is_missing_is_said`, `::a_sign_in_that_is_gone_is_said_and_not_hidden`, `::only_another_sign_in_is_a_credential_change`, `crates/zookeepr/src/usage/scheduler_tests.rs::a_sign_in_that_cannot_be_seen_to_return_is_asked_for_ever`, `crates/zookeepr/src/usage/copilot_files_tests.rs::what_the_real_program_writes_is_read`
 - **Source:** D48; user 2026-12-30; PLAN §Sources and priority; M4.Q12
 - **Milestone:** M4
 

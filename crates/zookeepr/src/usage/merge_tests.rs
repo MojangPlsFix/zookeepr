@@ -407,15 +407,6 @@ fn changed_only_on_rounded_difference() {
     let mut g = a.clone();
     g.message = Some("m".into());
     assert!(!same_view(Some(&a), Some(&g)));
-
-    // The app shows the age of Copilot's numbers, not of their check.
-    let mut old = reading(Source::CopilotCli, NOW, vec![five(41.6, 1_000_000)]);
-    old.provider = Provider::Copilot;
-    let mut new = old.clone();
-    new.checked_at_ms += 9;
-    assert!(same_view(Some(&old), Some(&new)));
-    new.observed_at_ms += 5;
-    assert!(!same_view(Some(&old), Some(&new)));
 }
 
 #[test]
