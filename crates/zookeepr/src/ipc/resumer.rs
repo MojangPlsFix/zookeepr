@@ -561,6 +561,7 @@ impl Resumer {
                     .then(|| shared.agents.typed_resume(harness, argv))
                     .flatten()
                     .map(|argv| (Some(harness), argv));
+                let note = returns::options_note(&rec, harness).filter(|_| run.inside.is_some());
                 if let Some(typed) = rec.typed_agent.as_ref().filter(|_| run.inside.is_some()) {
                     let session = (typed.session_id.as_str(), typed.path.as_deref());
                     run.folders = Some(folders::of(shared, &rec, harness, &cwd, session));
@@ -575,7 +576,7 @@ impl Resumer {
                         tracing::warn!(terminal = %rec.id, harness = harness.key(), "harness not found; the shell resumes without its agent")
                     }
                 }
-                (cwd, Vec::new(), None)
+                (cwd, Vec::new(), note)
             }
             Respawn::Reported {
                 harness,
@@ -586,21 +587,23 @@ impl Resumer {
             } => {
                 // Until its early window has passed (`recovered`), a loss resumes neither its new records nor the
                 // hand-typed agent the record may also hold. An agent tab falls back to the session it showed.
+                let note = harness.and_then(|harness| returns::reported_note(shared, &rec, harness));
                 run.reported = true;
-                run.folders = Some(rec.folders.clone());
+                run.folders.clone_from(&rec.folders);
                 if let Some(typed) = rec.typed_agent.as_mut().filter(|_| in_shell) {
                     typed.resumed = true;
                 }
                 if in_shell {
                     run.inside = Some((harness, argv));
-                    (cwd, Vec::new(), None)
+                    (cwd, Vec::new(), note)
                 } else {
-                    (cwd, shared.agents.reported(argv), None)
+                    (cwd, shared.agents.reported(argv), note)
                 }
             }
             Respawn::Agent { harness, session, cwd } => {
+                let note = returns::options_note(&rec, harness);
                 let argv = agent_tab::launch(shared, &settings, &mut rec, &mut run, (harness, session.as_ref(), &cwd))?;
-                (cwd, argv, None)
+                (cwd, argv, note)
             }
         };
         let params = TerminalNew {

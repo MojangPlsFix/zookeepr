@@ -423,32 +423,44 @@ fn terminal_methods_decode_their_params_for_the_registry() {
         h.request(7, "terminal.update", json!({"id":"t_9f2c1a00","order":2})),
         Action::Terminal {
             id: 7,
-            op: TermOp::Update(TerminalUpdate {
-                id: TerminalId::from_u32(0x9f2c_1a00),
-                worktree: None,
-                order: Some(2),
-                title: None,
-                seen: None,
-                pinned: None,
-                icon: None,
-                color: None,
-            }),
+            op: TermOp::Update(
+                TerminalUpdate {
+                    id: TerminalId::from_u32(0x9f2c_1a00),
+                    worktree: None,
+                    order: Some(2),
+                    title: None,
+                    seen: None,
+                    pinned: None,
+                    icon: None,
+                    color: None,
+                },
+                Caller {
+                    terminal: Some(TerminalId::from_u32(0x9f2c_1a00)),
+                    cwd: Some("/w".to_owned()),
+                },
+            ),
         }
     );
     assert_eq!(
         h.request(8, "terminal.update", json!({"id":"t_9f2c1a00","title":"logs"})),
         Action::Terminal {
             id: 8,
-            op: TermOp::Update(TerminalUpdate {
-                id: TerminalId::from_u32(0x9f2c_1a00),
-                worktree: None,
-                order: None,
-                title: Some("logs".to_owned()),
-                seen: None,
-                pinned: None,
-                icon: None,
-                color: None,
-            }),
+            op: TermOp::Update(
+                TerminalUpdate {
+                    id: TerminalId::from_u32(0x9f2c_1a00),
+                    worktree: None,
+                    order: None,
+                    title: Some("logs".to_owned()),
+                    seen: None,
+                    pinned: None,
+                    icon: None,
+                    color: None,
+                },
+                Caller {
+                    terminal: Some(TerminalId::from_u32(0x9f2c_1a00)),
+                    cwd: Some("/w".to_owned()),
+                },
+            ),
         }
     );
     for (n, m) in [

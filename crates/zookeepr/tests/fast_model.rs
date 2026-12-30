@@ -551,7 +551,9 @@ fn m1_workspace_json_migrates_forward() {
     assert_eq!(doc["version"], 3);
     let mut expected = m1_document(&notes);
     expected["version"] = 3.into();
-    let reloaded: zookeepr::model::Workspace = serde_json::from_value(expected).unwrap();
+    let mut reloaded: zookeepr::model::Workspace = serde_json::from_value(expected).unwrap();
+    // Without a `marks.json` it had no folder variables of the user's.
+    reloaded.terminals[0].folders = Some(Default::default());
     assert_eq!(svc.workspace().projects, reloaded.projects);
     assert_eq!(svc.workspace().terminals, reloaded.terminals);
     let p = &svc.list_projects()[0].project;

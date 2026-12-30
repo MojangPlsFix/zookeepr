@@ -268,15 +268,12 @@ impl Terminals {
         let new = typed::validate(report).map_err(|why| ErrorBody::bad_request(why.message()))?;
         let entry = self.find(&report.terminal)?;
         // An agent tab comes back with the arguments it was spawned with; a typed agent with those of its process.
-        let found = (lock(&entry.info).kind == TerminalKind::Shell)
-            .then(|| {
-                front_options(
-                    &entry.session,
-                    Harness::from_key(&new.harness)?,
-                    report.options.as_deref(),
-                )
-            })
-            .flatten();
+        let shell = lock(&entry.info).kind == TerminalKind::Shell;
+        let harness = Harness::from_key(&new.harness).filter(|_| shell);
+        let found = match harness {
+            Some(harness) => front_options(&entry.session, harness, report.options.as_deref()),
+            None => Some(Vec::new()),
+        };
         let mut info = lock(&entry.info);
         let own = self.rec(&report.terminal).and_then(|rec| match rec.kind {
             TermKind::Agent { harness, session_id } if harness == new.harness => Some(session_id),

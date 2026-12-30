@@ -59,6 +59,18 @@ fn a_tab_moves_to_another_worktree_while_its_program_runs_on() {
     // To a place there at once.
     ok(&inst, &["terminal", "move", &moved, "0", "--worktree", &dirs[0]]);
     assert_eq!(ids(&of(&dirs[0])), [&moved, &stays].map(String::as_str));
+    // `current` and `.` are where the caller is, not where the tab is.
+    let from = |terminal: Option<&str>, dir: &str, to: &str| {
+        let mut cli = inst.cli().cwd(dir).args(["terminal", "move", &moved, "--worktree", to]);
+        if let Some(terminal) = terminal {
+            cli = cli.env("ZOOKEEPR_TERMINAL_ID", terminal);
+        }
+        cli.run().assert_ok();
+    };
+    from(Some(&there), &dirs[0], "current");
+    assert_eq!(ids(&of(&dirs[1])), [&there, &moved].map(String::as_str));
+    from(None, &dirs[0], ".");
+    assert_eq!(ids(&of(&dirs[0])), [&stays, &moved].map(String::as_str));
     err(
         &inst,
         &["terminal", "move", &moved, "--worktree", "nope"],

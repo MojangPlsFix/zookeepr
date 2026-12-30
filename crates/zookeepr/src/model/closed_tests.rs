@@ -54,7 +54,11 @@ fn a_note_holds_the_session_or_folder_and_no_program_or_prompt() {
     assert_eq!((shell.status, shell.pid_start), (AgentStatus::default(), None));
     let prompted = rec(2, agent(), &["claude", "--session-id", U, "--", "the secret plan"]);
     let kept = note(&prompted, 5).unwrap().terminal;
-    assert_eq!((kept.argv.len(), &kept.kind), (0, &prompted.kind));
+    // Its name alone says that there was nothing to repeat; the notes of alpha 7 had not even that.
+    assert_eq!(
+        (&kept.argv[..], &kept.kind),
+        (&["claude".to_owned()][..], &prompted.kind)
+    );
     assert!(kept.quiet && !kept.unread_hold);
     // The options it had come back with it, a restriction among them, without the prompt.
     let restricted = ["claude", "--session-id", U, "--tools", "Read", "--", "the secret plan"];

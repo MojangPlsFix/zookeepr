@@ -23,9 +23,8 @@ pub fn note(rec: &TerminalRec, now_ms: u64) -> Option<ClosedRec> {
                     // What cannot be repeated is said when the tab is opened again.
                     let mut argv = options::repeated(harness, &rec.argv, &|_| true)
                         .unwrap_or_else(|_| vec![options::RESTRICTION_LOST.to_owned()]);
-                    if !argv.is_empty() {
-                        argv.insert(0, harness.program().to_owned());
-                    }
+                    // Alone when there is nothing to repeat: without it nobody would know.
+                    argv.insert(0, harness.program().to_owned());
                     argv
                 }
             });

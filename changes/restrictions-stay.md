@@ -1,1 +1,1 @@
-Fixed: An agent never comes back without a restriction you started it with, nor with what you allowed for one session; its tab says why.
+Fixed: An agent comes back with the limits you started it with and without what you allowed for one session, or its tab says what it cannot keep.

@@ -55,7 +55,8 @@ pub enum TermOp {
     /// `agent.mark_unread`.
     MarkUnread(TerminalTarget),
     Attach(TerminalAttach),
-    Update(TerminalUpdate),
+    /// `terminal.update`; its worktree resolves against `caller`.
+    Update(TerminalUpdate, Caller),
     /// `terminal.resume`.
     Resume(TerminalTarget),
     /// `agent.restart`.

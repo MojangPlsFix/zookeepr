@@ -10,12 +10,20 @@ use serde::de::DeserializeOwned;
 use super::Workspace;
 use super::marks_file::{self, Marks};
 use super::tabs_file::{self, Tabs};
-use crate::store::{Env, Schema, Writer, load, to_bytes};
+use crate::store::{Env, Schema, Source, Writer, load, to_bytes};
 
 /// Where each is written.
 pub(super) struct Beside {
     tabs: Arc<Writer>,
     marks: Arc<Writer>,
+}
+
+/// What a file held.
+enum Held<T> {
+    /// `None`: there is no file yet.
+    All(Option<T>),
+    /// It was there and could not be read.
+    Unread,
 }
 
 /// What `name` beside `file` holds, given to `give`, and where to write it. One that does not load is kept
@@ -25,17 +33,23 @@ fn open<T: DeserializeOwned + Serialize>(
     file: &Path,
     (name, schema): (&str, &Schema),
     without: &str,
-    give: impl FnOnce(T),
+    give: impl FnOnce(Held<T>),
 ) -> Arc<Writer> {
     let path = file.with_file_name(name);
     match load::<T>(env, &path, schema) {
         Ok(loaded) => {
             loaded.report.log(&path);
-            loaded.value.map(give);
+            let unusable = loaded.report.source == Source::Empty && !loaded.report.problems.is_empty();
+            give(if unusable {
+                Held::Unread
+            } else {
+                Held::All(loaded.value)
+            });
             Writer::new(env.clone(), path)
         }
         Err(err) => {
             tracing::error!(%err, "{name} cannot be read, so zookeepr starts without {without}; the file is kept");
+            give(Held::Unread);
             Writer::over_unread(env.clone(), path)
         }
     }
@@ -48,13 +62,27 @@ impl Beside {
         let marks = (marks_file::FILE, &marks_file::SCHEMA);
         // The closed tabs first: they are marked too.
         Beside {
-            tabs: open(env, file, tabs, "the closed tabs", |held: Tabs| held.give(ws)),
+            tabs: open(
+                env,
+                file,
+                tabs,
+                "the closed tabs and the options of agents typed by hand",
+                |held: Held<Tabs>| match held {
+                    Held::All(held) => held.into_iter().for_each(|held| held.give(ws)),
+                    Held::Unread => Tabs::lost(ws),
+                },
+            ),
             marks: open(
                 env,
                 file,
                 marks,
                 "the icons and pins of worktrees and tabs",
-                |held: Marks| held.give(ws),
+                // Unread, nobody knows the folders of an agent, which are looked for then.
+                |held: Held<Marks>| {
+                    if let Held::All(held) = held {
+                        held.unwrap_or_else(Marks::none).give(ws);
+                    }
+                },
             ),
         }
     }
