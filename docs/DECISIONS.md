@@ -4174,7 +4174,9 @@ The second round of the review of alpha 8 found words lost and files left behind
   also while its environment does not list it.
 - **Words added while a comment is being saved change the comment that was saved** (round 3). The box knows the text that went to the core. It is done with once the core has that; whatever he wrote since stays in it as a change of the comment, and
   goes there by itself when he saved it. So no comment is saved twice.
-- **Whether a text was saved is told by the answer, wherever he is by then**, by a list that has the new comment before that, and after a lost connection by the comments of the core. Only then does it read `Not saved`.
+- **Whether a text was saved is told by the answer, wherever he is by then**, by a list that has the new comment before that, and after a lost connection by the comments of the core. Until then it goes on reading `Saving…`, unless nobody will tell: the window says that the core does not run, or the core
+  refuses the list.
+- **A second press asks again once the first is over**: refused, wherever he was by then, or gone with the connection. While it is on its way it means the same lines and asks nothing.
 - **What is refused in a worktree he has left is told all the same** **[user]**, by the rule of "An action means what was seen": a file for the next commit, a comment that was to be saved, removed or marked. The notice names what it was, and the
   environment while another one shows.
 - **An answer nobody waits for is asked again.** Opening unchanged lines puts the question about that file first; the files of the comparison it overtook are asked for after it. A seeded walk over the state of the page, with answers that

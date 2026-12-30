@@ -173,7 +173,7 @@ fn words_added_while_a_comment_is_saved_change_it() {
                 (writing.text.as_str(), writing.note.as_deref()),
                 ("first and more", Some("n1"))
             );
-            assert_eq!((writing.open, writing.is_saving()), (!leaves, again));
+            assert_eq!((writing.open, files.comments.is_saving(writing)), (!leaves, again));
             if !again {
                 files.edit(&Item::Writing(boxed));
                 assert!(files.save_writing());
@@ -218,7 +218,13 @@ fn a_list_may_have_the_comment_before_the_answer() {
             &ask,
             Ok(serde_json::to_value(made("n1", "first")).expect("json")),
         );
-        assert_eq!(files.comments.writing(boxed).is_some_and(Writing::is_saving), more);
+        assert_eq!(
+            files
+                .comments
+                .writing(boxed)
+                .is_some_and(|of| files.comments.is_saving(of)),
+            more
+        );
         assert_eq!(texts(&files), [("n1", "first")]);
     }
 }
@@ -239,7 +245,7 @@ fn a_refused_comment_takes_no_keys_from_another() {
         .writings()
         .find(|writing| !writing.open)
         .expect("the refused one");
-    assert_eq!((left.text.as_str(), left.is_saving()), ("changed", false));
+    assert_eq!((left.text.as_str(), files.comments.is_saving(left)), ("changed", false));
 }
 
 /// The connection ended before the answer: the comments the core has then say whether it was saved.
@@ -291,6 +297,42 @@ fn a_save_that_was_cut_off_is_known_by_the_comments() {
     assert_eq!(ask.params()["text"], "changed twice");
     answer(&mut files, &ask, Ok(json!({})));
     assert_eq!(files.comments.writings().count(), 0);
+}
+
+/// What the connection cut off reads as being saved until the comments tell, or until the window says that there is none, which
+/// a refused list comes to as well.
+#[test]
+fn a_save_that_was_cut_off_is_not_called_unsaved_before_that_is_known() {
+    let saving = |files: &Files| {
+        let mut writings = files.comments.writings();
+        writings.next().map(|writing| files.comments.is_saving(writing))
+    };
+    let is_list = |call: &Call| *call == Call::Comments;
+    let gone = |files: &mut Files, gone: bool| {
+        let status = Status { gone, ..files.status };
+        files.set_status(status, 3);
+    };
+    for has in [false, true] {
+        let mut files = files(Vec::new());
+        files.changes.step(true);
+        files.comment_here();
+        save(&mut files, "first");
+        files.set_live(false, 2);
+        assert_eq!(saving(&files), Some(true), "it is not known");
+        gone(&mut files, true);
+        assert_eq!(saving(&files), Some(false), "nobody will tell");
+        gone(&mut files, false);
+        files.set_live(true, 4);
+        assert_eq!(saving(&files), Some(true), "the core is asked");
+        let list = one_ask(&mut files, is_list);
+        answer(&mut files, &list, Err("it is busy".into()));
+        assert_eq!(saving(&files), Some(false));
+        files.comments_changed(5);
+        let list = one_ask(&mut files, is_list);
+        let notes = if has { vec![made("n1", "first")] } else { Vec::new() };
+        answer(&mut files, &list, Ok(json!({ "notes": notes })));
+        assert_eq!(saving(&files), (!has).then_some(false));
+    }
 }
 
 /// He looks at another worktree while it is saved: the answer finds the box, and nothing is saved twice or said not to be.

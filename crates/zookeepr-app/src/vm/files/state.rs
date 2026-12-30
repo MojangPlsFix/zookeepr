@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use zookeepr_proto::files::{Against, Bases, ChangeGroup, ChangeId, ChangeKind, FileEntries, FoundFiles};
+use zookeepr_proto::files::{Against, Bases, ChangeGroup, ChangeId, ChangeKind, FileEntries, FoundFiles, Part};
 use zookeepr_proto::model::LineCount;
 use zookeepr_proto::notes::SendWhen;
 
@@ -74,6 +74,8 @@ pub struct Status {
     pub comments: bool,
     /// The core gives the old and new side of a changed file.
     pub versions: bool,
+    /// There is no connection, and the window says so for good: nothing asked before is told any more, as far as he can see.
+    pub gone: bool,
 }
 
 /// A list asked no longer ago than that is as good as the core's first look, if both count the same files.
@@ -300,8 +302,25 @@ impl Files {
             return;
         }
         self.forget_asked();
+        self.lose_asked();
+    }
+
+    /// The connection is gone, and with it what was on its way there.
+    pub(super) fn lose_asked(&mut self) {
         self.sending = None;
         self.comments.dropped();
+        // The next diffs show whether those lines were taken; till then he may ask again.
+        self.parts.clear();
+    }
+
+    /// The core took what `part` names into the next commit or out of it, or refused to.
+    pub(super) fn staged(&mut self, part: Option<&Part>, done: bool) {
+        for (taken, over) in &mut self.parts {
+            *over |= Some(&taken.part) == part;
+        }
+        if !done {
+            self.parts.retain(|(_, over)| !over);
+        }
     }
 
     /// What was asked is not answered any more.
@@ -350,8 +369,16 @@ impl Files {
         self.pump();
     }
 
+    /// [`Status::gone`].
+    pub fn is_gone(&self) -> bool {
+        self.status.gone
+    }
+
     pub fn set_status(&mut self, status: Status, now: u64) {
         let before = std::mem::replace(&mut self.status, status);
+        if before.gone != status.gone {
+            self.comments.set_untold(status.gone);
+        }
         if !before.comments && status.comments {
             self.want_comments(now);
         }
@@ -625,12 +652,8 @@ impl Files {
                 }
             }
             (Call::Stage { paths, part, .. }, reply) => {
-                for (taken, done) in &mut self.parts {
-                    *done |= Some(&taken.part) == part.as_ref();
-                }
-                if reply.is_err() {
-                    self.parts.retain(|(_, taken)| !taken);
-                } else {
+                self.staged(part.as_ref(), reply.is_ok());
+                if reply.is_ok() {
                     // A page that is not open is read when it is opened, under no press.
                     self.unread = (true, self.showing.page);
                 }
