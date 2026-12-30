@@ -156,7 +156,7 @@ impl RootView {
         let Some(view) = self.settings() else { return };
         let sides = self.panes.sides;
         let width = panel::work_width(f32::from(window.viewport_size().width), sides.both());
-        view.update(cx, |view, cx| view.fit(width, sides.hold, cx));
+        view.update(cx, |view, cx| view.fit(sides.panel, width, sides.hold, cx));
     }
 
     /// The gear's fill and what the cores hear is visible follow the page.

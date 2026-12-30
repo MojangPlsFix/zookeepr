@@ -59,7 +59,7 @@ impl RootView {
         ui_id(
             bar(window)
                 .children(banner.sign().map(|of| sign(of, "term.banner.sign", cx)))
-                .child(bar_text(banner.text()))
+                .child(bar_text(banner.text(), self.panes.sides.hold))
                 .children(actions),
             format!("term.banner:{}", banner.key()),
         )
@@ -89,7 +89,7 @@ impl RootView {
         ui_id(
             bar(window)
                 .children(banner.sign.map(|of| sign(of, "term.banner.sign", cx)))
-                .child(bar_text(banner.text.clone()))
+                .child(bar_text(banner.text.clone(), self.panes.sides.hold))
                 .children(actions),
             format!("term.banner:{}", banner.key),
         )
@@ -118,7 +118,7 @@ impl RootView {
         let failed = matches!(tab_bar.kind, BarKind::Banner(_));
         let row = bar(window)
             .children(failed.then(|| sign(Sign::Failed, "term.tab.sign", cx)))
-            .child(bar_text(tab_bar.text))
+            .child(bar_text(tab_bar.text, self.panes.sides.hold))
             .children(actions);
         ui_id(row, root_id)
     }

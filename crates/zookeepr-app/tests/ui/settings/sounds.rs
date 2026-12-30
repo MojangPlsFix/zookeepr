@@ -159,6 +159,15 @@ fn ac_config_25_the_mouse_and_what_closes_the_list() {
             assert!(!listed(&mut d) && on(&mut d, PLAY));
             d.keys("shift-tab enter shift-tab");
             assert!(!listed(&mut d) && !on(&mut d, ASKS) && open(&mut d));
+            // A side pane that moves its field away.
+            for pane in ["ctrl-shift-b", "ctrl-shift-b", "ctrl-shift-g"] {
+                d.click(ASKS);
+                assert!(listed(&mut d));
+                d.keys(pane);
+                d.layout();
+                assert!(open(&mut d) && !listed(&mut d), "{pane}");
+            }
+            d.keys("ctrl-shift-g");
             // What opens over the page takes it away.
             d.click(ASKS);
             d.keys("ctrl-shift-p");

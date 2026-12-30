@@ -506,7 +506,7 @@ impl RootView {
         let more = (behind > 0).then(|| more(behind, "term.notice.more"));
         let row = bar(window)
             .children(notice.sign().map(|of| sign(of, "term.notice.sign", cx)))
-            .child(bar_text(notice.text.clone()))
+            .child(bar_text(notice.text.clone(), self.panes.sides.hold))
             .children(more)
             .children(actions);
         ui_id(row, "term.notice").into_any_element()

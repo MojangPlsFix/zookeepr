@@ -602,6 +602,31 @@ fn ac_panel_64_a_terminal_is_wrapped_once() {
     wrapped_once("ac_panel_64_a_terminal_is_wrapped_once", "s-files", None);
 }
 
+/// AC-PANEL-64: nor does a bar above the terminal that wraps in the narrower place give its program a size in between.
+#[test]
+fn ac_panel_64_a_bar_that_wraps_gives_no_size_in_between() {
+    case(
+        "ac_panel_64_a_bar_that_wraps_gives_no_size_in_between",
+        Some("AC-PANEL-64"),
+        "s-config-problem",
+        "interact",
+        || {
+            let mut d = open("s-config-problem", (820.0, 700.0), true);
+            for way_of in ["out", "in"] {
+                let mut grids = vec![seen(&mut d).grid];
+                run(&mut d, PANEL);
+                grids.push(seen(&mut d).grid);
+                while after_next(&mut d) {
+                    grids.push(seen(&mut d).grid);
+                }
+                grids.dedup();
+                assert_eq!(grids.len(), 2, "{way_of}: {grids:?}");
+                assert_ne!(grids[0].1, grids[1].1, "{way_of}: the bar wraps with the panel only");
+            }
+        },
+    );
+}
+
 #[test]
 fn ac_panel_64_the_settings_are_wrapped_once() {
     wrapped_once(

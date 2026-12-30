@@ -161,6 +161,8 @@ pub struct SettingsView {
     grid: Grid,
     /// The width its lines are wrapped for, where that is another one than the page's.
     lines: Option<f32>,
+    /// How far from the rail it begins, and its width.
+    place: (f32, f32),
     search: Entity<TextInput>,
     /// The list of categories is one focus stop.
     categories: FocusHandle,
@@ -206,6 +208,7 @@ impl SettingsView {
             tight: false,
             grid: Grid::default(),
             lines: None,
+            place: (0.0, 0.0),
             search,
             categories: cx.focus_handle().tab_stop(true),
             stops: BTreeMap::new(),
@@ -235,9 +238,13 @@ impl SettingsView {
         &self.shown
     }
 
-    /// The page gets `width` px: too few, and the categories go above the rows. While a side pane is on its way the page
-    /// is laid out `hold` px wider (`vm::panes`), and only its place follows.
-    pub fn fit(&mut self, width: f32, hold: f32, cx: &mut Context<Self>) {
+    /// The page gets `width` px, `left` px from the rail: too few, and the categories go above the rows. While a side pane
+    /// is on its way the page is laid out `hold` px wider (`vm::panes`), and only its place follows.
+    pub fn fit(&mut self, left: f32, width: f32, hold: f32, cx: &mut Context<Self>) {
+        // An open list stands where its field was.
+        if std::mem::replace(&mut self.place, (left, width)) != (left, width) {
+            self.open = None;
+        }
         let laid = width + hold;
         let now = (laid < BESIDE, laid < TIGHT, Grid::of(width, laid));
         let lines = (hold > 0.0).then_some(laid);
