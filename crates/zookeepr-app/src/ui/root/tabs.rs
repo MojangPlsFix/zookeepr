@@ -43,6 +43,12 @@ impl RootView {
     /// else the worktree's remembered tab (AC-RAIL-19), else the first. The strip's first worktree (the tree filled
     /// after the tabs) shows its remembered tab even over a listed one.
     pub(super) fn refresh_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.follow_tabs(true, window, cx);
+    }
+
+    /// [`Self::refresh_tabs`] once the user `went` somewhere, or else once the core's lists changed under him: then only what is
+    /// about something that went closes.
+    pub(super) fn follow_tabs(&mut self, went: bool, window: &mut Window, cx: &mut Context<Self>) {
         let terminals = self.visible_terminals(cx);
         let worktree = self.projects.read(cx).tree().selected_id().map(str::to_owned);
         let Some(s) = self.session.as_mut() else { return };
@@ -92,17 +98,17 @@ impl RootView {
             .or(remembered)
             .or_else(|| terminals.first().map(|t| t.id.as_str().to_owned()));
         let changed = active != s.active;
+        let left = s.active.is_some() && changed;
         if moved {
             self.leave_settings(window, cx);
         }
-        // What the palette and a menu list is about the worktree that was the current one when they opened.
-        if moved && same_env && (self.palette.is_some() || self.menu.is_some()) {
-            self.drop_palette(cx);
-            self.drop_menu(cx);
+        if (moved && same_env || left && !went) && self.drop_moot(cx) {
             self.focus_shown(window, cx);
         }
-        if changed {
+        if changed && went {
             self.show_tab(active.clone(), window, cx);
+        } else if changed {
+            self.put_tab(active.clone(), window, cx);
         }
         let label = self.worktree_label(cx);
         let toggle = !self.squeezed();
@@ -173,8 +179,8 @@ impl RootView {
         self.show_tab(id, window, cx);
     }
 
-    /// Makes `id` the visible tab: its mirror exists before the attach goes out; the attach plan detaches the
-    /// LRU's overflow. Moving away from a visible tab closes the overlays it owned (as Cancel).
+    /// Makes `id` the visible tab because the user goes to it: moving away from a visible one closes the overlays it owned (as
+    /// Cancel).
     pub(super) fn show_tab(&mut self, id: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         if self
             .session
@@ -183,6 +189,11 @@ impl RootView {
         {
             self.dismiss_overlays(cx);
         }
+        self.put_tab(id, window, cx);
+    }
+
+    /// Makes `id` the visible tab: its mirror exists before the attach goes out; the attach plan detaches the LRU's overflow.
+    fn put_tab(&mut self, id: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         let keymap = self.keymap.clone();
         let zoom = self.ui.zoom_state().terminal;
         let font = self.font;
@@ -446,12 +457,7 @@ impl RootView {
         let (Some(view), Some(s)) = (&self.dialog, &self.session) else {
             return;
         };
-        let conn = s.env();
-        let gone = view.read(cx).dialog().subject().gone(
-            |id| id == tabs_vm::PAGE || conn.terminals.iter().any(|t| t.id.as_str() == id),
-            |id| conn.worktrees().iter().any(|w| w.id.as_str() == id),
-            |id| conn.projects().iter().any(|p| p.project.id.as_str() == id),
-        );
+        let gone = s.env().lacks(view.read(cx).dialog().subject());
         if gone {
             self.close_dialog(cx);
             self.restore_invoker(window, cx);

@@ -302,7 +302,7 @@ impl RootView {
                 if change.projects {
                     self.feed_tree(env, cx);
                 }
-                self.refresh_tabs(window, cx);
+                self.follow_tabs(false, window, cx);
                 self.dismiss_moot_dialog(window, cx);
                 self.finish_jump(env, window, cx);
             }

@@ -25,6 +25,11 @@ pub struct MoveToGroup {
 }
 
 impl MoveToGroup {
+    /// The worktree it moves.
+    pub fn worktree(&self) -> &str {
+        &self.worktree
+    }
+
     /// The step for `worktree` of `project`; `None` when there is nowhere to move it (no other group, not grouped).
     /// Group rows lead with the group's icon as the tree has it.
     pub fn new(project: &ProjectView, worktree: &Worktree) -> Option<MoveToGroup> {
