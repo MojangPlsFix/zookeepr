@@ -70,6 +70,11 @@ const FOLD_KEY: &str = "f";
 const WRITE: &str = "Comment for the agent";
 const CANNOT_SHOW: &str = "This picture cannot be shown";
 
+/// What stands in the middle of the page and is fitted to its width.
+fn in_the_middle(look: Look) -> bool {
+    matches!(look, Look::Text | Look::Drawing | Look::Pages)
+}
+
 /// Where the code is and how far it is scrolled, for its scrollbar.
 #[derive(Clone, Default)]
 struct Scroll(Rc<Cell<Scrolling>>);
@@ -106,6 +111,34 @@ impl Scrolled for Scroll {
     }
 }
 
+/// [`Scroll`] for the scrollbar: at the edge of the page, also while what is scrolled is laid out `hold` px wider.
+#[derive(Clone)]
+struct AtEdge {
+    scroll: Scroll,
+    hold: f32,
+}
+
+impl Scrolled for AtEdge {
+    fn viewport(&self) -> Bounds<Pixels> {
+        let mut at = self.scroll.viewport();
+        at.origin.x += px(self.hold / 2.0);
+        at.size.width -= px(self.hold);
+        at
+    }
+
+    fn max(&self) -> f32 {
+        self.scroll.max()
+    }
+
+    fn offset(&self) -> f32 {
+        self.scroll.offset()
+    }
+
+    fn scroll_to(&self, offset: f32) {
+        self.scroll.scroll_to(offset);
+    }
+}
+
 pub struct FilesPage {
     hub: Entity<Hub>,
     focus: FocusHandle,
@@ -121,6 +154,8 @@ pub struct FilesPage {
     pointer: Option<Point<Pixels>>,
     /// Something is open over the page.
     pub covered: bool,
+    /// How much wider than the page its lines are wrapped and its pictures fitted, while a side pane is on its way.
+    pub hold: f32,
     /// The lines a comment is to be on, while the pointer chooses them.
     lining: Option<Lining>,
     /// Where comments are written, and for which box.
@@ -187,6 +222,7 @@ impl FilesPage {
             measure: None,
             pointer: None,
             covered: false,
+            hold: 0.0,
             lining: None,
             field,
             boxed: None,
@@ -490,7 +526,10 @@ impl FilesPage {
     fn body(&mut self, size: Size<Pixels>, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let (width, height) = (f32::from(size.width), f32::from(size.height));
         let changes = self.hub.read(cx).files().page() == Some(&Page::Changes);
-        self.fits = width >= look::SPLIT_MIN;
+        // The columns of code follow the edge of a pane, as nothing in them is wrapped. What is wrapped or drawn to fit has
+        // the width it will have, and stands in the middle of the page as before.
+        let (hold, laid) = (self.hold, width + self.hold);
+        self.fits = laid >= look::SPLIT_MIN;
         let split = changes && self.split && self.fits;
         let Some(cell) = CellMetrics::terminal(self.font, self.zoom, window.scale_factor()) else {
             return div().into_any_element();
@@ -509,10 +548,19 @@ impl FilesPage {
         let instead = self.instead(cx).or_else(|| self.said_line(&m, metrics.note, zoom, cx));
         let body = |this: &mut Self, height: f32, window: &mut Window, cx: &mut Context<Self>| match look {
             Look::Code => this.code(&m, metrics, height, moved, window, cx),
-            Look::Text => this.read_text((width, height), &cell, moved, window, cx),
-            Look::Drawing => this.drawing((width, height), window, cx),
-            Look::Pages => this.papers((width, height), moved, window, cx),
+            Look::Text => this.read_text((laid, height), &cell, moved, window, cx),
+            Look::Drawing => this.drawing((laid, height), window, cx),
+            Look::Pages => this.papers((laid, height), moved, window, cx),
             Look::Table => this.table((width, height), &m, moved, window, cx),
+        };
+        let body = |this: &mut Self, height: f32, window: &mut Window, cx: &mut Context<Self>| {
+            let shown = body(this, height, window, cx);
+            if hold == 0.0 || !in_the_middle(look) {
+                return shown;
+            }
+            let middle = div().absolute().top_0().bottom_0().left(px(-hold / 2.0)).w(px(laid));
+            let place = div().relative().size_full().overflow_hidden();
+            place.child(middle.child(shown)).into_any_element()
         };
         let Some((over, open)) = self.loose_box(instead.is_some(), height, &m, window, cx) else {
             return instead.unwrap_or_else(|| body(self, height, window, cx));
@@ -561,7 +609,7 @@ impl FilesPage {
             });
         });
         self.measure_comments(m, window, cx);
-        self.measure_compared(if m.split { 2.0 * m.column } else { m.column }, window, cx);
+        self.measure_compared(m.whole() + self.hold, window, cx);
         let cx = &*cx;
         let files = self.hub.read(cx).files();
         let Some(view) = files.view() else {
@@ -686,6 +734,10 @@ impl Render for FilesPage {
             container_query(move |size, window, cx| page.update(cx, |page, cx| page.body(size, window, cx)))
                 .into_any_element()
         });
+        let at_edge = AtEdge {
+            scroll: self.scroll.clone(),
+            hold: if in_the_middle(self.look(cx)) { self.hold } else { 0.0 },
+        };
         let page = div()
             .id("page")
             .role(Role::Document)
@@ -705,7 +757,7 @@ impl Render for FilesPage {
                     .min_h_0()
                     .w_full()
                     .child(body)
-                    .children((!pictured).then(|| scrollbar("page.scrollbar", &self.scroll)))
+                    .children((!pictured).then(|| scrollbar("page.scrollbar", &at_edge)))
                     .children(self.find_line(window, cx)),
             );
         ui_focus_id(page, "page", focused)

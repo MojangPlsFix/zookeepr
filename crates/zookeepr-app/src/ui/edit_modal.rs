@@ -580,7 +580,7 @@ impl Render for EditModal {
             .child(scrollbar("modal.scrollbar", &self.scroll))
             .child(buttons)
             .hairline_frame(theme::LINE_STRONG, window);
-        let modal = self.slides.place(modal, cx);
+        let modal = self.slides.place(modal, window, cx);
         let scrim = div()
             .id("modal.scrim")
             .absolute()

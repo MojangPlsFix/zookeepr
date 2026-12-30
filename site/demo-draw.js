@@ -1,8 +1,10 @@
 // Draws what demo-view.js says there is. An element stays where it is as long as what it shows is there, and only what is
-// different is touched: focus, scroll position and a turning spinner live on. New rows and boxes grow in 150 ms.
+// different is touched: focus, scroll position and a turning spinner live on. New rows and boxes grow in 150 ms, and the
+// side panes come and go as the app's do: with what stands beside them, whose lines are wrapped once.
 "use strict";
 (() => {
   const EASE = "cubic-bezier(0.22, 0.8, 0.3, 1)";
+  const PANE = { duration: 200, easing: "cubic-bezier(0.5, 1, 0.89, 1)" };
   const calm = matchMedia("(prefers-reduced-motion: reduce)");
   const scrolls = new Map();
   let quiet = true; // the first drawing moves nothing
@@ -57,15 +59,38 @@
   };
   const move = (el, how, out) => {
     if (quiet || inside || calm.matches) return null;
-    const small = { h: { height: 0, opacity: 0 }, w: { width: 0 }, f: { opacity: 0, transform: "translateY(-6px)" }, t: { opacity: 0, transform: "translateX(24px)" } }[how];
-    const size = how === "h" ? { height: `${el.offsetHeight}px` } : how === "w" ? { width: `${el.offsetWidth}px` } : { transform: "none" };
+    const small = { h: { height: 0, opacity: 0 }, f: { opacity: 0, transform: "translateY(-6px)" }, t: { opacity: 0, transform: "translateX(24px)" }, l: { width: 0, paddingLeft: 0, paddingRight: 0 } }[how];
+    const size = how === "h" ? { height: `${el.offsetHeight}px` } : how === "l" ? { width: `${el.offsetWidth}px` } : { transform: "none" };
     if (how === "h") Object.assign(small, { paddingTop: 0, paddingBottom: 0, minHeight: 0 });
     const frames = [{ ...small, overflow: "hidden" }, { ...size, opacity: 1, overflow: "hidden" }];
+    // What stands in the strip where a pane is not goes and comes with it.
+    if (how === "l") return el.animate(out ? frames.reverse() : frames, PANE);
     return el.animate(out ? frames.reverse() : frames, { duration: out ? 120 : 150, easing: EASE });
+  };
+  // A pane on its way, `out` or in. What is beside it is as wide as without it until it stands.
+  const slide = (el, out) => {
+    if (quiet || inside || calm.matches) return null;
+    const frame = el.closest(".frame");
+    const wide = frame.querySelector(".body").offsetWidth + el.offsetWidth;
+    if (!frame.classList.contains("moving")) frame.style.setProperty("--beside", `${wide}px`);
+    const width = `${el.offsetWidth}px`;
+    const way = el.animate(out ? [{ width }, { width: 0 }] : [{ width: 0 }, { width }], PANE);
+    el._way = way;
+    frame.classList.add("moving");
+    const stands = () => [...frame.querySelectorAll(".panel, .side")].some((p) => p._way?.playState === "running") || frame.classList.remove("moving");
+    way.onfinish = () => (el._gone && el.remove(), stands());
+    way.oncancel = stands;
+    return way;
   };
   const leave = (el) => {
     const { grow, keep } = el._props || {};
     if (keep) scrolls.set(keep, el.scrollTop);
+    if (grow === "w") {
+      if (el._way?.playState === "running") el._way.reverse();
+      else if (!slide(el, true)) return el.remove();
+      el._gone = el.inert = true;
+      return;
+    }
     const goes = grow && move(el, grow, true);
     if (!goes) return el.remove();
     el._gone = true;
@@ -74,7 +99,14 @@
   };
   const patch = (parent, kids) => {
     const old = new Map();
-    for (const c of [...parent.childNodes]) if (!c._gone) old.set(c._key, c);
+    for (const c of [...parent.childNodes]) {
+      // Opened again on its way out it turns where it is.
+      if (c._gone && c._props?.grow === "w" && kids.some((v) => v?.props?.key === c._key)) {
+        c._gone = c.inert = false;
+        c._way.reverse();
+      }
+      if (!c._gone) old.set(c._key, c);
+    }
     const next = [];
     kids.forEach((v, i) => {
       if (v === null || v === undefined || v === false || v === "") return;
@@ -94,7 +126,8 @@
       update(el, v);
       if (known) continue;
       inside--;
-      if (v.props?.grow) move(el, v.props.grow);
+      if (v.props?.grow === "w") slide(el, false);
+      else if (v.props?.grow) move(el, v.props.grow);
       if (v.props?.keep) {
         el.scrollTop = scrolls.get(v.props.keep) ?? (v.props.end ? el.scrollHeight : 0);
       }

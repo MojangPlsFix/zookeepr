@@ -712,7 +712,7 @@ impl Render for SkillsView {
             .children(footer)
             .child(scrollbar("skills.scrollbar", &self.scroll))
             .hairline_frame(theme::LINE_STRONG, window);
-        let modal = self.slides.place(modal, cx);
+        let modal = self.slides.place(modal, window, cx);
         div()
             .absolute()
             .inset_0()

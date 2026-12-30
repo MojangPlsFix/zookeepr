@@ -360,7 +360,7 @@ impl Render for AskView {
             )
             .child(buttons)
             .hairline_frame(theme::LINE_STRONG, window);
-        let dialog = self.slides.place(dialog, cx);
+        let dialog = self.slides.place(dialog, window, cx);
         div()
             .absolute()
             .inset_0()

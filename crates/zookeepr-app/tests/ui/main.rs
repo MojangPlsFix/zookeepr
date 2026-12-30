@@ -49,6 +49,7 @@ mod panel_header;
 mod panel_order;
 mod panel_pinned;
 mod panel_signs;
+mod panes;
 mod perf;
 mod press;
 mod programs;

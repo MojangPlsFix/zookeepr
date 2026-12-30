@@ -79,6 +79,9 @@ impl RootView {
     /// The pill while it shows: a child of the terminal area, or of the window (`over`) while something covers it.
     pub(super) fn pill(&self, over: bool, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
         let pill = self.pill.as_ref().filter(|_| self.covered() == over)?;
+        if let Some(slide) = &pill.slide {
+            slide.follow(window, cx);
+        }
         let top = PILL_TOP - open_offset(pill.slide.as_ref(), cx);
         Some(
             div()

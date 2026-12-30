@@ -20,7 +20,7 @@ pub fn restore(stored: u32) -> u32 {
 
 /// The widest it may be in a window `window` px wide beside a panel of `panel` px, or `None` where it has no room: it goes
 /// before the terminal and the panel do.
-pub fn room(window: f32, panel: u32) -> Option<u32> {
+pub fn room(window: f32, panel: f32) -> Option<u32> {
     let room = (panel::work_width(window, panel) - WORK_MIN).floor();
     (room >= MIN_WIDTH as f32).then(|| room.min(MAX_WIDTH as f32) as u32)
 }
@@ -81,13 +81,13 @@ mod tests {
     #[test]
     fn it_gives_way_before_the_terminal() {
         let edge = 45.0 + WORK_MIN + MIN_WIDTH as f32;
-        assert_eq!((room(edge, 0), room(edge - 1.0, 0)), (Some(MIN_WIDTH), None));
+        assert_eq!((room(edge, 0.0), room(edge - 1.0, 0.0)), (Some(MIN_WIDTH), None));
         assert_eq!(
-            (room(edge + 220.0, 220), room(edge + 219.0, 220)),
+            (room(edge + 220.0, 220.0), room(edge + 219.0, 220.0)),
             (Some(MIN_WIDTH), None)
         );
-        assert_eq!(room(1_400.0, 220), Some(MAX_WIDTH));
-        assert_eq!(room(1_000.0, 220), Some(1_000 - 45 - 220 - 304));
+        assert_eq!(room(1_400.0, 220.0), Some(MAX_WIDTH));
+        assert_eq!(room(1_000.0, 220.0), Some(1_000 - 45 - 220 - 304));
     }
 
     #[test]
