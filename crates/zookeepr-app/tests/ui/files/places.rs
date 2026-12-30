@@ -4,8 +4,8 @@
 use std::path::{Path, PathBuf};
 
 use gpui::NavigationDirection;
-use zookeepr_app::vm::files::state::Files;
-use zookeepr_app::vm::files::state::Page;
+use zookeepr_app::vm::files::ask::{Ask, Call};
+use zookeepr_app::vm::files::state::{Files, Page};
 
 use super::live::git;
 use crate::conn::{App, Home};
@@ -132,6 +132,90 @@ fn every_worktree_keeps_its_own_words_and_places() {
             "{dir:?}: {notes}"
         );
     }
+}
+
+/// The changes of `place` are in front, compared.
+fn compared(app: &mut App, place: (&str, &str)) {
+    go(app, place);
+    app.driver.keys("ctrl-shift-.");
+    app.wait("the diff", |a| {
+        files(a, |files| {
+            files.changes.blocks.first().is_some_and(|block| block.doc.is_some())
+        })
+    });
+}
+
+/// AC-FILES-20, AC-FILES-41: a comment that is saved while he goes elsewhere is saved, once, and nothing says otherwise. What is
+/// refused meanwhile is told where he is, with the name of the environment.
+#[test]
+fn what_he_did_in_a_worktree_ends_there_while_he_is_elsewhere() {
+    let (mut app, home, other) = two_envs();
+    let dirs = [repository(&home), repository(&other)];
+    let beside = dirs[0].with_file_name("beside");
+    let path = beside.to_str().expect("UTF-8");
+    git(&home, &dirs[0], &["worktree", "add", "-q", "-b", "beside", path]);
+    for (home, dir) in [&home, &other].into_iter().zip(&dirs) {
+        untimed(|| home.cli(&["project", "add", dir.to_str().expect("UTF-8")], &[]));
+    }
+    go(&mut app, ("native", "beside"));
+    compared(&mut app, ("native", "work"));
+    app.driver.keys("n c").type_text("my words");
+    let hub = app.read(|r, _| r.files_hub().clone());
+    let there = app
+        .read(|r, cx| r.files_hub().read(cx).place().cloned())
+        .expect("a worktree");
+    let elsewhere = app.read(|r, cx| {
+        let tree = r.projects().read(cx).tree();
+        let beside = tree.worktrees().iter().find(|w| w.path.0.ends_with("beside"));
+        beside.map(|w| w.id.as_str().to_owned())
+    });
+    let elsewhere = elsewhere.expect("the other worktree");
+    // Everything within one turn of the app: no answer can be here before he is gone.
+    let (root, window) = (app.root.clone(), app.driver.window);
+    app.driver
+        .cx
+        .update_window(window, |_, window, cx| {
+            hub.update(cx, |hub, cx| {
+                assert!(hub.act(cx, |files, _| files.save_writing()));
+                hub.stage(vec!["not/there.txt".to_owned()], true, cx);
+            });
+            root.update(cx, |r, cx| r.open_worktree(&elsewhere, window, cx));
+            assert_eq!(hub.read(cx).place().map(|place| &place.worktree), Some(&elsewhere));
+        })
+        .expect("the window");
+    app.wait("the refusal", |a| {
+        a.read(|r, _| {
+            r.notice()
+                .is_some_and(|notice| notice.text.contains("Could not stage not/there.txt: "))
+        })
+    });
+    let of = dirs[0].to_str().expect("UTF-8");
+    app.wait("the comment", |_| {
+        let notes = untimed(|| home.cli(&["changes", "notes", "--worktree", of], &[]));
+        notes["notes"].as_array().is_some_and(|notes| notes.len() == 1)
+    });
+    go(&mut app, ("native", "work"));
+    app.wait("the comment in its place", |a| {
+        files(a, |files| {
+            files.comments.notes().len() == 1 && !files.comments.has_unsaved()
+        })
+    });
+
+    // Another environment shows by then: the name of this one is in front.
+    go(&mut app, (FAKE, "work"));
+    let ask = Ask {
+        worktree: there.worktree,
+        serial: 0,
+        call: Call::RemoveComment("n_1".into()),
+    };
+    app.driver.cx.update(|cx| {
+        hub.update(cx, |hub, cx| {
+            hub.answered(&there.env, ask, Err("it is busy".into()), cx)
+        });
+    });
+    let told = app.read(|r, _| r.notice().map(|notice| notice.text.clone()));
+    let told = told.expect("the refusal");
+    assert!(told.ends_with(": Could not remove the comment: it is busy."), "{told}");
 }
 
 /// AC-FILES-43: the drawing of a worktree is its own, also where another one has a file of that name, and is there again.

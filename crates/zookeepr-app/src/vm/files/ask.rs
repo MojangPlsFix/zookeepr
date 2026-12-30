@@ -305,6 +305,25 @@ pub fn kind(why: &str) -> NoticeKind {
     }
 }
 
+/// What he asked for himself with `call`, as the words of a notice that says why it could not be done; `None` for what the app
+/// reads by itself, and for a message, whose reasons are whole sentences.
+pub fn wanted(call: &Call) -> Option<String> {
+    Some(match call {
+        Call::Stage { paths, stage, .. } => {
+            let verb = if *stage { "stage" } else { "unstage" };
+            match paths.as_slice() {
+                [path] => format!("{verb} {path}"),
+                paths => format!("{verb} {} files", paths.len()),
+            }
+        }
+        Call::AddComment { anchor, .. } => format!("save the comment on {}", anchor.path),
+        Call::EditComment { .. } => "save the comment".to_owned(),
+        Call::RemoveComment(_) => "remove the comment".to_owned(),
+        Call::MarkComment(..) => "mark the comment".to_owned(),
+        _ => return None,
+    })
+}
+
 /// What the user is told of the core's `err`: in the app's words where the core speaks of how a terminal takes text.
 pub fn refusal(ask: &Ask, err: ErrorBody) -> String {
     match (&ask.call, err.code) {

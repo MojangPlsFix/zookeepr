@@ -183,17 +183,17 @@ fn a_closed_box_keeps_its_text() {
 
     // Saved while the answer was not heard: it is not offered to be saved again.
     comments.reopen(first);
-    comments.open_mut().expect("a box").saving = true;
-    comments.close();
+    assert!(comments.save(first).is_some());
     comments.dropped();
-    comments.set(vec![saved.clone()]);
+    let mut arrived = saved.clone();
+    arrived.note.id = "n3".to_owned();
+    comments.set(vec![saved.clone(), arrived]);
     assert_eq!(comments.writing(first), None);
 
     // One that did not arrive stays, also when another says the same later.
     let lost = comments.write(anchor(3), Quote::default(), None);
     comments.open_mut().expect("a box").text = "other".to_owned();
-    comments.open_mut().expect("a box").saving = true;
-    comments.close();
+    assert!(comments.save(lost).is_some());
     comments.dropped();
     comments.set(vec![saved.clone()]);
     saved.note.text = "other".to_owned();
@@ -309,8 +309,7 @@ fn what_is_not_saved_outlives_other_comments() {
     before.note.text = "mine".to_owned();
     comments.set(vec![before.clone()]);
     assert!(comments.open().is_some());
-    let open = comments.open_mut().expect("the box");
-    (open.open, open.saving) = (false, true);
+    assert!(comments.save(kept).is_some());
     comments.set(vec![before]);
     assert!(comments.writing(kept).is_some());
 }

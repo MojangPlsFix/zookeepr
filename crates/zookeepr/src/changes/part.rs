@@ -119,21 +119,19 @@ fn read(patch: &[u8]) -> Result<File<'_>, Refused> {
     Ok(file)
 }
 
-/// The changed lines of `shown`, the patch of the same file as the view has it: old numbers removed, new ones added.
-fn changed(shown: &[u8]) -> (HashSet<u32>, HashSet<u32>) {
+/// The changed lines of `file`: old numbers removed, new ones added.
+fn changed(file: &File<'_>) -> (HashSet<u32>, HashSet<u32>) {
     let (mut removed, mut added) = (HashSet::new(), HashSet::new());
-    if let Ok(file) = read(shown) {
-        for hunk in &file.hunks {
-            let (mut old, mut new) = (hunk.old_start, hunk.new_start);
-            for line in &hunk.lines {
-                if line.tag == b'-' {
-                    removed.insert(old);
-                } else if line.tag == b'+' {
-                    added.insert(new);
-                }
-                old += u32::from(line.tag != b'+');
-                new += u32::from(line.tag != b'-');
+    for hunk in &file.hunks {
+        let (mut old, mut new) = (hunk.old_start, hunk.new_start);
+        for line in &hunk.lines {
+            if line.tag == b'-' {
+                removed.insert(old);
+            } else if line.tag == b'+' {
+                added.insert(new);
             }
+            old += u32::from(line.tag != b'+');
+            new += u32::from(line.tag != b'-');
         }
     }
     (removed, added)
@@ -164,8 +162,9 @@ fn newline_alone(hunk: &mut Hunk<'_>, shown: &(HashSet<u32>, HashSet<u32>)) -> O
     let same = |(_, line): &&(usize, &Line<'_>)| line.tag != bare.tag && line.text == bare.text;
     let &(other, _) = unseen.iter().rfind(same)?;
     let (first, last) = (at.min(other), at.max(other));
+    // Over an unchanged line the two are no pair: git holds other lines for the same than that view.
     if hunk.lines[first..last].iter().any(|line| line.tag == b' ') {
-        return Some([at, other]);
+        return None;
     }
     // Before the first of the two are removed lines alone, and no unchanged one follows the last line of a side.
     let mut run: Vec<_> = (first..).zip(hunk.lines[first..].iter().copied()).collect();
@@ -306,7 +305,18 @@ fn push_line(patch: &mut Vec<u8>, parts: &[&[u8]]) {
 /// [`Refused`].
 pub fn build(truth: &[u8], shown: &[u8], blocks: &[Block], way: Way) -> Result<Vec<u8>, Refused> {
     let mut file = read(truth)?;
-    let shown = changed(shown);
+    let shown = read(shown).map(|file| changed(&file)).unwrap_or_default();
+    // Without the endings git may take other lines for the ones that stayed: what is asked for has to be a change in both, or
+    // a part of it would be left out.
+    let exact = changed(&file);
+    let left_out = |side: fn(&Block) -> Option<(u32, u32)>, shown: &HashSet<u32>, exact: &HashSet<u32>| {
+        shown
+            .difference(exact)
+            .any(|&number| holds(blocks.iter().map(side), number))
+    };
+    if left_out(|b| b.old, &shown.0, &exact.0) || left_out(|b| b.new, &shown.1, &exact.1) {
+        return Err(Refused::Hidden);
+    }
     let mut hunks = Vec::new();
     let mut all = std::mem::take(&mut file.hunks);
     for hunk in &mut all {
@@ -443,16 +453,30 @@ mod tests {
             String::from_utf8(patch.unwrap()).unwrap(),
             format!("{head}@@ -1,3 +1,4 @@\n a\n }}\n+b\n }}\n")
         );
-        // Lines that did not change are between the two: they stay where they are.
-        let apart = "--- a/f\n+++ b/f\n@@ -1,3 +1,3 @@\n-z\n-y\n m\n+z\n\\ No newline at end of file\n";
-        let seen = "--- a/f\n+++ b/f\n@@ -1,3 +1,3 @@\n-y\n";
-        let patch = build(
-            apart.as_bytes(),
-            seen.as_bytes(),
-            &[block(Some((2, 2)), None)],
-            Way::Stage,
-        );
-        assert!(patch.is_err(), "the view and git do not agree");
+    }
+
+    /// Without the endings git takes other lines for the ones that stayed: no line of such a place is taken alone, and none
+    /// is left out without a word.
+    #[test]
+    fn a_line_that_only_the_view_has_as_changed_is_refused() {
+        let head = "diff --git a/f b/f\n--- a/f\n+++ b/f\n";
+        // `flask` went behind the last line, which got its newline.
+        let moved = "@@ -1,3 +1,3 @@\n django\n+requests\n flask\n-requests\n\\ No newline at end of file\n";
+        let seen = "@@ -1,3 +1,3 @@\n django\n-flask\n requests\n+flask\n";
+        // The last two of three: the first is another, and the last lost its newline.
+        let slid = "@@ -1,3 +1,3 @@\n-b\n-d\n+a\n d\n+d\n\\ No newline at end of file\n";
+        let kept = "@@ -1,3 +1,3 @@\n-b\n+a\n d\n d\n\\ No newline at end of file\n";
+        for (truth, shown, taken) in [
+            (moved, seen, block(Some((2, 2)), None)),
+            (moved, seen, block(None, Some((3, 3)))),
+            (slid, kept, block(Some((1, 1)), Some((1, 1)))),
+        ] {
+            let (truth, shown) = (format!("{head}{truth}"), format!("{head}{shown}"));
+            for way in [Way::Stage, Way::Unstage] {
+                let made = build(truth.as_bytes(), shown.as_bytes(), &[taken], way);
+                assert_eq!(made, Err(Refused::Hidden), "{shown}");
+            }
+        }
     }
 
     #[test]

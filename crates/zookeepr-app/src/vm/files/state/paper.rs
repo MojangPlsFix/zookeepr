@@ -315,7 +315,7 @@ mod tests {
         files.pages_mut().expect("pages").set_room(648.0, 600.0);
         files.pages_mut().expect("pages").scroll_to(3_000.0);
         files.rest();
-        files.leave(0);
+        files.leave();
         files.set_live(true, 0);
         files.show(Showing { list: None, page: true }, 0);
         assert_eq!(

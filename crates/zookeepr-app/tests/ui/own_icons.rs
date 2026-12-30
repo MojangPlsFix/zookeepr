@@ -161,6 +161,38 @@ fn ac_tree_32_a_picture_of_a_distro_or_a_server_is_drawn() {
     }
 }
 
+/// A picture from elsewhere that breaks its reader is none, and the next one is drawn.
+#[test]
+fn a_picture_of_a_distro_that_breaks_its_reader_is_none() {
+    use zookeepr_app::ui::{guard::fault, picture};
+    let mut home = Home::new();
+    let mut app = App::open_in(
+        vec![home.spec_as("wsl:Fake", "There")],
+        None,
+        Settings::default(),
+        Backend::selected(),
+        (1000.0, 600.0),
+    );
+    app.connected(&mut home);
+    app.new_tab_and_run("echo ready", "ready");
+    let id = home.cli(&["project", "list"], &[])[0]["id"]
+        .as_str()
+        .expect("a project")
+        .to_owned();
+    let icon = |name: &str| {
+        let file = home.root.join(name);
+        image::RgbaImage::new(4, 4).save(&file).expect("a picture");
+        home.cli(&["project", "rename", &id, "--icon", &file.to_string_lossy()], &[]);
+    };
+    fault::set(Some("icon"));
+    icon("breaks.png");
+    app.wait("the reader", |_| fault::broke());
+    fault::set(None);
+    assert_eq!(app.read(|_, cx| picture::far_held(cx)), 0);
+    icon("whole.png");
+    app.wait("the next picture", |a| a.read(|_, cx| picture::far_held(cx)) == 1);
+}
+
 /// AC-MODAL-45 with the keys alone: `rename` finds `Edit tab…`, the first cell is the terminal's own icon, the one beside it
 /// is picked and saved, and the first one takes it back. A worktree by the same way.
 #[test]

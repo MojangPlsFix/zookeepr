@@ -87,6 +87,14 @@ fn within(path: &str) -> bool {
 }
 
 impl Reply {
+    /// The comment that the core made, when this is one.
+    pub fn comment(self) -> Option<PlacedNote> {
+        match self {
+            Reply::Comment(placed) => Some(*placed),
+            _ => None,
+        }
+    }
+
     pub fn of(ask: &Ask, answer: Result<Value, String>) -> Result<Reply, String> {
         Ok(match ask.answer(answer?)? {
             Answer::List(mut entries) => {

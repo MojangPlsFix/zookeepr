@@ -13,7 +13,7 @@ use crate::ui::animation::{self, Moving};
 use crate::ui::guard::aside;
 use crate::ui::markdown::Shown;
 use crate::ui::picture;
-use crate::vm::files::ask::{Ask, Call};
+use crate::vm::files::ask::{self, Ask, Call};
 use crate::vm::files::code::Dress;
 use crate::vm::files::compare::Of;
 use crate::vm::files::goes::Goes;
@@ -22,6 +22,7 @@ use crate::vm::files::state::kept::Kept;
 use crate::vm::files::state::shown::Kind;
 use crate::vm::files::state::{Files, Side, Status};
 use crate::vm::files::view::CodeView;
+use crate::vm::notice::could_not;
 
 /// Worktrees whose files are kept while another is current: with a file or the changes in their tab, where they were.
 pub(super) const AWAY_MAX: usize = 8;
@@ -49,8 +50,8 @@ pub enum HubEvent {
     Keep(Place, Box<Kept>),
     /// A message went to its agent.
     Went,
-    /// The user has to be told.
-    Say(String),
+    /// The user has to be told, about the environment of the first.
+    Say(String, String),
     /// Something the user is told that is no refusal.
     Tell(&'static str),
     /// What he selected is on the clipboard, or another program kept that.
@@ -90,7 +91,7 @@ pub struct Hub {
     paper: paper::Paper,
     epoch: Instant,
     /// Without a window nobody hears what is said: the last of it, for the next one.
-    unheard: Option<Option<String>>,
+    unheard: Option<Option<(String, String)>>,
     /// The methods asked for, for the UI harness.
     #[cfg(feature = "ui-test")]
     asked: std::cell::RefCell<Vec<&'static str>>,
@@ -123,7 +124,7 @@ impl Hub {
     }
 
     /// There is a window: what is still to be told in it.
-    pub fn open(&mut self) -> Option<String> {
+    pub fn open(&mut self) -> Option<(String, String)> {
         self.unheard.take().flatten()
     }
 
@@ -133,10 +134,12 @@ impl Hub {
         self.asked.take()
     }
 
-    fn say(&mut self, why: String, cx: &mut Context<Self>) {
+    /// Tells him `why` something came to nothing in environment `env`.
+    fn say(&mut self, env: &str, why: String, cx: &mut Context<Self>) {
+        let env = env.to_owned();
         match &mut self.unheard {
-            Some(unheard) => *unheard = Some(why),
-            None => cx.emit(HubEvent::Say(why)),
+            Some(unheard) => *unheard = Some((env, why)),
+            None => cx.emit(HubEvent::Say(env, why)),
         }
     }
 
@@ -189,7 +192,7 @@ impl Hub {
             if let Some(was) = self.place.take() {
                 // What is on its way there is not heard any more; it is asked again when the user comes back.
                 left.rest();
-                left.leave(now);
+                left.leave();
                 self.away.insert(0, (was, left));
             }
             if let Some(place) = &place {
@@ -259,7 +262,7 @@ impl Hub {
             lost |= files.lose_message();
         }
         if lost {
-            self.say(UNSENT.to_owned(), cx);
+            self.say(env, UNSENT.to_owned(), cx);
         }
     }
 
@@ -275,7 +278,8 @@ impl Hub {
     /// Takes `paths` into the next commit, or out of it.
     pub fn stage(&mut self, paths: Vec<String>, stage: bool, cx: &mut Context<Self>) {
         if let Some(why) = self.act(cx, |files, _| files.stage(paths, stage)) {
-            cx.emit(HubEvent::Say(why.to_owned()));
+            let env = self.place.as_ref().map(|place| place.env.clone()).unwrap_or_default();
+            cx.emit(HubEvent::Say(env, why.to_owned()));
         }
     }
 
@@ -323,19 +327,32 @@ impl Hub {
         self.heard(&env, &ask, reply, cx);
     }
 
+    /// What he asked for with `ask` came to nothing.
+    fn refused(&mut self, env: &str, ask: &Ask, why: String, cx: &mut Context<Self>) {
+        let said = match ask::wanted(&ask.call) {
+            Some(what) => could_not(&what, &why).text,
+            None => why,
+        };
+        self.say(env, said, cx);
+    }
+
     fn heard(&mut self, env: &str, ask: &Ask, reply: Result<Reply, String>, cx: &mut Context<Self>) {
         let now = self.now(cx);
         let here = self.place.as_ref();
         if !here.is_some_and(|place| place.env == env && place.worktree == ask.worktree) {
-            // He looks at another worktree by now: what he sent is on its way there no more, and may have been refused.
-            if matches!(ask.call, Call::Send { .. }) {
-                let left = |(place, _): &&mut (Place, Files)| place.env == env && place.worktree == ask.worktree;
-                if let Some((_, files)) = self.away.iter_mut().find(left) {
-                    files.sent(ask.serial);
-                }
-                match reply {
-                    Ok(_) => cx.emit(HubEvent::Went),
-                    Err(why) => self.say(why, cx),
+            // He looks at another worktree by now: what he did there is on its way no more, and may have been refused.
+            let message = matches!(ask.call, Call::Send { .. });
+            match &reply {
+                Err(why) if message || ask::wanted(&ask.call).is_some() => self.refused(env, ask, why.clone(), cx),
+                Ok(_) if message => cx.emit(HubEvent::Went),
+                _ => {}
+            }
+            let left = |(place, _): &&mut (Place, Files)| place.env == env && place.worktree == ask.worktree;
+            if let Some((_, files)) = self.away.iter_mut().find(left) {
+                files.answer_away(ask, reply);
+                let asks = files.take_asks();
+                if !asks.is_empty() {
+                    cx.emit(HubEvent::Ask(env.to_owned(), asks));
                 }
             }
             return;
@@ -354,7 +371,7 @@ impl Hub {
         }
         let went = matches!(ask.call, Call::Send { .. }) && reply.is_ok();
         if let Some(say) = self.files.answer(ask, reply, now) {
-            self.say(say, cx);
+            self.refused(env, ask, say, cx);
         } else if went {
             cx.emit(HubEvent::Went);
         }

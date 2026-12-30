@@ -8,6 +8,7 @@ use serde_json::Value;
 use zookeepr_proto::model::{Icon, Style};
 
 use super::RootView;
+use crate::ui::guard::aside;
 use crate::ui::picture;
 use crate::vm::far_picture::{self, Came, Loads};
 use crate::vm::files::ask::{Ask, Call};
@@ -87,11 +88,12 @@ impl RootView {
                 return;
             }
             Ok(Came::Whole(name, file)) => {
-                let made = cx
-                    .background_executor()
-                    .spawn(async move { picture::far(&name, &file).map(|made| (name, made)) });
+                let make = move || picture::far(&name, &file).map(|made| (name, made));
+                let made = aside(cx.background_executor(), "icon", make);
                 cx.spawn(async move |root, cx| {
-                    let Some((name, made)) = made.await else { return };
+                    let Some((name, made)) = made.await.flatten() else {
+                        return;
+                    };
                     let _ = root.update(cx, |root, cx| {
                         // It may be shown nowhere by now.
                         if root.icon_pictures.values().any(|loads| loads.wants(&name)) {

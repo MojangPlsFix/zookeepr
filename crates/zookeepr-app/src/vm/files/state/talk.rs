@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use zookeepr_proto::files::{Against, ChangeGroup};
 use zookeepr_proto::ids::TerminalId;
-use zookeepr_proto::notes::{NoteState, SendWhen};
+use zookeepr_proto::notes::{NoteState, PlacedNote, SendWhen};
 use zookeepr_proto::quote::Quote;
 
 use super::{Files, Page};
@@ -251,18 +251,23 @@ impl Files {
         let Some(open) = self.comments.open().filter(|open| self.live && Comments::savable(open)) else {
             return false;
         };
+        let id = open.id;
+        self.save_box(id);
+        true
+    }
+
+    fn save_box(&mut self, of: u32) {
+        let Some(writing) = self.comments.save(of) else { return };
         let Writing {
-            id: of,
             anchor,
             quote,
             note,
-            text,
+            sent: Some(text),
             ..
-        } = open.clone();
-        let text = text.trim().to_owned();
-        if let Some(open) = self.comments.open_mut() {
-            (open.saving, open.open) = (true, false);
-        }
+        } = writing
+        else {
+            return;
+        };
         self.ask(match note {
             Some(id) => Call::EditComment { of, id, text },
             None => Call::AddComment {
@@ -276,7 +281,6 @@ impl Files {
                 text,
             },
         });
-        true
     }
 
     /// Opens the box with the text of `item`: a comment of his, or one not saved yet.
@@ -473,7 +477,48 @@ impl Files {
 
     /// The core is gone with what was on its way; whether that was a message still waiting for the end of the agent's turn.
     pub fn lose_message(&mut self) -> bool {
+        self.comments.dropped();
         matches!(self.sending.take(), Some((_, _, SendWhen::Idle)))
+    }
+
+    /// The core made a comment of box `of`, or changed one, or refused to; what he wrote since goes there next, or stays.
+    fn saved(&mut self, of: u32, reply: Result<Option<PlacedNote>, String>) -> Option<String> {
+        match reply {
+            Ok(made) => {
+                let changed = self.comments.writing(of).and_then(|writing| writing.note.clone());
+                let note = match made {
+                    // A list had it before: that was the answer.
+                    Some(made) if self.comments.note(&made.note.id).is_some() => return None,
+                    Some(made) => {
+                        let id = made.note.id.clone();
+                        self.comments.add(made);
+                        Some(id)
+                    }
+                    None => changed,
+                };
+                if note.is_some_and(|note| self.comments.saved(of, &note)) {
+                    self.save_box(of);
+                }
+                None
+            }
+            Err(why) => {
+                // He reads why before it goes there once more.
+                self.comments.unsaved(of);
+                Some(why)
+            }
+        }
+    }
+
+    /// The answer to `ask` came while he looks at another worktree: what of it is not read anew when he comes back. What
+    /// that asks for is in [`Files::take_asks`].
+    pub fn answer_away(&mut self, ask: &Ask, reply: Result<Reply, String>) {
+        match (&ask.call, reply) {
+            (Call::Send { .. }, _) => self.sent(ask.serial),
+            (Call::AddComment { of, .. } | Call::EditComment { of, .. }, reply) => {
+                self.saved(*of, reply.map(Reply::comment));
+            }
+            _ => {}
+        }
     }
 
     /// The answers to what is asked here.
@@ -483,7 +528,9 @@ impl Files {
                 let heard = self.commenting.answered(ask.serial, now);
                 if let (super::Heard::Fresh { again }, reply) = (heard, reply) {
                     if let Ok(Reply::Comments(notes)) = reply {
-                        self.comments.set(notes);
+                        for of in self.comments.set(notes) {
+                            self.save_box(of);
+                        }
                     }
                     if again {
                         self.want_comments(now);
@@ -492,10 +539,9 @@ impl Files {
                 None
             }
             (Call::AddComment { of, anchor, .. }, Ok(Reply::Comment(placed))) => {
-                self.comments.drop_writing(*of);
                 // Its lines are elsewhere than on the screen: that is old.
                 let moved = placed.at != Some((anchor.first, anchor.last));
-                self.comments.add(*placed);
+                self.saved(*of, Ok(Some(*placed)));
                 // A list that is on its way does not have it.
                 if self.commenting.waits() {
                     self.read_anew(now);
@@ -506,14 +552,9 @@ impl Files {
                 None
             }
             (Call::AddComment { of, .. } | Call::EditComment { of, .. }, reply) => {
-                let why = reply.err();
-                if why.is_none() {
-                    let note = self.comments.writing(*of).and_then(|writing| writing.note.clone());
-                    self.comments.drop_writing(*of);
-                    self.comments.go(note.map(Item::Note));
-                } else {
-                    // What he wrote stays in the box.
-                    self.comments.dropped();
+                let why = self.saved(*of, reply.map(Reply::comment));
+                // What he wrote stays in the box, which opens again unless he writes in another one.
+                if why.is_some() && self.comments.open().is_none() && self.comments.writing(*of).is_some() {
                     self.comments.reopen(*of);
                 }
                 self.read_anew(now);

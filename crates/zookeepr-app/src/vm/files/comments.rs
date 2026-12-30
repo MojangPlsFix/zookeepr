@@ -39,10 +39,12 @@ pub struct Writing {
     pub text: String,
     /// The box is open; else one line says that something is not saved.
     pub open: bool,
-    /// On its way to the core.
-    pub saving: bool,
-    /// The connection ended while it was: it may be saved.
+    /// The text that went to the core, until it is known whether that was saved. He may have gone on writing since.
+    pub sent: Option<String>,
+    /// The connection ended before the core said so: its comments will tell.
     pub cut_off: bool,
+    /// He saved once more since: what is in the box goes as soon as the first is known.
+    pub again: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -201,18 +203,29 @@ impl Comments {
         self.writings.iter().any(|writing| !writing.text.trim().is_empty())
     }
 
-    /// The core's comments are `notes` now.
-    pub(super) fn set(&mut self, notes: Vec<PlacedNote>) {
-        // One whose saving was not heard of is here all the same.
-        self.writings.retain(|writing| {
-            let saved = |placed: &PlacedNote| {
-                let note = &placed.note;
-                note.path == writing.anchor.path && note.text == writing.text.trim() && note.author == Author::User
-            };
-            !(writing.cut_off && !writing.open && notes.iter().any(saved))
-        });
-        self.writings.iter_mut().for_each(|writing| writing.cut_off = false);
+    /// The core's comments are `notes` now. Returned are the boxes that are to be saved now ([`Writing::again`]).
+    pub(super) fn set(&mut self, notes: Vec<PlacedNote>) -> Vec<u32> {
+        let mut known: HashSet<String> = self.notes.drain(..).map(|placed| placed.note.id).collect();
         self.notes = notes;
+        let ids: Vec<u32> = self.writings.iter().map(|writing| writing.id).collect();
+        let mut again = Vec::new();
+        for id in ids {
+            let Some(writing) = self.writing(id).filter(|writing| writing.sent.is_some()) else {
+                continue;
+            };
+            let next = match self.kept_of(writing, &known) {
+                // It may be here before the answer that says so. A change waits for that: two may be on their way.
+                Some(note) if writing.cut_off || writing.note.is_none() => {
+                    known.insert(note.clone());
+                    self.saved(id, &note)
+                }
+                None if writing.cut_off => self.unsaved(id),
+                _ => false,
+            };
+            if next {
+                again.push(id);
+            }
+        }
         self.turned.retain(|id, was| {
             self.notes
                 .iter()
@@ -224,6 +237,67 @@ impl Comments {
             self.current = None;
         }
         self.revision += 1;
+        again
+    }
+
+    /// The comment that the core made of what was sent from `writing`: a new one is none of `known`.
+    fn kept_of(&self, writing: &Writing, known: &HashSet<String>) -> Option<String> {
+        let made = |placed: &&PlacedNote| {
+            let note = &placed.note;
+            let of = match &writing.note {
+                Some(id) => note.id == *id,
+                None => note.path == writing.anchor.path && note.author == Author::User && !known.contains(&note.id),
+            };
+            of && Some(&note.text) == writing.sent.as_ref()
+        };
+        self.notes.iter().find(made).map(|placed| placed.note.id.clone())
+    }
+
+    /// What was sent from box `id` is the comment `note` now. The box is done with, unless he is in it or wrote more: then it
+    /// changes that comment. Whether it is to be saved now.
+    pub(super) fn saved(&mut self, id: u32, note: &str) -> bool {
+        let Some(at) = self.writings.iter().position(|writing| writing.id == id) else {
+            return false;
+        };
+        self.revision += 1;
+        let writing = &mut self.writings[at];
+        writing.cut_off = false;
+        let sent = writing.sent.take();
+        let again = std::mem::take(&mut writing.again);
+        writing.note = Some(note.to_owned());
+        let more = sent.as_deref() != Some(writing.text.trim());
+        if !more && !writing.open {
+            self.writings.remove(at);
+            self.current = Some(Item::Note(note.to_owned()));
+        }
+        if let (Some(sent), Some(placed)) = (sent, self.notes.iter_mut().find(|placed| placed.note.id == note)) {
+            placed.note.text = sent;
+        }
+        again && more
+    }
+
+    /// What was sent from box `id` was not saved. Whether it is to be sent as it is now.
+    pub(super) fn unsaved(&mut self, id: u32) -> bool {
+        let Some(writing) = self.writings.iter_mut().find(|writing| writing.id == id) else {
+            return false;
+        };
+        (writing.sent, writing.cut_off) = (None, false);
+        self.revision += 1;
+        std::mem::take(&mut writing.again)
+    }
+
+    /// Box `id` closes and is to be saved: what goes to the core now, `None` while that does not know of the last time.
+    pub(super) fn save(&mut self, id: u32) -> Option<Writing> {
+        self.revision += 1;
+        let writing = self.writings.iter_mut().find(|writing| writing.id == id)?;
+        writing.open = false;
+        let text = writing.text.trim();
+        if let Some(sent) = &writing.sent {
+            writing.again = sent != text;
+            return None;
+        }
+        writing.sent = Some(text.to_owned());
+        Some(writing.clone())
     }
 
     /// A comment the core just made of what was written.
@@ -349,8 +423,9 @@ impl Comments {
             note: note.map(str::to_owned),
             text: text.unwrap_or_default(),
             open: true,
-            saving: false,
+            sent: None,
             cut_off: false,
+            again: false,
         });
         self.current = Some(Item::Writing(id));
         id
@@ -360,11 +435,12 @@ impl Comments {
     pub(super) fn close(&mut self) {
         let Some(writing) = self.open_mut() else { return };
         writing.open = false;
+        let on_its_way = writing.sent.is_some();
         let (id, note, text) = (writing.id, writing.note.clone(), writing.text.trim().to_owned());
         let as_it_was = note
             .as_deref()
             .and_then(|note| self.note(note))
-            .is_some_and(|placed| placed.note.text == text);
+            .is_some_and(|placed| placed.note.text == text && !on_its_way);
         if text.is_empty() || as_it_was {
             self.drop_writing(id);
         }
@@ -394,13 +470,13 @@ impl Comments {
     /// What was on its way is not answered any more.
     pub(super) fn dropped(&mut self) {
         for writing in &mut self.writings {
-            writing.cut_off |= std::mem::take(&mut writing.saving) && writing.note.is_none();
+            writing.cut_off = writing.sent.is_some();
         }
     }
 
-    /// Whether what is written for `id` could be saved: something is in it, and it is not on its way.
+    /// Whether what is written could be saved: something is in it, and not too much.
     pub fn savable(writing: &Writing) -> bool {
-        !writing.saving && !writing.text.trim().is_empty() && writing.text.trim().len() <= notes::MAX_NOTE_TEXT
+        !writing.text.trim().is_empty() && writing.text.trim().len() <= notes::MAX_NOTE_TEXT
     }
 
     // Where they stand.
@@ -463,6 +539,11 @@ pub enum Now {
 }
 
 impl Writing {
+    /// All of it is on its way to the core, or goes there next.
+    pub fn is_saving(&self) -> bool {
+        !self.cut_off && (self.again || self.sent.as_deref() == Some(self.text.trim()))
+    }
+
     /// Where its lines are in `of`; `None` when those are not shown there.
     pub(super) fn now(&self, of: &Shown<'_>) -> Option<Now> {
         let Anchor {
