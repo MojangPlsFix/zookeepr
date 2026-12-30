@@ -136,6 +136,11 @@ impl Dialog {
         ticked.unwrap_or(&self.body)
     }
 
+    /// Why it asks, without what its buttons do: the first sentence.
+    pub fn why(&self) -> &str {
+        self.body.split(". ").next().unwrap_or_default()
+    }
+
     /// What `resolution` runs, with the checkbox `checked` (it adds `--delete-branch` to a worktree delete, and takes
     /// zookeepr off a server that is removed).
     pub fn action_for(&self, resolution: Resolution, checked: bool) -> Option<Action> {

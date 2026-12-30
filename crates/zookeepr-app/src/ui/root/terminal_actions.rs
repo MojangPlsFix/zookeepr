@@ -69,7 +69,8 @@ impl RootView {
         }
         if let Some((id, s)) = id.zip(self.session.as_mut()) {
             let at = s.selected;
-            s.envs[at].clear(&id);
+            let sent = s.envs[at].clear(&id);
+            self.tell_unsent(at, sent, "clear the terminal", cx);
         }
     }
 

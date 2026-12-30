@@ -123,8 +123,10 @@ impl RootView {
     }
 
     /// The files' tab of a worktree goes, the current one or another.
-    pub(super) fn close_page_in(&mut self, place: &Place, window: &mut Window, cx: &mut Context<Self>) {
-        if self.files.hub.read(cx).place() == Some(place) {
+    pub(super) fn close_page_in(&mut self, place: &Place, window: Option<&mut Window>, cx: &mut Context<Self>) {
+        if let Some(window) = window
+            && self.files.hub.read(cx).place() == Some(place)
+        {
             return self.close_files_page(window, cx);
         }
         if self.ui.files.record_tab(&place.env, &place.worktree, None) {

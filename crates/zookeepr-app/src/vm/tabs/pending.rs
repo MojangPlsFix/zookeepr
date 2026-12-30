@@ -1,5 +1,9 @@
 //! Tabs opened before their terminal exists (`tab.new`, quick launch, Start fresh), bound to their request.
 
+use crate::vm::closed_tabs;
+use crate::vm::notice::Notice;
+use crate::vm::remove::spawn_failed;
+
 /// Prefix of a pending tab's id; daemon terminal ids (`t_…`) never start with it.
 pub const PENDING_PREFIX: &str = "pending:";
 
@@ -21,6 +25,17 @@ pub struct PendingTab {
     pub replaces: Option<String>,
     pub(super) env: usize,
     pub(super) request: u64,
+}
+
+impl PendingTab {
+    /// Its terminal will not exist: why.
+    pub fn refused(&self, message: &str) -> Notice {
+        if self.reopen {
+            closed_tabs::refused(message)
+        } else {
+            spawn_failed(self.agent, message)
+        }
+    }
 }
 
 /// Tabs opened before their terminal exists (`tab.new`, `+`, Restart): selected and focused at once, so keys

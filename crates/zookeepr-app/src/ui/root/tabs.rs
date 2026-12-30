@@ -6,15 +6,13 @@ use zookeepr_proto::msg::TerminalInfo;
 
 use super::programs;
 use super::status::{tab_harness, tab_sign};
-use super::{RootEvent, RootView, native_host};
+use super::{RootView, native_host};
 use crate::conn::env::Place;
 use crate::ui::close_confirm::{ConfirmEvent, ConfirmView};
 use crate::ui::files::hub::Place as FilesPlace;
 use crate::ui::tabs::TabsEvent;
 use crate::ui::titlebar;
-use crate::vm::close::{
-    ACTION_CLOSE_TAB, ACTION_RESTART, Action, Dialog, QuitStop, Subject, TabClose, close_refused, tab_close,
-};
+use crate::vm::close::{ACTION_CLOSE_TAB, ACTION_RESTART, Action, Dialog, Subject};
 use crate::vm::config::CoreOs;
 use crate::vm::projects::tab_worktree;
 use crate::vm::resume::{self, ACTION_RESUME, ACTION_SHELL, ACTION_START_FRESH};
@@ -281,6 +279,7 @@ impl RootView {
         let grid = s.area_grid(self.font, zoom);
         let env = s.selected;
         let Some(request) = s.envs[env].new_terminal(cwd, argv, grid) else {
+            self.tell_unsent(env, false, "open the terminal", cx);
             return false;
         };
         let key = s.pending.open(env, request, s.active.clone());
@@ -321,90 +320,12 @@ impl RootView {
             return;
         };
         if running {
-            s.envs[s.selected].check_close(id);
+            let env = s.selected;
+            let sent = s.envs[env].check_close(id);
+            self.tell_unsent(env, sent, "close the tab", cx);
         } else {
-            self.decide_close(id, window, cx);
-        }
-    }
-
-    /// Closes at once, or asks first when the tab runs something that closing would stop.
-    pub(super) fn decide_close(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(step) = self.judge_close(id, tab_close, cx) else {
-            return;
-        };
-        match step {
-            TabClose::Now(action) => {
-                let Some(env) = self.session.as_ref().map(|s| s.env().spec.id.clone()) else {
-                    return;
-                };
-                self.perform(action, &env, window, cx);
-            }
-            TabClose::Confirm(dialog) => self.open_dialog(dialog, window, cx),
-        }
-    }
-
-    /// The core kept tab `id` of the selected environment (its agent is busy): ask.
-    pub(super) fn ask_refused_close(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(dialog) = self.judge_close(id, close_refused, cx) {
-            self.open_dialog(dialog, window, cx);
-        }
-    }
-
-    /// A decided (or confirmed) destructive action on environment `env`'s core.
-    pub(super) fn perform(&mut self, action: Action, env: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if matches!(
-            action,
-            Action::RemoveWorktree(_) | Action::RemoveProject { .. } | Action::HideWorktree(_)
-        ) {
-            self.send_removal(action, env, cx);
-            return;
-        }
-        if let Action::CloseOthers(all) = action {
-            self.close_all_but(all, env, window, cx);
-            return;
-        }
-        let Some(s) = self.session.as_mut() else { return };
-        match action {
-            Action::CloseTab { id, force } => {
-                if let Some(conn) = s.envs.iter_mut().find(|e| e.spec.id == env) {
-                    if force {
-                        conn.close_terminal(&id);
-                    } else {
-                        conn.try_close(&id);
-                    }
-                }
-            }
-            Action::RestartAgent { id } => {
-                if let Some(conn) = s.envs.iter_mut().find(|e| e.spec.id == env) {
-                    conn.restart_agent(&id, true);
-                }
-            }
-            Action::Quit => self.stop_and_exit(cx),
-            Action::RestartHere => {
-                if let Some(conn) = s.envs.iter_mut().find(|e| e.spec.id == env) {
-                    conn.restart_here();
-                }
-            }
-            Action::Leave => {
-                // What did not stop is left alone, and nothing that did is started again.
-                s.quit = Some(QuitStop::start(&[], |_| true));
-                cx.emit(RootEvent::Exit);
-            }
-            Action::StayOpen => self.stay_open(cx),
-            Action::Paste { terminal, text } => {
-                if let Some(view) = s.mirrors.view(&terminal) {
-                    view.update(cx, |v, cx| v.paste_confirmed(text, cx));
-                }
-            }
-            Action::RemoveWorktree(_)
-            | Action::RemoveProject { .. }
-            | Action::HideWorktree(_)
-            | Action::CloseOthers(_)
-            | Action::RemoveServer { .. }
-            | Action::RemoveDistro { .. }
-            | Action::SetUp { .. }
-            | Action::Agents(_)
-            | Action::UpdateFirst { .. } => {}
+            let env = s.selected;
+            self.decide_close(env, id, Some(window), cx);
         }
     }
 
@@ -438,7 +359,7 @@ impl RootView {
                 Some(Action::RemoveServer { key, uninstall }) => this.remove_server(&key, uninstall, window, cx),
                 Some(Action::RemoveDistro { id }) => this.remove_distro(&id, Some(window), cx),
                 Some(Action::SetUp { id, yes, from }) => this.set_up_answered(&id, yes, from, window, cx),
-                Some(action) => this.perform(action, &env, window, cx),
+                Some(action) => this.perform(action, &env, Some(window), cx),
                 None => {}
             }
             cx.notify();
@@ -500,7 +421,9 @@ impl RootView {
             }
             TabsEvent::Unpin(id) => {
                 if let Some(s) = self.session.as_mut() {
-                    s.envs[s.selected].pin(&id, false);
+                    let env = s.selected;
+                    let sent = s.envs[env].pin(&id, false);
+                    self.tell_unsent(env, sent, "unpin the tab", cx);
                 }
             }
             // The user's own programs make a menu of a shell alone.
@@ -566,7 +489,9 @@ impl RootView {
             ACTION_RESTART | ACTION_SHELL => self.restart_tab(id, window, cx),
             ACTION_RESUME => {
                 if let Some(s) = self.session.as_mut() {
-                    s.envs[s.selected].resume_terminal(id);
+                    let env = s.selected;
+                    let sent = s.envs[env].resume_terminal(id);
+                    self.tell_unsent(env, sent, "resume the agent", cx);
                 }
             }
             ACTION_START_FRESH => self.start_fresh(id, window, cx),
@@ -634,6 +559,7 @@ impl RootView {
         let Some(s) = self.session.as_mut() else { return false };
         let env = s.selected;
         let Some(request) = s.envs[env].spawn_agent(harness, place) else {
+            self.tell_unsent(env, false, "start the agent", cx);
             return false;
         };
         let key = s.pending.open_agent(env, request, s.active.clone(), replaces);

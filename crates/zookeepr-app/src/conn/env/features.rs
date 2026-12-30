@@ -17,6 +17,7 @@ use zookeepr_proto::terminal::{
 use zookeepr_proto::workspace::OWN_STYLES;
 
 use super::{EnvConn, Pending, Update, params};
+use crate::vm::conn_state::LINK_ENDED;
 use crate::vm::files::ask::{Ask, older_core};
 use crate::vm::paste::send::Part;
 
@@ -28,9 +29,6 @@ pub(super) fn part_put(terminal: String, value: Value) -> Update {
         result: put.map(|put| put.paths).map_err(|err| err.to_string()),
     }
 }
-
-/// What a request is told whose connection ended before its answer.
-pub(super) const LINK_ENDED: &str = "the connection ended";
 
 /// Why the core took no file. One that shuts down is busy with that alone, and the connection ends with it.
 pub(super) fn not_put(err: ErrorBody) -> String {

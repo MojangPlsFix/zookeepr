@@ -161,7 +161,13 @@ impl RootView {
     }
 
     /// The core answered tab `terminal`'s image paste: its path is pasted, or the notice says why not.
-    pub(super) fn file_put(&mut self, terminal: &str, result: Result<String, String>, cx: &mut Context<Self>) {
+    pub(super) fn file_put(
+        &mut self,
+        env: usize,
+        terminal: &str,
+        result: Result<String, String>,
+        cx: &mut Context<Self>,
+    ) {
         self.image_paste.answered(terminal);
         if !self.image_paste.any_waiting()
             && self
@@ -175,9 +181,15 @@ impl RootView {
             Ok(path) => {
                 if let Some(view) = self.session.as_ref().and_then(|s| s.mirrors.view(terminal)) {
                     view.update(cx, |v, cx| v.paste_image_path(&path, cx));
+                } else {
+                    let text = format!("The image was not pasted, because its tab is not shown. It is here: {path}");
+                    self.tell_of(env, Notice::new(NoticeKind::Info, text), cx);
                 }
             }
-            Err(err) => self.paste_notice(NoticeKind::Error, format!("Cannot paste the image: {err}"), cx),
+            Err(err) => {
+                let notice = Notice::new(NoticeKind::Error, format!("Cannot paste the image: {err}"));
+                self.tell_of(env, notice, cx);
+            }
         }
         cx.notify();
     }

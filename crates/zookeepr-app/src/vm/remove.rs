@@ -239,6 +239,11 @@ pub fn creating(branch: &str) -> Notice {
     Notice::new(NoticeKind::Progress, format!("Creating {branch}…"))
 }
 
+/// A worktree was made, or listed again, while the user was elsewhere.
+pub fn ready(name: &str) -> Notice {
+    Notice::new(NoticeKind::Done, format!("{name} is ready"))
+}
+
 /// `copy.notice_deleting`.
 pub fn removing(name: &str) -> Notice {
     Notice::new(NoticeKind::Progress, format!("Deleting {name}…"))

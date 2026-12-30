@@ -9,7 +9,8 @@ use super::{RootView, Update};
 use crate::ui::clipboard;
 use crate::ui::pictures::Ask;
 use crate::ui::window::AppConfig;
-use crate::vm::close::restart_refused;
+use crate::vm::conn_state::LINK_ENDED;
+use crate::vm::remove::spawn_failed;
 use crate::vm::trust::is_server;
 
 impl RootView {
@@ -97,6 +98,15 @@ impl RootView {
             | Update::RemovalChecked(_)
             | Update::WorktreeShown(_)
             | Update::WorktreeHideFailed { .. }) => self.flow_update(env, update, window, cx),
+            Update::CloseChecked(id) => self.decide_close(env, &id, window, cx),
+            Update::OthersChecked(beside) => self.decide_close_others(env, &beside, window, cx),
+            Update::CloseRefused(id) => self.ask_refused_close(env, &id, window, cx),
+            Update::RestartRefused(id, why) => self.ask_refused_restart(env, &id, &why, window, cx),
+            Update::Refused(notice) | Update::ProjectNotice(notice) => self.tell_of(env, notice, cx),
+            Update::ProjectAdded(id) => self.project_added(env, &id, window.is_some(), cx),
+            Update::ProjectAddFailed { path, message } => self.add_refused(env, &path, &message, window, cx),
+            Update::FilePut { terminal, result } => self.file_put(env, &terminal, result, cx),
+            Update::TerminalNewFailed { request, message } => self.tab_refused(env, request, &message, window, cx),
             Update::CloneFailed(failed) => self.clone_failed(env, failed, window, cx),
             // The bar follows from them; the root is drawn after every update.
             Update::Clones => {}
@@ -106,10 +116,6 @@ impl RootView {
             | Update::Harnesses
             | Update::Relaunched(_)
             | Update::TerminalCreated { .. }
-            | Update::TerminalNewFailed { .. }
-            | Update::ProjectAdded(_)
-            | Update::ProjectNotice(_)
-            | Update::ProjectAddFailed { .. }
             | Update::Branches { .. }
             | Update::BranchesFailed { .. }
             | Update::ClonePlanned { .. }
@@ -117,14 +123,8 @@ impl RootView {
             | Update::Attached { .. }
             | Update::Stream { .. }
             | Update::Closed { .. }
-            | Update::CloseChecked(_)
-            | Update::OthersChecked(_)
             | Update::Peeked(_)
-            | Update::CloseRefused(_)
-            | Update::RestartRefused(..)
-            | Update::Refused(_)
-            | Update::ClosedTabs(_)
-            | Update::FilePut { .. }) => {
+            | Update::ClosedTabs(_)) => {
                 if let Some(window) = window {
                     self.apply_shown(env, update, window, cx);
                 }
@@ -190,6 +190,10 @@ impl RootView {
         let Some(s) = self.session.as_mut() else { return };
         // No answer comes for the lost link's `terminal.new`: its pending tabs and their keys go.
         let lost = s.pending.take_env(env);
+        if let Some(pending) = lost.first() {
+            let notice = pending.refused(LINK_ENDED);
+            self.tell_of(env, notice, cx);
+        }
         // Before another attempt takes the reason away.
         if let Some(window) = window.as_deref_mut() {
             self.follow_adding(env, true, window, cx);
@@ -205,7 +209,23 @@ impl RootView {
             // With a window the phase brings it.
             None => self.refresh_rail(cx),
         }
-        self.flows_lost();
+    }
+
+    /// `terminal.new` or `agent.spawn` `request` of environment `env` made nothing.
+    fn tab_refused(
+        &mut self,
+        env: usize,
+        request: u64,
+        message: &str,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
+        let pending = self.session.as_mut().and_then(|s| s.pending.take(env, request));
+        let notice = pending.as_ref().map(|pending| pending.refused(message));
+        self.tell_of(env, notice.unwrap_or_else(|| spawn_failed(false, message)), cx);
+        if let (Some(pending), Some(window)) = (pending, window) {
+            self.drop_pending(vec![pending], window, cx);
+        }
     }
 
     /// A terminal shows a picture that is not here yet.
@@ -250,7 +270,9 @@ impl RootView {
             Update::TerminalCreated { request, terminal } => {
                 // The pending tab becomes the terminal's: its view, focus and held keys stay.
                 let mut reopened = None;
+                let mut opened = false;
                 if let Some(pending) = s.pending.take(env, request) {
+                    opened = true;
                     // Start fresh: the failed tab it replaces goes now that the new agent exists.
                     if let Some(old) = pending.replaces.as_deref()
                         && s.envs[env].terminals.iter().any(|t| t.id.as_str() == old && !t.running)
@@ -276,22 +298,15 @@ impl RootView {
                     {
                         self.show_focus(Focus::tab(env, id), window, cx);
                     }
+                    if !selected {
+                        self.tab_shows_next(env, &terminal, cx);
+                    }
                     self.refresh_tabs(window, cx);
                 } else if selected {
                     self.show_tab(Some(terminal), window, cx);
                     self.refresh_tabs(window, cx);
-                }
-            }
-            Update::TerminalNewFailed { request, message } => {
-                if let Some(pending) = s.pending.take(env, request) {
-                    // The notice belongs to the selected environment (cleared when another is selected).
-                    if selected {
-                        self.notice = Some(match pending.reopen {
-                            true => crate::vm::closed_tabs::refused(&message),
-                            false => crate::vm::remove::spawn_failed(pending.agent, &message),
-                        });
-                    }
-                    self.drop_pending(vec![pending], window, cx);
+                } else if opened {
+                    self.tab_shows_next(env, &terminal, cx);
                 }
             }
             Update::ClosedTabs(tabs) => {
@@ -299,20 +314,12 @@ impl RootView {
                     self.show_closed(&tabs, window, cx);
                 }
             }
-            Update::ProjectAdded(id) => {
+            // Another environment's folders are none of the step's.
+            Update::ClonePlanned { question, answer } => {
                 if selected {
-                    self.feed_tree(env, cx);
-                    self.projects.update(cx, |p, cx| p.select_project(&id, cx));
+                    self.clone_planned(&question, answer, window, cx);
                 }
             }
-            Update::ProjectNotice(notice) => {
-                if selected {
-                    self.notice = Some(notice);
-                    cx.notify();
-                }
-            }
-            Update::ProjectAddFailed { path, message } => self.add_project_failed(&path, &message, window, cx),
-            Update::ClonePlanned { question, answer } => self.clone_planned(&question, answer, window, cx),
             Update::Branches { project, branches } => self.branches_arrived(env, &project, &branches, window, cx),
             Update::BranchesFailed { project, message } => {
                 if let Some(view) = &self.palette {
@@ -341,38 +348,11 @@ impl RootView {
                     self.push_views(window, cx);
                 }
             }
-            Update::CloseChecked(id) => {
-                if selected {
-                    self.decide_close(&id, window, cx);
-                }
-            }
-            Update::OthersChecked(beside) => {
-                if selected {
-                    self.decide_close_others(&beside, window, cx);
-                }
-            }
             Update::Peeked(peek) => {
                 if let Some(s) = &self.session {
                     s.tabs.update(cx, |tabs, cx| tabs.set_peek(peek, cx));
                 }
             }
-            Update::CloseRefused(id) => {
-                if selected {
-                    self.ask_refused_close(&id, window, cx);
-                }
-            }
-            Update::RestartRefused(id, why) => {
-                if selected && let Some(dialog) = self.judge_close(&id, |tab| restart_refused(tab, &why), cx) {
-                    self.open_dialog(dialog, window, cx);
-                }
-            }
-            Update::Refused(notice) => {
-                if selected {
-                    self.notice = Some(notice);
-                    cx.notify();
-                }
-            }
-            Update::FilePut { terminal, result } => self.file_put(&terminal, result, cx),
             _ => {}
         }
     }

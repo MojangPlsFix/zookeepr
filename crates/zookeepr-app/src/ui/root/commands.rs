@@ -151,7 +151,7 @@ impl RootView {
             AGENT_MARK_UNREAD => self.mark_unread(cx),
             TAB_PIN => self.pin_tab(cx),
             TAB_CLOSE_OTHERS | TAB_COPY_PATH | TAB_TO_WORKTREE => self.run_tab(id, window, cx),
-            AGENT_RESTART => self.restart_agent(),
+            AGENT_RESTART => self.restart_agent(cx),
             PROJECT_ADD => self.open_add_project(window, cx),
             PROJECT_UNDO_REMOVE => {
                 if let Some(removed) = self.removed.clone() {
@@ -164,7 +164,7 @@ impl RootView {
             SKILLS_OPEN => self.open_skills(window, cx),
             ERRORS_OPEN => self.open_errors(window, cx),
             AGENTS_INSTALL_ALL => self.run_setup(Plan::All, cx),
-            USAGE_REFRESH => self.reload_usage(),
+            USAGE_REFRESH => self.reload_usage(cx),
             CORE_STOP => self.quit(cx),
             TERMINAL_CLEAR => self.clear_terminal(cx),
             TAB_NEW => {
@@ -180,7 +180,7 @@ impl RootView {
             variables::OPEN => self.open_variables(window, cx),
             TAB_REOPEN if self.reopens_page(cx) => self.reopen_page(window, cx),
             TAB_REOPEN => self.reopen_tab(None, window, cx),
-            TAB_CLOSED => self.list_closed(),
+            TAB_CLOSED => self.list_closed(cx),
             TAB_NEXT => self.cycle_tab(true, window, cx),
             TAB_PREV => self.cycle_tab(false, window, cx),
             TAB_RENAME => self.edit_tab(window, cx),

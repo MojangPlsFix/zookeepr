@@ -18,6 +18,7 @@ impl RootView {
         let grid = s.area_grid(self.font, zoom);
         let env = s.selected;
         let Some(request) = s.envs[env].reopen_tab(id, grid) else {
+            self.tell_unsent(env, false, "reopen the tab", cx);
             return;
         };
         let key = s.pending.open_reopen(env, request, s.active.clone());
@@ -26,10 +27,11 @@ impl RootView {
     }
 
     /// `tab.closed`: the list is asked for; it opens on the answer.
-    pub(super) fn list_closed(&mut self) {
+    pub(super) fn list_closed(&mut self, cx: &mut Context<Self>) {
         if let Some(s) = self.session.as_mut() {
             let env = s.selected;
-            s.envs[env].closed_tabs();
+            let sent = s.envs[env].closed_tabs();
+            self.tell_unsent(env, sent, "list the closed tabs", cx);
         }
     }
 

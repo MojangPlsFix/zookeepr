@@ -22,6 +22,7 @@ use crate::ui::test_ids::{ui_focus_id, ui_id};
 use crate::ui::theme::{self, Hairlines as _};
 use crate::vm::a11y::activates;
 use crate::vm::close::CANCEL;
+use crate::vm::conn_state::LINK_ENDED;
 use crate::vm::notice::NoticeKind;
 use crate::vm::paste::send::{self, Outgoing, Pace, Part, Refusal};
 use crate::vm::paste::sends::{self, Line, Next, Over};
@@ -29,7 +30,6 @@ use crate::vm::paste::{self, IMAGE_NAME, ImageError};
 use crate::vm::sign::Sign;
 
 const NOT_CONNECTED: &str = "it is not connected";
-const LINK_ENDED: &str = "the connection ended";
 /// The line's height, most width, and the gaps in it (as the find line's).
 const HEIGHT: f32 = 28.0;
 const WIDTH: f32 = 460.0;

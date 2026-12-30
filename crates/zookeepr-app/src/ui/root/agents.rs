@@ -287,11 +287,12 @@ impl RootView {
         Some(session.label.clone())
     }
 
-    pub(super) fn mark_unread(&mut self, cx: &gpui::App) {
+    pub(super) fn mark_unread(&mut self, cx: &mut Context<Self>) {
         if let Some((env, tab)) = self.mark_target(cx)
             && let Some(s) = self.session.as_mut()
         {
-            s.envs[env].mark_unread(&tab);
+            let sent = s.envs[env].mark_unread(&tab);
+            self.tell_unsent(env, sent, "mark the agent as unread", cx);
         }
     }
 

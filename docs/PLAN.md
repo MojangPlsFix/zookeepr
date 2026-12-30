@@ -834,7 +834,7 @@ On Linux/WSL a project refresh is one `sh -s` exec running G3+G4+G5 for all work
 3. Re-read G3: if the selected branch is checked out anywhere, including outside the sibling `<repo>.worktrees` directory, add that worktree if unknown and open it (`created:false`). Otherwise sanitize the name into a slug (NFC, `[\p{L}\p{M}\p{N}._-]` kept, others → `-`; escape Windows device names and trailing dots/spaces) and use `<repo-parent>/<repo>.worktrees/<slug>` (no override setting); an unrelated existing path returns `path_exists`.
 4. For a new branch, use `--from <ref>` if given; otherwise best-effort G10 fetch (10 s), then `origin/<default>`, local default or `HEAD`.
 5. G11 creates the worktree; release the lock, refresh and emit `upsert`. Nothing is written to git config.
-6. Start any requested agent immediately with `--agent` and optional `--prompt` (CLI). Focus only with `--focus`; UI-initiated creates focus (D34, D44). The UI's New worktree never passes an agent: after the result it opens one shell tab (`terminal.new`) in the new worktree and focuses it (user, 2026-12-14); agents start by quick launch (§Tab strip).
+6. Start any requested agent immediately with `--agent` and optional `--prompt` (CLI). Focus only with `--focus`; what the UI creates it brings to the front itself, where the user still is (D34, D44). The UI's New worktree never passes an agent: after the result it opens one shell tab (`terminal.new`) in the new worktree and focuses it (user, 2026-12-14); agents start by quick launch (§Tab strip).
 
 ### Remove flow (D35)
 

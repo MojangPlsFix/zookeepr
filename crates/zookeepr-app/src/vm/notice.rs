@@ -57,6 +57,11 @@ pub fn undo_failed(name: &str, message: &str) -> Notice {
     Notice::new(NoticeKind::Error, format!("Could not bring {name} back: {message}"))
 }
 
+/// What the user asked for did not happen, and why.
+pub fn could_not(what: &str, why: &str) -> Notice {
+    Notice::new(NoticeKind::Error, format!("Could not {what}: {why}"))
+}
+
 /// What the user is told is a sentence, also where a core or a program wrote its end.
 pub fn ended(mut text: String) -> String {
     if !text.ends_with(['.', '…', '?', '!', '"', '”']) {
@@ -66,6 +71,15 @@ pub fn ended(mut text: String) -> String {
 }
 
 impl Notice {
+    /// As it reads while another environment than `env`, which it is about, is shown. Its folder is opened from there alone.
+    pub fn from_elsewhere(self, env: &str) -> Notice {
+        Notice {
+            text: format!("{env}: {}", self.text),
+            reveal: None,
+            ..self
+        }
+    }
+
     /// When it goes by itself; `None`: it stays until it is dismissed.
     pub fn stays_ms(&self) -> Option<u64> {
         let done = self.kind == NoticeKind::Done;
@@ -109,6 +123,19 @@ impl Notice {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_notice_from_elsewhere_names_its_environment_and_opens_no_folder_there() {
+        // AC-ERR-05
+        let left = Notice {
+            reveal: Some("/src/fix".into()),
+            ..could_not("delete fix", "a file is open")
+        };
+        assert_eq!(left.text, "Could not delete fix: a file is open.");
+        let told = left.from_elsewhere("Ubuntu");
+        assert_eq!(told.text, "Ubuntu: Could not delete fix: a file is open.");
+        assert_eq!((told.kind, told.reveal), (NoticeKind::Error, None));
+    }
 
     #[test]
     fn a_removal_can_be_undone_for_a_while() {
