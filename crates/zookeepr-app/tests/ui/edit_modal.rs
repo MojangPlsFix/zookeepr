@@ -5,7 +5,8 @@
 
 use serde_json::json;
 use zookeepr_app::{
-    ui::root::{RootEvent, RootView},
+    ui::edit_modal::ModalEvent,
+    ui::root::{Editable, RootEvent, RootView},
     vm::{
         edit::{ColorPick, Edit, IconPick, Info, Stop},
         tree::RowKey,
@@ -72,11 +73,11 @@ fn ac_modal_01_04_edit_project_layout_and_focus() {
         "layout, interact",
         || {
             let mut app = c3_app(Backend::NoGpu, "ac-modal-01");
-            // The palette action acts on the tree's cursor row (dotfiles, from the fold click) of its kind.
+            // Without the keyboard in the tree the action is about the current project, not about dotfiles, folded last.
             assert!(with_root(&mut app, |r, w, cx| r.run_action("project.rename", w, cx)));
             assert_eq!(
                 edit(&app).map(|e| e.initial_name().to_owned()).as_deref(),
-                Some("dotfiles")
+                Some("zookeepr")
             );
             app.driver.keys("escape");
             open(&mut app, "project.rename", zk());
@@ -628,4 +629,46 @@ fn ac_modal_16_choose_image_refuses_other_files_and_sends_an_image() {
             );
         },
     );
+}
+
+/// AC-MODAL-16: the chosen file goes to the window that asked for it, not to another one opened by then.
+#[test]
+fn ac_modal_16_a_chosen_image_goes_to_the_window_that_asked() {
+    // The harness's context cannot answer a chooser.
+    let mut cx = gpui::TestAppContext::single();
+    cx.update(|cx| zookeepr_app::ui::text_input::bind_keys(cx).expect("the text keys"));
+    let window = cx.add_window(|window, cx| RootView::new(Default::default(), None, window, cx));
+    let (projects, worktrees) = crate::tree::c3();
+    let open = |cx: &mut gpui::TestAppContext, key: RowKey| {
+        let opened = window.update(cx, |root, window, cx| {
+            root.set_tree(&projects, &worktrees, cx);
+            root.edit_thing(&Editable::Row(key), window, cx)
+        });
+        assert!(opened.expect("the window"));
+    };
+    let ask = |cx: &mut gpui::TestAppContext| {
+        let modal = window.read_with(cx, |root, _| root.edit_modal().cloned());
+        let modal = modal.expect("the window").expect("open");
+        modal.update(cx, |_, cx| cx.emit(ModalEvent::ChooseImage));
+        cx.run_until_parked();
+    };
+    let icon = |cx: &mut gpui::TestAppContext| {
+        let icon = window.read_with(cx, |root, cx| {
+            root.edit_modal().map(|m| m.read(cx).edit().icon().clone())
+        });
+        icon.expect("the window").expect("open")
+    };
+    let answer = |cx: &mut gpui::TestAppContext| {
+        cx.simulate_path_prompt_response(|_| Some(vec!["/home/n/split-16.png".into()]));
+        cx.run_until_parked();
+    };
+    open(&mut cx, zk());
+    ask(&mut cx);
+    open(&mut cx, RowKey::Worktree(W_LOGIN.into()));
+    let before = icon(&mut cx);
+    answer(&mut cx);
+    assert_eq!(icon(&mut cx), before, "it was asked for the project");
+    ask(&mut cx);
+    answer(&mut cx);
+    assert!(matches!(icon(&mut cx), IconPick::Image(path) if path.ends_with("split-16.png")));
 }

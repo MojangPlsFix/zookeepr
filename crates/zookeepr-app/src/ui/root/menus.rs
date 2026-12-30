@@ -85,7 +85,7 @@ impl RootView {
     /// Nothing is chosen for a thing of its own: what is in front is meant.
     pub(super) fn clear_targets(&mut self) {
         self.menu_env = None;
-        self.menu_project = None;
+        self.menu_row = None;
         self.menu_tab = None;
         self.files.set_menu(None);
     }
@@ -110,17 +110,17 @@ impl RootView {
     fn run_menu_row(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(open) = &self.menu else { return };
         let owner = open.view.read(cx).owner().cloned();
-        let (env, project, tab) = (self.menu_env.take(), self.menu_project.take(), self.menu_tab.take());
+        let (env, row, tab) = (self.menu_env.take(), self.menu_row.take(), self.menu_tab.take());
         let file = self.files.take_menu();
         self.close_menu(window, cx);
-        (self.menu_env, self.menu_project, self.menu_tab) = (env, project, tab);
+        (self.menu_env, self.menu_row, self.menu_tab) = (env, row, tab);
         self.files.set_menu(file);
         menu::again(owner, cx);
-        if !(self.pick(id, window, cx) || self.run_action(id, window, cx)) {
+        if !(self.pick(id, window, cx) || self.run_noted(id, window, cx)) {
             tracing::warn!("menu row {id} has no handler");
         }
         menu::take(cx);
-        (self.menu_env, self.menu_project, self.menu_tab) = (None, None, None);
+        (self.menu_env, self.menu_row, self.menu_tab) = (None, None, None);
         // The list of agents for that file may be open now.
         if self.menu.is_none() && self.palette.is_none() {
             self.files.set_menu(None);

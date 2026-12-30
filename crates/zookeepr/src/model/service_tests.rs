@@ -632,13 +632,14 @@ fn pins_leave_the_files_the_release_before_reads() {
     fs.fail.store(true, std::sync::atomic::Ordering::SeqCst);
     assert_eq!(
         pins(open().workspace()),
-        [false, true, true],
+        [true, false, true],
         "also where nothing can be written"
     );
     assert_eq!(read(&file)["terminals"][1]["pinned"], true, "and nothing is lost");
     fs.fail.store(false, std::sync::atomic::Ordering::SeqCst);
     let mut svc = open();
-    assert_eq!(pins(svc.workspace()), [false, true, true]);
+    // Pinned tabs stand first, whoever wrote the file (AC-TABS-43).
+    assert_eq!(pins(svc.workspace()), [true, false, true]);
     for path in [&file, &tabs] {
         assert!(!read(path).to_string().contains("pinned"), "{}", path.display());
     }

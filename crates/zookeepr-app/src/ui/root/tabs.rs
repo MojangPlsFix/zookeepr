@@ -5,7 +5,7 @@ use gpui::{AppContext as _, Context, Focusable as _, Window};
 use zookeepr_proto::msg::TerminalInfo;
 
 use super::programs;
-use super::status::{tab_close_status, tab_harness, tab_sign};
+use super::status::{tab_harness, tab_sign};
 use super::{RootEvent, RootView, native_host};
 use crate::conn::env::Place;
 use crate::ui::close_confirm::{ConfirmEvent, ConfirmView};
@@ -13,8 +13,7 @@ use crate::ui::files::hub::Place as FilesPlace;
 use crate::ui::tabs::TabsEvent;
 use crate::ui::titlebar;
 use crate::vm::close::{
-    ACTION_CLOSE_TAB, ACTION_RESTART, Action, Dialog, QuitStop, Subject, TabClose, TabFacts, close_refused,
-    running_program, tab_close,
+    ACTION_CLOSE_TAB, ACTION_RESTART, Action, Dialog, QuitStop, Subject, TabClose, close_refused, tab_close,
 };
 use crate::vm::config::CoreOs;
 use crate::vm::projects::tab_worktree;
@@ -57,6 +56,8 @@ impl RootView {
         let moved = s.strip_worktree.is_some() && s.strip_worktree != worktree;
         let add = worktree.is_some();
         s.strip_worktree = worktree;
+        // The strip was the one of this environment, and not of another one's.
+        let same_env = s.strip_place.as_ref().is_some_and(|place| place.env == s.env().spec.id);
         let ids: Vec<String> = s.env().terminals.iter().map(|t| t.id.as_str().to_owned()).collect();
         let pending = &s.pending;
         s.mirrors
@@ -77,7 +78,7 @@ impl RootView {
         let before: Vec<&str> = s.strip.tabs.iter().map(|t| t.id.as_str()).collect();
         let now: Vec<&str> = terminals.iter().map(|t| t.id.as_str()).collect();
         let is_gone = |id: &&str| !id.starts_with(tabs_vm::PENDING_PREFIX) && !ids.iter().any(|t| t == id);
-        if before.iter().any(is_gone) {
+        if same_env && before.iter().any(is_gone) {
             self.files.closed = None;
         }
         let neighbour = s
@@ -93,6 +94,12 @@ impl RootView {
         let changed = active != s.active;
         if moved {
             self.leave_settings(window, cx);
+        }
+        // What the palette and a menu list is about the worktree that was the current one when they opened.
+        if moved && same_env && (self.palette.is_some() || self.menu.is_some()) {
+            self.drop_palette(cx);
+            self.drop_menu(cx);
+            self.focus_shown(window, cx);
         }
         if changed {
             self.show_tab(active.clone(), window, cx);
@@ -126,6 +133,7 @@ impl RootView {
                 }
             })
             .collect();
+        let pinned = input.tabs.iter().filter(|tab| tab.pinned).count();
         for (key, beside) in pending {
             let at = beside.and_then(|of| input.tabs.iter().position(|t| t.id == of));
             let tab = TabInput {
@@ -139,7 +147,9 @@ impl RootView {
                 pinned: false,
                 style: Default::default(),
             };
-            input.tabs.insert(at.map_or(input.tabs.len(), |at| at + 1), tab);
+            input
+                .tabs
+                .insert(at.map_or(input.tabs.len(), |at| (at + 1).max(pinned)), tab);
         }
         input.active = active;
         input.worktree_label = label;
@@ -329,42 +339,6 @@ impl RootView {
         }
     }
 
-    /// `decide` on what the selected environment knows about closing tab `id`; `None` when it lists no such tab.
-    pub(super) fn judge_close<R>(
-        &self,
-        id: &str,
-        decide: impl FnOnce(&TabFacts<'_>) -> R,
-        cx: &gpui::App,
-    ) -> Option<R> {
-        let one = std::slice::from_ref(&id);
-        self.with_tab_facts(one, |facts| facts.first().map(decide), cx)
-            .flatten()
-    }
-
-    /// `decide` on what the selected environment knows about closing the tabs `ids` it lists.
-    pub(super) fn with_tab_facts<R>(
-        &self,
-        ids: &[impl AsRef<str>],
-        decide: impl FnOnce(&[TabFacts<'_>]) -> R,
-        cx: &gpui::App,
-    ) -> Option<R> {
-        let tree = self.projects.read(cx).tree();
-        let s = self.session.as_ref()?;
-        let worktree = tree.selected().map_or(s.env().spec.name.as_str(), |w| w.display_name());
-        let terminals = ids
-            .iter()
-            .filter_map(|id| s.env().terminals.iter().find(|t| t.id.as_str() == id.as_ref()));
-        let facts = terminals.map(|info| TabFacts {
-            id: info.id.as_str(),
-            harness: tab_harness(info),
-            status: tab_close_status(info),
-            running: info.running,
-            foreground_child: running_program(info, tab_harness(info)),
-            worktree,
-        });
-        Some(decide(&facts.collect::<Vec<_>>()))
-    }
-
     /// A decided (or confirmed) destructive action on environment `env`'s core.
     pub(super) fn perform(&mut self, action: Action, env: &str, window: &mut Window, cx: &mut Context<Self>) {
         if matches!(
@@ -374,8 +348,8 @@ impl RootView {
             self.send_removal(action, env, cx);
             return;
         }
-        if let Action::CloseOthers(all) = &action {
-            self.close_all_but(all, window, cx);
+        if let Action::CloseOthers(all) = action {
+            self.close_all_but(all, env, window, cx);
             return;
         }
         let Some(s) = self.session.as_mut() else { return };

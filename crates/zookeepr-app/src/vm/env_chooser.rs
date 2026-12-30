@@ -10,9 +10,8 @@
 //!   nothing but the user's start and the cached tree, never by a `wsl.exe` run or a UNC path (D37). The
 //!   `fast_env_audit` test checks that no source under `ui/` or `vm/` can do either.
 //!
-//! A [`Chooser`] names its rows `env.select.<n>` (the position in the snapshot taken when the palette opened)
-//! and resolves a chosen id against that snapshot; a [`StartPrompt`]
-//! does the same for the single `env.start` accept row. Nothing parses an environment id out of an item id.
+//! A [`Chooser`] names its rows `env.select:<id>` and resolves a chosen one against the snapshot taken when the palette
+//! opened; a [`StartPrompt`] does the same for the single `env.start` accept row.
 
 use zookeepr_proto::model::EnvId;
 
@@ -31,42 +30,14 @@ pub const START: &str = "env.start";
 pub const NOTICE_STOPPED: &str = "stopped";
 pub const NOTICE_STARTING: &str = "starting";
 
-/// The chooser has a row for the first this many environments (the rail lists them all).
-pub const MAX_ROWS: usize = SELECT_IDS.len();
-const SELECT_IDS: [&str; 32] = [
-    "env.select.0",
-    "env.select.1",
-    "env.select.2",
-    "env.select.3",
-    "env.select.4",
-    "env.select.5",
-    "env.select.6",
-    "env.select.7",
-    "env.select.8",
-    "env.select.9",
-    "env.select.10",
-    "env.select.11",
-    "env.select.12",
-    "env.select.13",
-    "env.select.14",
-    "env.select.15",
-    "env.select.16",
-    "env.select.17",
-    "env.select.18",
-    "env.select.19",
-    "env.select.20",
-    "env.select.21",
-    "env.select.22",
-    "env.select.23",
-    "env.select.24",
-    "env.select.25",
-    "env.select.26",
-    "env.select.27",
-    "env.select.28",
-    "env.select.29",
-    "env.select.30",
-    "env.select.31",
-];
+/// What the id of a row starts with; the environment's follows, so that a row used last means the same one after the rail was
+/// put in another order.
+const SELECT: &str = "env.select:";
+
+/// The environment that the row `id` names.
+pub fn of_row(id: &str) -> Option<&str> {
+    id.strip_prefix(SELECT)
+}
 
 /// What a chooser or confirmation row asks for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -88,26 +59,22 @@ impl Chooser {
     /// A snapshot of the rail's environments (visible ones only, so hidden distros have no row).
     pub fn new(envs: &[EnvButton]) -> Chooser {
         Chooser {
-            envs: envs
-                .iter()
-                .take(MAX_ROWS)
-                .map(|e| (e.id.clone(), e.name.clone()))
-                .collect(),
+            envs: envs.iter().map(|e| (e.id.clone(), e.name.clone())).collect(),
         }
     }
 
     pub fn items(&self) -> Vec<PaletteItem> {
         self.envs
             .iter()
-            .zip(SELECT_IDS)
-            .map(|((_, name), id)| PaletteItem::new(id, format!("{TITLE_PREFIX}{name}")))
+            .map(|(id, name)| PaletteItem::new(format!("{SELECT}{id}"), format!("{TITLE_PREFIX}{name}")))
             .collect()
     }
 
     /// The selection a chosen item id stands for; `None` for every other id.
     pub fn resolve(&self, id: &str) -> Option<Command> {
-        let at = SELECT_IDS.iter().position(|s| *s == id)?;
-        self.envs.get(at).map(|(env, _)| Command::Select(env.clone()))
+        let chosen = of_row(id)?;
+        let listed = self.envs.iter().any(|(env, _)| env == chosen);
+        listed.then(|| Command::Select(chosen.to_owned()))
     }
 }
 
@@ -287,7 +254,6 @@ mod tests {
         palette::{CANCEL, Mode, Outcome},
         rail::{Distro, NativeOs, RailInput, RailModel},
     };
-    use std::collections::BTreeSet;
 
     #[test]
     fn title_prefix_is_the_copy_row_template() {
@@ -336,9 +302,6 @@ mod tests {
     ];
 
     #[test]
-    fn names() {}
-
-    #[test]
     fn one_row_per_visible_environment_in_rail_order() {
         let items = Chooser::new(&rail(&DISTROS, &[])).items();
         let titles: Vec<_> = items.iter().map(|i| i.title.to_string()).collect();
@@ -347,7 +310,10 @@ mod tests {
             ["Environment: Windows", "Environment: Ubuntu", "Environment: Arch"]
         );
         let ids: Vec<_> = items.iter().map(|i| i.id.as_ref()).collect();
-        assert_eq!(ids, ["env.select.0", "env.select.1", "env.select.2"]);
+        assert_eq!(
+            ids,
+            ["env.select:native", "env.select:wsl:Ubuntu", "env.select:wsl:Arch"]
+        );
         assert!(items.iter().all(|i| i.chord.is_none()));
         // Hidden distros have no row (AC-RAIL-22).
         let hidden = Chooser::new(&rail(&DISTROS, &["wsl:Arch"])).items();
@@ -363,20 +329,14 @@ mod tests {
     #[test]
     fn rows_resolve_against_the_snapshot() {
         let chooser = Chooser::new(&rail(&DISTROS, &[]));
-        assert_eq!(chooser.resolve("env.select.0"), Some(Command::Select("native".into())));
-        assert_eq!(
-            chooser.resolve("env.select.1"),
-            Some(Command::Select("wsl:Ubuntu".into()))
-        );
-        assert_eq!(
-            chooser.resolve("env.select.2"),
-            Some(Command::Select("wsl:Arch".into()))
-        );
+        for env in ["native", "wsl:Ubuntu", "wsl:Arch"] {
+            let row = format!("env.select:{env}");
+            assert_eq!(chooser.resolve(&row), Some(Command::Select(env.into())));
+        }
         for id in [
-            "env.select.3",
-            "env.select.31",
-            "env.select.32",
-            "env.select",
+            "env.select:wsl:Gone",
+            "env.select.0",
+            "env.select:",
             "env.start",
             "tab.close",
             "",
@@ -385,23 +345,6 @@ mod tests {
         }
         // A row id is not a start.
         assert_eq!(chooser.resolve(START), None);
-    }
-
-    #[test]
-    fn ids_are_distinct_and_the_last_row_resolves() {
-        let ids: BTreeSet<_> = SELECT_IDS.iter().collect();
-        assert_eq!(ids.len(), MAX_ROWS);
-        let many: Vec<EnvButton> = (0..MAX_ROWS + 3)
-            .map(|i| {
-                let mut e = rail(&[], &[]).remove(0);
-                e.id = format!("wsl:D{i}");
-                e
-            })
-            .collect();
-        let chooser = Chooser::new(&many);
-        assert_eq!(chooser.items().len(), MAX_ROWS);
-        let last = format!("wsl:D{}", MAX_ROWS - 1);
-        assert_eq!(chooser.resolve(SELECT_IDS[MAX_ROWS - 1]), Some(Command::Select(last)));
     }
 
     #[test]
@@ -506,7 +449,7 @@ mod tests {
         };
         assert_eq!(prompt.resolve(&id), Some(Command::Start("wsl:Arch".into())));
         assert_eq!(prompt.resolve(CANCEL), None);
-        assert_eq!(prompt.resolve("env.select.2"), None);
+        assert_eq!(prompt.resolve("env.select:wsl:Arch"), None);
     }
 
     #[test]

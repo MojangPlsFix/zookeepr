@@ -55,7 +55,7 @@ impl PinnedView {
         let model = self.model.read(cx);
         let items = pinned(&model.sessions, &model.pinned_order);
         let at = items.iter().position(|s| s.tab == tab);
-        let order = at.and_then(|at| moved(&items, at, to(at)?));
+        let order = at.and_then(|at| moved(&model.sessions, &model.pinned_order, at, to(at)?));
         if let Some(order) = order {
             self.model.update(cx, |_, cx| cx.emit(PanelEvent::Arranged(order)));
         }

@@ -4025,3 +4025,17 @@ since they basically contradict themselves". He approved both on pictures. Amend
 - **A Store app in front keeps no notification back.** Windows says `QUNS_APP` for it, and already for an open Start menu (https://github.com/flexits/HotCornersWin/issues/14), while an app that fills the screen is `QUNS_BUSY` there.
 - **Why not more of the system's**: Windows' notification takes neither our fonts nor our icons, and its sound is one of its own list. `System` stays for who wants them in the Action Center, and for who has a screen reader: GPUI cannot announce anything, so ours is
   heard but not spoken (`docs/accessibility.md`).
+
+## An action means what was seen (agent, 2026-12-30)
+
+A review found four actions that hit something else than the user had before him: `Close` in a tab's menu closed the file in front, `Close other tabs` emptied the worktree he had gone to meanwhile, and the palette took the
+row of the tree pressed last, which nothing shows, or the terminal behind a file.
+
+- **The target is fixed when he chooses**, and goes along to the end, over a question and over an answer of the core: the tab, the row or the environment of the menu; else the row the keyboard is on; else what is in front. A
+  row that was only pressed is none. What is gone by then is left alone; nothing else takes its place.
+- **`Close other tabs` keeps the list of that moment.** Going elsewhere before the core has answered changes neither which tabs close nor what he looks at. From a row in the panel it is about that tab's worktree.
+- **With a file in front the palette has no `Pin tab`, `Edit tab…`, `Copy path of tab`, `Move tab to worktree…` or `Restart agent`**: they are the terminal's, which he does not see.
+- **The palette goes when the worktree it was opened over does.** Its rows were about that one.
+- **Pinned tabs first is a rule of the core's model**, for every way a tab comes, moves or returns, and for a file that a build without pins wrote. An index on the other side is the nearest place, no error, as one past the end has always been.
+- **A tab opened again is in the worktree it was in.** It went by its shell's folder, so that one moved to another worktree, or whose shell stood elsewhere, came back somewhere else or in no list at all.
+- **What cannot be sent is not lost.** The Edit window stays with what was typed, and `Undo` can be done later.

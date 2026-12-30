@@ -57,6 +57,8 @@ pub(super) struct FilesUi {
     told: Option<String>,
     /// The file whose menu is the open palette.
     pub(super) menu: Option<String>,
+    /// Whether the keyboard was on a row of the sidebar when the palette opened or the action ran.
+    pub(super) on_rows: bool,
     /// The editor files open in, or why there is none, and the setting it was looked up for.
     editor: Found,
     editor_for: Option<String>,
@@ -103,6 +105,7 @@ impl FilesUi {
             wanted: None,
             told: None,
             menu: None,
+            on_rows: false,
             editor: Ok(None),
             editor_for: None,
         }
@@ -374,7 +377,7 @@ impl RootView {
         Ok(())
     }
 
-    fn open_there(&mut self, place: &Place, open: impl FnOnce(&mut Files, u64), cx: &mut Context<Self>) {
+    pub(super) fn open_there(&mut self, place: &Place, open: impl FnOnce(&mut Files, u64), cx: &mut Context<Self>) {
         let ui = &self.ui.files;
         self.files.hub.update(cx, |hub, cx| {
             hub.act_on(place.clone(), |place| ui.kept_in(&place.env, &place.worktree), cx, open);

@@ -184,7 +184,7 @@ Demo.menus = (M) => {
           from.tabs.splice(at, 1);
           if (from.tab === tab) from.tab = from.tabs[at] || from.tabs[at - 1] || null;
           t.wt = w.id;
-          M.put(w, tab, S.pins.includes(tab) && w.tabs[0]);
+          M.put(w, tab);
         },
       }));
     }

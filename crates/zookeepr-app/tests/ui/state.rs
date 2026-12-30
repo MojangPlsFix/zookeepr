@@ -145,19 +145,7 @@ impl App {
     /// with it (the cores are killed by `Home` and `Lost`).
     pub(crate) fn kill_bridges(&mut self) {
         for (_, pid) in self.read(|r, _| r.bridge_pids()) {
-            let mut kill = if cfg!(windows) {
-                let mut c = Command::new("taskkill");
-                c.args(["/F", "/PID", &pid.to_string()]);
-                c
-            } else {
-                let mut c = Command::new("kill");
-                c.args(["-9", &pid.to_string()]);
-                c
-            };
-            let _ = kill
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status();
+            kill_bridge(pid);
         }
     }
 
@@ -167,6 +155,23 @@ impl App {
             kill_pid(pid);
         }
     }
+}
+
+/// Kills the bridge `pid` and not its tree.
+pub(crate) fn kill_bridge(pid: u32) {
+    let mut kill = if cfg!(windows) {
+        let mut c = Command::new("taskkill");
+        c.args(["/F", "/PID", &pid.to_string()]);
+        c
+    } else {
+        let mut c = Command::new("kill");
+        c.args(["-9", &pid.to_string()]);
+        c
+    };
+    let _ = kill
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
 }
 
 /// A hard link (else a copy) of `zookeepr` beside it, so its DLLs resolve; renaming it away makes every bridge
@@ -212,7 +217,7 @@ impl Drop for Bridge {
     }
 }
 
-fn spec_through(home: &Home, bridge: &Bridge) -> EnvSpec {
+pub(crate) fn spec_through(home: &Home, bridge: &Bridge) -> EnvSpec {
     let mut env = home.spec();
     if let Some(launch) = env.launch.as_mut() {
         launch.program = bridge.path.clone();

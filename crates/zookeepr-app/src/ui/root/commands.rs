@@ -42,6 +42,12 @@ use crate::vm::variables;
 impl RootView {
     /// Runs action `id` when [`RootView::handles`] accepts it; true when it ran.
     pub fn run_action(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.note_row(window, cx);
+        self.run_noted(id, window, cx)
+    }
+
+    /// [`Self::run_action`] of a row of the palette or a menu: it is about what the keyboard was on when that opened.
+    pub(super) fn run_noted(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         // A quick-launch chord of a program that is not on PATH opens the chooser (AC-TABS-25): it runs while
         // the palette lists the action only for available programs.
         if let Some(harness) = jump::launch_harness(id)
@@ -52,9 +58,6 @@ impl RootView {
         }
         if let Some(name) = programs::of_action(id) {
             return self.session.is_some() && self.start_program(name, window, cx);
-        }
-        if matches!(id, actions::PALETTE_OPEN | AGENT_MARK_UNREAD | TAB_PIN) {
-            self.note_row(window, cx);
         }
         if !self.handles(id, cx) {
             return false;
@@ -151,7 +154,9 @@ impl RootView {
             AGENT_RESTART => self.restart_agent(),
             PROJECT_ADD => self.open_add_project(window, cx),
             PROJECT_UNDO_REMOVE => {
-                self.undo_removal(cx);
+                if let Some(removed) = self.removed.clone() {
+                    self.undo_removal(&removed, cx);
+                }
             }
             WORKTREE_CREATE => self.open_new_worktree(window, cx),
             LOGS_OPEN => self.open_logs(cx),
@@ -220,8 +225,8 @@ impl RootView {
             | FULL_SCREEN
             | ERRORS_OPEN
             | LOGS_OPEN => true,
-            BACK => self.can_go(Way::Back),
-            FORWARD => self.can_go(Way::Forward),
+            BACK => self.can_go(Way::Back, cx),
+            FORWARD => self.can_go(Way::Forward, cx),
             CONFIG_OPEN | CONFIG_RELOAD => cx.has_global::<AppConfig>(),
             update::CHECK => self.updates.is_some(),
             SETTINGS_OPEN => cx.has_global::<AppConfig>() && self.session.is_some(),
@@ -237,13 +242,13 @@ impl RootView {
             | AGENTS_INSTALL_ALL | USAGE_REFRESH | TAB_NEW | TAB_NEXT | TAB_PREV | TAB_MOVE_LEFT | TAB_MOVE_RIGHT => {
                 self.session.is_some()
             }
-            TAB_CLOSE | TAB_RENAME => self.session.is_some() && self.menu_tab_here(),
+            TAB_CLOSE => self.session.is_some() && self.menu_tab_here(),
             TAB_REOPEN if self.reopens_page(cx) => true,
             TAB_REOPEN | TAB_CLOSED => self.session.as_ref().is_some_and(|s| s.env().keeps_closed()),
             variables::OPEN => self.has_variables(cx),
             AGENT_MARK_UNREAD => self.mark_target(cx).is_some(),
             TAB_PIN => self.pin_target(cx).is_some(),
-            TAB_CLOSE_OTHERS | TAB_COPY_PATH | TAB_TO_WORKTREE => self.tab_handles(id, cx),
+            TAB_RENAME | TAB_CLOSE_OTHERS | TAB_COPY_PATH | TAB_TO_WORKTREE => self.tab_handles(id, cx),
             AGENT_RESTART => self.restart_target().is_some(),
             TERMINAL_CLEAR => self.can_clear(),
             id => jump::launch_harness(id).is_some_and(|harness| {
@@ -271,7 +276,10 @@ impl RootView {
         let file = self.files.take_menu();
         self.close_palette(window, cx);
         if let Some(request) = moved {
-            self.send_request(request, cx);
+            if let Err(why) = self.send_request(request, cx) {
+                self.notice = Some(Notice::new(NoticeKind::Error, why));
+                cx.notify();
+            }
             return true;
         }
         if let Some(target) = found {
@@ -285,7 +293,7 @@ impl RootView {
             }
             None => {
                 self.files.set_menu(file);
-                let ran = self.pick(id, window, cx) || self.run_action(id, window, cx);
+                let ran = self.pick(id, window, cx) || self.run_noted(id, window, cx);
                 // The list of agents for that file may be open now.
                 if self.palette.is_none() {
                     self.files.set_menu(None);

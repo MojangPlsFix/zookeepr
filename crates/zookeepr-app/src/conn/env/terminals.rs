@@ -7,6 +7,7 @@ use zookeepr_proto::msg::{TERMINAL_CLOSE, TERMINAL_LIST, TERMINAL_NEW, TERMINAL_
 use zookeepr_proto::terminal::{TERMINAL_TO_WORKTREE, TERMINAL_UPDATE};
 
 use super::{EnvConn, Pending, Place, Update};
+use crate::vm::close_others::Beside;
 use crate::vm::tabs::PEEK_ASKED;
 
 impl EnvConn {
@@ -39,7 +40,13 @@ impl EnvConn {
                     pin_moved(&mut self.terminals, &id);
                 }
             }
-            None => self.terminals.push(info),
+            None => {
+                let pin = info.pinned.then(|| info.id.as_str().to_owned());
+                self.terminals.push(info);
+                if let Some(id) = pin {
+                    pin_moved(&mut self.terminals, &id);
+                }
+            }
         }
         updates.extend(self.commands.next_due().map(Update::StatusDue));
         updates
@@ -80,11 +87,7 @@ impl EnvConn {
     /// `terminal.list` before closing tab `id`: the answer refreshes every tab's foreground program and ends in
     /// [`Update::CloseChecked`], where the close confirmation is decided.
     pub fn check_close(&mut self, id: &str) -> bool {
-        let pending = Pending::CloseCheck {
-            terminal: id.to_owned(),
-            others: false,
-        };
-        self.live_request(TERMINAL_LIST, json!({}), pending)
+        self.live_request(TERMINAL_LIST, json!({}), Pending::CloseCheck(id.to_owned()))
     }
 
     /// The last lines of terminal `id`, which end in [`Update::Peeked`].
@@ -93,13 +96,9 @@ impl EnvConn {
         self.live_request(TERMINAL_READ, params, Pending::Peek(id.to_owned()));
     }
 
-    /// [`Self::check_close`] before the tabs beside `kept` close; it ends in [`Update::OthersChecked`].
-    pub fn check_close_others(&mut self, kept: &str) -> bool {
-        let pending = Pending::CloseCheck {
-            terminal: kept.to_owned(),
-            others: true,
-        };
-        self.live_request(TERMINAL_LIST, json!({}), pending)
+    /// [`Self::check_close`] before the tabs beside one close; it ends in [`Update::OthersChecked`].
+    pub fn check_close_others(&mut self, beside: Beside) -> bool {
+        self.live_request(TERMINAL_LIST, json!({}), Pending::OthersCheck(beside))
     }
 
     /// Whether the core moves tabs to other worktrees: an older one would drop the wish in silence.
@@ -164,7 +163,8 @@ impl EnvConn {
     }
 }
 
-/// The core puts a tab that was pinned, or is no more, behind the pinned ones of its worktree; it does not tell.
+/// The core puts a tab that was pinned, is no more, or comes back pinned behind the pinned ones of its worktree; it does not
+/// tell.
 fn pin_moved(list: &mut Vec<TerminalInfo>, id: &str) {
     let Some(from) = list.iter().position(|t| t.id.as_str() == id) else {
         return;
@@ -176,7 +176,7 @@ fn pin_moved(list: &mut Vec<TerminalInfo>, id: &str) {
     list.insert(to, tab);
 }
 
-/// Puts tab `id` behind `beside` in `list`. Its new place among the tabs of its worktree, `None` where it has that place
+/// Puts tab `id` behind `beside` in `list`, one that is not pinned behind the pinned ones in any case. Its new place among the tabs of its worktree, `None` where it has that place
 /// already, or `beside` is of another worktree.
 fn place_beside(list: &mut Vec<TerminalInfo>, id: &str, beside: &str) -> Option<usize> {
     let find = |list: &[TerminalInfo], id: &str| list.iter().position(|t| t.id.as_str() == id);
@@ -191,7 +191,8 @@ fn place_beside(list: &mut Vec<TerminalInfo>, id: &str, beside: &str) -> Option<
     };
     let before = here(list, id);
     let tab = list.remove(from);
-    let to = find(list, beside)?;
+    let behind = list.iter().rposition(|t| t.worktree == worktree && t.pinned);
+    let to = find(list, beside)?.max(behind.filter(|_| !tab.pinned).unwrap_or(0));
     list.insert(to + 1, tab);
     here(list, id).filter(|order| Some(*order) != before)
 }
@@ -238,5 +239,9 @@ mod tests {
         assert_eq!(ids(&tabs), ['3', '4', '1', '9', '2']);
         pin(&mut tabs, "t_00000003", false);
         assert_eq!(ids(&tabs), ['4', '3', '1', '9', '2']);
+        // One opened from a pinned tab stands behind them all.
+        pin(&mut tabs, "t_00000003", true);
+        assert_eq!(place_beside(&mut tabs, "t_00000002", "t_00000004"), Some(2));
+        assert_eq!(ids(&tabs), ['4', '3', '2', '1', '9']);
     }
 }

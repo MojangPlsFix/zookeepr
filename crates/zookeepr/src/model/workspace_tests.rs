@@ -4,6 +4,9 @@ use zookeepr_proto::model::{Creator, TermKind, TermState};
 use super::*;
 use crate::model::{Head, Listed};
 
+#[path = "workspace_undo_tests.rs"]
+mod undo;
+
 /// A filesystem without symlinks: nothing has a known physical spelling.
 fn no_links(_: &str) -> Option<String> {
     None
@@ -432,117 +435,6 @@ fn remove_closes_only_its_own_terminals() {
     assert_eq!(ws.terminals[0].id, TermId::from_u32(2));
 }
 
-/// AC-PROJ-42: a removed project is back where it stood with all the user gave it, its tabs noted in their order; once.
-#[test]
-fn a_removed_project_is_put_back_as_it_was() {
-    let mut ws = posix();
-    add(&mut ws, "/first");
-    let repo = GitRoot {
-        root: "/r".to_owned(),
-        default_branch: None,
-    };
-    ws.add_git(&repo, None, counter(), no_links).unwrap();
-    add(&mut ws, "/last");
-    ws.sync_worktrees("r", &[listed("/r", "main"), listed("/w", "w")])
-        .unwrap();
-    ws.projects[1].alias = Some("Shop".to_owned());
-    ws.projects[1].worktrees[1].alias = Some("Login".to_owned());
-    for (id, worktree) in [(1, "/w"), (2, "/r"), (3, "/w"), (4, "/last")] {
-        ws.add_terminal(term(id, worktree)).unwrap();
-    }
-    ws.move_tab(&TermId::from_u32(3), 0).unwrap();
-    let mut before = ws.projects.clone();
-    let id = before[1].id.as_str().to_owned();
-    ws.remove("r", false).unwrap();
-    assert!(ws.closed.is_empty(), "no closed tab as long as it is away");
-
-    // An older closed tab makes no room for them, however few are kept.
-    let few = ClosedLimits { tabs: 1, days: 7 };
-    ws.add_terminal(term(9, "/first")).unwrap();
-    ws.close_terminal(&TermId::from_u32(9), 400, few).unwrap();
-    let (undone, events) = ws.undo_remove(&id, 500).unwrap();
-    assert_eq!(undone.git_root.as_deref(), Some("/r"));
-    let ids = |notes: &[ClosedRec]| notes.iter().map(|note| note.terminal.id.clone()).collect::<Vec<_>>();
-    assert_eq!(ids(&undone.tabs), [2, 3, 1].map(TermId::from_u32));
-    assert_eq!(
-        ids(&ws.closed),
-        [9, 2, 3, 1].map(TermId::from_u32),
-        "until they are open"
-    );
-    assert!(undone.tabs.iter().all(|note| note.closed_ms == 500));
-    // One could not be opened, and another close had dropped it meanwhile.
-    ws.closed.truncate(1);
-    ws.settle_undone(undone.tabs[1..2].to_vec(), 500, ClosedLimits { tabs: 2, days: 7 });
-    assert_eq!(ids(&ws.closed), [9, 3].map(TermId::from_u32));
-    for worktree in &mut before[1].worktrees {
-        worktree.tab_order.clear();
-    }
-    assert_eq!(ws.projects, before);
-    let told = |event: &ProjectEvent| match event {
-        ProjectEvent::Upsert { project } => project.project.id.as_str().to_owned(),
-        ProjectEvent::UpsertWorktree { worktree } => worktree.path.0.clone(),
-        other => panic!("{other:?}"),
-    };
-    let last = before[2].id.as_str().to_owned();
-    assert_eq!(events.iter().map(told).collect::<Vec<_>>(), [&id, "/r", "/w", &last]);
-    let again = ws.undo_remove(&id, 500).unwrap_err();
-    assert_eq!(again.code, ErrorCode::ProjectNotFound);
-}
-
-#[test]
-fn a_hidden_worktree_is_put_back_and_one_added_again_is_left_alone() {
-    let mut ws = posix();
-    let repo = GitRoot {
-        root: "/r".to_owned(),
-        default_branch: None,
-    };
-    ws.add_git(&repo, None, counter(), no_links).unwrap();
-    ws.sync_worktrees("r", &[listed("/r", "main"), listed("/w", "w")])
-        .unwrap();
-    ws.add_terminal(term(1, "/w")).unwrap();
-    let worktree = worktree_id(&EnvId::Native, &EnvPath("/w".into()));
-    ws.set_worktree_hidden(worktree.as_str(), true).unwrap();
-    let (undone, _) = ws.undo_remove(worktree.as_str(), 5).unwrap();
-    assert_eq!((undone.git_root, undone.tabs.len()), (None, 1));
-    assert_eq!(undone.tabs[0].terminal.id, TermId::from_u32(1));
-    assert!(!ws.projects[0].worktrees[1].hidden);
-
-    let id = ws.projects[0].id.as_str().to_owned();
-    ws.remove("r", false).unwrap();
-    add(&mut ws, "/r");
-    let before = ws.clone();
-    assert_eq!(ws.undo_remove(&id, 5).unwrap_err().code, ErrorCode::Conflict);
-    assert_eq!(ws, before);
-    // The last ten are kept.
-    for n in 0..11 {
-        add(&mut ws, &format!("/p{n}"));
-    }
-    let ids: Vec<String> = ws.projects[1..].iter().map(|p| p.id.as_str().to_owned()).collect();
-    for id in &ids {
-        ws.remove(id, false).unwrap();
-    }
-    assert_eq!(ws.undo_remove(&ids[0], 5).unwrap_err().code, ErrorCode::ProjectNotFound);
-    assert!(ws.undo_remove(&ids[1], 5).is_ok());
-}
-
-/// AC-PROJ-42: its name went to another project meanwhile; two of one name could not be told apart.
-#[test]
-fn a_project_that_comes_back_has_a_name_of_its_own() {
-    let mut ws = posix();
-    add(&mut ws, "/first");
-    let id = add(&mut ws, "/a/zoo").project.project.id;
-    ws.remove(id.as_str(), false).unwrap();
-    ws.add_folder("/b/zoo", None, || 7, no_links).unwrap();
-    let (_, events) = ws.undo_remove(id.as_str(), 5).unwrap();
-    assert_eq!(
-        ws.projects.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
-        ["first", "zoo-2", "zoo"]
-    );
-    let told =
-        |event: &ProjectEvent| matches!(event, ProjectEvent::Upsert { project } if project.project.name == "zoo-2");
-    assert!(events.iter().any(told));
-}
-
 #[test]
 fn update_moves_and_renumbers() {
     let mut ws = posix();
@@ -667,6 +559,42 @@ fn move_tab_reorders_clamps_and_noop_is_silent() {
     ws.move_tab(&t(1), 1).unwrap();
     assert_eq!(order(&ws), [t(2), t(1), t(3)]);
     assert_eq!(ws.move_tab(&t(9), 0).unwrap_err().code, ErrorCode::TerminalNotFound);
+}
+
+/// AC-TABS-43: the pinned ones stand first however a tab comes, moves or returns, in the list and in the project alike.
+#[test]
+fn pinned_tabs_stand_first_whatever_comes_or_moves() {
+    let mut ws = posix();
+    add(&mut ws, "/a");
+    add(&mut ws, "/b");
+    let t = TermId::from_u32;
+    let order = |ws: &Workspace, p: usize| -> Vec<TermId> {
+        let meta = &ws.projects[p].worktrees[0];
+        let list = ws.terminals.iter().filter(|rec| rec.worktree == meta.path);
+        assert_eq!(meta.tab_order, list.map(|rec| rec.id.clone()).collect::<Vec<_>>());
+        meta.tab_order.clone()
+    };
+    let new = |id: u32, worktree: &str, pinned: bool| TerminalRec {
+        pinned,
+        ..term(id, worktree)
+    };
+    for (id, pinned) in [(1, false), (2, false), (3, true), (4, false), (5, true)] {
+        ws.add_terminal(new(id, "/a", pinned)).unwrap();
+    }
+    ws.add_terminal(new(6, "/b", false)).unwrap();
+    assert_eq!(order(&ws, 0), [3, 5, 1, 2, 4].map(t), "a new one, or one opened again");
+    // To a place on the other side it goes as far as it may.
+    ws.move_tab(&t(4), 0).unwrap();
+    assert_eq!(order(&ws, 0), [3, 5, 4, 1, 2].map(t));
+    ws.move_tab(&t(3), 9).unwrap();
+    assert_eq!(order(&ws, 0), [5, 3, 4, 1, 2].map(t));
+    assert!(ws.move_tab(&t(3), 4).unwrap().is_empty(), "it is there");
+    // To another worktree, pinned or not.
+    for (id, there) in [(5, [5, 6].as_slice()), (3, &[5, 3, 6]), (4, &[5, 3, 6, 4])] {
+        ws.move_to_worktree(&t(id), &EnvPath("/b".to_owned())).unwrap();
+        assert_eq!(order(&ws, 1), there.iter().map(|id| t(*id)).collect::<Vec<_>>());
+    }
+    assert_eq!(order(&ws, 0), [1, 2].map(t));
 }
 
 #[test]

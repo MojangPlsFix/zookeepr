@@ -351,8 +351,7 @@ impl Records for Model {
     }
 
     fn update(&self, id: &TermId, change: &mut dyn FnMut(&mut TerminalRec)) -> Result<(), ErrorBody> {
-        self.change(|model| model.update_terminal(id, change).map(unchanged))
-            .unwrap_or(Ok(()))
+        self.change(|model| model.update_terminal(id, change)).unwrap_or(Ok(()))
     }
 
     fn update_all(&self, change: &mut dyn FnMut(&mut TerminalRec) -> bool) -> Result<(), ErrorBody> {

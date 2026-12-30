@@ -99,6 +99,8 @@ impl RootView {
         }
         self.reconcile_servers(window, cx);
         self.refresh_rail(cx);
+        // What is hidden is no place to go back to.
+        self.refresh_nav(cx);
         cx.notify();
     }
 

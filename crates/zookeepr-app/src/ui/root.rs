@@ -64,6 +64,7 @@ use crate::vm::saver::Saver;
 use crate::vm::search::Search;
 use crate::vm::tabs::{Chrome, PendingTabs, StripInput, TabRequests};
 use crate::vm::trail::Trail;
+use crate::vm::tree::RowKey;
 use crate::vm::ui_state::UiState;
 
 mod agents;
@@ -494,8 +495,10 @@ pub struct RootView {
     menu: Option<menus::OpenMenu>,
     /// The environment whose menu is open.
     menu_env: Option<String>,
-    /// The project of the tree row whose menu is open.
-    menu_project: Option<String>,
+    /// The tree row whose menu is open.
+    menu_row: Option<RowKey>,
+    /// The tree row the keyboard was on when the palette opened or the action ran.
+    tree_row: Option<RowKey>,
     /// The tab whose menu is open, with its environment.
     menu_tab: Option<(String, String)>,
     /// Where the rows of the open search go.
