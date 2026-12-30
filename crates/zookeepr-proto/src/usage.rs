@@ -43,6 +43,8 @@ pub enum Source {
     ClaudeStatusline,
     ClaudeOauth,
     CodexHttp,
+    /// Copilot itself, asked with its own sign-in.
+    CopilotCli,
     CopilotGh,
     CopilotCache,
     /// A source a newer daemon names.
@@ -116,6 +118,18 @@ pub struct Window {
 #[serde(transparent)]
 pub struct AccountKey(pub Box<str>);
 
+/// Another account signed in at the same provider, beside the one in use (Copilot keeps several).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct OtherAccount {
+    pub account: AccountKey,
+    pub account_label: Box<str>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<Box<str>>,
+    pub windows: Vec<Window>,
+    /// Unix ms the windows were observed.
+    pub observed_at_ms: i64,
+}
+
 /// One provider's reading in one environment.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Reading {
@@ -142,6 +156,9 @@ pub struct Reading {
     /// Unix ms before which no automatic attempt happens (`Retry-After`, backoff).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retry_at_ms: Option<i64>,
+    /// The other accounts with numbers of their own: the popover alone shows them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub others: Vec<OtherAccount>,
 }
 
 /// How alarming a percentage is (D51).
@@ -281,6 +298,7 @@ mod tests {
             observed_at_ms: 5,
             checked_at_ms: 6,
             retry_at_ms: None,
+            others: Vec::new(),
         };
         let value = serde_json::to_value(&reading).unwrap();
         assert_eq!(
@@ -321,6 +339,7 @@ mod tests {
             observed_at_ms: 0,
             checked_at_ms: 0,
             retry_at_ms: None,
+            others: Vec::new(),
         }
     }
 

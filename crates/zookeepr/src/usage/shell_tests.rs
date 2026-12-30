@@ -137,6 +137,7 @@ fn ok(provider: Provider, pct: f32) -> Reading {
         observed_at_ms: NOW,
         checked_at_ms: NOW,
         retry_at_ms: None,
+        others: Vec::new(),
     }
 }
 

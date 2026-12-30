@@ -4019,3 +4019,14 @@ since they basically contradict themselves". He approved both on pictures. Amend
 - **GNOME on Wayland shows them itself**, silent and with our sounds: it has no way for a program to place a window. The line of the choice says so there. On Linux only KDE tells of do not disturb, and an idle time is known under X11 and GNOME; elsewhere the locked screen alone counts.
 - **Why not more of the system's**: Windows' notification takes neither our fonts nor our icons, and its sound is one of its own list. `System` stays for who wants them in the Action Center, and for who has a screen reader: GPUI cannot announce anything, so ours is
   heard but not spoken (`docs/accessibility.md`).
+## Copilot's usage, wherever he is signed in (user, 2026-12-30)
+
+"I installed copilot cli it doesn't show up the usage in wsl or the cli in new tab", and "I am authed in on wsl and it doesn't work". Of two accounts there: "why not show both?". Amends D48, AC-USE-19 and AC-USE-20. What is not marked is by the agent.
+
+- **Why there was nothing**: the reader expected the cache of the Copilot CLI one level higher than it is, found no entry, had no `gh` to ask, and the app keeps still about what is not there. Three more faults lay behind it: Copilot rewrites its config at each
+  fetch, which counted as a new sign-in and dropped the numbers; `gh` ran without the login shell's `PATH` and variables; and a reset in the past emptied an account without a word.
+- **Copilot itself is asked first**, by the server mode its own SDK uses. It answers with its own sign-in, so no token comes near zookeepr, and nothing else has to be installed. Then `gh` with the same login, then the cache. No session is started and nothing is asked of a model.
+  Not a version whose answer has the token in it (before 1.0.82).
+- **It says what is missing.** A Copilot that is there and gives no numbers has its button, and the popover says in one sentence which step failed. Where there is none at all nothing is shown, as before.
+- **Every account it knows is in the popover** **[user]**, the one in use first, each with its own numbers, and with their age where they are not of now. The rail follows the one in use alone. zookeepr never switches the account to ask, and never shows numbers under a name they do not belong to.
+- **What has no limit has no bar.** It stood there as 0 %, which reads as "nothing used" and says nothing. An account with no limit at all says so.

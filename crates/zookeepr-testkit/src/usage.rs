@@ -156,6 +156,28 @@ pub fn copilot_with_fake_gh(home: &TestHome, login: &str, used: f64) {
     fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).must("chmod fakebin/gh");
 }
 
+/// A Copilot CLI of `version` on the daemon's `PATH` that answers its server mode with the JSON-RPC result `result`, behind a
+/// line of its own, and appends its arguments, its folder and `COPILOT_HOME` to `<h>/fake/copilot.log`.
+#[cfg(unix)]
+pub fn fake_copilot(home: &TestHome, version: &str, result: &Value) {
+    use std::os::unix::fs::PermissionsExt;
+    let body = json!({"jsonrpc": "2.0", "id": 1, "result": result}).to_string();
+    let answer = home.path("fake/copilot-answer.txt");
+    let text = format!("Welcome back!\nContent-Length: {}\r\n\r\n{body}", body.len());
+    fs::write(&answer, text).must("write the copilot answer");
+    let program = home.path("fakebin/copilot");
+    let script = format!(
+        "#!/bin/sh\ncase \"$*\" in *--version) echo 'GitHub Copilot CLI {version}.'; exit;; esac\n\
+         printf '%s\\n' \"$*\" \"$PWD\" \"$COPILOT_HOME\" >> {}\ngrep -q account.getCurrentAuth && cat {}\n",
+        crate::sh_quote(home.path("fake/copilot.log").to_str().must("UTF-8")),
+        crate::sh_quote(answer.to_str().must("UTF-8"))
+    );
+    // It may be a link to the fake harness.
+    let _ = fs::remove_file(&program);
+    fs::write(&program, script).must("write fakebin/copilot");
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).must("chmod fakebin/copilot");
+}
+
 /// The fake `gh` calls so far (one line of arguments each).
 pub fn gh_calls(home: &TestHome) -> Vec<String> {
     fs::read_to_string(home.path("fake/gh.log"))

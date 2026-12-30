@@ -1,0 +1,16 @@
+// User settings belong in settings.json.
+// This file is managed automatically.
+{
+  "loggedInUsers": [
+    {
+      "host": "https://github.com",
+      "login": "octo-made-up",
+      "kind": "githubDotCom"
+    }
+  ],
+  "lastLoggedInUser": {
+    "host": "https://github.com",
+    "login": "octo-made-up"
+  },
+  "firstLaunchAt": "2026-03-11T00:00:00.000Z"
+}

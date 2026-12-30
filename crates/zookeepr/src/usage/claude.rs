@@ -259,6 +259,7 @@ impl UsageProvider for Claude {
             observed_at_ms: ctx.now_ms,
             checked_at_ms: ctx.now_ms,
             retry_at_ms: None,
+            others: Vec::new(),
         })
     }
 }

@@ -530,6 +530,55 @@ fn ac_usage_10_an_error_shows_its_reason_instead_of_values() {
 }
 
 #[test]
+fn ac_usage_16_copilot_says_what_is_missing() {
+    case(
+        "ac_usage_16_copilot_says_what_is_missing",
+        Some("AC-USAGE-16"),
+        "s-usage-accounts",
+        "probe, unit",
+        || {
+            let mut d = Scenario::new("s-usage-accounts").open();
+            let signed_out = usage_fixture::of("s-usage-accounts", "wsl:Ubuntu", "usage_b");
+            d.deliver(usage_fixture::changed(&signed_out));
+            d.cx.run_until_parked();
+            d.capture().assert_absent("rail.usage.value:copilot");
+            d.click("rail.usage:copilot");
+            assert!(d.capture().has_id("usage.popover.reason:copilot"));
+            assert!(d.text_dump().has("not signed in here; run copilot login"));
+        },
+    );
+}
+
+#[test]
+fn ac_usage_17_the_other_accounts_stand_below_the_one_in_use() {
+    case(
+        "ac_usage_17_the_other_accounts_stand_below_the_one_in_use",
+        Some("AC-USAGE-17"),
+        "s-usage-accounts",
+        "layout, probe, unit",
+        || {
+            let mut d = Scenario::new("s-usage-accounts").open();
+            let bg = token("bg");
+            // The rail is the account in use: 36 %, and in its colour although the other has used 91 %.
+            assert_glyph(&d.capture(), "rail.usage.value:copilot", bg, token("muted"));
+            d.click("rail.usage:copilot");
+            let shot = d.capture();
+            let dump = d.text_dump();
+            for text in ["octo-made-up", "36%", "mona-made-up", "2h ago", "0%", "91%"] {
+                assert!(dump.has(text), "{text}");
+            }
+            let at = |part: &str| shot.bounds_of(&format!("usage.popover.{part}"));
+            let (used, other) = (at("account:copilot"), at("account:copilot.0"));
+            assert_eq!((used.x, used.h), (other.x, other.h));
+            let (value, other_value) = (at("value:copilot:0"), at("value:copilot.0:0"));
+            assert_eq!(value.right(), other_value.right());
+            assert!(at("bar:copilot:0").bottom() < other.y, "one block below the other");
+            assert_glyph(&shot, "usage.popover.value:copilot.0:1", bg, status("error"));
+        },
+    );
+}
+
+#[test]
 fn ac_usage_13_c3_usage_golden() {
     case(
         "ac_usage_13_c3_usage_golden",

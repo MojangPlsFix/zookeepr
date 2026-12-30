@@ -137,7 +137,7 @@ Files are replaced atomically (temp file, sync, rename), with a `.bak` of the pr
 
 ## Credentials and tokens
 
-- Usage display reads the sign-in files that Claude Code, Codex and GitHub Copilot already keep in the environment's home. The core never refreshes, stores or logs a token; error messages leave the value out.
+- Usage display reads the sign-in files that Claude Code, Codex and GitHub Copilot already keep in the environment's home. Copilot's CLI is started to tell the numbers itself, with its own sign-in. The core never refreshes, stores or logs a token; error messages leave the value out.
 - A credential goes only to that provider's own, built-in host, with redirects turned off and an honest `User-Agent: zookeepr/<version>`. Turn a provider off with `enabled = false` under its `[usage.*]` table.
 - A core started under `ZOOKEEPR_HOME` (a test or development instance) reads no real credentials and makes no outbound call unless started with `ZOOKEEPR_ALLOW_NETWORK=1`.
 - With the Claude statusline option on (`[usage.claude] statusline = true`), zookeepr adds a `--settings` argument to the Claude Code command line it starts so that Claude's own usage figures reach the core; it chains whatever statusline you configured.

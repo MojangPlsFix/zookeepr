@@ -1,6 +1,6 @@
 //! The usage detail popover (M4.U6, D51, R12; `layout-c3.html` `.pop`): one provider's, opened from its rail
 //! button. The head has its icon and name, the age of the reading and the ↻ reload; then the account, then each
-//! window's label, value and reset text over a thin bar. Its bottom edge aligns with its trigger's, right of the
+//! window's label, value and reset text over a thin bar; below it the same for each other account of the provider. Its bottom edge aligns with its trigger's, right of the
 //! rail (AC-USAGE-01).
 //!
 //! Paints only: the content is `vm::usage::Popover`, the anchor comes from the root. Keyboard: ↻ is the focus stop
@@ -8,9 +8,9 @@
 //! returns focus to the trigger (AC-USAGE-09). The view emits [`PopoverEvent`]s.
 
 use gpui::{
-    AppContext as _, ClickEvent, Context, EventEmitter, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
-    KeyDownEvent, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point, Render, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px, relative,
+    AppContext as _, ClickEvent, Context, Div, EventEmitter, FocusHandle, Focusable, InteractiveElement as _,
+    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point, Render, Role,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px, relative,
 };
 use zookeepr_proto::usage::Tone as Level;
 
@@ -24,7 +24,7 @@ use crate::ui::{
     theme::{self, Color, RowState},
 };
 use crate::vm::rail::{Tooltip, WIDTH as RAIL_WIDTH};
-use crate::vm::usage::{Body, Line, Popover, provider_icon, provider_id, provider_name};
+use crate::vm::usage::{Body, Line, Other, Popover, provider_icon, provider_id, provider_name};
 
 // `ui-spec [metrics.popover]` and `[metrics.rail] popover_gap` (logical px).
 pub const USAGE_WIDTH: f32 = 320.0;
@@ -213,30 +213,36 @@ fn bar_color(level: Level) -> Color {
     }
 }
 
+/// The name of an account, `key` in its element ids.
+fn account_line(key: &str, account: String) -> impl IntoElement {
+    ui_id(
+        div()
+            .h(px(ACCOUNT_HEIGHT))
+            .pl(px(LINE_INDENT))
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .text_ellipsis()
+            .text_size(px(SMALL_SIZE))
+            .text_color(theme::MUTED)
+            .child(account),
+        format!("usage.popover.account:{key}"),
+    )
+}
+
+fn window_lines(key: &str, lines: &[Line]) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(WINDOW_GAP))
+        .children(lines.iter().enumerate().map(|(i, line)| window_line(key, i, line)))
+}
+
 /// The account line and the windows, or the error's reason.
 fn content(model: &Popover) -> impl IntoElement {
     let id = provider_id(model.provider);
-    let account = model.account.clone().map(|account| {
-        ui_id(
-            div()
-                .h(px(ACCOUNT_HEIGHT))
-                .pl(px(LINE_INDENT))
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .text_ellipsis()
-                .text_size(px(SMALL_SIZE))
-                .text_color(theme::MUTED)
-                .child(account),
-            format!("usage.popover.account:{id}"),
-        )
-    });
+    let account = model.account.clone().map(|account| account_line(id, account));
     let body = match &model.body {
-        Body::Lines(lines) => div()
-            .flex()
-            .flex_col()
-            .gap(px(WINDOW_GAP))
-            .children(lines.iter().enumerate().map(|(i, line)| window_line(id, i, line)))
-            .into_any_element(),
+        Body::Lines(lines) => window_lines(id, lines).into_any_element(),
         Body::Reason(reason) => ui_id(
             div()
                 .min_h(px(ROW_HEIGHT))
@@ -259,6 +265,36 @@ fn content(model: &Popover) -> impl IntoElement {
             .child(body),
         format!("usage.popover.provider:{id}"),
     )
+}
+
+/// The block of the `n`th other account: as the one in use, with the age of its numbers beside its name.
+fn other(provider: &str, n: usize, other: &Other) -> impl IntoElement {
+    let key = format!("{provider}.{n}");
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(WINDOW_GAP))
+        .child(
+            div()
+                .flex()
+                .gap(px(ROW_GAP))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(account_line(&key, other.account.clone())),
+                )
+                .child(ui_id(
+                    div()
+                        .flex_none()
+                        .font(tabular_font(400))
+                        .text_size(px(SMALL_SIZE))
+                        .text_color(theme::MUTED)
+                        .child(other.ago.clone()),
+                    format!("usage.popover.ago:{key}"),
+                )),
+        )
+        .child(window_lines(&key, &other.lines))
 }
 
 fn window_line(id: &str, i: usize, line: &Line) -> impl IntoElement {
@@ -363,6 +399,13 @@ impl Render for UsagePopover {
             }))
             .child(header)
             .child(content(&self.model))
+            .children(
+                self.model
+                    .others
+                    .iter()
+                    .enumerate()
+                    .map(|(n, account)| other(provider_id(self.model.provider), n, account)),
+            )
             .hairline_frame(theme::LINE_STRONG, window);
         ui_id(pop, "usage.popover")
     }
