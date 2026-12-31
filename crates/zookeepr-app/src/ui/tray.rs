@@ -139,6 +139,8 @@ pub struct TrayApp {
     pending: Option<Vec<EnvSpec>>,
     icon: Option<Box<dyn Icon>>,
     display: Display,
+    /// The user asked for the window that opens next: it gets the keyboard. One that a program asked for does not.
+    asked: bool,
     window_subs: Vec<Subscription>,
     /// Applies a saved `config.toml` while the window is open.
     config_watch: Option<Task<()>>,
@@ -203,7 +205,11 @@ impl TrayApp {
             let weak = cx.entity().downgrade();
             let mut subs = vec![
                 cx.subscribe(&root, |this: &mut TrayApp, _, event: &RootEvent, cx| match event {
-                    RootEvent::ShowWindow => this.handle(Event::Activate, cx),
+                    RootEvent::ShowWindow => {
+                        // The app was started again.
+                        this.asked |= this.window.is_none() && this.root.read(cx).is_by_hand();
+                        this.handle(Event::Activate, cx);
+                    }
                     RootEvent::Exit => this.perform(&[Effect::Exit], cx),
                     RootEvent::Tray => this.show_icon(cx),
                     _ => {}
@@ -244,6 +250,7 @@ impl TrayApp {
                 options,
                 pending,
                 icon,
+                asked: false,
                 display: if tray_only { Display::None } else { Display::Connected },
                 window_subs: Vec::new(),
                 config_watch: None,
@@ -276,6 +283,9 @@ impl TrayApp {
     }
 
     pub fn on_tray(&mut self, event: TrayEvent, cx: &mut Context<Self>) {
+        if !matches!(event, TrayEvent::Host(_) | TrayEvent::SystemBack) {
+            self.asked = self.window.is_none();
+        }
         let event = match event {
             TrayEvent::Command(command) => Event::Tray(command),
             TrayEvent::Host(host) => Event::Host(host),
@@ -510,6 +520,10 @@ impl TrayApp {
             Ok(handle) => {
                 let _ = this.update(cx, |this, cx| {
                     this.window = Some(handle);
+                    // Windows gives none to the first window of a process that was never in front, as after the login.
+                    if std::mem::take(&mut this.asked) {
+                        this.in_window(cx, |_, window, _| window.activate_window());
+                    }
                     // What was clicked while the window was on its way.
                     this.in_window(cx, |root, window, cx| root.finish_errand(window, cx));
                     let file = AppConfig::get(cx).paths().file().to_path_buf();

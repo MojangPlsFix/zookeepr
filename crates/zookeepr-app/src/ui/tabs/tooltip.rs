@@ -57,6 +57,10 @@ pub(super) fn below(view: AnyView, window: &Window, cx: &mut App) -> AnyView {
     .into()
 }
 
+/// What a tooltip leaves free of the window at each side, at least.
+const EDGE: f32 = 8.0;
+const PADDING_X: f32 = 8.0;
+
 struct Below {
     view: AnyView,
     push: f32,
@@ -119,7 +123,7 @@ pub(crate) fn is_covered(window: &Window, cx: &App) -> bool {
 /// The hover surface.
 struct StripTooltip {
     tip: Tooltip,
-    /// The width its text wraps at.
+    /// The width its text wraps at; without one only a text wider than the window does, such as a long path.
     wrap: Option<f32>,
     /// The terminal whose last lines stand below.
     peek: Option<(String, Entity<Peek>)>,
@@ -158,6 +162,13 @@ impl Render for StripTooltip {
         if is_covered(window, cx) {
             return div().into_any_element();
         }
+        let room = f32::from(window.viewport_size().width) - 2.0 * EDGE;
+        let most = self.wrap.map_or(room, |width| width.min(room));
+        let size = UiZoom::get(cx).scaled(TOOLTIP_SIZE);
+        let texts = std::iter::once(&*self.tip.title).chain(self.tip.note.as_deref());
+        let mut lines = texts.flat_map(str::lines);
+        // GPUI breaks a text without blanks only where the width is given.
+        let full = lines.any(|line| super::text_width(window, line, size) + 2.0 * PADDING_X > most);
         let title = StyledText::new(self.tip.title.clone()).with_highlights(self.tip.chord().map(|range| {
             (
                 range,
@@ -171,8 +182,9 @@ impl Render for StripTooltip {
             div()
                 .flex()
                 .flex_col()
-                .when_some(self.wrap, |d, width| d.max_w(px(width)))
-                .px(px(8.0))
+                .max_w(px(most))
+                .when(full, |d| d.w(px(most)))
+                .px(px(PADDING_X))
                 .py(px(4.0))
                 .relative()
                 .bg(theme::BG)

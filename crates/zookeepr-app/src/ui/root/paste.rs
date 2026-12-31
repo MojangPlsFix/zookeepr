@@ -35,6 +35,7 @@ fn targets(s: &Session) -> HashMap<String, PasteTarget> {
         let takes_files = conn.takes_files();
         for t in &conn.terminals {
             let harness = Some(tab_harness(t)).filter(|h| *h != Harness::Shell);
+            let shell = paste::reader(t.file.as_deref(), shell);
             let mut target = PasteTarget::new(&t.env, shell, conn.on_windows(), root, harness, takes_files);
             target.marks = t.command.is_some();
             name_server(&mut target, conn);

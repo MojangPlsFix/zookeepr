@@ -136,7 +136,7 @@ impl RootView {
     }
 
     /// Whether what runs now is his doing.
-    pub(super) fn is_by_hand(&self) -> bool {
+    pub(in crate::ui) fn is_by_hand(&self) -> bool {
         self.front.by_hand
     }
 

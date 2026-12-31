@@ -459,3 +459,17 @@ fn a_second_press_does_not_take_the_row_that_moved_there() {
     press(&mut repo);
     repo.wait("its own press", |a| staged(a, "src/b.txt"));
 }
+
+/// A tooltip with a path that is wider than the window goes on in the next line.
+#[test]
+fn the_tooltip_of_a_long_path_stays_in_the_window() {
+    let name = format!("{}.txt", "m".repeat(200));
+    let (mut app, _home) = super::live::reading(&name, "text", crate::harness::Backend::NoGpu);
+    crate::splitter::move_to(&mut app.driver, (400.0, 700.0), false);
+    app.driver.hover(&format!("files.tree.row:{name}"));
+    app.driver.advance(std::time::Duration::from_millis(600));
+    let shot = app.driver.layout();
+    shot.assert_inside("tooltip", "window");
+    let tip = shot.bounds_of("tooltip");
+    assert!(tip.w > 1000.0 && tip.h > 40.0, "{tip:?}");
+}

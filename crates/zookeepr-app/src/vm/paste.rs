@@ -91,19 +91,31 @@ impl PasteTarget {
     }
 }
 
-/// The quoting of a terminal whose shell is `shell`. On Windows: cmd for `cmd.exe`, POSIX for a Unix shell (Git Bash,
-/// MSYS2), else PowerShell (the default shell).
+/// The quoting of a terminal whose shell is `shell`: on Windows PowerShell (the default shell) where it is no other one.
 fn shell_kind(shell: &str, on_windows: bool) -> ShellKind {
-    if !on_windows {
-        return ShellKind::Posix;
+    let kind = if on_windows {
+        windows_shell(shell)
+    } else {
+        Some(ShellKind::Posix)
+    };
+    kind.unwrap_or(ShellKind::PowerShell)
+}
+
+/// The quoting of the program `file` on Windows where it is a shell: cmd, a Unix one (Git Bash, MSYS2) or PowerShell.
+fn windows_shell(file: &str) -> Option<ShellKind> {
+    let name = file.rsplit(['\\', '/']).next().unwrap_or(file).to_ascii_lowercase();
+    match name.strip_suffix(".exe").unwrap_or(&name) {
+        "cmd" => Some(ShellKind::Cmd),
+        "sh" | "bash" | "zsh" | "fish" => Some(ShellKind::Posix),
+        "pwsh" | "powershell" => Some(ShellKind::PowerShell),
+        _ => None,
     }
-    let name = shell.rsplit(['\\', '/']).next().unwrap_or(shell).to_ascii_lowercase();
-    let name = name.strip_suffix(".exe").unwrap_or(&name);
-    match name {
-        "cmd" => ShellKind::Cmd,
-        "sh" | "bash" | "zsh" | "fish" => ShellKind::Posix,
-        _ => ShellKind::PowerShell,
-    }
+}
+
+/// The shell that reads what is typed into a tab whose own program is `file`: that program where it is one, else what the
+/// program would start, the environment's `shell`.
+pub fn reader<'a>(file: Option<&'a str>, shell: &'a str) -> &'a str {
+    file.filter(|file| windows_shell(file).is_some()).unwrap_or(shell)
 }
 
 /// What a paste chord does with the clipboard.

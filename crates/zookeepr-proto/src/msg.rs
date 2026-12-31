@@ -583,10 +583,13 @@ pub struct TerminalInfo {
     /// `terminal.list` asks; absent while the shell itself is in front and in events.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub foreground: Option<String>,
-    /// What runs in a terminal that is no shell: the name the user gave the tab or the program, else its file's. Its title is what the program
-    /// makes of it. Empty for a client of tmux or screen; absent for shells, agents and from a daemon that predates the field.
+    /// What runs in a terminal that is no shell: the name the user gave the tab or the program, else its file's. Empty for
+    /// tmux and screen; absent for shells, agents and from an older daemon.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub program: Option<String>,
+    /// Its file's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
     /// What a shell runs beside the program in front: the name of each job in its background, read with
     /// [`TerminalInfo::foreground`]. Only a daemon that names [`TERMINAL_JOBS`] tells.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

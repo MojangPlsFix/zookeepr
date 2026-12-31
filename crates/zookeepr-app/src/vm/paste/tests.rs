@@ -125,6 +125,31 @@ fn unbracketed_text_is_trimmed_when_single_line_and_breaks_become_cr() {
     assert_eq!(sanitize_text("ls -la \n", true), "ls -la \n");
 }
 
+/// A tab of `[[programs]]` with `cmd` or Git Bash is read by that, not by the default shell.
+#[test]
+fn a_shell_that_is_the_tabs_own_program_decides_the_quoting() {
+    let path = [r"C:\my files\a.txt".to_owned()];
+    for (file, shell, text) in [
+        (None, "pwsh.exe", r"'C:\my files\a.txt' "),
+        (Some("cmd"), "pwsh.exe", r#""C:\my files\a.txt" "#),
+        (Some("bash"), "pwsh.exe", r"'C:\my files\a.txt' "),
+        (Some("powershell"), "cmd.exe", r"'C:\my files\a.txt' "),
+        // No shell: what it starts one with is not known.
+        (Some("lazygit"), "cmd.exe", r#""C:\my files\a.txt" "#),
+    ] {
+        assert_eq!(
+            paths_text(&path, &native(reader(file, shell))).as_deref(),
+            Ok(text),
+            "{file:?}"
+        );
+    }
+    let bare = [r"C:\src\README.md".to_owned()];
+    assert_eq!(
+        paths_text(&bare, &native(reader(Some("bash"), "pwsh.exe"))).as_deref(),
+        Ok(r"'C:\src\README.md' ")
+    );
+}
+
 #[test]
 fn paths_are_quoted_per_shell() {
     let cases = [

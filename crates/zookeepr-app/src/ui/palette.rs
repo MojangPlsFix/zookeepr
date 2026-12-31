@@ -483,9 +483,16 @@ impl Render for PaletteView {
         let error = self.palette.error().map(|message| {
             ui_id(
                 div().flex_none().py(px(LIST_PADDING_Y)).child(
-                    row_line()
+                    // What git says has several lines.
+                    div()
+                        .min_h(px(ROW_HEIGHT))
+                        .px(px(ROW_PADDING_X))
+                        .py(px(LIST_PADDING_Y))
+                        .flex()
+                        .items_center()
+                        .line_height(px(LINE))
                         .text_color(theme::ERROR.color)
-                        .child(ended(message.to_owned())),
+                        .child(div().flex_1().min_w_0().child(ended(message.to_owned()))),
                 ),
                 "palette.error",
             )

@@ -256,6 +256,18 @@ impl Tray {
             .update_window(window, |_, window, _| window.remove_window())
             .expect("close");
         self.cx.run_until_parked();
+        // The test platform keeps the window that was active last, with what writes in it, until another one is.
+        let other = self
+            .cx
+            .open_window(size(px(1.0), px(1.0)), |_, cx| {
+                gpui::AppContext::new(cx, |_| gpui::Empty)
+            })
+            .expect("another window");
+        let _ = other.update(&mut self.cx, |_, window, _| {
+            window.activate_window();
+            window.remove_window();
+        });
+        self.cx.run_until_parked();
     }
 
     fn keys(&mut self, keys: &[&'static str]) {
@@ -435,6 +447,37 @@ fn ac_tray_03_quit_asks_in_the_window_when_a_program_runs() {
         t.read(|r, _| r.quit_progress()) == Some(QuitProgress::Exit)
     });
     core_ends(&home);
+}
+
+/// The window that opens for the user has the keyboard, also the first one of a process that Windows never had in front. One
+/// that a program asks for takes it from nobody.
+#[test]
+fn only_a_window_the_user_asked_for_takes_the_keyboard() {
+    let mut home = Home::new();
+    let mut t = Tray::start(&home, true, TrayHost::Present);
+    t.connected(&mut home);
+    let work = crate::conn::add_work_project(&home.env());
+    let has_keys = |t: &mut Tray| {
+        let window = t.window().map(|window| window.window_id());
+        t.cx.update(|cx| cx.active_window().map(|window| window.window_id()) == window)
+    };
+    let args = ["terminal", "new", "--focus", "--cwd", &work];
+    std::thread::scope(|scope| {
+        let asked = scope.spawn(|| home.cli(&args, &[]));
+        t.wait("the window of the program", |t| {
+            t.window().is_some() && asked.is_finished()
+        });
+    });
+    assert!(!has_keys(&mut t));
+    t.close_window();
+    t.tray(TrayCommand::Open);
+    t.wait("the window of the icon", |t| t.window().is_some());
+    assert!(has_keys(&mut t));
+    t.close_window();
+    let started = instance::activate(&home.launch(), instance::ACTIVATE_TIMEOUT);
+    assert!(started.expect("app.activate"), "the core had an app to activate");
+    t.wait("the window of the second start", |t| t.window().is_some());
+    assert!(has_keys(&mut t));
 }
 
 /// AC-PROTO-46 (app form), AC-PROTO-41: the core gets `core.settings` from `config.toml` on connect; a focus gain
