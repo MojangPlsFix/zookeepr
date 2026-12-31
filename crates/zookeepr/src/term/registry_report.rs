@@ -269,6 +269,14 @@ pub(super) fn settle(status: &mut AgentStatus, prompt: bool, harness: Option<&st
     status::agent_gone(prompt, harness.is_some(), names) && status::forget_agent(status, now_ms)
 }
 
+/// The program's title is `title`: none where a shell put back the one its console was started with, before which Windows
+/// writes `Administrator: ` in an elevated one, in its own language.
+fn titled(info: &mut Info, title: String) {
+    let first = info.console.as_deref().and_then(|console| title.strip_suffix(console));
+    let first = first.is_some_and(|before| before.is_empty() || before.ends_with(": "));
+    info.vt_title = if first { String::new() } else { title };
+}
+
 /// Clears terminal `id`'s held "unread" mark in its record.
 pub(super) fn store_release(records: &dyn Records, id: &TerminalId) {
     if let Err(err) = records.update(id, &mut |rec| rec.unread_hold = false) {
@@ -409,7 +417,7 @@ impl Sink for Report {
 
     fn event(&self, terminal: &TerminalId, event: VtEvent) {
         match event {
-            VtEvent::Title(title) => self.update(terminal, |info| info.vt_title = title),
+            VtEvent::Title(title) => self.update(terminal, |info| titled(info, title)),
             VtEvent::Cwd(cwd) => {
                 self.records.set_cwd(terminal, &cwd);
                 self.update(terminal, |info| info.cwd = cwd);
@@ -497,6 +505,7 @@ mod tests {
             user_title: None,
             label: None,
             vt_title: String::new(),
+            console: None,
             program: "sh".to_owned(),
             cwd: String::new(),
             worktree: String::new(),
@@ -516,6 +525,24 @@ mod tests {
             pinned: false,
             style: Default::default(),
             command: None,
+        }
+    }
+
+    #[test]
+    fn a_console_that_has_its_first_title_again_has_none_of_the_program() {
+        let mut info = shell(AgentStatus::default());
+        titled(&mut info, "sh".to_owned());
+        assert_eq!(info.vt_title, "sh", "without a console the program said so");
+        info.console = Some("pwsh".to_owned());
+        for (title, shown) in [
+            ("pwsh in shop", "pwsh in shop"),
+            // The tab has the name of its program or its entry.
+            ("pwsh", ""),
+            ("my-pwsh", "my-pwsh"),
+            ("Administrator: pwsh", ""),
+        ] {
+            titled(&mut info, title.to_owned());
+            assert_eq!(info.vt_title, shown);
         }
     }
 
