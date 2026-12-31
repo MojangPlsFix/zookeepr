@@ -1,9 +1,10 @@
 //! The user's own environment variables on the settings page (AC-CONFIG-27): the places they can be for, and what is in force in
 //! one of them with where it comes from. The list and its fields are `vm/settings/sheet.rs`.
 
-use zookeepr_proto::variables::{Place, Scope, Variables};
+use zookeepr_proto::variables::{Named, Place, Scope, Variables};
 
-use super::config::variables::table;
+use super::config::Config;
+use super::config::variables::{table, table_of};
 use super::settings::select::Choice;
 use super::settings::sheet::{Data, Kind, Line};
 use super::settings::{Act, Cell, Look, Row};
@@ -61,14 +62,30 @@ impl Spot {
         }
     }
 
-    /// Its table in `config.toml`.
-    pub fn table(&self) -> String {
+    fn folder(&self) -> &str {
         let folder = match self.scope() {
             Scope::Everywhere => None,
             Scope::Project => self.place.project.as_deref(),
             Scope::Worktree => self.place.worktree.as_deref(),
         };
-        table(self.scope(), &self.env, folder.unwrap_or_default())
+        folder.unwrap_or_default()
+    }
+
+    /// Its table in `config.toml`: the one that is there, however its environment and folder are written, else a new one.
+    pub fn table(&self, config: &Config) -> String {
+        match config.written_place(self.scope(), &self.env, self.folder(), self.windows) {
+            Some((place, _)) => table_of(self.scope(), place),
+            None => table(self.scope(), &self.env, self.folder()),
+        }
+    }
+
+    /// The variables set for this very place.
+    pub fn own<'a>(&self, config: &'a Config) -> Option<&'a Named> {
+        if self.scope() == Scope::Everywhere {
+            return Some(&config.variables);
+        }
+        let place = config.written_place(self.scope(), &self.env, self.folder(), self.windows);
+        place.map(|(_, named)| named)
     }
 
     /// Whose those of the wider `scope` are.
@@ -95,9 +112,8 @@ impl Spot {
         lines.sort_by_cached_key(|line| line.name.to_ascii_uppercase());
         Data {
             kind: Kind::Variables,
-            place: self.id.clone(),
+            spot: self.clone(),
             lines,
-            any_case: self.windows,
             locked,
         }
     }
@@ -186,7 +202,7 @@ mod tests {
             ]
         );
         assert_eq!(spot.label(), "Worktree shop › login");
-        assert_eq!(spot.table(), "worktree_variables.wsl:Ubuntu:/login");
+        assert_eq!(spot.table(&Config::default()), "worktree_variables.wsl:Ubuntu:/login");
         spot.place.worktree = None;
         assert_eq!(
             said(&spot),
@@ -197,12 +213,12 @@ mod tests {
             ]
         );
         assert_eq!(
-            (spot.label().as_str(), spot.table().as_str()),
+            (spot.label().as_str(), spot.table(&Config::default()).as_str()),
             ("Project shop", "project_variables.wsl:Ubuntu:/shop")
         );
         let all = Spot::default();
         assert_eq!(
-            (all.label().as_str(), all.table().as_str()),
+            (all.label().as_str(), all.table(&Config::default()).as_str()),
             ("All terminals", "variables")
         );
         assert!(said(&all).iter().all(|line| line.ends_with(' ')), "none is wider");

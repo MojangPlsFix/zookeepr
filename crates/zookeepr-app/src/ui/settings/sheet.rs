@@ -9,7 +9,8 @@ use gpui::{ScrollStrategy, UniformListScrollHandle};
 use super::*;
 use crate::ui::text_input::measure;
 use crate::vm::pick_list::{Press, press};
-use crate::vm::settings::sheet::{Field, HIDDEN};
+use crate::vm::settings::sheet::steps::Done;
+use crate::vm::settings::sheet::{Field, HIDDEN, Identity, Leave};
 use crate::vm::text_edit::scroll_for_caret;
 
 const ROW_HEIGHT: f32 = 24.0;
@@ -104,6 +105,14 @@ pub(super) struct SheetView {
     caret: (usize, usize),
     /// The field that had the focus in the last frame.
     typing: Option<Field>,
+    /// Which one that was about: leaving it writes what was typed for that one alone.
+    about: Identity,
+    /// The fields are about another one than the caret was put into, so it leaves them before anything else is typed.
+    leave: bool,
+    /// Which one they were about as a write of the page began.
+    before: Option<Identity>,
+    /// The step whose `Undo` was pressed: leaving a field by that press adds another one.
+    undoing: Option<u64>,
 }
 
 impl SheetView {
@@ -128,7 +137,10 @@ impl SheetView {
         .detach();
         for (input, field) in [(&name, Field::Name), (&value, Field::Value)] {
             cx.subscribe(input, move |this, input, _: &TextInputEvent, cx| {
-                this.sheets[kind].sheet.typed(field, input.read(cx).text());
+                // Typed for the one that is gone.
+                if !this.sheets[kind].leave {
+                    this.sheets[kind].sheet.typed(field, input.read(cx).text());
+                }
                 cx.notify();
             })
             .detach();
@@ -148,6 +160,10 @@ impl SheetView {
             value_scroll: ScrollHandle::new(),
             caret: (0, 0),
             typing: None,
+            about: None,
+            leave: false,
+            before: None,
+            undoing: None,
         };
         view.load(None, cx);
         view
@@ -171,8 +187,8 @@ impl SheetView {
         let part = Part::ALL
             .into_iter()
             .find(|part| part.id(self.sheet.data().kind) == id)?;
-        let there = part.field().is_none() || self.sheet.fields().is_some_and(|fields| fields.open);
-        there.then(|| self.handle(part, cx))
+        let takes = |field| self.sheet.fields().is_some_and(|fields| fields.takes(field));
+        part.field().is_none_or(takes).then(|| self.handle(part, cx))
     }
 
     fn focused(&self, window: &Window, cx: &gpui::App) -> Option<Part> {
@@ -180,10 +196,12 @@ impl SheetView {
         parts.find(|part| self.handle(*part, cx).is_focused(window))
     }
 
-    /// The fields hold what the chosen one says.
+    /// The fields hold what the chosen one says, one that can only be read stays out of them.
     fn load(&self, window: Option<&Window>, cx: &mut gpui::App) {
-        let fields = self.sheet.fields();
-        let texts = fields.map_or(("", ""), |fields| (fields.name, fields.value));
+        let texts = self.sheet.fields().map_or(("", ""), |fields| {
+            let held = |field, text| if fields.takes(field) { text } else { "" };
+            (held(Field::Name, fields.name), held(Field::Value, fields.value))
+        });
         for (input, text) in [(&self.name, texts.0), (&self.value, texts.1)] {
             if input.read(cx).text() != text {
                 input.update(cx, |input, cx| match window {
@@ -242,8 +260,15 @@ impl SettingsView {
             if view.sheet.data() == data {
                 continue;
             }
-            let elsewhere = view.sheet.data().place != data.place;
+            let elsewhere = view.sheet.data().place() != data.place();
+            // What is typed goes to its own place.
+            if elsewhere && let Some(write) = view.sheet.take(Leave::Away) {
+                cx.emit(SettingsEvent::Write(Box::new(write)));
+            }
+            let about = view.sheet.identity();
             view.sheet.set(data.clone());
+            // A write of the page's own has its say first ([`SettingsView::written`]).
+            view.leave |= view.before.is_none() && view.sheet.identity() != about;
             view.load(None, cx);
             if elsewhere {
                 view.scroll.scroll_to_item(0, ScrollStrategy::Top);
@@ -264,11 +289,20 @@ impl SettingsView {
         window.focus(&self.sheets[kind].handle(part, cx), cx);
     }
 
+    /// A write of the page is about to be made, and then shown.
+    pub fn writes(&mut self, kind: Kind) {
+        self.sheets[kind].before = Some(self.sheets[kind].sheet.identity());
+    }
+
     /// `write` was made, or why it was not.
-    pub fn written(&mut self, write: Write, result: Result<(), String>, cx: &mut Context<Self>) {
+    pub fn written(&mut self, write: &Write, result: Result<Done, String>, cx: &mut Context<Self>) {
         let kind = write.kind;
-        self.sheets[kind].sheet.written(write, result);
-        self.sheets[kind].load(None, cx);
+        let view = &mut self.sheets[kind];
+        view.sheet.written(write, result);
+        let about = view.sheet.identity();
+        let led = about.as_ref().and_then(|(_, name, _)| name.as_deref()) == write.leads_to();
+        view.leave |= view.before.take().is_some_and(|before| before != about) && !led;
+        view.load(None, cx);
         self.show_chosen_row(kind);
         cx.notify();
     }
@@ -276,11 +310,11 @@ impl SettingsView {
     /// What is typed in the fields and is to be written, as they are left.
     pub fn unwritten(&mut self) -> Vec<Write> {
         let sheets = self.sheets.0.iter_mut();
-        sheets.filter_map(|view| view.sheet.take(false)).collect()
+        sheets.filter_map(|view| view.sheet.take(Leave::Away)).collect()
     }
 
     /// [`SettingsView::written`] for a page that is going.
-    pub fn kept(&mut self, write: Write, result: Result<(), String>) {
+    pub fn kept(&mut self, write: &Write, result: Result<Done, String>) {
         self.sheets[write.kind].sheet.written(write, result);
     }
 
@@ -301,7 +335,7 @@ impl SettingsView {
     /// `write` goes to the root, and the page shows what the sheet holds now.
     fn sheet_changed(&mut self, kind: Kind, write: Option<Write>, window: &Window, cx: &mut Context<Self>) {
         if let Some(write) = write {
-            cx.emit(SettingsEvent::Write(write));
+            cx.emit(SettingsEvent::Write(Box::new(write)));
         }
         self.sheets[kind].load(Some(window), cx);
         self.show_chosen_row(kind);
@@ -330,7 +364,8 @@ impl SettingsView {
                 self.focus_part(kind, Part::Name, window, cx);
             }
             Part::Undo => {
-                let write = self.sheets[kind].sheet.undo();
+                let serial = self.sheets[kind].undoing.take();
+                let write = serial.and_then(|serial| self.sheets[kind].sheet.undo(serial));
                 self.sheet_changed(kind, write, window, cx);
                 self.focus_part(kind, Part::List, window, cx);
             }
@@ -341,10 +376,28 @@ impl SettingsView {
                     .is_some_and(|fields| fields.whose.is_some());
                 let write = self.sheets[kind].sheet.act();
                 self.sheet_changed(kind, write, window, cx);
-                self.focus_part(kind, if own { Part::Value } else { Part::List }, window, cx);
+                // The one of this place, whose fields open once it is written.
+                let odd = self.sheets[kind]
+                    .sheet
+                    .fields()
+                    .is_some_and(|fields| fields.odd[1].is_some());
+                self.focus_part(kind, if own && !odd { Part::Value } else { Part::List }, window, cx);
             }
             Part::Find | Part::List | Part::Name | Part::Value => {}
         }
+    }
+
+    /// The caret into the value, or into the name where the value is only read; without either the button has the focus.
+    pub(super) fn enter_fields(&self, kind: Kind, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(fields) = self.sheets[kind].sheet.fields() else {
+            return;
+        };
+        let part = match () {
+            () if fields.takes(Field::Value) => Part::Value,
+            () if fields.takes(Field::Name) => Part::Name,
+            () => Part::Act,
+        };
+        self.focus_part(kind, part, window, cx);
     }
 
     /// The sheet's part of a key. True when it was one of its.
@@ -354,13 +407,19 @@ impl SettingsView {
         };
         let key = event.keystroke.key.as_str();
         let plain = !event.keystroke.modifiers.modified();
+        // A held key is one press: its repeats would go on to what that press led to.
+        let once = matches!(key, "enter" | "escape") || part == Part::List && matches!(key, "delete" | "v" | "insert");
+        if event.is_held && once {
+            cx.stop_propagation();
+            return true;
+        }
         let taken = match part {
             Part::Find => plain && self.find_key(kind, key, window, cx),
             Part::List => self.rows_key(kind, event, window, cx),
             Part::Name | Part::Value => plain && self.field_key(kind, part, key, window, cx),
             _ if activates(key, plain) => {
-                // A held key is one press.
                 if !event.is_held {
+                    self.aim(kind);
                     self.press_part(kind, part, window, cx);
                 }
                 true
@@ -408,17 +467,14 @@ impl SettingsView {
             "pageup" if plain => at.saturating_sub(LEAP),
             "pagedown" if plain => (at + LEAP).min(last),
             "delete" if plain && sheet.fields().is_some_and(|fields| fields.whose.is_none()) => {
+                self.aim(kind);
                 self.press_part(kind, Part::Act, window, cx);
                 return true;
             }
             _ => match press(sheet.len(), |at| sheet.label(at), at, key, plain) {
                 Some(Press::To(to)) => to,
-                Some(Press::Choose) if !event.is_held => {
-                    let open = sheet.fields().map(|fields| fields.open);
-                    let to = if open == Some(true) { Part::Value } else { Part::Act };
-                    if open.is_some() {
-                        self.focus_part(kind, to, window, cx);
-                    }
+                Some(Press::Choose) => {
+                    self.enter_fields(kind, window, cx);
                     return true;
                 }
                 _ => return false,
@@ -432,30 +488,47 @@ impl SettingsView {
         match key {
             "enter" => {
                 let on = part == Part::Name;
-                let only_name = on && self.sheets[kind].sheet.is_new();
-                let write = self.sheets[kind].sheet.take(only_name);
+                let next = on && self.sheets[kind].sheet.is_new();
+                let how = if next { Leave::Name } else { Leave::Enter };
+                let write = self.sheets[kind].sheet.take(how);
                 self.sheet_changed(kind, write, window, cx);
                 let wrong = self.sheets[kind].sheet.fields().and_then(|fields| fields.wrong);
                 if wrong.is_none() {
-                    self.focus_part(kind, if on { Part::Value } else { Part::List }, window, cx);
+                    let next = on
+                        && self.sheets[kind]
+                            .sheet
+                            .fields()
+                            .is_some_and(|fields| fields.takes(Field::Value));
+                    self.focus_part(kind, if next { Part::Value } else { Part::List }, window, cx);
                 }
             }
             "escape" => {
-                if !self.sheets[kind].sheet.take_back() {
-                    // A new one without anything in it goes.
-                    let write = self.sheets[kind].sheet.take(false);
-                    self.focus_part(kind, Part::List, window, cx);
-                    self.sheet_changed(kind, write, window, cx);
+                let about = self.sheets[kind].sheet.identity();
+                let typed = self.sheets[kind].sheet.take_back();
+                // A new one without anything in it goes.
+                let write = if typed {
+                    None
                 } else {
-                    self.sheet_changed(kind, None, window, cx);
-                    if self.sheets[kind].sheet.fields().is_none() {
-                        self.focus_part(kind, Part::Add, window, cx);
-                    }
+                    self.sheets[kind].sheet.take(Leave::Away)
+                };
+                self.sheet_changed(kind, write, window, cx);
+                // The fields of another one are not to be typed in unseen.
+                if self.sheets[kind].sheet.fields().is_none() {
+                    self.focus_part(kind, Part::Add, window, cx);
+                } else if !typed || self.sheets[kind].sheet.identity() != about {
+                    self.focus_part(kind, Part::List, window, cx);
                 }
             }
             _ => return false,
         }
         true
+    }
+
+    /// A button of the sheet is pressed, with the pointer or a key: what it is for is what he sees now.
+    pub(super) fn aim(&mut self, kind: Kind) {
+        let view = &mut self.sheets[kind];
+        view.sheet.aim();
+        view.undoing = view.sheet.told().and_then(|told| told.undo);
     }
 
     /// Before each frame: fields that were left are written, a secret is covered while its field has no focus, and the caret
@@ -469,11 +542,23 @@ impl SettingsView {
     ) -> Option<usize> {
         let now = self.sheets[kind].focused(window, cx);
         let field = now.and_then(Part::field);
+        if std::mem::take(&mut self.sheets[kind].leave) && field.is_some() {
+            // Not to the list, where a key that was meant for the field would do something.
+            cx.defer_in(window, move |this, window, cx| {
+                this.sheets[kind].load(Some(window), cx);
+                window.focus(&this.categories, cx);
+            });
+        }
         let before = std::mem::replace(&mut self.sheets[kind].typing, field);
+        let identity = self.sheets[kind].sheet.identity();
+        let about = std::mem::replace(&mut self.sheets[kind].about, identity);
         let both_left = field.is_none() || !self.sheets[kind].sheet.is_new();
         if before.is_some() && before != field && both_left {
             cx.defer_in(window, move |this, window, cx| {
-                let write = this.sheets[kind].sheet.take(false);
+                if this.sheets[kind].sheet.identity() != about {
+                    return;
+                }
+                let write = this.sheets[kind].sheet.take(Leave::Away);
                 this.sheet_changed(kind, write, window, cx);
             });
         }

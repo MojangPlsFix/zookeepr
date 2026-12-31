@@ -6,8 +6,8 @@ use zookeepr_proto::variables::{bad_value, refused};
 /// What a text holds.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Read {
-    /// Each name once, with its last value, in the order they came.
-    pub set: Vec<(String, String)>,
+    /// Each name once, with its last value and the line of that, in the order they came.
+    pub set: Vec<(usize, String, String)>,
     /// The numbers of the lines that were left out, from 1.
     pub left: Vec<usize>,
 }
@@ -26,9 +26,9 @@ pub fn read(text: &str) -> Read {
         }
         match entry(rest) {
             Some((name, value, after)) if refused(name).is_none() && bad_value(&value).is_none() => {
-                match read.set.iter_mut().find(|(known, _)| known == name) {
-                    Some(known) => known.1 = value,
-                    None => read.set.push((name.to_owned(), value)),
+                match read.set.iter_mut().find(|(_, known, _)| known == name) {
+                    Some(known) => (known.0, known.2) = (line, value),
+                    None => read.set.push((line, name.to_owned(), value)),
                 }
                 line += rest[..rest.len() - after.len()].matches('\n').count();
                 rest = after;
@@ -102,7 +102,7 @@ mod tests {
     fn set(text: &str) -> Vec<(String, String)> {
         let read = read(text);
         assert_eq!(read.left, [] as [usize; 0], "{text}");
-        read.set
+        read.set.into_iter().map(|(_, name, value)| (name, value)).collect()
     }
 
     #[test]
@@ -148,7 +148,7 @@ mod tests {
     fn what_is_left_out_is_told_by_its_line() {
         let text = "A=1\nnonsense\n\n1B=2\nPATH=/x\nC=\"open\nD=\"a\nb\" c\nE=5\nTERM=x\nF=\"a\nb\"\n?";
         let read = read(text);
-        let names: Vec<&str> = read.set.iter().map(|(name, _)| name.as_str()).collect();
+        let names: Vec<&str> = read.set.iter().map(|(_, name, _)| name.as_str()).collect();
         // `C` has the quote that opens `D`, and more behind it.
         assert_eq!(names, ["A", "E", "F"]);
         assert_eq!(read.left, [2, 4, 5, 6, 7, 8, 10, 13]);

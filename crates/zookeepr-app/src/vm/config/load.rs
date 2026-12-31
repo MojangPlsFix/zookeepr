@@ -2,16 +2,19 @@
 //!
 //! Everything that touches the disk goes through [`ConfigFs`]; the rest is pure.
 
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use super::check::{Problem, check};
-use super::edit::{Edit, EditError, Key, ProgramEdit, change, change_many, change_program};
+use super::edit::{Edit, EditError, Key, ProgramEdit, change, change_program};
 use super::keys;
 use super::servers::{self, Listed, Step};
-use super::{Config, ConfigDiff, FILE_NAME, TEMPLATE};
+use super::sheets::change_sheet;
+use super::{Config, ConfigDiff, FILE_NAME, Section, TEMPLATE};
+use crate::vm::settings::sheet::steps::{Done, Write};
 
 /// What tells one state of the file from another without reading it. The size and the file a link leads to count
 /// beside the time: a half-written file and the finished one can carry the same time, and so do the files of some
@@ -135,8 +138,14 @@ fn replace_file(file: &Path, contents: &str, unchanged: impl FnMut() -> io::Resu
 /// `permissions` for `contents`: without those of other users where it has variables, which may be secrets. On Windows the
 /// folder keeps them out.
 fn private(permissions: std::fs::Permissions, contents: &str) -> std::fs::Permissions {
-    let mut headers = contents.lines().filter(|line| line.trim_start().starts_with('['));
-    if !headers.any(|line| line.contains("variables")) {
+    let sections = [
+        Section::Variables,
+        Section::ProjectVariables,
+        Section::WorktreeVariables,
+    ];
+    // One that does not parse may hold them too.
+    let file: Result<toml::Table, _> = contents.trim_start_matches('\u{feff}').parse();
+    if file.is_ok_and(|file| !sections.iter().any(|section| file.contains_key(section.name()))) {
         return permissions;
     }
     #[cfg(unix)]
@@ -259,7 +268,7 @@ fn mistake() -> ChangeError {
     ChangeError::NotSaved(format!("{FILE_NAME} has a mistake. Fix it first"))
 }
 
-fn not_edited(e: EditError) -> ChangeError {
+pub(super) fn not_edited(e: EditError) -> ChangeError {
     match e {
         EditError::Unparsable(_) => mistake(),
         EditError::ByHand => ChangeError::NotSaved(format!(
@@ -391,17 +400,15 @@ impl<F: ConfigFs> ConfigLoader<F> {
         })
     }
 
-    /// Sets or takes away several keys in one write.
-    pub fn change_keys(&self, keys: &[(Key<'_>, Option<toml::Value>)]) -> Result<bool, ChangeError> {
-        self.rewrite(|text, _| {
-            let mut made = text.to_owned();
-            for keys in keys.chunk_by(|a, b| a.0.table == b.0.table) {
-                let named = keys.iter().map(|(key, value)| (key.name, value.as_ref()));
-                let named: Vec<_> = named.collect();
-                made = change_many(&made, keys[0].0.table, &named).map_err(not_edited)?;
-            }
+    /// [`ConfigLoader::change`] for the lists of the settings page; what it did, and whether the file was written.
+    pub fn change_sheet(&self, write: &Write) -> Result<(bool, Done), ChangeError> {
+        let done = RefCell::new(Done::default());
+        let written = self.rewrite(|text, now| {
+            let (made, did) = change_sheet(text, now, write)?;
+            *done.borrow_mut() = did;
             Ok(Some(made))
-        })
+        })?;
+        Ok((written, done.into_inner()))
     }
 
     /// [`ConfigLoader::change`] for `[servers]`: what `edit` makes of the entries the file has now, in one write.

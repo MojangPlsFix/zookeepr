@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use toml::Value;
 use toml::de::{DeTable, DeValue};
 use zookeepr_proto::model::EnvId;
-use zookeepr_proto::variables::{Named, Scope, Variables, bad_value, refused};
+use zookeepr_proto::variables::{Named, Scope, Variables, bad_value, refused, same_folder, too_long};
 
 use super::check::{IGNORED, Walk};
 use super::{Config, Section, same_env};
@@ -30,6 +30,14 @@ pub fn table(scope: Scope, env: &str, folder: &str) -> String {
     }
 }
 
+/// The path of the table called `place` of `scope`.
+pub fn table_of(scope: Scope, place: &str) -> String {
+    match scope {
+        Scope::Everywhere => section(scope).name().to_owned(),
+        Scope::Project | Scope::Worktree => format!("{}.{place}", section(scope).name()),
+    }
+}
+
 /// The parts of `place`: an environment and a folder of it.
 fn split(place: &str) -> Option<(&str, &str)> {
     let colons = place.match_indices(':').map(|(at, _)| (&place[..at], &place[at + 1..]));
@@ -45,7 +53,7 @@ impl Config {
     pub fn variables_of(&self, env: &str) -> Variables {
         let of = |all: &BTreeMap<String, Named>| {
             let places = all.iter().filter_map(|(place, named)| Some((split(place)?, named)));
-            let here = places.filter(|((at, _), _)| same_env(at, env));
+            let here = places.filter(|((at, _), named)| same_env(at, env) && !named.is_empty());
             here.map(|((_, folder), named)| (folder.to_owned(), named.clone()))
                 .collect()
         };
@@ -57,9 +65,34 @@ impl Config {
     }
 }
 
+impl Config {
+    /// The place of `scope` in the file that is `folder` of `env`, as it is written there: the one whose variables terminals
+    /// get where there are several, else an empty one. `windows` as in [`Variables::at`].
+    pub fn written_place(&self, scope: Scope, env: &str, folder: &str, windows: bool) -> Option<(&str, &Named)> {
+        let all = match scope {
+            Scope::Everywhere => return None,
+            Scope::Project => &self.project_variables,
+            Scope::Worktree => &self.worktree_variables,
+        };
+        let here = all.iter().filter_map(|(place, named)| {
+            let (at, its) = split(place)?;
+            (same_env(at, env) && same_folder(its, folder, windows)).then_some((its, place.as_str(), named))
+        });
+        // The order in which `variables_of` and `Variables::at` find them.
+        let first = here.min_by(|a, b| {
+            let empty = a.2.is_empty().cmp(&b.2.is_empty());
+            empty.then_with(|| a.0.cmp(b.0)).then_with(|| b.1.cmp(a.1))
+        });
+        first.map(|(_, place, named)| (place, named))
+    }
+}
+
 impl Walk<'_> {
     /// The variables written in `file`, the table at `path`.
     pub(super) fn variables(&mut self, file: &DeTable<'_>, path: &str, out: &mut toml::Table) {
+        // Those of all terminals are for every system.
+        let folder = path.split_once('.').and_then(|(_, place)| split(place));
+        let windows = folder.is_some_and(|(_, folder)| !folder.starts_with('/'));
         for (name, value) in file {
             let (at, name) = (name.span().start, name.get_ref().as_ref());
             let text = match value.get_ref() {
@@ -70,12 +103,17 @@ impl Walk<'_> {
             };
             let wrong = match &text {
                 _ if refused(name).is_some() => refused(name),
-                Some(text) => bad_value(text),
+                Some(text) => bad_value(text).or_else(|| too_long(name, text, windows)),
                 None if value.get_ref().is_table() => Some("is a section here, where only variables stand"),
                 None => Some("must be a text in quotes"),
             };
             match (text, wrong) {
                 (Some(text), None) => {
+                    if let Some(why) = too_long(name, &text, cfg!(windows)).filter(|_| folder.is_none()) {
+                        let what = format!("{name} {why}");
+                        let path = Some(format!("{path}.{name}"));
+                        self.report(at, path, what, "Terminals on Windows start without it".to_owned());
+                    }
                     out.insert(name.to_owned(), Value::String(text));
                 }
                 (_, why) => {
@@ -100,9 +138,7 @@ impl Walk<'_> {
             };
             let mut set = toml::Table::new();
             self.variables(named, &format!("{section}.{place}"), &mut set);
-            if !set.is_empty() {
-                out.insert(place.to_owned(), Value::Table(set));
-            }
+            out.insert(place.to_owned(), Value::Table(set));
         }
     }
 }
@@ -192,7 +228,8 @@ API_KEY = "hunter2"
                 .expect("readable")
                 .config
                 .project_variables
-                .is_empty()
+                .values()
+                .all(BTreeMap::is_empty)
         );
     }
 }

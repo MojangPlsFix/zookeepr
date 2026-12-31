@@ -122,9 +122,30 @@ impl Variables {
     /// The names and values that a terminal of `place` gets where the user's home is `home`: those in force that may be set,
     /// a `~` at the start of a value read as that home. The settings and the lists show what was typed.
     pub fn given(&self, place: &Place, home: &str, windows: bool) -> impl Iterator<Item = (&str, Secret)> {
-        let set = self.at(place, windows).into_iter().filter(|entry| !entry.covered);
-        set.filter(|entry| refused(entry.name).is_none() && bad_value(entry.value.reveal()).is_none())
-            .map(move |entry| (entry.name, expanded(entry.value, home, windows)))
+        self.fitting(place, home, windows).0.into_iter()
+    }
+
+    /// The names of those that a terminal of `place` starts without, as the system would not start it with them.
+    pub fn left_out(&self, place: &Place, home: &str, windows: bool) -> Vec<&str> {
+        self.fitting(place, home, windows).1
+    }
+
+    fn fitting(&self, place: &Place, home: &str, windows: bool) -> (Vec<(&str, Secret)>, Vec<&str>) {
+        let (mut given, mut left, mut room) = (Vec::new(), Vec::new(), ROOM);
+        for entry in self.at(place, windows).into_iter().filter(|entry| !entry.covered) {
+            if refused(entry.name).is_some() || bad_value(entry.value.reveal()).is_some() {
+                continue;
+            }
+            let value = expanded(entry.value, home, windows);
+            let size = entry.name.len() + value.reveal().len() + 2;
+            if too_long(entry.name, value.reveal(), windows).is_some() || !windows && size > room {
+                left.push(entry.name);
+                continue;
+            }
+            room = room.saturating_sub(size);
+            given.push((entry.name, value));
+        }
+        (given, left)
     }
 }
 
@@ -148,7 +169,8 @@ fn folder<'a>(all: &'a BTreeMap<String, Named>, at: Option<&str>, windows: bool)
     found.next().map(|(_, named)| named)
 }
 
-fn same_folder(a: &str, b: &str, windows: bool) -> bool {
+/// Whether two paths are the same folder; `windows` as in [`Variables::at`].
+pub fn same_folder(a: &str, b: &str, windows: bool) -> bool {
     if !windows {
         return a.trim_end_matches('/') == b.trim_end_matches('/');
     }
@@ -192,6 +214,24 @@ pub fn refused(name: &str) -> Option<&'static str> {
 /// Why a variable cannot hold `value`; it does not repeat it.
 pub fn bad_value(value: &str) -> Option<&'static str> {
     value.contains('\0').then_some("cannot hold a zero character")
+}
+
+/// The most bytes of one variable on Linux, `NAME=value` with the zero at its end (`MAX_ARG_STRLEN`), and of characters on
+/// Windows. With a longer one no program starts at all.
+const MOST: usize = 128 * 1024;
+const MOST_WINDOWS: usize = 32_767;
+/// The bytes of all of the user's on Linux, half of what it lets a program have with its arguments.
+const ROOM: usize = 1024 * 1024;
+
+/// Why no terminal could start with `name` set to `value`, in words that follow "the value"; it does not repeat it.
+pub fn too_long(name: &str, value: &str, windows: bool) -> Option<&'static str> {
+    // The `=` and the zero.
+    if windows {
+        let size = name.len() + value.encode_utf16().count() + 2;
+        return (size > MOST_WINDOWS).then_some("is too long: Windows takes 32,767 characters");
+    }
+    let size = name.len() + value.len() + 2;
+    (size > MOST).then_some("is too long: Linux takes 128 KB in one variable")
 }
 
 #[cfg(test)]
@@ -303,5 +343,35 @@ mod tests {
         }
         assert!(bad_value("a\0b").is_some_and(|why| !why.contains("a\0")));
         assert_eq!(bad_value("two\nlines"), None);
+    }
+
+    #[test]
+    fn one_that_no_program_would_start_with_is_left_out() {
+        // AC-CONFIG-24
+        let fits = |size: usize, windows| too_long("A", &"x".repeat(size), windows).is_none();
+        assert!(fits(128 * 1024 - 3, false) && !fits(128 * 1024 - 2, false));
+        assert!(fits(32_764, true) && !fits(32_765, true));
+        let big = "x".repeat(120 * 1024);
+        let mut everywhere = named(&[("A", "1"), ("Z", "2")]);
+        everywhere.insert("HUGE".to_owned(), Secret::new("x".repeat(200_000)));
+        // Each would do alone, but not all of them together.
+        everywhere.extend((0..12).map(|i| (format!("B{i:02}"), Secret::new(big.clone()))));
+        let variables = Variables {
+            everywhere,
+            ..Variables::default()
+        };
+        let place = Place::default();
+        let given: Vec<&str> = variables.given(&place, "/h", false).map(|(name, _)| name).collect();
+        assert_eq!((given.len(), given[0], given.last()), (10, "A", Some(&"Z")));
+        assert_eq!(
+            variables.left_out(&place, "/h", false),
+            ["B08", "B09", "B10", "B11", "HUGE"]
+        );
+        // The home it is given can make it too long.
+        let home = Variables {
+            everywhere: named(&[("A", &format!("~/{}", "x".repeat(128 * 1024 - 10)))]),
+            ..Variables::default()
+        };
+        assert_eq!(home.left_out(&place, "/home/somebody", false), ["A"]);
     }
 }

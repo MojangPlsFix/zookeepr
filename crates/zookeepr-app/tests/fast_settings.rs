@@ -192,6 +192,8 @@ fn the_page_says_what_the_spec_says() {
         ("variables_own", sheet::OWN),
         ("variables_undo", sheet::UNDO),
         ("variables_no_text", sheet::NO_TEXT),
+        ("variables_gone", sheet::GONE),
+        ("variables_odd", sheet::ODD),
     ] {
         assert_eq!(copy(key), Value::from(text), "{key}");
     }
@@ -208,6 +210,8 @@ fn the_page_says_what_the_spec_says() {
     }
     assert_eq!(copy("programs_fields"), Value::from(programs.fields.to_vec()));
     assert_eq!(copy("variables_for"), Value::from(variables::FOR.to_vec()));
+    assert_eq!(copy("variables_steps"), Value::from(sheet::steps::STEPS.to_vec()));
+    assert_eq!(copy("variables_back"), Value::from(sheet::steps::BACK.to_vec()));
     assert_eq!(copy("variables_fields"), Value::from(sheet::FIELDS.to_vec()));
     assert_eq!(copy("variables_places"), Value::from(variables::PLACE_NAMES.to_vec()));
     assert_eq!(copy("settings_sound_own"), Value::from(OWN_TITLE));
