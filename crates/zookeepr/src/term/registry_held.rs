@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use zookeepr_proto::ids::TerminalId;
-use zookeepr_proto::model::{AgentStatus, TermKind, TermState};
+use zookeepr_proto::model::{AgentStatus, TermKind, TermState, Word};
 use zookeepr_proto::msg::{Display, Settings, TerminalKind};
 use zookeepr_proto::terminal::CommandState;
 use zookeepr_vt::Hooks;
@@ -28,7 +28,6 @@ use crate::ipc::holder::link::Held;
 use crate::pty::{self, Foreground, Processes};
 use crate::status::attention::Marks;
 use crate::term::own_marks::OwnMarks;
-use crate::term::signals::Sender;
 
 /// How long a handover waits for the sessions' queued input to reach the holder.
 const INPUT_DRAIN: Duration = Duration::from_secs(2);
@@ -42,6 +41,15 @@ pub(super) fn still_in_front(status: &AgentStatus, front: impl FnOnce() -> Optio
     let front = front()?;
     let runs = harness.is_program(&front.comm) || options::arguments(harness, &front.cmdline).is_some();
     runs.then(|| harness.key().to_owned())
+}
+
+/// Whether the agent of `status` took a turn, by what a core that crashed left.
+fn took_a_turn(status: &AgentStatus) -> bool {
+    match status.word {
+        Some(Word::Working) => true,
+        Some(Word::Blocked) => !status.asked_first,
+        _ => status.result().is_some(),
+    }
 }
 
 impl Terminals {
@@ -213,9 +221,10 @@ impl Terminals {
         let shell_waits =
             rec.kind == TermKind::Shell && session.foreground(Path::new(PROC), &Processes::default()).is_none();
         let reads = super::send::reads(&lock(&info));
+        let worked = took_a_turn(&rec.status);
         session
             .signals()
-            .restore(&session.vt(), reads, rec.line_unfinished, shell_waits);
+            .restore(&session.vt(), reads, rec.input_left, worked, shell_waits);
         // How an earlier one ended is not known any more.
         let running = session.signals().lock().commands.running();
         lock(&info).command = running.then_some(CommandState::Running);
@@ -261,7 +270,7 @@ impl Terminals {
     /// live terminal needs. An adopted shell whose rc file had not run its `__resume` yet keeps its own. What the core
     /// before said of the user's lines goes too: a crash of this one leaves no word of them.
     pub fn sweep_launches(&self) {
-        let spent = self.records.update_all(&mut |rec| rec.line_unfinished.take().is_some());
+        let spent = self.records.update_all(&mut |rec| rec.input_left.take().is_some());
         if let Err(err) = spent {
             tracing::warn!(error = %err.message, "cannot forget the lines of the core before");
         }
@@ -286,18 +295,17 @@ impl Terminals {
                 tracing::warn!(terminal = %entry.id, "input still queued at the handover");
             }
             let reads = super::send::reads(&lock(&entry.info));
-            let unfinished = {
+            let left = {
                 let vt = entry.session.vt();
                 let mut state = entry.session.signals().lock();
                 state.reads(reads);
-                // He types no more: what the screen shows now is all the next core gets.
-                state.line_in_the_way(&vt, Sender::User, self.host.wall_ms())
+                state.left(&vt, self.host.wall_ms())
             };
-            lines.push((entry.id.clone(), unfinished));
+            lines.push((entry.id.clone(), left));
         }
         let kept = self.records.update_all(&mut |rec| {
             let line = lines.iter().find(|(id, _)| *id == rec.id);
-            rec.line_unfinished = line.map(|(_, unfinished)| *unfinished);
+            rec.input_left = line.map(|(_, left)| *left);
             line.is_some()
         });
         if let Err(err) = kept {

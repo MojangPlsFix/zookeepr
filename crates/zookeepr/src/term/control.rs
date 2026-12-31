@@ -85,6 +85,17 @@ pub fn unseen() -> ErrorBody {
     .with_hint(STOPPED_HINT)
 }
 
+/// A message before this one is not in the agent yet: it would take both for one.
+pub fn pending_refusal() -> ErrorBody {
+    ErrorBody::new(
+        ErrorCode::Busy,
+        "the agent has not taken the message before this one yet, and would read both as one",
+    )
+    .with_hint(
+        "nothing was sent: try again later; when its text still stands in the agent's input (`agent output`), tell the user",
+    )
+}
+
 /// The first character of a message runs it in a shell.
 pub fn runs_refusal() -> ErrorBody {
     ErrorBody::new(
@@ -296,7 +307,7 @@ mod tests {
     fn removal_set_checks_running_agents_and_takes_every_terminal_of_the_worktree() {
         use zookeepr_proto::model::{AgentStatus, Creator, TermKind, Word};
         let rec = |id: u32, worktree: &str, state: TermState, word: Option<Word>| TerminalRec {
-            line_unfinished: None,
+            input_left: None,
             id: TermId::from_u32(id),
             worktree: EnvPath(worktree.to_owned()),
             kind: TermKind::Shell,

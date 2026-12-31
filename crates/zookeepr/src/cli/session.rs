@@ -121,7 +121,7 @@ pub fn call(layout: &Layout, call: &Call, caller: Caller, exe: &Path) -> Result<
                 loop {
                     let cut = matches!(&asked, Err(err) if err.code == ErrorCode::Unavailable);
                     if !cut || !matches!(call.method, "terminal.wait" | "agent.wait") {
-                        return asked;
+                        return asked.map_err(|err| outcome::unanswered(call.method, err));
                     }
                     let Some(mut next) = successor(layout, &env, &hello, start, deadline) else {
                         return asked;
