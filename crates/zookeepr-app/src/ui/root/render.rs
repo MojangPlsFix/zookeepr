@@ -2,7 +2,7 @@
 //! connected work column.
 
 use gpui::{
-    AnyElement, ClickEvent, Context, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
+    AnyElement, App, ClickEvent, Context, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
     ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, canvas, div,
     prelude::FluentBuilder as _, px,
 };
@@ -486,6 +486,8 @@ impl Render for RootView {
 
 impl RootView {
     fn render_tree(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let this = cx.weak_entity();
+        let over = move |cx: &App| this.upgrade().and_then(|root| root.read(cx).over(cx));
         let root = div()
             .id("window.root")
             .track_focus(&self.focus)
@@ -504,7 +506,7 @@ impl RootView {
             .on_key_down(cx.listener(Self::key_down))
             .size_full()
             .bg(theme::BG)
-            .child(press::watch())
+            .child(press::watch(over))
             .child(Self::watch_side_buttons(cx));
         if !self.snapshot {
             return ui_id(root, "window.root").into_any_element();

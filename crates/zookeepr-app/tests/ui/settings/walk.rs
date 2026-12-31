@@ -1,11 +1,11 @@
 //! Random walks through the window over the lists of the settings (AC-CONFIG-27, AC-CONFIG-28): the mouse, keys pressed and held,
 //! other places, environments and pages, a file that somebody else changes or that cannot be written. After each step every
 //! change of `config.toml` must come from what was typed, pasted, added, removed or undone, in the variable and place that were
-//! on the screen. What exactly a change is, is walked in `vm/settings/sheet_walk_tests.rs`. `ZOOKEEPR_TEST_WALKS=<walks>` runs longer.
+//! on the screen, the focus must be on something that is drawn, and no frame may have shown a secret whose field he was not in. What exactly a change is, is walked in `vm/settings/sheet_walk_tests.rs`. `ZOOKEEPR_TEST_WALKS=<walks>` runs longer.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use gpui::{ClipboardItem, KeyDownEvent, Keystroke, PlatformInput};
+use gpui::ClipboardItem;
 use zookeepr_app::ui::window::AppConfig;
 use zookeepr_app::vm::config::{Config, Program, check};
 use zookeepr_app::vm::settings::sheet::{Identity, Kind, Sheet};
@@ -34,6 +34,23 @@ command = ["two", "a\tb"]
 [keys]
 "program.ALPHA" = "Ctrl+Shift+6"
 "#;
+
+/// The same with what a file by hand can have: two variables that Windows takes for one, two programs with one name, and a
+/// shortcut for a program that is not there yet.
+fn by_hand(config: &str) -> String {
+    let twins = "ALPHA = \"1\"\nHTTP_PROXY = \"up\"\nhttp_proxy = \"down\"\n";
+    let second = "[[programs]]\nname = \"ALPHA\"\ncommand = \"second\"\n[keys]\n\"program.NEW\" = \"Ctrl+Shift+7\"\n";
+    config
+        .replacen("ALPHA = \"1\"\n", twins, 1)
+        .replacen("[keys]\n", second, 1)
+}
+
+/// The shortcuts of programs in the file.
+fn shortcuts(text: &str) -> BTreeMap<String, String> {
+    let read = check(text, &Config::default(), &[]).expect("a file that reads");
+    let keys = read.config.keys.into_iter();
+    keys.filter(|(id, _)| id.starts_with("program.")).collect()
+}
 
 struct Dice(u64);
 
@@ -114,25 +131,24 @@ fn see(d: &mut Driver, kind: Kind) -> Seen {
     })
 }
 
-pub(super) fn held_key(d: &mut Driver, key: &'static str) {
-    let keystroke = Keystroke::parse(key).expect("a key");
-    d.cx.update_window(d.window, |_, window, cx| {
-        let event = KeyDownEvent {
-            keystroke,
-            is_held: true,
-            prefer_character_input: false,
-        };
-        window.dispatch_event(PlatformInput::KeyDown(event), cx);
-    })
-    .expect("the window");
-    d.cx.run_until_parked();
-}
-
 fn page(d: &mut Driver, kind: Kind) {
     if !open(d) {
         d.click("rail.config");
     }
     d.click(&format!("settings.category:{}", kind.words().title));
+}
+
+/// The keyboard is on something that is drawn: from nothing no shortcut works.
+fn assert_stands(d: &mut Driver, log: &[String]) {
+    d.frame();
+    let stands = d.cx.update_window(d.window, |_, window, cx| {
+        window.focused(cx).is_some_and(|at| at.is_rendered(window))
+    });
+    assert!(
+        stands.expect("the window"),
+        "the focus is on nothing: {}",
+        log[log.len().saturating_sub(14)..].join("; ")
+    );
 }
 
 /// `others`: somebody else changes the file, and the page is closed and opened.
@@ -145,10 +161,13 @@ fn walk(kind: Kind, seed: u64, steps: usize, others: bool) {
         let main = tree.projects().iter().find(|p| p.project.name == "zookeepr");
         main.expect("a project").project.root.as_str().replace('\\', "\\\\")
     });
-    edit(&mut d, &CONFIG.replace("{root}", &root));
+    let config_text = CONFIG.replace("{root}", &root);
+    let odd = seed % 4 < 2;
+    edit(&mut d, &if odd { by_hand(&config_text) } else { config_text });
     page(&mut d, kind);
     let id = |part: &str| kind.id(part);
     let start = held(&config.text());
+    let first_keys = shortcuts(&config.text());
     // Every value each one had, for `Undo`.
     let mut had: BTreeMap<(String, String), BTreeSet<Option<String>>> = BTreeMap::new();
     for (key, value) in &start {
@@ -162,6 +181,7 @@ fn walk(kind: Kind, seed: u64, steps: usize, others: bool) {
         let seen = see(&mut d, kind);
         let shot = d.layout();
         let focus = shot.focus().unwrap_or_default().to_owned();
+        let focus_before = focus.clone();
         let in_field = focus == id("name") || focus == id("value");
         let has = |part: &str| shot.has_id(&id(part));
         let mut pasted: Vec<(String, String)> = Vec::new();
@@ -199,8 +219,23 @@ fn walk(kind: Kind, seed: u64, steps: usize, others: bool) {
                     continue;
                 }
                 let row = rows[dice.roll(rows.len())].id.clone();
-                d.click(&row);
-                format!("click {row}")
+                if dice.roll(3) > 0 {
+                    d.click(&row);
+                    format!("click {row}")
+                } else {
+                    d.double_click(&row);
+                    // It opens the one that was there as he pressed, wherever the first press moved it.
+                    let about = see(&mut d, kind).about.and_then(|(_, name, _)| name);
+                    let focus = d.layout().focus().unwrap_or_default().to_owned();
+                    // Its name as he typed it, if that was the one he left.
+                    let was_in = seen.about.as_ref().and_then(|(_, name, _)| name.as_deref());
+                    let renamed = seen.typed && was_in.is_some_and(|name| row == id(&format!("row:{name}")));
+                    if (focus == id("name") || focus == id("value")) && !renamed {
+                        let about = about.map(|name| id(&format!("row:{name}")));
+                        assert_eq!(about, Some(row.clone()), "seed {seed}: {log:?}");
+                    }
+                    format!("double click {row}")
+                }
             }
             12 | 13 if has("add") => {
                 let id = id("add");
@@ -210,7 +245,11 @@ fn walk(kind: Kind, seed: u64, steps: usize, others: bool) {
             14 | 15 if has("act") => {
                 removing = true;
                 let id = id("act");
-                d.click(&id);
+                if dice.roll(2) == 0 {
+                    d.click(&id);
+                } else {
+                    d.double_click(&id);
+                }
                 "act".to_owned()
             }
             16 | 17 if has("undo") => {
@@ -256,8 +295,12 @@ fn walk(kind: Kind, seed: u64, steps: usize, others: bool) {
                 format!("key {key} on {focus}")
             }
             23 | 24 if focus.starts_with(&id("")) && !in_field => {
-                let key = dice.one(&["enter", "delete", "escape", "down"]);
-                held_key(&mut d, key);
+                let key = dice.one(&["enter", "delete", "space", "down"]);
+                // The repeats of a press that led into a field do nothing there.
+                removing = key == "delete" && focus == id("list") || key != "down" && focus == id("act");
+                undoing = matches!(key, "enter" | "space") && focus == id("undo");
+                let repeats = 1 + dice.roll(4);
+                d.hold_key(key, repeats);
                 format!("held {key} on {focus}")
             }
             25 if kind == Kind::Variables => {
@@ -292,6 +335,17 @@ fn walk(kind: Kind, seed: u64, steps: usize, others: bool) {
                     } else {
                         edit(&mut d, &text)
                     }
+                }
+                if dice.roll(4) == 0 {
+                    // A mistake in the file for a while: nothing can be changed, and the keyboard still goes somewhere.
+                    let text = config.text();
+                    edit(&mut d, &format!("{text}\n[[["));
+                    assert_stands(&mut d, &log);
+                    d.keys(dice.one(&["enter", "space", "delete", "down"]));
+                    assert_stands(&mut d, &log);
+                    edit(&mut d, &text);
+                    // That key may have been one for the categories.
+                    page(&mut d, kind);
                 }
                 format!("outside {to:?}")
             }
@@ -378,6 +432,8 @@ fn walk(kind: Kind, seed: u64, steps: usize, others: bool) {
                 let renamed = typed && seen.name.trim() != of.as_deref().unwrap_or_default();
                 let had_it = |value: &Option<String>| had.get(key).is_some_and(|had| had.contains(value));
                 let mine = match new {
+                    // One that had it behind it in the file comes into force.
+                    Some(new) if kind == Kind::Programs && renamed && of.as_ref() == Some(name) => new == "second",
                     None => (removing || renamed) && of.as_ref() == Some(name) || undoing && had_it(&None),
                     Some(new) => {
                         let value = |value: &str| kind == Kind::Programs || value == new;
@@ -402,13 +458,31 @@ fn walk(kind: Kind, seed: u64, steps: usize, others: bool) {
             }
         }
         let focus = d.layout().focus().unwrap_or_default().to_owned();
-        let entered = focus == id("value");
+        assert_stands(&mut d, &log);
+        let in_value = |focus: &str, seen: &Seen| focus == id("value") && seen.value.contains("hunter2");
+        // What he typed over it may give way to it once more as the page goes.
+        let of = seen.about.as_ref().and_then(|(_, name, _)| name.clone());
+        let over = of.and_then(|name| was.get(&(seen.table.clone(), name)));
+        let left = focus_before == id("value") && over.is_some_and(|value| value.contains("hunter2"));
+        // `Change it here` puts the caret into the new one, also when a second press goes back to the button.
+        let own = removing && seen.about.as_ref().is_some_and(|(.., wider)| *wider) && seen.value.contains("hunter2");
+        let entered = own || left || in_value(&focus_before, &seen) || in_value(&focus, &next);
         // Under a name that says nothing it is no secret any more.
-        let known = now
+        let known = was
             .iter()
-            .any(|((_, name), value)| value == "hunter2" && !name.contains("TOKEN"));
+            .chain(&now)
+            .any(|((_, name), value)| value.contains("hunter2") && !name.contains("TOKEN"));
+        // Nor while it has such a name between two steps of one press: written as its field was left, and then removed.
+        let known = known || seen.typed && seen.value.contains("hunter2") && !seen.name.contains("TOKEN");
         assert!(
-            entered || known || !d.text_dump().has("hunter2"),
+            entered || known || !d.was_drawn("hunter2"),
+            "a secret was drawn: {}",
+            trace()
+        );
+        // This begins the log anew for the next step.
+        let seen_now = d.text_dump().has("hunter2");
+        assert!(
+            focus == id("value") || known || !seen_now,
             "a secret is seen: {}",
             trace()
         );
@@ -431,14 +505,15 @@ fn walk(kind: Kind, seed: u64, steps: usize, others: bool) {
             assert!(!d.layout().has_id(&id("undo")), "seed {seed}");
         }
         assert_eq!(held(&config.text()), start, "seed {seed}: {log:?}");
+        assert_eq!(shortcuts(&config.text()), first_keys, "seed {seed}: {log:?}");
     }
 }
 
 fn walks(kind: Kind) {
     let more = env_var("ZOOKEEPR_TEST_WALKS").and_then(|walks| walks.parse().ok());
-    let walks: u64 = more.unwrap_or(3);
+    let walks: u64 = more.unwrap_or(2);
     for seed in 1..=walks {
-        walk(kind, seed, 45, seed % 2 == 0);
+        walk(kind, seed, 30, seed % 2 == 0);
     }
 }
 

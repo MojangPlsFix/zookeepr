@@ -488,10 +488,7 @@ fn ac_config_27_the_caret_leaves_with_its_variable() {
             d.keys("tab");
             assert_eq!(config.text(), "[variables]\nB = \"2\"\nC = \"3\"\n");
             // A held Delete is one press, and one `Undo` brings that one back.
-            d.click("variables.row:B").keys("delete");
-            for _ in 0..3 {
-                super::walk::held_key(&mut d, "delete");
-            }
+            d.click("variables.row:B").hold_key("delete", 3);
             assert_eq!(config.text(), "[variables]\nC = \"3\"\n");
             d.click("variables.undo");
             assert!(config.text().contains("B = \"2\""));

@@ -1151,6 +1151,7 @@ variables_undo = "Undo"                        # agent, 2026-12-31: after a past
 variables_no_text = "There is no text to paste."  # agent, 2026-12-31
 variables_gone = "It is no longer in config.toml. Enter adds it again."  # agent, 2026-12-31: one that somebody took out of the file while it was typed in
 variables_odd = "It has {what}, which cannot be typed here. Change it in config.toml."  # agent, 2026-12-31: a value with a tab or another control character
+variables_twins = ["On Windows {name} is used in its place.", "On Windows it is used in place of {name}."]  # agent, 2026-12-31: in the place of `variables_kept`, for one of all terminals that only differs in capitals from another one
 variables_steps = ["{name} added.", "{name} changed.", "{old} is now {name}.", "{name} removed."]  # agent, 2026-12-31: what was done last, before `Undo`
 variables_back = ["Taken back.", "Before that: {text}", "{names} was changed since and stays as it is."]  # agent, 2026-12-31: after `Undo`
 programs_title = "Programs"                    # user, 2026-12-31: the page of the settings (AC-CONFIG-28), built as that of the variables

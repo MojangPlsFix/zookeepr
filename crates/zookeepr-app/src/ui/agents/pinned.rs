@@ -114,6 +114,7 @@ impl PinnedView {
             title: name.clone(),
             note: s.msg.clone(),
         };
+        let pressed_id = id.clone();
         let (keyed, dragged, shown) = (s.clone(), s.tab.clone(), SharedString::from(s.row_label().0.to_owned()));
         let body = div()
             .id(SharedString::from(id.clone()))
@@ -147,7 +148,7 @@ impl PinnedView {
             .tooltip(move |_, cx| note_tooltip(tip.clone(), cx))
             .on_click(move |event: &ClickEvent, _, cx| {
                 // Enter acts on key down; GPUI's key-up click for it is ignored.
-                if !event.is_keyboard() {
+                if !event.is_keyboard() && press::means(&pressed_id, event.click_count(), cx) {
                     model.update(cx, |_, cx| cx.emit(open.clone()));
                 }
             })

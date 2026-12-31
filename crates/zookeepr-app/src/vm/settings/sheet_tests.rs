@@ -625,3 +625,67 @@ fn a_program_is_a_name_and_a_command_that_reads() {
     assert!(file.undo());
     assert_eq!(read(&file.text).keys.len(), 1);
 }
+
+#[test]
+fn for_all_terminals_two_spellings_are_two_variables() {
+    // AC-CONFIG-27: the page is seen from Windows, and other systems get both.
+    let text = "[variables]\nHTTP_PROXY = \"up\"\nURL = \"u\"\nhttp_proxy = \"down\"\n";
+    let mut file = File::open(text, Kind::Variables, 0);
+    file.spots = spots(true);
+    file.sync();
+    assert_eq!(file.names(), ["HTTP_PROXY", "http_proxy", "URL"]);
+    file.choose("HTTP_PROXY");
+    assert_eq!(file.sheet.twin(), Some(("http_proxy", true)));
+    file.choose("http_proxy");
+    assert_eq!(file.sheet.twin(), Some(("HTTP_PROXY", false)));
+    file.act();
+    assert_eq!(file.text, text.replace("http_proxy = \"down\"\n", ""));
+    assert_eq!(file.sheet.twin(), None);
+    file.paste("url=v\nPASS=#abc\nURL=w");
+    assert_eq!(file.told(), "1 added, 1 replaced. Left out, needs quotes: line 2.");
+    // In a project's place there is one of them.
+    file.at = 1;
+    file.sync();
+    file.paste("Port=1\nPORT=2\nport=3");
+    assert_eq!((file.names()[1].as_str(), file.told().as_str()), ("Port", "1 added."));
+    assert!(file.text.contains("Port = \"3\""));
+}
+
+#[test]
+fn undo_brings_back_the_first_of_two_programs_with_one_name() {
+    // AC-CONFIG-28: a mistake the banner names, and the first one counts.
+    let first = "[[programs]]\nname = \"A\"\ncommand = \"one\"\n\n";
+    let second = "# again\n[[programs]]\nname = \"A\"\ncommand = [\"two\"] # so\n";
+    let text = format!("{first}{second}\n[keys]\n\"program.A\" = \"Ctrl+Shift+6\"\n");
+    let mut file = File::open(&text, Kind::Programs, 0);
+    file.act();
+    assert_eq!(file.chosen(), pair("A", "two"));
+    assert!(file.undo());
+    assert_eq!(file.chosen(), pair("A", "one"));
+    assert_eq!(file.told(), "Taken back.");
+    assert!(file.text.contains("command = [\"two\"] # so\n") && file.text.contains("Ctrl+Shift+6"));
+    // Likewise after another name.
+    let before = file.text.clone();
+    file.typed(Field::Name, "B");
+    file.leave(Leave::Enter);
+    assert_eq!(file.names(), ["B", "A"]);
+    assert!(file.undo());
+    assert_eq!(file.text, before);
+}
+
+#[test]
+fn undo_leaves_a_shortcut_that_was_there_before() {
+    let text = "[[programs]]\nname = \"A\"\ncommand = \"a\"\n\n[keys]\n\"program.git\" = \"Ctrl+Shift+6\" # mine\n";
+    let mut file = File::open(text, Kind::Programs, 0);
+    file.add();
+    file.typed(Field::Name, "git");
+    file.typed(Field::Value, "lazygit");
+    file.leave(Leave::Enter);
+    assert!(file.undo());
+    assert_eq!(file.text, text);
+    file.choose("A");
+    file.typed(Field::Name, "git");
+    file.leave(Leave::Enter);
+    assert!(file.undo());
+    assert_eq!(read(&file.text).keys, read(text).keys);
+}

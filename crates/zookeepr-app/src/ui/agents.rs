@@ -15,10 +15,10 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 
-use crate::ui::menu;
 use crate::ui::projects::{dim_branch, landing_line};
 use crate::ui::scrollbar::scrollbar;
 use crate::ui::theme::Hairlines as _;
+use crate::ui::{menu, press};
 use crate::{
     icons::Icon,
     ui::{
@@ -442,6 +442,7 @@ impl AgentsView {
                 ui_id(line, format!("panel.agents.row.words:{}", s.tab))
             });
         let time = time_cell(s, &id, cursor, now, zoom);
+        let pressed = id.clone();
         let line = div()
             .h(px(zoom.scaled(ROW_HEIGHT)))
             .flex()
@@ -471,7 +472,11 @@ impl AgentsView {
             .when(menu::held(&id, cx), |d| d.bg(theme::FILL_HOVER))
             .children(menu::stand(&id, cx))
             .tooltip(move |_, cx| note_tooltip(tip.clone(), cx))
-            .on_click(move |_: &ClickEvent, _, cx| model.update(cx, |_, cx| cx.emit(open.clone())))
+            .on_click(move |event: &ClickEvent, _, cx| {
+                if press::means(&pressed, event.click_count(), cx) {
+                    model.update(cx, |_, cx| cx.emit(open.clone()));
+                }
+            })
             .on_mouse_down(MouseButton::Right, move |_, _, cx| {
                 menu::from(&owner, cx);
                 menu_model.update(cx, |_, cx| cx.emit(menu.clone()));
@@ -540,8 +545,8 @@ impl Render for AgentsView {
                         .hover(|d| d.bg(theme::FILL_HOVER))
                         .child(idle_label(n))
                         .when(on_idle, |d| d.child(outline(window)))
-                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                            this.unfolded = true;
+                        .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+                            this.unfolded |= press::means("panel.agents.more", event.click_count(), cx);
                             cx.notify();
                         })),
                     "panel.agents.more",
