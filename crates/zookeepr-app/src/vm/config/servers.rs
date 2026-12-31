@@ -20,8 +20,8 @@ const DESTINATION: &str = "destination";
 const NAME: &str = "name";
 /// Before an address in the form `ssh://user@host:port`, which an entry may have.
 const URI: &str = "ssh://";
-const ICON: &str = "icon";
-const COLOR: &str = "color";
+pub(super) const ICON: &str = "icon";
+pub(super) const COLOR: &str = "color";
 /// What applies in place of a wrong entry.
 const NOT_CONNECTED: &str = "It is not connected";
 

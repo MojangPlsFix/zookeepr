@@ -8,6 +8,8 @@ fn program(name: &str, command: &[&str]) -> Program {
     Program {
         name: name.to_owned(),
         command: command.iter().map(|&word| word.to_owned()).collect(),
+        icon: None,
+        color: None,
     }
 }
 
@@ -118,6 +120,31 @@ fn a_wrong_entry_is_left_out_alone() {
         problems,
         ["config.toml, line 1: a program has no name. It is not in the menu."]
     );
+}
+
+/// AC-CONFIG-29: a look is taken as an environment's is, and a wrong one costs neither the program nor the other half.
+#[test]
+fn a_program_has_a_look() {
+    let entry = "[[programs]]\nname = \"a\"\ncommand = \"secret\"\n";
+    let look = |rest: &str| {
+        let (programs, problems) = read(&format!("{entry}{rest}"));
+        let [one] = &programs[..] else { panic!("{programs:?}") };
+        (one.icon.clone(), one.color.clone(), problems)
+    };
+    for icon in ["md-rocket", "U+F14DE", "/home/u/a.png", "C:\\\\a.svg"] {
+        let (now, color, problems) = look(&format!("icon = \"{icon}\"\ncolor = \"#7fb4ca\"\n"));
+        assert_eq!((now, problems), (Some(icon.replace("\\\\", "\\")), Vec::new()));
+        assert_eq!(color.as_deref(), Some("#7fb4ca"));
+    }
+    let (icon, color, problems) = look("icon = \"a.png\"\ncolor = \"teal\"\n");
+    assert_eq!((icon, color.as_deref()), (None, Some("teal")));
+    let what =
+        "config.toml, line 4: icon of a program in [[programs]] must be the full path of a picture. It is ignored.";
+    assert_eq!(problems, [what]);
+    let (icon, color, problems) = look("icon = \"md-owl\"\ncolor = 3\n");
+    assert_eq!((icon.as_deref(), color), (Some("md-owl"), None));
+    let what = "config.toml, line 5: color of a program in [[programs]] must be a text in quotes. It is ignored.";
+    assert_eq!(problems, [what]);
 }
 
 /// `[keys]` takes `program.<name>` of the file's own programs like any other action, wherever the entry stands.

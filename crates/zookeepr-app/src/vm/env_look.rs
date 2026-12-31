@@ -93,7 +93,7 @@ fn icon_text(choice: &Choice<Icon>) -> Option<String> {
 }
 
 /// What is wrong with `text` as the value of `key`; `None`: it can stand there.
-pub(super) fn wrong(key: &str, text: &str) -> Option<&'static str> {
+pub(in crate::vm) fn wrong(key: &str, text: &str) -> Option<&'static str> {
     match key {
         "name" => named(text).is_none().then_some("must not be empty"),
         "color" => (!matches!(parse_color(text), Ok(Choice::Set(_))))

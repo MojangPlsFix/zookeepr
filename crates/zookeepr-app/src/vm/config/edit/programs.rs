@@ -9,6 +9,8 @@ use toml_edit::{Item, TableLike, Value as Node};
 use super::{EditError, File, KEYS, Key, Place, change, values_end, with_file};
 use crate::vm::config::Section;
 use crate::vm::config::programs::{COMMAND, NAME, Program, line, split, written};
+use crate::vm::config::servers::{COLOR, ICON};
+use crate::vm::env_look::wrong;
 use crate::vm::programs;
 
 /// One change of the user's own programs.
@@ -56,6 +58,7 @@ impl ProgramEdit {
         }
         let new = self.to().filter(|to| self.of() != Some(&to.name) && there(&to.name));
         new.map(|to| format!("There is a program called {} already", to.name))
+            .or_else(|| self.to()?.wrong_look())
     }
 }
 
@@ -99,6 +102,8 @@ fn put(text: &str, at: usize, to: &Program) -> Result<Option<String>, EditError>
             let entry = file.program(at)?;
             file.put_name(entry, &to.name)
                 .or_else(|| file.put_command(entry, &to.command))
+                .or_else(|| file.put_look(at, ICON, to.icon.as_deref()))
+                .or_else(|| file.put_look(at, COLOR, to.color.as_deref()))
         })?;
         match made {
             Some(made) => text = made,
@@ -162,8 +167,9 @@ fn only_program_changed(old: &str, new: &str, (at, place): (Option<usize>, Optio
         }
         let rest = entry.and_then(|entry| match entry {
             Value::Table(mut entry) => {
-                entry.remove(NAME);
-                entry.remove(COMMAND);
+                for key in [NAME, COMMAND, ICON, COLOR] {
+                    entry.remove(key);
+                }
                 Some(entry.to_string())
             }
             _ => None,
@@ -186,11 +192,20 @@ fn only_program_changed(old: &str, new: &str, (at, place): (Option<usize>, Optio
     kept && (at.is_none() || to.is_none() || (before.2, before.3) == (after.2, after.3))
 }
 
-/// The name and the command of `program` as they are written.
-fn entry_lines(program: &Program) -> (String, String) {
-    let text = |text: &str| Value::String(text.to_owned());
-    let (name, command) = (text(&program.name), text(&line(&program.command)));
-    (format!("{NAME} = {name}"), format!("{COMMAND} = {command}"))
+/// What `program` has, as it is written.
+fn entry_keys(program: &Program) -> Vec<String> {
+    let of = |key: &str, text: String| format!("{key} = {}", Value::String(text));
+    let look = [(ICON, &program.icon), (COLOR, &program.color)];
+    let look = look.into_iter().filter_map(|(key, text)| Some(of(key, text.clone()?)));
+    [of(NAME, program.name.clone()), of(COMMAND, line(&program.command))]
+        .into_iter()
+        .chain(look)
+        .collect()
+}
+
+/// `program` in `{ }`.
+fn inline_entry(program: &Program) -> String {
+    format!("{{ {} }}", entry_keys(program).join(", "))
 }
 
 impl<'t> File<'t> {
@@ -203,11 +218,17 @@ impl<'t> File<'t> {
         }
     }
 
+    /// `program` below a header of its own.
+    fn new_entry(&self, program: &Program) -> String {
+        let header = format!("[[{}]]", Section::Programs.name());
+        let lines = [header].into_iter().chain(entry_keys(program));
+        lines.map(|line| line + self.newline).collect()
+    }
+
     fn add_program(&self, program: &Program) -> Option<String> {
         let nl = self.newline;
-        let (name, command) = entry_lines(program);
         let section = Section::Programs.name();
-        let entry = format!("[[{section}]]{nl}{name}{nl}{command}{nl}");
+        let entry = self.new_entry(program);
         let end = match self.root.get(section) {
             None => self.text.len(),
             Some(Item::ArrayOfTables(entries)) => {
@@ -216,7 +237,7 @@ impl<'t> File<'t> {
             }
             Some(Item::Value(Node::Array(entries))) => {
                 let items: Vec<_> = entries.iter().filter_map(Node::span).collect();
-                let entry = format!("{{ {name}, {command} }}");
+                let entry = inline_entry(program);
                 return self.add_item(entries.span()?, &items, &entry, &entry);
             }
             Some(_) => return None,
@@ -231,15 +252,14 @@ impl<'t> File<'t> {
 
     /// Entry `at` gets `program` in front of it.
     fn put_before(&self, at: usize, program: &Program) -> Option<String> {
-        let nl = self.newline;
-        let (name, command) = entry_lines(program);
         let (at, new) = match self.root.get(Section::Programs.name())? {
             Item::ArrayOfTables(entries) => {
                 let at = self.line_start(entries.get(at)?.span()?.start);
-                let section = Section::Programs.name();
-                (at, format!("[[{section}]]{nl}{name}{nl}{command}{nl}{nl}"))
+                (at, format!("{}{}", self.new_entry(program), self.newline))
             }
-            Item::Value(Node::Array(entries)) => (entries.get(at)?.span()?.start, format!("{{ {name}, {command} }}, ")),
+            Item::Value(Node::Array(entries)) => {
+                (entries.get(at)?.span()?.start, format!("{}, ", inline_entry(program)))
+            }
             _ => return None,
         };
         Some(self.splice(at..at, &new))
@@ -282,6 +302,26 @@ impl<'t> File<'t> {
             Some(word) => self.add_item(list.span()?, &items, &text(word), &text(word)),
             None if list.len() > words.len() => Some(self.splice(self.item_cut(&items, items.len() - 1), "")),
             None => None,
+        }
+    }
+
+    /// `None` when entry `at` has `text` as its `key`. A wrong one, which counts for none, stays until there is another.
+    fn put_look(&self, at: usize, key: &str, text: Option<&str>) -> Option<String> {
+        let place = match self.root.get(Section::Programs.name())? {
+            Item::ArrayOfTables(entries) => Place::Section(entries.get(at)?),
+            Item::Value(Node::Array(entries)) => Place::Inline(entries.get(at)?.as_inline_table()?),
+            _ => return None,
+        };
+        let old = self.program(at)?.get(key).map(Item::as_str);
+        let key = Key {
+            table: Section::Programs.name(),
+            name: key,
+        };
+        match (old, text) {
+            (Some(Some(old)), Some(text)) if old == text => None,
+            (_, Some(text)) => self.set_at(place, key, &Value::String(text.to_owned())),
+            (Some(Some(old)), None) if wrong(key.name, old).is_none() => self.reset_at(place, key),
+            (_, None) => None,
         }
     }
 

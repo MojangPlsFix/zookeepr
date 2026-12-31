@@ -59,6 +59,8 @@
 # [[programs]]
 # name = "lazygit"
 # command = "lazygit"
+# icon = "md-git"        # a glyph by its name or as U+F02A2, or the full path of a .png or .svg on this computer
+# color = "teal"         # or "#7fb4ca"
 # [[programs]]
 # name = "Dev server"
 # command = ["npm", "run", "dev"]
