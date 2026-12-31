@@ -4314,3 +4314,7 @@ machine), and trusted the folder by the Enter of a message that went into that f
 - **The command comes behind `--`, word for word**, as for `terminal new`. No shell reads it.
 - **Variables stay without a command** (user, 2026-12-31).
 - **An older core** does not know the questions and would answer `bad_request`: it lists `app.programs`, and the command asks no core without it (`zookeepr_proto::since::ASKS`).
+
+## The time the UI suite may take (user, 2026-12-31)
+
+- **`suite_budget_s` is 120, it was 60**: 1,300 tests instead of 1,000 take about 70 s on a desktop and 100 s on GitHub's four cores. The limit of a single test stays.

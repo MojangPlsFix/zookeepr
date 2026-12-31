@@ -758,7 +758,7 @@ golden_yiq_threshold = 0.10      # pixelmatch per-pixel threshold
 golden_max_diff_fraction = 0.001 # fraction of differing pixels allowed (advisory until baselines are approved)
 golden_max_cluster_px = 64       # largest 8-connected cluster of differing pixels
 max_test_ms = 2000               # per UI test
-suite_budget_s = 60              # whole UI suite
+suite_budget_s = 120             # whole UI suite; user 2026-12-31 (60 before, for 1,000 tests)
 area_budget_s = 15               # per AC area
 
 # ---------------------------------------------------------------------------------------------------------------
