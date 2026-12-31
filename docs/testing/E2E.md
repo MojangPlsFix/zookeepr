@@ -1343,10 +1343,9 @@ Size cap: 200 MB per job upload. PTY transcripts keep only their last 4 MiB, and
 - **Cap.** At most **2 %** of int + e2e tests (counted from `cargo nextest list --profile int` and `--profile e2e`) may be quarantined. `test-policy` fails above the cap, on a missing or non-issue `issue` link, on an expired entry, and on a missing `approved_by`.
 - **Never quarantinable**, because they guard against data loss, duplicate agents or escaping isolation: tests for AC-SEC-*, AC-ENV-11, AC-ENV-19, AC-CLI-05, AC-SEC-07, AC-PERSIST-14, AC-PERSIST-26, AC-RESUME-13, AC-RESUME-24, AC-CORE-31 and AC-UPG-09.
 - **AC status.** A criterion whose only gating test is quarantined reports `fail` at milestone and release gates. Quarantine unblocks PRs, not milestones.
-- **Detection.** `flake-hunt` runs the fast tier with 5 seeds nightly. A test that fails on some seeds and passes on others opens or updates an issue labelled `flaky`, with the seeds and artefact links.
+- **Detection.** `flake-hunt` runs the fast tier with 5 seeds nightly. A test that fails on some seeds and passes on others makes the run red and stands in `e2e-report.md` with its seeds. No issue is opened for it; a quarantine entry needs one, which whoever proposes the entry writes.
 - **Weekly review** (`flake-review`, read by the user on Mondays):
-  - per-test failure rates over 7 days;
-  - new `flaky` issues;
+  - per-test failure rates over 7 days, `flake-hunt`'s seeds included;
   - every quarantine entry with its days left.
 
   Each entry ends in one of: **fix** (entry removed); **delete the test** (only when it pins a mutable contract, per the hand-off rules); or **extend once** by ≤ 14 days with the user's approval. A second extension is not allowed.

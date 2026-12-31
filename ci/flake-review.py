@@ -5,7 +5,7 @@
   python3 ci/flake-review.py --selftest
 
 Over the last 7 days: per-test failure rates from the `e2e-results.json` of every e2e-nightly.yml run on `main`
-(artifact `e2e-report`, ci/e2e-report.py), per-job failure rates of the ci.yml runs on `main`, the `flaky` issues opened,
+(artifact `e2e-report`, ci/e2e-report.py; `flake-hunt`'s seeds count), per-job failure rates of the ci.yml runs on `main`,
 and every quarantine entry (crates/zookeepr-testkit/QUARANTINE.toml) with its days left. Each entry ends in fix,
 delete the test, or one extension of at most 14 days with the user's approval (a second one is not allowed).
 """
@@ -61,7 +61,7 @@ def job_rates(runs_jobs: list[list[dict]]) -> list[tuple[str, int, int]]:
     return sorted(((j, f, n) for j, (f, n) in seen.items()), key=lambda r: (-r[1] / r[2], r[0]))
 
 
-def render(today: dt.date, nightlies: int, tests: list, ci_runs: int, jobs: list, issues: list, entries: list) -> str:
+def render(today: dt.date, nightlies: int, tests: list, ci_runs: int, jobs: list, entries: list) -> str:
     lines = [f"# Flake review, week ending {today}", "",
              f"{nightlies} e2e-nightly run(s) and {ci_runs} ci.yml run(s) on `main` in the last {DAYS} days.", ""]
     failing = [r for r in tests if r[1]]
@@ -77,8 +77,6 @@ def render(today: dt.date, nightlies: int, tests: list, ci_runs: int, jobs: list
         lines += [f"| {j} | {f} | {n} | {100 * f / n:.0f} % |" for j, f, n in jobs]
     else:
         lines.append("No finished run.")
-    lines += ["", "## `flaky` issues opened", ""]
-    lines += [f"- [#{i['number']}]({i['url']}) {i['title']} ({i['state'].lower()})" for i in issues] or ["None."]
     lines += ["", "## Quarantine", ""]
     if entries:
         lines += ["| Test | Issue | Expires | Days left | Decision |", "|---|---|---|---|---|"]
@@ -90,7 +88,7 @@ def render(today: dt.date, nightlies: int, tests: list, ci_runs: int, jobs: list
     return "\n".join(lines) + "\n"
 
 
-def collect(repo: str, since: dt.date, work: Path) -> tuple[list, list, list]:
+def collect(repo: str, since: dt.date, work: Path) -> tuple[list, list]:
     nightly = gh_api(f"repos/{repo}/actions/workflows/e2e-nightly.yml/runs?branch=main&status=completed"
                      f"&created=>={since}&per_page=100")["workflow_runs"]
     results = []
@@ -105,17 +103,15 @@ def collect(repo: str, since: dt.date, work: Path) -> tuple[list, list, list]:
     ci = gh_api(f"repos/{repo}/actions/workflows/ci.yml/runs?branch=main&status=completed&created=>={since}"
                 f"&per_page=100")["workflow_runs"]
     ci_jobs = [gh_api(f"repos/{repo}/actions/runs/{run['id']}/jobs?per_page=100")["jobs"] for run in ci]
-    issues = json.loads(gh("issue", "list", "-R", repo, "--label", "flaky", "--state", "all", "--search",
-                           f"created:>={since}", "--json", "number,title,url,state"))
-    return results, ci_jobs, issues
+    return results, ci_jobs
 
 
 def main_review(out_dir: str) -> int:
     repo = os.environ["GITHUB_REPOSITORY"]
     today = dt.date.today()
     with tempfile.TemporaryDirectory() as d:
-        results, ci_jobs, issues = collect(repo, today - dt.timedelta(days=DAYS), Path(d))
-    md = render(today, len(results), test_rates(results), len(ci_jobs), job_rates(ci_jobs), issues,
+        results, ci_jobs = collect(repo, today - dt.timedelta(days=DAYS), Path(d))
+    md = render(today, len(results), test_rates(results), len(ci_jobs), job_rates(ci_jobs),
                 quarantine.load(quarantine.ROOT))
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -139,7 +135,7 @@ def selftest() -> int:
         failures.append(f"job_rates: {job_rates(jobs)}")
     today = dt.date(2027, 1, 18)
     entry = {"test": "a::y", "issue": "https://github.com/o/r/issues/4", "expires": dt.date(2027, 1, 24)}
-    md = render(today, 2, test_rates(nights), 2, job_rates(jobs), [], [entry])
+    md = render(today, 2, test_rates(nights), 2, job_rates(jobs), [entry])
     for want in ("| `a::y` | 1 | 2 | 50 % |", "| e2e-linux (1) | 1 | 2 | 50 % |", "| 2027-01-24 | 6 |"):
         if want not in md:
             failures.append(f"render lacks {want!r}:\n{md}")

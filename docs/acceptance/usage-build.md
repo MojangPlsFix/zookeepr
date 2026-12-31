@@ -1031,14 +1031,14 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 - **Source:** Agent decisions 2026-12-21 (commit rules); docs/RULES.md `ac-id-duplicate`
 - **Milestone:** M5
 
-#### AC-BUILD-29 — Recurring CI failure classes open an issue
+#### AC-BUILD-29 — Recurring CI failure classes are flagged, and no workflow files issues
 - **Statement:**
-  - **Classes.** `ci/ci-failures.py` gives every failed job of the last N runs of a workflow its classes: by failed step name where it says what broke (`fmt` → `rustfmt`, `clippy` in a Windows job → `clippy-windows`, …), else from the job log (`test:<name>` from nextest `FAIL` lines or the panicking file, `missed-mutants`, `compile[-windows]`, the checkers' messages), skipping steps that only repeat other jobs. A class counts once per run, even across jobs and shards.
-  - **Recurring.** A class seen in 2 or more runs is flagged unless a row of `docs/RULES.md` names it (globs allowed) with an enforcer, or it has stopped: 15 green runs since its last failure. `infra:*` is never flagged. `just ci-failures [N]` prints the table.
-  - **Issues.** `ci-failures.yml` runs weekly and after a failed `ci.yml` push run on `main`, with top-level `permissions: {}` and a single job holding exactly `contents: read`, `actions: read` and `issues: write`. It opens an issue `recurring CI failure: <class>` per flagged class or updates its own open issue, linking to the job logs without repeating them. It closes its issue when the class stops or gets an enforcer, and leaves one closed by hand closed until the class fails again.
+  - **Classes.** `ci/ci-failures.py` gives every failed job of the last N runs of a workflow its classes: by failed step name where it says what broke (`fmt` → `rustfmt`, `clippy` in a Windows job → `clippy-windows`, …), else from the job log (`test:<name>` from nextest `FAIL` lines or the panicking file, `missed-mutants`, `compile[-windows]`, the checkers' messages), skipping steps that only repeat other jobs.
+  - **Recurring.** Failures of a class with no green run between them count as one time. A class that came 2 or more times is flagged unless a row of `docs/RULES.md` names it (globs allowed) with an enforcer, or it has stopped: 15 green runs since its last failure. `infra:*` is never flagged. `just ci-failures [N]` prints the table.
+  - **Issues.** The table links to the job logs and writes nothing on GitHub. `just ci-lint` fails on a workflow with `issues: write` or `write-all`.
 - **Verify:** integration (CI script, `ci-lint`)
-- **Test:** `ci/ci-failures.py --selftest` (run by `.github/workflows/ci.yml::test-policy/ci-failures selftest` and by `ci-failures.yml`); `justfile::ci-lint` (rule `ci-failures-shape`)
-- **Source:** Agent decisions 2026-12-21 (commit rules); docs/RULES.md
+- **Test:** `ci/ci-failures.py --selftest` (run by `.github/workflows/ci.yml::test-policy/ci-failures selftest`); `justfile::ci-lint` (rule `no-issues`)
+- **Source:** Agent decisions 2026-12-21 (commit rules); user 2026-12-31 (no issues); docs/RULES.md
 - **Milestone:** M5
 
 #### AC-BUILD-30 — Short release notes, one line per change

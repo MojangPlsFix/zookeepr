@@ -1,6 +1,6 @@
 # Weekly test review (ROADMAP M2.B1; testing/E2E.md §5.1, §5.6): `flake-review` builds flake-report.md from the last 7
-# days of e2e-nightly.yml runs and ci.yml runs on `main`, the `flaky` issues and the quarantine entries with their days
-# left (ci/flake-review.py), for the user's Monday review. `binary-size` and `binary-size-windows` build the programs as a
+# days of e2e-nightly.yml runs and ci.yml runs on `main` and the quarantine entries with their days left
+# (ci/flake-review.py), for the user's Monday review. `binary-size` and `binary-size-windows` build the programs as a
 # release does and hold them to their size budgets (ci/size-check.py, AC-BUD-16), so that growth shows before a release: a
 # pull request builds without fat LTO. `just ci-lint` guards this file's shape (rule `test-weekly-shape`,
 # ci/ci_lint_nightly.py).
@@ -37,7 +37,6 @@ jobs:
     permissions:
       contents: read
       actions: read
-      issues: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: flake-report.md
