@@ -236,7 +236,7 @@ mod tests {
         use zookeepr_proto::ids::TerminalId;
         use zookeepr_proto::model::{Creator, EnvPath, TermKind};
         let rec = |state: TermState| TerminalRec {
-            line_unfinished: None,
+            input_left: None,
             id: TerminalId::from_u32(1),
             worktree: EnvPath("/w".to_owned()),
             kind: TermKind::Shell,

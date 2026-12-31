@@ -640,11 +640,13 @@ impl Session {
     /// The program in front with its command line, read now: what a program typed into this shell runs as. `None` while
     /// the terminal's own program is in front, after it exited, or when the process cannot be read.
     pub fn front(&self, proc: &Path) -> Option<Foreground> {
-        if self.exit().is_some() {
-            return None;
-        }
-        let front = self.program.foreground(proc, &Processes::default()).ok()?;
-        (front.pid != self.pid()).then_some(front)
+        self.program_in_front(proc).filter(|front| front.pid != self.pid())
+    }
+
+    /// [`Session::front`], or the terminal's own program while that is in front.
+    pub fn program_in_front(&self, proc: &Path) -> Option<Foreground> {
+        let running = self.exit().is_none();
+        running.then(|| self.program.foreground(proc, &Processes::default()).ok())?
     }
 
     /// Starts killing the program: hangup now, `SIGKILL` after the grace unless it exits. Its attach streams close

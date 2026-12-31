@@ -57,7 +57,7 @@ impl World for Fake {
 
 fn rec(n: u32, kind: TermKind) -> TerminalRec {
     TerminalRec {
-        line_unfinished: None,
+        input_left: None,
         id: TerminalId::from_u32(n),
         worktree: EnvPath("/w".into()),
         kind,

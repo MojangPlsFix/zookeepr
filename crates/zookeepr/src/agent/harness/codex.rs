@@ -69,8 +69,10 @@ pub(super) const SPEC: Spec = Spec {
     statusline: false,
     shared_daemon: true,
     operand_commands: &[],
-    prompt_signs: &[],
-    shell_sign: Some('!'),
+    prompt_signs: &['!'],
+    shell_signs: &["!"],
+    // It drops these where it reads a paste; behind a blank `!` is text.
+    shell_skips: |c| c.is_control() && !matches!(c, '\t' | '\n' | '\r'),
     updates: Some(Updates {
         source: published,
         settings: None,

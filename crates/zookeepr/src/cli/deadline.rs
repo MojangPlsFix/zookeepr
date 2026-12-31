@@ -27,6 +27,9 @@ const UPDATE_EACH: Duration = Duration::from_secs(UPDATE_TIMEOUT.as_secs() + 30)
 /// their longest.
 const VERSIONS: Duration = Duration::from_secs(45);
 
+/// What a send takes at most behind that wait: its Enter waits for its text to be seen, and then what became of it.
+const SENT: Duration = Duration::from_secs(30);
+
 /// What may wait for the login shell, whose `PATH` has the git and is the terminals' (two runs of 10 s), and then for git:
 /// a project's repository is looked for and its worktrees are refreshed. A `<project>/<branch>` can need that too.
 const LOOKUP: Duration = Duration::from_secs(120);
@@ -36,7 +39,7 @@ const CLONE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 /// The CLI deadline of `call`. `worktree create`: fetch 10 s + add 600 s and margin; `worktree remove`: dirty check
 /// 30 s + terminal exit 10 s + remove 600 s + branch 10 s and margin; `core restart` 30 s; `agent wait`: its
-/// `--timeout` (at most the daemon's cap) + 5 s, as `terminal wait`; a send: the longest wait for the user's line + 10 s.
+/// `--timeout` (at most the daemon's cap) + 5 s, as `terminal wait`; a send: the longest wait for the user's line + 30 s.
 pub fn deadline_for(call: &Call) -> Duration {
     match call.method {
         "worktree.create" => Duration::from_secs(900),
@@ -49,7 +52,7 @@ pub fn deadline_for(call: &Call) -> Duration {
         PROJECT_CLONE => CLONE,
         "core.restart" => Duration::from_secs(30),
         // A message waits for the line the user is typing.
-        "terminal.send" | "terminal.send_key" | "agent.send" => Duration::from_secs(SEND_HOLD_S) + DEFAULT_DEADLINE,
+        "terminal.send" | "terminal.send_key" | "agent.send" => Duration::from_secs(SEND_HOLD_S) + SENT,
         "agent.wait" | "terminal.wait" => {
             let wait = call.params["timeout_s"].as_u64().unwrap_or(WAIT_TIMEOUT_S);
             Duration::from_secs(wait.min(WAIT_TIMEOUT_MAX_S) + 5)

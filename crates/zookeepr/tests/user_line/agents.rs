@@ -137,7 +137,9 @@ fn a_message_that_came_too_early_holds_no_other() {
     let recorded = Recording::parse(include_str!("../fixtures/composers/claude.json")).unwrap();
     let empty = String::from_utf8(recorded.empty()).unwrap().replace('\x1b', "\\e");
     for by_keys in [false, true] {
-        let script = format!("print starting\nwait ctl\nemit raw \"{empty}early\\e7\\e[1;1Hdrawn\\e8\"\nwait ctl\n");
+        let script = format!(
+            "emit raw \"\\e[?2004h\"\nprint starting\nwait ctl\nemit raw \"{empty}early\\e7\\e[1;1Hdrawn\\e8\"\nwait ctl\n"
+        );
         let (inst, t, _app, _) = agent("claude", &script, &recorded);
         shows(&inst, &t, "starting");
         let first = if by_keys {
@@ -266,6 +268,55 @@ fn a_question_behind_the_first_composer_gets_no_key() {
         assert_eq!(out["error"]["code"], "not_taken", "force {force}: {out}");
         let why = out["error"]["message"].as_str().unwrap();
         assert!(why.contains("may not have taken"), "{out}");
+    }
+}
+
+/// An agent that no spawn and no report names, typed into a shell or a terminal's own command, is known by its program: its
+/// first question gets no message by `terminal send` either. Keys do, which are what answers it.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_agent_that_only_its_program_names_is_guarded_too() {
+    let recorded = Recording::parse(include_str!("../fixtures/composers/codex.json")).unwrap();
+    let raw = |text: &str| text.replace('\x1b', "\\e").replace('"', "\\x22");
+    let empty = raw(&String::from_utf8(recorded.empty()).unwrap());
+    let questions: serde_json::Value = serde_json::from_str(include_str!("../fixtures/questions.json")).unwrap();
+    let question = raw(questions["Codex 0.180.0, 64 columns"]["screen"].as_str().unwrap());
+    let script = format!(
+        "emit raw \"\\e[2J{question}\"\nwait input \\r\nemit raw \"\\e[2J{empty}\"\nwait input MSG\nwait input \\r\nemit 7501 state=working app=codex\nprint GOT\nwait ctl\n"
+    );
+    let inst = Instance::builder()
+        .virtual_clock()
+        .bootstrap_env("ZOOKEEPR_LOG", "info,zookeepr::ipc::term_waits=debug")
+        .fake_harnesses(&["codex"])
+        .build();
+    inst.fake().plan("[default]\nscript = \"asks.zkfake\"\n");
+    inst.fake().script("asks.zkfake", &script);
+    inst.start_daemon_direct();
+    inst.project();
+    let typed = new_terminal(&inst);
+    at_prompt(&inst, &typed);
+    ok(&inst, &["terminal", "send", &typed, "codex"]);
+    let own = ok(&inst, &["terminal", "new", "--", "codex"]);
+    let own = own["id"].as_str().unwrap().to_owned();
+    for t in [typed, own] {
+        shows(&inst, &t, "Trust this folder");
+        for args in [
+            vec!["terminal", "send", &t, "MSG"],
+            vec!["terminal", "send", &t, "MSG", "--force"],
+        ] {
+            let refused = inst.cli().args(args).run().envelope.unwrap();
+            assert_eq!(refused["error"]["code"], "busy", "{refused}");
+        }
+        let shell = inst.cli().args(["terminal", "send", &t, "!touch x"]).run();
+        shell.assert_err("prompt_unencodable");
+        assert!(screen(&inst, &t).contains("Trust this folder"), "it still asks");
+        ok(&inst, &["terminal", "send-key", &t, "enter"]);
+        wait_for("its composer", PATIENCE, || {
+            (!screen(&inst, &t).contains("Trust this folder")).then_some(())
+        });
+        let sent = answer(&inst, &["terminal", "send", &t, "MSG"]);
+        assert_eq!(sent["ok"], true, "{sent}: {}", screen(&inst, &t));
+        shows(&inst, &t, "GOT");
     }
 }
 

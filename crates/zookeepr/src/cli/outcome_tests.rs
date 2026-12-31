@@ -198,6 +198,25 @@ fn deadline_hook_replaces_the_method_deadline() {
     }
 }
 
+/// A core that goes away over a message may have typed it: that is told, and of nothing else.
+#[test]
+fn a_send_without_an_answer_may_have_gone_in() {
+    let cut = |method, code| unanswered(method, ErrorBody::new(code, "gone"));
+    for method in ["terminal.send", "terminal.send_key", "agent.send"] {
+        for code in [ErrorCode::Unavailable, ErrorCode::Timeout] {
+            let told = cut(method, code);
+            assert_eq!(told.code, code);
+            assert!(
+                told.message.contains("may have gone in") && told.hint.is_some(),
+                "{told:?}"
+            );
+        }
+        assert_eq!(cut(method, ErrorCode::Busy), ErrorBody::new(ErrorCode::Busy, "gone"));
+    }
+    let list = cut("agent.list", ErrorCode::Unavailable);
+    assert_eq!(list, ErrorBody::new(ErrorCode::Unavailable, "gone"));
+}
+
 /// The request goes out only once a core answered `hello`, so a core that dies before answering never had it:
 /// only `hello` is sent again to its successor, and a core that answered is never replaced.
 #[test]

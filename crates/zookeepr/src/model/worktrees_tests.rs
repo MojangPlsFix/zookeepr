@@ -48,7 +48,7 @@ fn id(path: &str) -> String {
 
 fn term(n: u32, worktree: &str) -> TerminalRec {
     TerminalRec {
-        line_unfinished: None,
+        input_left: None,
         id: TermId::from_u32(n),
         worktree: EnvPath(worktree.to_owned()),
         kind: TermKind::Shell,

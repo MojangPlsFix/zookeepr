@@ -2,7 +2,7 @@
 //! and the harness folders a tab was started with ([`TerminalRec::folders`]; [`super::beside`]).
 
 use serde::{Deserialize, Serialize};
-use zookeepr_proto::model::{EnvPath, Style, TermId, TerminalRec, WorktreeMeta};
+use zookeepr_proto::model::{EnvPath, InputLeft, Style, TermId, TerminalRec, WorktreeMeta};
 use zookeepr_proto::statefile::StateFile;
 use zookeepr_proto::variables::Named;
 
@@ -39,6 +39,21 @@ struct OfTerminal {
     pinned: bool,
     #[serde(default, skip_serializing_if = "Named::is_empty")]
     folders: Named,
+    /// What the core that handed the terminal over knew of its agent ([`InputLeft`], but for the line, which `tabs.json` has).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    worked: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    composer: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    typed_for: bool,
+}
+
+/// What this file holds of the input a core left.
+fn agent(rec: &TerminalRec) -> InputLeft {
+    InputLeft {
+        unfinished: false,
+        ..rec.input_left.unwrap_or_default()
+    }
 }
 
 fn worktrees(ws: &Workspace) -> impl Iterator<Item = (&EnvPath, &Style)> {
@@ -47,7 +62,7 @@ fn worktrees(ws: &Workspace) -> impl Iterator<Item = (&EnvPath, &Style)> {
         .filter(|(_, style)| **style != Style::default())
 }
 
-fn terminals(ws: &Workspace) -> impl Iterator<Item = (&TermId, &Style, bool, Option<&Named>)> {
+fn terminals(ws: &Workspace) -> impl Iterator<Item = (&TermId, &Style, bool, Option<&Named>, InputLeft)> {
     let all = ws.terminals.iter().chain(ws.closed.iter().map(|note| &note.terminal));
     all.map(|rec: &TerminalRec| {
         (
@@ -55,9 +70,12 @@ fn terminals(ws: &Workspace) -> impl Iterator<Item = (&TermId, &Style, bool, Opt
             &rec.style,
             rec.pinned,
             rec.folders.as_ref().filter(|folders| !folders.is_empty()),
+            agent(rec),
         )
     })
-    .filter(|(_, style, pinned, folders)| *pinned || **style != Style::default() || folders.is_some())
+    .filter(|(_, style, pinned, folders, left)| {
+        *pinned || **style != Style::default() || folders.is_some() || *left != InputLeft::default()
+    })
 }
 
 /// Whether the file of `next` differs from that of `before`.
@@ -77,11 +95,14 @@ impl Marks {
                 })
                 .collect(),
             terminals: terminals(ws)
-                .map(|(id, style, pinned, folders)| OfTerminal {
+                .map(|(id, style, pinned, folders, left)| OfTerminal {
                     id: id.clone(),
                     style: style.clone(),
                     pinned,
                     folders: folders.cloned().unwrap_or_default(),
+                    worked: left.worked,
+                    composer: left.composer,
+                    typed_for: left.typed_for,
                 })
                 .collect(),
         }
@@ -112,6 +133,11 @@ impl Marks {
                 rec.style.clone_from(&held.style);
                 rec.pinned = held.pinned;
                 rec.folders = Some(held.folders.clone());
+                if let Some(left) = &mut rec.input_left {
+                    left.worked = held.worked;
+                    left.composer = held.composer;
+                    left.typed_for = held.typed_for;
+                }
             }
         }
     }

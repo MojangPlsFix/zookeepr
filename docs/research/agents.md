@@ -324,13 +324,20 @@ The variables that move where a program keeps its settings, its login or its con
 
 Each program was started with the prompt as its launch passes it, in a folder it trusts, against a made-up model.
 
-| Prompt | Claude Code 2.1.358, Codex 0.180.0, omp 19.9.0, Pi 1.12.0, OpenCode 2.7.0 | Copilot 1.0.129 |
+| Prompt | Claude Code 2.1.358, omp 19.9.0, Pi 1.12.0, OpenCode 2.7.0 | Codex 0.180.0, Copilot 1.0.129 |
 |---|---|---|
 | `!touch x` | text for the model | **runs `touch x`** without a question; not with a space or a second `!` before it |
-| `/exit`, `/help` | its own commands, where it has them | the same, `/allow-all` too |
+| `/exit`, `/help` | its own commands, where it has them | the same; Copilot `/allow-all` too |
 | `@file`, `#note`, `$x`, `&x` | text, or the file for the model; Pi attaches `@file` | text, or the file for the model |
 
-Typed into its composer (pasted, then Enter) `!touch x` runs at once in Claude Code, Codex, omp, Pi and Copilot; in OpenCode it is text (checked 2026-12-31).
+Typed into its composer (pasted, then Enter), in OpenCode all of it is text (checked 2026-12-31):
+
+| Harness | Runs at once | Behind |
+|---|---|---|
+| Claude Code | `!touch x` | nothing |
+| Codex | `!touch x` | control characters, which it drops (U+0001, U+0085); behind a blank it is text |
+| omp | `!touch x`, `!!…`; `$ …` and `$$ …` as Python, not `$x` | any blank, also U+00A0, U+3000, U+FEFF, U+2028 |
+| Pi, Copilot | `!touch x` | the same blanks |
 
 ### 3. Agent launch
 
