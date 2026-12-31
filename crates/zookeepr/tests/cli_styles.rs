@@ -12,7 +12,8 @@ fn ok(inst: &Instance, args: &[&str]) -> Value {
 
 /// An instance with the repository `app` and its worktree `fix`.
 fn repository() -> Instance {
-    let inst = Instance::builder().build();
+    // On Windows the instance's `PATH` has no git of its own.
+    let inst = Instance::builder().git_shim().build();
     inst.start_daemon_direct();
     let dir = inst.path("src/app");
     std::fs::create_dir_all(&dir).unwrap();

@@ -3165,6 +3165,10 @@ it does not know, at an unchanged version, and it refuses such a file.
   never released.
 - **From alpha 8 to alpha 7 with a zsh or fish that runs on and has a right prompt**: alpha 7 takes the mark before that
   prompt (`133;D;-133`) for the end of a command, so `terminal wait` there may report exit code -133. A new shell ends it.
+- **From alpha 8 to alpha 7, the app's own files** (seen on Windows 11, 2026-12-31): `ui.json` (version 11) and the kept
+  project lists under `envs/` (version 2) are newer than alpha 7 reads. It shows 4 errors, starts its window from the
+  defaults and saves no window state; projects, tabs, settings and the pinned tab are there again on alpha 8. The README
+  says so where it says how to pick a version.
 
 ## What a terminal shows back is no answer, and the wheel is no typing (agent, 2026-12-27)
 
