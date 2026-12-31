@@ -680,3 +680,38 @@ fn reader_panic_isolated() {
     assert!(running(healthy.pty().pid()));
     healthy.close();
 }
+
+/// `SigBlk` and `SigIgn` in the text of a `/proc/<pid>/status`.
+fn blocked_and_ignored(status: &str) -> [u64; 2] {
+    ["SigBlk:", "SigIgn:"].map(|name| {
+        let mask = status.lines().find_map(|line| line.trim().strip_prefix(name));
+        u64::from_str_radix(mask.unwrap_or_else(|| panic!("no {name} in {status}")).trim(), 16).unwrap()
+    })
+}
+
+/// AC-PTY-40: a program gets every signal, whatever the process that starts it ignores.
+#[test]
+fn a_program_ignores_no_signal_that_we_do() {
+    const AGAIN: &str = "ZK_TEST_IGNORES_SIGNALS";
+    if std::env::var_os(AGAIN).is_none() {
+        // Again in a process that was started with them ignored, as by `nohup`.
+        let ignore =
+            "trap '' HUP INT QUIT TERM TSTP TTIN TTOU; exec \"$0\" --exact a_program_ignores_no_signal_that_we_do";
+        let out = std::process::Command::new("sh")
+            .args(["-c", ignore])
+            .arg(std::env::current_exe().unwrap())
+            .env(AGAIN, "1")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+        // not-a-skip: the re-executed child ran the rest
+        return;
+    }
+    let ours = fs::read_to_string("/proc/self/status").unwrap();
+    let interrupt = 1 << (Signal::INT.as_raw() - 1);
+    assert_ne!(blocked_and_ignored(&ours)[1] & interrupt, 0, "{ours}");
+    let temp = Temp::new();
+    let term = Term::start(&temp.spec(&["cat", "/proc/self/status"]));
+    assert_eq!(term.wait_exit(PATIENCE).code, Some(0));
+    assert_eq!(blocked_and_ignored(&term.output.text()), [0, 0]);
+}

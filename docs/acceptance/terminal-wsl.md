@@ -305,6 +305,13 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 - **Source:** ROADMAP "Typing into a restored Windows tab before its prompt"
 - **Milestone:** M5
 
+#### AC-PTY-40 · A program gets every signal, whatever the core's caller ignores
+- **Statement:** A core started by a caller that ignores signals (`nohup`, a script's `&`, the autostart of a window manager) starts, and runs its programs with `HUP`, `INT`, `QUIT`, `TERM`, `TSTP`, `TTIN`, `TTOU`, `CHLD` and `PIPE` at their default and none blocked: `Ctrl+C` ends a program, and one ends with its closed tab. So do the programs the core runs itself. A program that ignores a signal by its own choice goes on doing so.
+- **Verify:** unit; integration
+- **Test:** `crates/zookeepr/tests/pty_unix.rs::a_program_ignores_no_signal_that_we_do`, `crates/zookeepr/tests/ignored_signals.rs`
+- **Source:** DECISIONS "Ignored signals stop at the core"
+- **Milestone:** M5
+
 ---
 
 ## VT

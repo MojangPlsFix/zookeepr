@@ -16,6 +16,7 @@ fn exit(code: i32) -> ExitCode {
 }
 
 fn main() -> ExitCode {
+    zookeepr::ipc::sys_keep_exit_codes();
     let args: Vec<OsString> = std::env::args_os().collect();
     // Before all else: started by `ssh` to ask the user, its one argument is a question and never a command.
     if let Some(code) = zookeepr::ssh_ask::sys::asked(&args) {

@@ -36,7 +36,7 @@ mod unix;
 #[cfg(unix)]
 pub use os::{foreground_of, sys_pid_start, sys_process, sys_process_command, sys_process_cwd, sys_resume_user};
 #[cfg(unix)]
-pub use unix::{Kill, Pty, hostname, sys_new_session};
+pub use unix::{Kill, Pty, hostname, sys_default_signals, sys_new_session};
 pub mod win_plan;
 #[cfg(windows)]
 mod windows;

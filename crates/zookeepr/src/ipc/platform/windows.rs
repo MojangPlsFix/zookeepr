@@ -283,6 +283,9 @@ fn in_job(process: HANDLE) -> io::Result<bool> {
     Ok(result != 0)
 }
 
+/// Windows keeps the exit code of every child.
+pub fn sys_keep_exit_codes() {}
+
 /// The limit flags of this process's immediate job; `None` when it is in no job or they cannot be read.
 pub fn sys_job_limits() -> Option<u32> {
     if !in_job(current_process()).ok()? {

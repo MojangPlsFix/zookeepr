@@ -94,7 +94,7 @@ pub fn sys_on_terminate(on_term: impl Fn() + Send + 'static) -> io::Result<()> {
 /// Starts the daemon without a service manager (AC-CORE-27): fork, fork again and let the middle process exit, then
 /// `setsid` in the grandchild, so the daemon leads its own session (sid = pid), is not the launcher's child and
 /// no SIGHUP of the caller's terminal or process group reaches it. Only `cmd.env` is its environment; fd 0 is
-/// `/dev/null`, fds 1 and 2 append to the log. An `exec` failure of the grandchild is still reported: std's
+/// `/dev/null`, fds 1 and 2 append to the log. A signal its caller ignores is not ignored there. An `exec` failure of the grandchild is still reported: std's
 /// close-on-exec error pipe is inherited through the second fork.
 pub fn sys_spawn_daemon(cmd: &DaemonCommand) -> Result<(), SpawnError> {
     use std::os::unix::process::CommandExt;
@@ -109,7 +109,7 @@ pub fn sys_spawn_daemon(cmd: &DaemonCommand) -> Result<(), SpawnError> {
         .stdout(log.try_clone()?)
         .stderr(log);
     // SAFETY: the closure runs in the single-threaded forked child and calls only async-signal-safe functions:
-    // `fork`, `_exit` and `setsid`. It touches no memory shared with the parent and allocates nothing.
+    // `fork`, `_exit`, `setsid` and `signal` (`sys_default_signals`). It touches no memory shared with the parent and allocates nothing.
     unsafe {
         command.pre_exec(|| {
             match libc::fork() {
@@ -120,7 +120,7 @@ pub fn sys_spawn_daemon(cmd: &DaemonCommand) -> Result<(), SpawnError> {
             if libc::setsid() == -1 {
                 return Err(io::Error::last_os_error());
             }
-            Ok(())
+            crate::pty::sys_default_signals()
         });
     }
     let mut middle = command.spawn()?;
@@ -135,6 +135,15 @@ pub const SERVE_ARGS: &[&str] = &["core", "serve"];
 /// Only Windows needs a program for the middle process: [`sys_spawn_daemon`] forks it here.
 pub fn sys_detach(_args: &[std::ffi::OsString]) -> io::Result<()> {
     Err(io::ErrorKind::Unsupported.into())
+}
+
+/// Lets this process wait for its children: a caller that ignores `SIGCHLD` hands that on, and the system then drops their exit
+/// codes.
+pub fn sys_keep_exit_codes() {
+    // SAFETY: `signal` with `SIG_DFL` installs no handler and takes numbers alone. It cannot fail for `SIGCHLD`.
+    unsafe {
+        libc::signal(libc::SIGCHLD, libc::SIG_DFL);
+    }
 }
 
 /// Unix has no job objects.
