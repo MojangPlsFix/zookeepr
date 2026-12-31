@@ -181,6 +181,8 @@ fn the_first_questions_of_the_real_programs_are_seen() {
         "\u{276f} hello\r\nthe center of the description",
         "\u{276f} 1. first\r\nand 2. second",
         "press entering to",
+        // The user's own text behind the mark says no keys.
+        "\u{276f} press enter to continue",
     ] {
         assert!(!asks(&shown(screen, &64.into(), &24.into())), "{screen}");
     }
