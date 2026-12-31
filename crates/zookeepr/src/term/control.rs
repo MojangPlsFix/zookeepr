@@ -25,8 +25,9 @@ pub const ENTER: &[u8] = b"\r";
 /// `terminal.send` to an agent displaying `blocked` is refused unless `force`: its prompt is the user's to answer.
 pub fn send_refusal(shown: Option<Shown>, force: bool) -> Option<ErrorBody> {
     (shown == Some(Shown::Blocked) && !force).then(|| {
-        ErrorBody::new(ErrorCode::TargetBlocked, "the agent is waiting for the user's answer")
-            .with_hint("pass --force to type into it anyway")
+        ErrorBody::new(ErrorCode::TargetBlocked, "the agent is waiting for the user's answer").with_hint(
+            "nothing was sent: only the user answers this; tell him, then wait for the agent with `agent wait`",
+        )
     })
 }
 
@@ -131,7 +132,7 @@ pub fn runs_refusal() -> ErrorBody {
         ErrorCode::PromptUnencodable,
         "the agent would run this in a shell without asking anyone, not read it as a message",
     )
-    .with_hint("nothing was sent: put a word in front of it, or pass --force to have it run")
+    .with_hint("nothing was sent: put a word in front of it")
 }
 
 /// A message that was typed into an agent's input and still stands there.
@@ -279,7 +280,12 @@ mod tests {
     fn send_refuses_only_a_blocked_agent_without_force() {
         let refused = send_refusal(Some(Shown::Blocked), false).expect("refused");
         assert_eq!(refused.code, ErrorCode::TargetBlocked);
-        assert!(refused.hint.is_some_and(|h| h.contains("--force")));
+        // An agent does what a hint says: this one would have it answer for the user.
+        assert!(
+            refused
+                .hint
+                .is_some_and(|h| h.contains("only the user") && !h.contains("--force"))
+        );
         assert_eq!(send_refusal(Some(Shown::Blocked), true), None);
         for other in [Some(Shown::Working), Some(Shown::Done), Some(Shown::Idle), None] {
             assert_eq!(send_refusal(other, false), None, "{other:?}");
