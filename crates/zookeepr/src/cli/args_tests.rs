@@ -613,3 +613,17 @@ fn every_command_that_a_message_names_exists() {
     }
     assert!(named > 20, "{named}");
 }
+
+/// The two forms that the usage error names for a text that begins with `-`.
+#[test]
+fn a_text_with_a_dash_is_taken_in_the_forms_that_are_told() {
+    for args in [
+        ["agent", "spawn", "claude", "--prompt=- a"].as_slice(),
+        &["terminal", "new", "--title=- a"],
+        &["agent", "send", "t_00000001", "--", "- a"],
+        &["agent", "send", "t_00000001", "--", "--force me"],
+    ] {
+        let parsed = Cli::try_parse_from(std::iter::once("zookeepr").chain(args.iter().copied()));
+        assert!(parsed.is_ok(), "{args:?}");
+    }
+}
