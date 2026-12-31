@@ -914,8 +914,8 @@ ac-ids:
 ac-next area:
     {{ python }} ci/ac-ids-check.py --next {{ area }}
 
-# Failure classes of the last `runs` ci.yml runs against docs/RULES.md (ci/ci-failures.py): flags a class seen on two
-# or more runs that no rule enforces. Needs `gh` signed in; does not write locally.
+# Failure classes of the last `runs` ci.yml runs against docs/RULES.md (ci/ci-failures.py): flags a class that came back
+# after a green run and that no rule enforces. Needs `gh` signed in; writes nothing.
 [group('check')]
 ci-failures runs="100" *args:
     {{ python }} ci/ci-failures.py --runs {{ runs }} {{ args }}

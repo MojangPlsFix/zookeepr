@@ -3,7 +3,7 @@ name: zk-rules
 description: >-
   Turn a recurring mistake into something that stops it, and decide where guidance belongs: a check, AGENTS.md, a skill
   or a doc. Use when the same mistake or CI failure class happens twice, when the user corrects something already
-  discussed, for a "recurring CI failure" issue, or before editing AGENTS.md, docs/RULES.md or a skill.
+  discussed, when `just ci-failures` flags a class, or before editing AGENTS.md, docs/RULES.md or a skill.
 ---
 
 # Write a rule that holds
@@ -12,8 +12,9 @@ Prose gets forgotten and costs context in every session. Prefer something that f
 
 ## 1. Confirm it recurs
 
-`just ci-failures` groups the failures of recent CI runs by class; two or more separate runs, or a second correction
-from the user, is a recurrence. Fix a one-off without adding a rule. Read the class's row in `docs/RULES.md` first: if an
+`just ci-failures` groups the failures of recent CI runs by class and flags what came back after a green run. That, or a
+second correction from the user, is a recurrence. No workflow reports it by itself: the `zk-release` skill has it run
+before each release. Fix a one-off without adding a rule. Read the class's row in `docs/RULES.md` first: if an
 enforcer exists, find out why it missed this case and extend it.
 
 ## 2. Pick the highest level that works
