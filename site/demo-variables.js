@@ -8,7 +8,6 @@ Demo.variables = (M) => {
   const [forWhom, forAll, forOne] = Demo.words.variables_for;
   const [everywhere, ofProject, ofWorktree] = Demo.words.variables_places;
   const [addOne, editOne] = Demo.words.modal_own;
-  const SECRET = /KEY|TOKEN|SECRET|PASS|PWD|CREDENTIAL|AUTH|COOKIE/i;
   S.values = {
     all: { EDITOR: "nvim", GITHUB_TOKEN: "made-up", LOG_LEVEL: "info" },
     "project:zookeepr": { API_URL: "http://localhost:8080", LOG_LEVEL: "debug", PORT: "3000" },
@@ -39,7 +38,7 @@ Demo.variables = (M) => {
   };
   const edit = (name) => {
     const it = rows().find((r) => r.name === name);
-    S.edit = { of: "variable", id: name, name: name || "", value: it?.value || "", far: it?.from || null, covered: SECRET.test(name || ""), wrong: null };
+    S.edit = { of: "variable", id: name, name: name || "", value: it?.value || "", far: it?.from || null, wrong: null };
   };
   const remove = (name) => {
     const at = rows().findIndex((r) => r.name === name);
@@ -66,10 +65,9 @@ Demo.variables = (M) => {
       S.menu = { ...at, kind: "small", name, rows: [{ id: "edit", label: "Edit…", does: () => edit(name) }, ...(far ? [] : [{ id: "remove", label: "Remove", does: () => remove(name) }])] };
     }),
     valued: did((value) => (S.edit.value = value)),
-    uncover: did(() => Object.assign(S.edit, { covered: false, opened: S.edit.value })),
     saveVariable: did(() => {
       const e = S.edit;
-      if (e.far) return void Object.assign(e, { id: null, far: null, covered: false, opened: e.value });
+      if (e.far) return void Object.assign(e, { id: null, far: null, opened: e.value });
       const name = e.name.trim();
       if (!/^[A-Za-z_]\w*$/.test(name)) return void (e.wrong = "Type a name.");
       if (name !== e.id && name in own()) return void (e.wrong = `${name} is here already.`);
@@ -95,8 +93,8 @@ Demo.variables = (M) => {
       x.stopPropagation();
       A.saveVariable();
     };
-    const value = e.far || e.covered
-      ? h("button.vi.vbig", { key: "covered", type: "button", "aria-label": say("variables_value"), onclick: e.far ? null : A.uncover, onfocus: e.far ? null : A.uncover }, SECRET.test(e.name) || e.covered ? say("variables_hidden") : e.value)
+    const value = e.far
+      ? h(".vi.vbig.mut", { key: "read" }, e.value)
       : h("textarea.vi.vbig", { key: "value", "aria-label": say("variables_value"), [e.opened === undefined ? "data-value" : "data-focus"]: e.opened ?? e.value, spellcheck: "false", oninput: (x) => A.valued(x.target.value), onkeydown: keys });
     return h(".dialog.edit", { key: "edit", grow: "f", role: "dialog", "aria-label": title }, h("b", title),
       h(".vsmall", say("variables_name")),
@@ -112,12 +110,11 @@ Demo.variables = (M) => {
     const { h, icon, press, named } = Demo.draw;
     const { at, name, text } = S.vars;
     const all = rows();
-    const found = all.filter((r) => `${r.name} ${SECRET.test(r.name) ? "" : r.value}`.toLowerCase().includes(text.trim().toLowerCase()));
-    const shown = (r) => (SECRET.test(r.name) && r.value ? say("variables_hidden") : r.value);
+    const found = all.filter((r) => `${r.name} ${r.value}`.toLowerCase().includes(text.trim().toLowerCase()));
     return h(".vars", { key: "vars", role: "region", "aria-label": say("variables_title") },
       h(".vh1", h("b", say("variables_title")), h("span.push", ""), named("close", press("x", "Close", A.unvars, icon("close")))),
       h(".vline", { key: "for" }, h("span", forWhom, h("span.vsmall", at === "all" ? forAll : forOne)), h("span.push", ""), named("at", press("btn.vat", `${say("variables_title")}: ${label(at)}`, (e) => A.place(Demo.under(e.currentTarget)), h("span.name", label(at)), icon("chevron-down")), { "aria-haspopup": "menu" })),
       h(".vline", { key: "bar" }, icon("search", "muted"), h("input.vq", { key: "q", placeholder: say("variables_find"), "aria-label": say("variables_find"), "data-value": text, oninput: (e) => A.seekVariable(e.target.value) }), h("span.mut", `${found.length} variable${found.length === 1 ? "" : "s"}`), named("add", press("btn", say("variables_add"), () => A.editVariable(null), say("variables_add")))),
-      h(".list.vl", { key: `l-${at}`, role: "group", "aria-label": say("variables_title") }, found.map((r) => named(r.name, press(`vr${r.name === name ? ".sel" : ""}${r.from ? ".far" : ""}`, `${r.name}, ${shown(r)}${r.from ? `, ${r.from}` : ""}`, () => A.variable(r.name), h("span.vn", r.name), h("span.vv", shown(r)), r.from && h("span.vsmall", r.from)), { ondblclick: () => A.editVariable(r.name), onkeydown: (e) => void (e.key === "Enter" && (e.preventDefault(), e.stopPropagation(), A.editVariable(r.name))), oncontextmenu: (e) => void (e.preventDefault(), e.stopPropagation(), A.menuVariable(Demo.under(e.currentTarget), r.name)) }))));
+      h(".list.vl", { key: `l-${at}`, role: "group", "aria-label": say("variables_title") }, found.map((r) => named(r.name, press(`vr${r.name === name ? ".sel" : ""}${r.from ? ".far" : ""}`, `${r.name}, ${r.value}${r.from ? `, ${r.from}` : ""}`, () => A.variable(r.name), h("span.vn", r.name), h("span.vv", r.value), r.from && h("span.vsmall", r.from)), { ondblclick: () => A.editVariable(r.name), onkeydown: (e) => void (e.key === "Enter" && (e.preventDefault(), e.stopPropagation(), A.editVariable(r.name))), oncontextmenu: (e) => void (e.preventDefault(), e.stopPropagation(), A.menuVariable(Demo.under(e.currentTarget), r.name)) }))));
   };
 };

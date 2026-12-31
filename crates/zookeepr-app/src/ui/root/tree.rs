@@ -26,9 +26,7 @@ impl RootView {
         self.projects.update(cx, |view, cx| {
             view.refresh(conn.projects(), &conn.listed_worktrees(), cx);
             view.set_stale(stale, cx);
-            if let Some(worktree) = remembered {
-                view.select(worktree, cx);
-            }
+            view.restore(&conn.spec.id, remembered, cx);
         });
         self.variable_places_changed(cx);
     }

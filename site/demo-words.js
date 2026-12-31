@@ -127,7 +127,6 @@ Demo.words = {
   ],
   "variables_find": "Find a variable",
   "variables_add": "Add",
-  "variables_hidden": "hidden",
   "variables_name": "Name",
   "variables_value": "Value",
   "variables_named": "For {place}",

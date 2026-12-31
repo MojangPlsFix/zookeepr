@@ -125,7 +125,6 @@ impl Spot {
             .map(|entry| Line {
                 name: entry.name.to_owned(),
                 value: entry.value.clone(),
-                hidden: is_private(entry.name),
                 whose: (entry.scope != own).then(|| self.whose(entry.scope)),
                 style: None,
             })
@@ -168,14 +167,6 @@ pub fn row(spots: &[Spot], at: &str) -> Row {
     }
 }
 
-/// Whether the name says that its value is not for everyone's eyes.
-pub fn is_private(name: &str) -> bool {
-    let name = name.to_ascii_uppercase();
-    ["KEY", "TOKEN", "SECRET", "PASS", "PWD", "CREDENTIAL", "AUTH", "COOKIE"]
-        .iter()
-        .any(|part| name.contains(part))
-}
-
 #[cfg(test)]
 mod tests {
     use zookeepr_proto::variables::Secret;
@@ -210,16 +201,16 @@ mod tests {
         let said = |spot: &Spot| -> Vec<String> {
             let lines = spot.data(&variables, false).lines.into_iter();
             lines
-                .map(|line| format!("{} {} {}", line.name, line.hidden, line.whose.unwrap_or_default()))
+                .map(|line| format!("{} {}", line.name, line.whose.unwrap_or_default()))
                 .collect()
         };
         assert_eq!(
             said(&spot),
             [
-                "API_TOKEN true all terminals",
-                "editor false all terminals",
-                "PORT false project shop",
-                "Zed false ",
+                "API_TOKEN all terminals",
+                "editor all terminals",
+                "PORT project shop",
+                "Zed ",
             ]
         );
         assert_eq!(spot.label(), "Worktree shop › login");
@@ -227,11 +218,7 @@ mod tests {
         spot.place.worktree = None;
         assert_eq!(
             said(&spot),
-            [
-                "API_TOKEN true all terminals",
-                "editor false all terminals",
-                "PORT false "
-            ]
+            ["API_TOKEN all terminals", "editor all terminals", "PORT "]
         );
         assert_eq!(
             (spot.label().as_str(), spot.table(&Config::default()).as_str()),

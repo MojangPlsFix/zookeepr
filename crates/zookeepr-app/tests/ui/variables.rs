@@ -44,7 +44,7 @@ fn ac_pal_29_a_variable_is_set_for_a_project_and_new_terminals_have_it() {
     assert!(shown(&mut app).0.starts_with("Worktree "), "the current one");
     let dump = app.driver.text_dump();
     assert!(dump.has("GREETING") && dump.has("hello") && dump.has("all terminals"));
-    assert!(dump.has("MY_TOKEN") && dump.has("hidden") && !dump.has("hunter2"));
+    assert!(dump.has("MY_TOKEN") && dump.has("hunter2"));
 
     app.driver
         .click("settings.control:variables")

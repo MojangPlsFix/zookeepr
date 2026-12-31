@@ -281,7 +281,7 @@ noscript strong { color: var(--fg-strong); font-weight: 500; }
 .vi { width: 100%; padding: 4px 8px; border: 1px solid var(--line-strong); border-radius: var(--radius-max); }
 .vi:focus { border-color: var(--fg-strong); outline: none; }
 .vbig { height: 110px; margin: 4px 0; resize: none; background: none; color: inherit; font: inherit; line-height: 20px; text-align: left; display: block; overflow-y: auto; overflow-wrap: anywhere; }
-.frame button.vbig { height: 110px; padding: 4px 8px 80px; border: 1px solid var(--line-strong); color: var(--muted); }
+.vbig.mut { color: var(--muted); }
 .against { flex: none; display: flex; align-items: center; gap: 16px; padding: 10px 12px 4px; }
 .against .on { height: 24px; padding: 0 8px; display: flex; align-items: center; background: var(--fill-selected); color: var(--fg-strong); border-radius: var(--radius-max); }
 .against .off { display: flex; align-items: center; gap: 4px; }

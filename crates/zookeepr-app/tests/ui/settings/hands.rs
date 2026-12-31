@@ -1,5 +1,5 @@
 //! Hands on the lists of the settings (AC-CONFIG-27): keys that are held, double clicks, and parts that go while the keyboard is
-//! on them. Secrets in every single frame are in `walk.rs`.
+//! on them.
 
 use zookeepr_app::vm::settings::sheet::Kind;
 
