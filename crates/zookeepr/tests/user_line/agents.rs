@@ -377,12 +377,25 @@ fn a_text_that_begins_with_a_dash_is_explained() {
         (vec!["agent", "send", "t_00000001", "--force", "- a"], behind),
         (vec!["agent", "spawn", "claude", "--prompt", "- a"], "--prompt=\"- a\""),
         (vec!["terminal", "new", "--title", "- a"], "--title=\"- a\""),
+        (vec!["terminal", "new", "--title", "-5"], "--title=\"- a\""),
+        (vec!["agent", "spawn", "claude", "--prompt", "-v"], "--prompt=\"- a\""),
     ] {
         let refused = inst.cli().args(args.clone()).run().envelope.unwrap();
         assert_eq!(refused["error"]["code"], "bad_request", "{args:?}: {refused}");
         let told = refused["error"]["hint"].as_str().unwrap_or_default();
         assert!(told.contains(hint), "{args:?}: {refused}");
     }
+    let mistyped = inst
+        .cli()
+        .args(["worktree", "new", "--branch", "- x"])
+        .run()
+        .envelope
+        .unwrap();
+    assert!(
+        mistyped["error"]["message"].as_str().unwrap().contains("'new'"),
+        "{mistyped}"
+    );
+    assert_eq!(mistyped["error"]["hint"], serde_json::Value::Null, "{mistyped}");
     // What is told works: no core runs that could take it.
     let taken = inst
         .cli()
