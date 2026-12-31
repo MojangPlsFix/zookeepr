@@ -159,10 +159,13 @@ fn ac_config_27_a_place_shows_the_wider_ones_and_whose_they_are() {
             is(&mut d, "PORT", "12");
             d.click("variables.act");
             let text = config.text();
-            let place = "src/zookeepr\"]\nPORT = \"12\"\n";
+            // The place is a path of this platform, so only its ends are the same everywhere.
+            let (before, added) = text
+                .rsplit_once("\n[project_variables.")
+                .expect("a section of the project");
             assert!(
-                text.contains("\n[project_variables.\"wsl:Ubuntu:/") && text.ends_with(place),
-                "{text}"
+                added.contains("wsl:Ubuntu:") && added.contains("zookeepr") && added.ends_with("]\nPORT = \"12\"\n"),
+                "{before}\n{added}"
             );
             assert_eq!(focus(&mut d), "variables.value");
             d.type_text("3").click("variables.find");
