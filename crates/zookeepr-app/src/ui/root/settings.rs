@@ -68,6 +68,7 @@ impl RootView {
             return;
         }
         self.look_for_editor(cx);
+        self.settle_variables(cx);
         let Some(page) = self.build_settings(cx) else { return };
         let invoker = self.chrome_focus(window, cx);
         let last = self.settings_category;

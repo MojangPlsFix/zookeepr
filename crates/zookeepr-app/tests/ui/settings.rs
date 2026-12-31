@@ -8,6 +8,7 @@ mod shown;
 mod sounds;
 mod variables;
 mod version;
+mod walk;
 
 use zookeepr_app::ui::root::RootView;
 use zookeepr_app::vm::config::TEMPLATE;

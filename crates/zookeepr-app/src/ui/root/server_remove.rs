@@ -98,9 +98,11 @@ impl RootView {
             .detach();
         };
         if asking {
-            let cancelled = move |this: &mut Self, cx: &mut Context<Self>| {
+            let cancelled = move |this: &mut Self, why: End, cx: &mut Context<Self>| {
                 cancelled.cancel();
-                this.removal_left(&key, cx);
+                // He gave up himself, or nothing can ask him.
+                let why = if why == End::SignIn { End::Lost } else { why };
+                this.removal_left(&key, why, cx);
             };
             self.with_questions(env, launch, cancelled, run, cx);
         } else {
@@ -110,10 +112,10 @@ impl RootView {
     }
 
     /// Nothing can ask for the server `key` any more: a removal that waited for that never begins.
-    pub(super) fn removal_left(&mut self, key: &ServerKey, cx: &mut Context<Self>) {
+    pub(super) fn removal_left(&mut self, key: &ServerKey, why: End, cx: &mut Context<Self>) {
         let removal = self.servers.removal.as_ref();
         if let Some((server, _)) = removal.filter(|(server, removal)| server.key == *key && !removal.begun()) {
-            self.uninstalled(&server.clone(), Err(ssh_remove::Kept::NoLink(End::Lost)), cx);
+            self.uninstalled(&server.clone(), Err(ssh_remove::Kept::NoLink(why)), cx);
         }
     }
 

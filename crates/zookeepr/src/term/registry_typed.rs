@@ -201,6 +201,9 @@ impl Terminals {
             false => Place::default(),
         };
         let home = self.facts.home.to_string_lossy();
+        for name in variables.left_out(&place, &home, cfg!(windows)) {
+            tracing::warn!(terminal = %id, name, "a variable is too long for this system; the terminal starts without it");
+        }
         let folders = spawn::set_variables(&mut base, variables, &place, kept, (&home, Os::HOST));
         let mut env = spawn::env(
             base,

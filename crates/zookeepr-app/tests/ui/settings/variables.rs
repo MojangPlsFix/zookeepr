@@ -45,7 +45,12 @@ fn copy(d: &mut Driver, text: &str) {
 }
 
 fn told(d: &mut Driver) -> String {
-    sheet(d, |sheet| sheet.told().map(|told| told.text.clone())).unwrap_or_default()
+    sheet(d, |sheet| sheet.told().map(|told| told.text)).unwrap_or_default()
+}
+
+/// The text of the file with the paths of Windows as those of Linux.
+fn plain(text: &str) -> String {
+    text.replace('\\', "/").replace("']", "\"]").replace(".'wsl", ".\"wsl")
 }
 
 fn choose_place(d: &mut Driver, at: usize) {
@@ -245,12 +250,12 @@ fn ac_config_27_a_paste_brings_many_and_says_what_it_left_out() {
                 "# web\r\nexport PORT=2\r\nURL=\"http://a\" # said\r\n\r\nsecret words\r\nNAME='a b'\r\n",
             );
             d.click("variables.paste");
-            let after = "[variables]\nPORT = \"2\"\nNAME = \"a b\"\nURL = \"http://a\"\n";
+            let after = "[variables]\nPORT = \"2\"\nURL = \"http://a\"\nNAME = \"a b\"\n";
             assert_eq!(config.text(), after);
             assert_eq!(told(&mut d), "2 added, 1 replaced. Left out: line 5.");
             assert!(!d.text_dump().has("secret words"));
             d.click("variables.undo");
-            assert_eq!((config.text(), told(&mut d)), (before, String::new()));
+            assert_eq!((config.text(), told(&mut d)), (before, "Taken back.".to_owned()));
             d.click("variables.row:PORT").keys("ctrl-v");
             assert_eq!(config.text(), after);
             // In a field it is its text.
@@ -259,7 +264,7 @@ fn ac_config_27_a_paste_brings_many_and_says_what_it_left_out() {
             assert!(config.text().contains("PORT = \"7\""));
             copy(&mut d, " ");
             d.click("variables.paste");
-            assert_eq!(told(&mut d), "There is no text to paste.");
+            assert!(told(&mut d).starts_with("There is no text to paste. Before that: "));
         },
     );
 }
@@ -451,6 +456,82 @@ fn ac_config_27_a_refused_value_is_said_at_its_field() {
             assert!(file(&mut d).text().contains("A = \"10\""));
             d.click("variables.name").keys("ctrl-a").type_text("B").keys("enter");
             assert_eq!(wrong(&mut d), Some((Field::Name, "B is here already.".to_owned())));
+        },
+    );
+}
+
+/// Round 6: what a key or a press leads to is not changed by what the same one goes on to, and the caret is never in
+/// the field of another variable than the one it was put into.
+#[test]
+fn ac_config_27_the_caret_leaves_with_its_variable() {
+    case(
+        "ac_config_27_the_caret_leaves_with_its_variable",
+        Some("AC-CONFIG-27"),
+        "s-rail-settings",
+        "interact, probe",
+        || {
+            let mut d = over("[variables]\nA = \"1\"\nB = \"2\"\nC = \"3\"\n");
+            let config = file(&mut d);
+            let before = config.text();
+            // Escape on a new one goes back to the list.
+            d.click("variables.add").type_text("FOO").keys("escape");
+            assert_eq!(focus(&mut d), "variables.list");
+            d.type_text("BAR").keys("enter escape");
+            assert_eq!(config.text(), before);
+            // `Remove` pressed on an empty new one takes away that one alone.
+            d.click("variables.add").click("variables.act");
+            assert_eq!(config.text(), before);
+            // One that somebody takes out while he types goes with what he typed so far.
+            d.click("variables.row:A").click("variables.value");
+            edit(&mut d, "[variables]\nB = \"2\"\nC = \"3\"\n");
+            d.type_text("rest");
+            d.keys("tab");
+            assert_eq!(config.text(), "[variables]\nB = \"2\"\nC = \"3\"\n");
+            // A held Delete is one press, and one `Undo` brings that one back.
+            d.click("variables.row:B").keys("delete");
+            for _ in 0..3 {
+                super::walk::held_key(&mut d, "delete");
+            }
+            assert_eq!(config.text(), "[variables]\nC = \"3\"\n");
+            d.click("variables.undo");
+            assert!(config.text().contains("B = \"2\""));
+        },
+    );
+}
+
+/// Round 6: another environment, with the page of a place that is not there, and with something typed.
+#[test]
+fn ac_config_27_another_environment_changes_nothing_by_itself() {
+    case(
+        "ac_config_27_another_environment_changes_nothing_by_itself",
+        Some("AC-CONFIG-27"),
+        "s-rail-settings",
+        "interact, probe",
+        || {
+            let mut d = over("[variables]\nPORT = \"1\"\nTAB = \"a\\tb\"\n");
+            let config = file(&mut d);
+            choose_place(&mut d, 1);
+            d.click("variables.add").type_text("MINE").keys("enter").type_text("7");
+            // Written at its own place as the page goes.
+            d.click("rail.env:native");
+            let text = config.text();
+            assert!(
+                !open(&mut d) && plain(&text).ends_with("src/zookeepr\"]\nMINE = \"7\"\n"),
+                "{text}"
+            );
+            d.click("rail.config").click("settings.category:Environment variables");
+            assert!(d.text_dump().has("All terminals") && d.text_dump().has("2 variables"));
+            copy(&mut d, "PORT=2\nNEW=1");
+            d.click("variables.paste");
+            assert_eq!(told(&mut d), "1 added, 1 replaced.");
+            d.click("variables.undo");
+            assert_eq!(config.text(), text);
+            // One with a tab is there to read, and says why.
+            d.click("variables.row:TAB").click("variables.value").type_text("x");
+            let dump = d.text_dump();
+            assert!(dump.has("a\\tb"), "{:?}", dump.strings());
+            assert!(dump.has("It has a tab, which cannot be typed here. Change it in config.toml."));
+            assert_eq!(config.text(), text);
         },
     );
 }
