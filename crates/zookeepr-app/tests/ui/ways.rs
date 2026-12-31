@@ -225,7 +225,7 @@ fn walk_menu(app: &mut App, row: &str) {
 
 /// What can be chosen there, by id.
 fn choices(app: &mut App, what: Opens) -> Vec<String> {
-    let all = match what {
+    match what {
         Opens::Menu(_) | Opens::Under(_) => {
             let shot = app.driver.layout();
             let ids = menus::ids(&mut app.driver).into_iter();
@@ -252,8 +252,7 @@ fn choices(app: &mut App, what: Opens) -> Vec<String> {
                 .map(|b| b.id.clone())
                 .collect()
         }
-    };
-    all
+    }
 }
 
 /// Chooses `id`, with nothing reaching a core from then on.
@@ -347,7 +346,7 @@ fn walk(step: usize) -> Vec<String> {
     for (place, at) in PLACES.into_iter().enumerate() {
         for (n, what) in OPENS.into_iter().enumerate() {
             let n = place * OPENS.len() + n;
-            if n % step != 0 {
+            if !n.is_multiple_of(step) {
                 continue;
             }
             let mut app = stage.open(at);

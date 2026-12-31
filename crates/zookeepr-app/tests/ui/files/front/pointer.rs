@@ -32,8 +32,28 @@ fn a_row_he_clicks_comes_over_what_he_wrote() {
         .wait("his letter", |a| a.screen().is_some_and(|s| s.contains('z')));
 }
 
-fn dispatch(repo: &mut Repo, event: PlatformInput) {
-    repo.app.driver.dispatch(event);
+/// A click with Ctrl on the terminal's line `name`, `below` rows further down than its text says: a line before it that takes
+/// two rows is one there.
+fn ctrl_click(app: &mut App, name: &str, below: usize) {
+    let screen = app.screen().expect("a screen");
+    let row = screen.lines().position(|line| line.trim() == name).expect("the name");
+    let row = u16::try_from(row + below).expect("a row");
+    let (button, modifiers, click_count) = (MouseButton::Left, Modifiers::control(), 1);
+    app.driver.cell_hover(5, row, modifiers);
+    let position = app.driver.cell_at(5, row);
+    app.driver.dispatch(PlatformInput::MouseDown(MouseDownEvent {
+        button,
+        position,
+        modifiers,
+        click_count,
+        first_mouse: false,
+    }));
+    app.driver.dispatch(PlatformInput::MouseUp(MouseUpEvent {
+        button,
+        position,
+        modifiers,
+        click_count,
+    }));
 }
 
 /// What only the pointer does, over a filter and a find line he has written in: the files he drops, the file he opens by its
@@ -41,20 +61,22 @@ fn dispatch(repo: &mut Repo, event: PlatformInput) {
 #[test]
 fn what_only_the_pointer_does_happens_over_what_he_wrote() {
     let (mut repo, tabs) = tabs();
-    repo.app.driver.keys("enter").type_text("clear").keys("enter");
-    repo.app.driver.type_text("echo src/b.txt").keys("enter");
+    repo.app.driver.keys("enter").type_text("echo src/b.txt").keys("enter");
     runs(&mut repo, "src/b.txt");
     for writes in ["ctrl-shift-s", "ctrl-shift-f"] {
         repo.app.driver.keys("escape escape").keys(writes).type_text("b");
         // As a file manager's drag.
         let position = repo.app.driver.cell_at(20, 8);
         let paths = ExternalPaths([repo.dir.join("a.txt")].into_iter().collect());
-        dispatch(
-            &mut repo,
-            PlatformInput::FileDrop(FileDropEvent::Entered { position, paths }),
-        );
-        dispatch(&mut repo, PlatformInput::FileDrop(FileDropEvent::Pending { position }));
-        dispatch(&mut repo, PlatformInput::FileDrop(FileDropEvent::Submit { position }));
+        repo.app
+            .driver
+            .dispatch(PlatformInput::FileDrop(FileDropEvent::Entered { position, paths }));
+        repo.app
+            .driver
+            .dispatch(PlatformInput::FileDrop(FileDropEvent::Pending { position }));
+        repo.app
+            .driver
+            .dispatch(PlatformInput::FileDrop(FileDropEvent::Submit { position }));
         repo.app.wait("the path of the file he dropped", |a| {
             a.screen().is_some_and(|s| s.contains("a.txt"))
         });
@@ -63,37 +85,13 @@ fn what_only_the_pointer_does_happens_over_what_he_wrote() {
         }
 
         repo.app.driver.keys("escape escape").keys(writes).type_text("b");
-        let row = repo.app.screen().expect("a screen");
-        let row = row
-            .lines()
-            .position(|line| line.trim() == "src/b.txt")
-            .expect("the name");
-        let position = repo.app.driver.cell_at(5, u16::try_from(row).expect("a row"));
-        let modifiers = Modifiers::control();
-        repo.app
-            .driver
-            .cell_hover(5, u16::try_from(row).expect("a row"), modifiers);
-        let button = MouseButton::Left;
-        dispatch(
-            &mut repo,
-            PlatformInput::MouseDown(MouseDownEvent {
-                button,
-                position,
-                modifiers,
-                click_count: 1,
-                first_mouse: false,
-            }),
-        );
-        dispatch(
-            &mut repo,
-            PlatformInput::MouseUp(MouseUpEvent {
-                button,
-                position,
-                modifiers,
-                click_count: 1,
-            }),
-        );
-        repo.wait("the file he opened by its name", front);
+        // The core looks whether there is such a file while the pointer is on its name.
+        repo.wait("the file he opens by its name", |a| {
+            (0..4).any(|below| {
+                ctrl_click(a, "src/b.txt", below);
+                front(a)
+            })
+        });
         repo.app.driver.click(&format!("tabs.tab:{}", tabs.here));
         assert!(!front(&mut repo.app));
 
