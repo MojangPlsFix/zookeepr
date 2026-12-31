@@ -70,7 +70,13 @@ impl RootView {
         let of_worktree = || s.pending.of_worktree(s.selected, s.strip_worktree.as_deref());
         let begins = of_worktree().find(|p| p.front).map(|p| p.key.clone());
         let pending: Vec<_> = of_worktree()
-            .map(|p| (p.key.clone(), p.beside.clone(), p.style.clone()))
+            .map(|p| {
+                (
+                    p.key.clone(),
+                    p.beside.clone(),
+                    (p.harness, p.title().to_owned(), p.style.clone()),
+                )
+            })
             .collect();
         let keep = s
             .active
@@ -143,12 +149,12 @@ impl RootView {
             })
             .collect();
         let pinned = input.tabs.iter().filter(|tab| tab.pinned).count();
-        for (key, beside, style) in pending {
+        for (key, beside, (harness, name, style)) in pending {
             let at = beside.and_then(|of| input.tabs.iter().position(|t| t.id == of));
             let tab = TabInput {
                 id: key,
-                harness: Harness::Shell,
-                name: Harness::Shell.name().to_owned(),
+                harness,
+                name,
                 osc_title: None,
                 user_title: None,
                 status: None,
@@ -306,11 +312,11 @@ impl RootView {
             color: dress.color.clone(),
         };
         let Some(request) = s.envs[env].new_program_terminal(cwd, argv, &dress, grid) else {
-            self.tell_unsent(env, false, "open the terminal", cx);
+            self.not_started(env, "open the terminal", cx);
             return false;
         };
         let key = s.pending.open((env, worktree), request, s.active.clone());
-        s.pending.dress(style);
+        s.pending.dress(style, dress.name);
         self.select_tab(Some(key), window, cx);
         self.note_asked(Wants::Front, window, cx);
         self.refresh_tabs(window, cx);
@@ -330,7 +336,19 @@ impl RootView {
             s.active = None;
             self.show_tab(previous, window, cx);
         }
+        // Why the other tab is in front again is said already.
+        self.front.told = true;
         self.refresh_tabs(window, cx);
+    }
+
+    /// Nothing was sent for a new tab, and `what` could not be done: what he types for it goes to nobody, not to the tab that
+    /// stays in front.
+    fn not_started(&mut self, env: usize, what: &str, cx: &mut Context<Self>) {
+        if let Some((id, s)) = self.active_tab().zip(self.session.as_ref()) {
+            s.mirrors.drop_strays(id, cx);
+        }
+        self.front.told = true;
+        self.tell_unsent(env, false, what, cx);
     }
 
     /// `tab.close`, `×`: a running tab's foreground program is read first (`terminal.list`), then
@@ -341,6 +359,10 @@ impl RootView {
         }
         self.note_asked(Wants::Deed, window, cx);
         let Some(s) = self.session.as_mut() else { return };
+        // One that only begins ends nothing.
+        if let Some(pending) = s.pending.close(id) {
+            return self.drop_pending(vec![pending], window, cx);
+        }
         let Some(running) = s
             .env()
             .terminals
@@ -598,12 +620,15 @@ impl RootView {
         let Some(s) = self.session.as_mut() else { return false };
         let env = s.selected;
         let Some(request) = s.envs[env].spawn_agent(harness, place) else {
-            self.tell_unsent(env, false, "start the agent", cx);
+            self.not_started(env, "start the agent", cx);
             return false;
         };
-        let key = s
-            .pending
-            .open_agent((env, worktree), request, s.active.clone(), replaces);
+        let key = s.pending.open_agent(
+            (env, worktree),
+            request,
+            s.active.clone(),
+            (Harness::of_key(harness), replaces),
+        );
         self.select_tab(Some(key), window, cx);
         self.note_asked(Wants::Front, window, cx);
         self.refresh_tabs(window, cx);
@@ -647,7 +672,7 @@ impl RootView {
         let Some(s) = self.session.as_ref() else { return };
         if harness != Harness::Shell && !s.env().state.accepts_input() {
             let env = s.selected;
-            return self.tell_unsent(env, false, "start the agent", cx);
+            return self.not_started(env, "start the agent", cx);
         }
         if tabs_vm::available(harness, s.env().harnesses()) || !s.env().harnesses_known() {
             self.start_tab(harness, window, cx);

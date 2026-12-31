@@ -227,6 +227,13 @@ impl RootView {
         window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) {
+        if self
+            .session
+            .as_mut()
+            .is_some_and(|s| s.pending.was_closed(env, request))
+        {
+            return;
+        }
         let pending = self.session.as_mut().and_then(|s| s.pending.take(env, request));
         let notice = pending.as_ref().map(|pending| pending.refused(message));
         self.tell_of(env, notice.unwrap_or_else(|| spawn_failed(false, message)), cx);
@@ -277,6 +284,9 @@ impl RootView {
             Update::TerminalCreated { request, terminal } => {
                 // The pending tab becomes the terminal's: its view, focus and held keys stay.
                 let Some(pending) = s.pending.take(env, request) else {
+                    if s.pending.was_closed(env, request) {
+                        s.envs[env].close_terminal(&terminal);
+                    }
                     if selected {
                         self.refresh_tabs(window, cx);
                     }

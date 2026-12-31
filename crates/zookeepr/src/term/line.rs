@@ -100,7 +100,7 @@ impl Line {
         answered.map(|at| at.saturating_add(DRAWN_MS))
     }
 
-    fn enter_last(&self) -> bool {
+    pub fn enter_last(&self) -> bool {
         self.entered.is_some()
     }
 

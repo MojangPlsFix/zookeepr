@@ -4385,3 +4385,10 @@ machine), and trusted the folder by the Enter of a message that went into that f
 - With more projects than fit, one added, found or gone to by a shortcut stayed out of sight, and nothing named where one was. **Whatever comes to the front from elsewhere has its row in sight now** (AC-TREE-33), also when it was current already and only scrolled away.
 - **One place does it**, `ui/projects/follow.rs`: every way to a worktree makes it current there. What the front door keeps back never gets there, and a changed list of projects (`restore`) moves nothing.
 - **Nothing unfolds**: no click on a row unfolds one by itself, and he folded it. The row of the folded project or group stands for what is in it.
+
+## A line sent while the agent starts (review round 12, 2026-12-31)
+
+- Tried with the real programs: Claude Code 2.1.358 and Codex 0.180.0 read what was typed before they were ready in one piece with its Enter, take that for part of the text, and it stands in the composer unsent. A second Enter sends it. omp 19.9.0 sends it at once.
+- **The core presses Enter once more** (`term/signals_early.rs`) where the user's last key was an Enter that sent a line before the agent had started, the composer has stood for a second, text stands in it and nothing moved for half a second. His keys go in at once as before: nothing is held back.
+- **Not where the agent asks something**, as whether it may trust the folder, not once it works or its composer is empty, and not once he pressed another key: then the line is in his hands.
+- Without a connection a shortcut for an agent starts nothing later: the notice says why, and what he types for it goes to nobody, as in a tab that gave way.
