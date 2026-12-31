@@ -1,8 +1,6 @@
 //! He goes to a tab of a server that is away (AC-PAL-18): the app connects the server, asks what its `ssh` asks, and takes him
 //! there, unless it does not come.
 
-use std::path::PathBuf;
-
 use zookeepr_app::conn::Item;
 use zookeepr_app::ui::root::RootView;
 use zookeepr_app::vm::conn_state::Banner;
@@ -64,7 +62,7 @@ fn away(sign_in: SignIn) -> Away {
             let script = r#""$SSH_ASKPASS" "dev@build's password: " > /dev/null || exit 1
 unset SSH_ASKPASS SSH_ASKPASS_REQUIRE ZOOKEEPR_ASK_SOCKET ZOOKEEPR_ASK_TOKEN
 exec "$0" "$@""#;
-            let program = std::mem::replace(&mut launch.program, PathBuf::from("/bin/sh"));
+            let program = std::mem::replace(&mut launch.program, "/bin/sh".into());
             launch.args.splice(0..0, ["-c".into(), script.into(), program.into()]);
         }
         launch
