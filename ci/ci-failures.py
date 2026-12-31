@@ -40,6 +40,7 @@ STEP_CLASSES = {
     "e2e-coverage": "e2e-traceability",
     "ui-coverage": "ui-traceability",
     "ac-ids": "ac-id-duplicate",
+    "demo-walk": "demo-walk",
     "agent docs": "agent-docs",
     "boundary-checks": "crate-boundary",
     "testkit boundary rule": "crate-boundary",
