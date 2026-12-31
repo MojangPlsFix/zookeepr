@@ -235,6 +235,7 @@ class Element extends Node {
   }
   blur() { if (this.doc.activeElement === this) this.doc.activeElement = this.doc.body; }
   select() {}
+  setSelectionRange() {}
   scrollIntoView() {}
   scrollBy() {}
   click() { this.doc.press(this); }

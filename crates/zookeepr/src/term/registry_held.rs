@@ -127,6 +127,10 @@ impl Terminals {
             pinned: rec.pinned,
             style: rec.style.clone(),
             vt_title: String::new(),
+            console: rec
+                .argv
+                .first()
+                .and_then(|program| pty::console_title(program.as_ref())),
             program,
             cwd: rec.last_cwd.as_ref().unwrap_or(&rec.start_cwd).0.clone(),
             worktree: rec.worktree.0.clone(),

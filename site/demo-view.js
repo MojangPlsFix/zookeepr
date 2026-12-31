@@ -321,7 +321,7 @@ Demo.view = (M) => {
         if (words !== null && !input._open) {
           input._open = true;
           input.value = words;
-          if (!input.closest(".dialog") || !touch.matches) input.focus({ preventScroll: true }), input.select();
+          if (!input.closest(".dialog") || !touch.matches) input.focus({ preventScroll: true }), input.matches("textarea") ? input.setSelectionRange(words.length, words.length) : input.select();
         } else if (input.hasAttribute("data-value")) {
           if (input !== document.activeElement && input.value !== input.dataset.value) input.value = input.dataset.value;
         } else if (words === null && input !== document.activeElement && input.value !== S.seek) input.value = S.seek;

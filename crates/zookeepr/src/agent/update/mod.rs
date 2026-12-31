@@ -127,7 +127,7 @@ pub fn still_running(harness: Harness, terminals: &[RunningIn]) -> ErrorBody {
         ErrorCode::Busy,
         format!("{} runs in {}", harness.name(), ids.join(", ")),
     )
-    .with_hint("quit them first, or update on the Agents page, which ends them and brings them back")
+    .with_hint("tell the user: he quits them, or updates on the Agents page, which ends them and brings them back")
 }
 
 /// How an updater's run ended.

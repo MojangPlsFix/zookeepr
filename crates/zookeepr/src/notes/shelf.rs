@@ -122,7 +122,8 @@ impl Shelf {
         let mut inner = self.inner();
         let done = change(&mut inner.book)?;
         if let Some(file) = &inner.file {
-            let failed = |what: String| ErrorBody::new(ErrorCode::Internal, format!("cannot save the notes: {what}"));
+            let failed =
+                |what: String| ErrorBody::new(ErrorCode::Internal, format!("cannot save the comments: {what}"));
             let bytes = to_bytes(&inner.book).map_err(|err| failed(err.to_string()))?;
             file.commit(&bytes).map_err(|err| failed(err.to_string()))?;
         }

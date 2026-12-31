@@ -300,10 +300,10 @@ impl Session {
             Replay::Blank => {}
         }
         quiet.store(false, Ordering::Release);
-        let nudge = (!matches!(replay, Replay::Exact { .. }) && held.end().get().is_none()).then_some(held.size);
+        let nudge = !matches!(replay, Replay::Exact { .. }) && held.end().get().is_none();
         let remote = Remote::adopt(held, output, exited, writer)?;
-        if let Some(size) = nudge {
-            remote.nudge(size);
+        if nudge {
+            remote.nudge();
         }
         Ok(parts.session(Program::Held(remote)))
     }
