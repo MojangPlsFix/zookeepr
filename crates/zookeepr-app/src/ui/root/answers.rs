@@ -238,7 +238,7 @@ impl RootView {
     pub(super) fn project_added(&mut self, env: usize, id: &str, window: Option<&Window>, cx: &mut Context<Self>) {
         if self.is_at(env) && window.is_some_and(|window| !self.has_his(window, cx)) {
             self.feed_tree(env, cx);
-            self.projects.update(cx, |p, cx| p.select_project(id, cx));
+            self.open_project(id, cx);
             return;
         }
         let projects = self.session.as_ref().map_or(&[][..], |s| s.envs[env].projects());

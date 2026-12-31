@@ -48,6 +48,17 @@ impl RootView {
         self.changed(cx);
     }
 
+    /// Makes the first worktree of `project` current in the selected environment; remembered now, as in
+    /// [`Self::open_worktree`].
+    pub(super) fn open_project(&mut self, project: &str, cx: &mut Context<Self>) {
+        self.projects.update(cx, |p, cx| p.select_project(project, cx));
+        let current = self.projects.read(cx).tree().selected();
+        let current = current.filter(|w| w.project.as_str() == project).map(|w| w.id.clone());
+        if let Some(worktree) = current {
+            self.remember_worktree(worktree.as_str(), cx);
+        }
+    }
+
     /// Makes `worktree` current in the selected environment, as a click in the tree does: the strip shows its
     /// tabs and its terminal takes focus (also the palette's jump, M2.U2).
     pub fn open_worktree(&mut self, worktree: &str, window: &mut Window, cx: &mut Context<Self>) {
