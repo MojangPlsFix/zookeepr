@@ -138,6 +138,9 @@ pub struct Wire {
     tx: Sender<Vec<u8>>,
     queued: Arc<AtomicUsize>,
     wheel: Arc<AtomicBool>,
+    /// What the core does not get while the harness only looks at what the app asks for.
+    #[cfg(feature = "ui-test")]
+    kept: Arc<std::sync::Mutex<Option<Vec<String>>>>,
 }
 
 impl Wire {
@@ -146,7 +149,16 @@ impl Wire {
             tx,
             queued: Arc::default(),
             wheel: Arc::default(),
+            #[cfg(feature = "ui-test")]
+            kept: Arc::default(),
         }
+    }
+
+    /// From here on nothing reaches the core; what it would have been asked comes back, each request with what it is about.
+    #[cfg(feature = "ui-test")]
+    pub fn keep(&self) -> Vec<String> {
+        let mut kept = self.kept.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        kept.replace(Vec::new()).unwrap_or_default()
     }
 
     /// The bytes no writer has taken off the queue yet: a server that stops reading makes them grow.
@@ -155,6 +167,10 @@ impl Wire {
     }
 
     fn send(&self, bytes: Vec<u8>) {
+        #[cfg(feature = "ui-test")]
+        if self.kept.lock().is_ok_and(|kept| kept.is_some()) {
+            return;
+        }
         self.queued.fetch_add(bytes.len(), Ordering::Relaxed);
         // The writer is gone only when the link ended; the reader reports that.
         let _ = self.tx.send(bytes);
@@ -197,6 +213,11 @@ impl Wire {
     }
 
     pub fn request(&self, id: u64, method: &str, params: serde_json::Value) {
+        #[cfg(feature = "ui-test")]
+        if let Ok(Some(kept)) = self.kept.lock().as_deref_mut() {
+            kept.push(format!("{method} {params}"));
+            return;
+        }
         self.msg(&Request {
             id,
             m: method.to_owned(),

@@ -316,13 +316,13 @@ impl TextInput {
 
     fn delete_with(&mut self, edit: impl FnOnce(&mut TextEdit) -> bool, window: &mut Window, cx: &mut Context<Self>) {
         let changed = edit(&mut self.edit);
-        self.after_edit(changed, window, cx);
+        self.written(changed, window, cx);
     }
 
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
             let changed = self.edit.insert(&text);
-            self.after_edit(changed, window, cx);
+            self.written(changed, window, cx);
         }
     }
 
@@ -339,8 +339,16 @@ impl TextInput {
             && let Some(text) = self.edit.cut()
         {
             let _ = clipboard::copy(text, cx);
-            self.after_edit(true, window, cx);
+            self.written(true, window, cx);
         }
+    }
+
+    /// He changed the text by a chord of the field, which nobody else hears.
+    fn written(&mut self, changed: bool, window: &Window, cx: &mut Context<Self>) {
+        if changed {
+            press::composed(cx);
+        }
+        self.after_edit(changed, window, cx);
     }
 
     /// The byte offset under `at` of the window.

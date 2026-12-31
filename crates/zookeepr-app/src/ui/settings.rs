@@ -178,6 +178,8 @@ pub struct SettingsView {
     search: Entity<TextInput>,
     /// The list of categories is one focus stop.
     categories: FocusHandle,
+    /// Of an empty place of the page: the keys are still the page's.
+    empty: FocusHandle,
     /// The rows' controls and the close button.
     stops: BTreeMap<String, FocusHandle>,
     /// The stop that had the focus in the last frame.
@@ -227,6 +229,7 @@ impl SettingsView {
             place: (0.0, 0.0),
             search,
             categories: cx.focus_handle().tab_stop(true),
+            empty: cx.focus_handle(),
             stops: BTreeMap::new(),
             focused: None,
             lost: None,
@@ -341,6 +344,11 @@ impl SettingsView {
     pub fn focus_first(&self, window: &mut Window, cx: &mut Context<Self>) {
         let first = self.shown.first_control().and_then(|id| self.stops.get(id));
         window.focus(first.unwrap_or(&self.categories), cx);
+    }
+
+    /// Whether the keyboard is on the page.
+    pub fn has_keys(&self, window: &Window, cx: &gpui::App) -> bool {
+        self.empty.contains_focused(window, cx)
     }
 
     /// The focus back on the page: the control it was last on or what took its place,
@@ -726,6 +734,7 @@ impl Render for SettingsView {
         };
         let page = div()
             .id("settings.page")
+            .track_focus(&self.empty)
             .tab_group()
             .size_full()
             .flex()

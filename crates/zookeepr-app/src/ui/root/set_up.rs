@@ -123,7 +123,7 @@ impl RootView {
     }
 
     /// The server whose connection waits for the user's yes.
-    fn waits_for_set_up(&self) -> Option<String> {
+    pub(super) fn waits_for_set_up(&self) -> Option<String> {
         let mut envs = self.session.as_ref()?.envs.iter();
         envs.find(|conn| conn.asks_set_up()).map(|conn| conn.spec.id.clone())
     }

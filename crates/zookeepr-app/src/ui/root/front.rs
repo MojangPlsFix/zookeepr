@@ -9,6 +9,7 @@ use gpui::{AppContext, AsyncWindowContext, Context, FocusHandle, KeyDownEvent, T
 use super::RootView;
 use super::focus::Focus;
 use crate::vm::notice::{Notice, NoticeKind};
+use crate::vm::setup::Offer;
 use crate::vm::stray::{Hands, Places, Since, Turn};
 use crate::vm::trust::Asked;
 
@@ -166,9 +167,18 @@ impl RootView {
         self.front.since_any.is_written(window.focused(cx).as_ref())
     }
 
-    /// After every change of the root: a question that waited for him to leave his field opens.
+    /// Whether something waits to be asked, whatever is open.
+    fn is_question_due(&self, cx: &gpui::App) -> bool {
+        self.asks_now().is_some()
+            || self.waits_for_set_up().is_some()
+            || self.command_wants_set_up(cx).is_some()
+            || self.has_unanswered()
+            || matches!(self.setup_offer(cx), Some(Offer::Question { .. }))
+    }
+
+    /// After every change of the root: a question that waited for him to leave his field opens, or nobody asks it any more.
     pub(super) fn follow_later(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.front.asks_later || self.is_writing(window, cx) {
+        if !self.front.asks_later || self.is_writing(window, cx) && self.is_question_due(cx) {
             return;
         }
         self.front.asks_later = false;
@@ -201,10 +211,7 @@ impl RootView {
     /// Whether the keyboard stays where it is: in something that is his, against what comes by itself.
     pub(super) fn keeps_keys(&self, window: &Window, cx: &gpui::App) -> bool {
         let over = self.overlay_focus(cx).map(|handle| handle.contains_focused(window, cx));
-        let settings = || {
-            self.settings()
-                .map(|page| page.read(cx).focused_stop(window, cx).is_some())
-        };
+        let settings = || self.settings().map(|page| page.read(cx).has_keys(window, cx));
         let there = over.or_else(settings).unwrap_or_else(|| self.in_field(window, cx));
         there && !self.may_come(window, cx)
     }
@@ -298,9 +305,10 @@ impl RootView {
         }
     }
 
-    /// An input method put text into the field or the terminal with the keyboard: no key came for it.
+    /// He changed the text of the field or the terminal with the keyboard, and the root heard no key for it.
     pub(super) fn note_composed(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.by_hand(cx);
+        self.note_used(cx);
         self.note_wrote(window, cx);
         let active = self.active_tab().map(str::to_owned).zip(self.session.as_ref());
         let terminal = active.filter(|(id, s)| s.mirrors.is_focused(id, window, cx));

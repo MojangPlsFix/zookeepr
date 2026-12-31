@@ -56,7 +56,8 @@ pub fn end(cx: &mut App) {
     presses.waiting.drain(..).for_each(Waker::wake);
 }
 
-/// The platform puts text into the field with the keyboard. From an input method no key comes with it.
+/// The text of the field with the keyboard changes by him, and no key tells: an input method writes, or a chord of the field
+/// itself pastes, cuts or deletes.
 #[derive(Default)]
 pub struct Composed;
 

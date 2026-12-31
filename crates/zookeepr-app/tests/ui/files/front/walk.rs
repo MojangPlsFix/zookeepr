@@ -248,7 +248,7 @@ fn click(repo: &mut Repo, errand: Errand, raced: Option<String>) {
 }
 
 /// The core tells that sessions wait for an answer about an update, or that none does.
-fn asks(repo: &mut Repo, some: bool) {
+pub(super) fn asks(repo: &mut Repo, some: bool) {
     let round = json!({"harness": "claude", "round": 1, "name": "Claude Code", "phase": "asking", "from": "2.1.356", "to": "2.1.360", "sessions": 3});
     let rounds = if some { vec![round] } else { Vec::new() };
     deliver(
