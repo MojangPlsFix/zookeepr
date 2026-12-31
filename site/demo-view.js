@@ -160,7 +160,7 @@ Demo.view = (M) => {
         named("prev", press("ic", "Previous change", () => A.step(-1), icon("chevron-up"))), named("next", press("ic", "Next change", () => A.step(1), icon("chevron-down"))),
         h(".ic.off.far", icon("whitespace")), h(".ic.off.far", icon("split-view")), h(".ic.off.far", icon("more"))),
       findLine(),
-      h(".code", { key: `c-${wt.id}`, keep: `c-${wt.id}` }, wt.files.length ? inOrder(wt.files).map((f) => fileOf(wt, f)) : h(".none", "No changes.")),
+      h(".code", { key: `c-${wt.id}`, keep: `c-${wt.id}` }, wt.files.length ? M.inOrder(wt.files).map((f) => fileOf(wt, f)) : h(".none", "No changes.")),
     ];
   };
   const notice = () =>
@@ -174,15 +174,9 @@ Demo.view = (M) => {
     return t ? h(".term", { key: t.id, keep: t.id, end: 1, tabindex: 0, role: "region", "aria-label": `Terminal ${M.title(t)}` }, terminal(t)) : h(".none", { key: "none" }, "No tab is open here.");
   };
 
-  // Staged first; in each folder the folders, then its files.
-  const inOrder = (files) => {
-    const key = (f) => f.path.split("/").map((part, i, all) => (i < all.length - 1 ? "0" : "1") + part.toLowerCase()).join("/");
-    return [...files].sort((a, b) => b.staged - a.staged || (key(a) < key(b) ? -1 : 1));
-  };
-
   const side = () => {
     const wt = M.here();
-    const files = inOrder(wt.files);
+    const files = M.inOrder(wt.files);
     const tree = (paths, pre) => {
       const dirs = [...new Set(paths.filter((p) => p.slice(pre.length).includes("/")).map((p) => p.slice(pre.length).split("/")[0]))].sort();
       const pad = `padding-left:${12 + 16 * (pre.split("/").length - 1)}px`;

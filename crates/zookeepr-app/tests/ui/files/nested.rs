@@ -135,6 +135,13 @@ fn the_tree_of_changes_is_used_with_the_keys() {
         a.driver.layout().has_id("changes.row:staged/app/src/vm/rows.rs")
     });
     assert_eq!(staged(&repo).len(), 3, "also what is folded");
+    // The next key is about what was below it, not about a row that moved there.
+    assert_eq!(on(&mut repo), "app/build.rs");
+    repo.app.driver.keys("space");
+    repo.wait("the next file", |a| {
+        a.driver.layout().has_id("changes.row:staged/app/build.rs")
+    });
+    assert_eq!((staged(&repo).len(), on(&mut repo)), (4, "app/Zed.toml".to_owned()));
 }
 
 /// AC-FILES-97: the list has a file in each row, in the order of the tree, and behind its name as much of its folder as tells
