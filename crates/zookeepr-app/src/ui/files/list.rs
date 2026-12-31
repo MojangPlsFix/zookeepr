@@ -53,8 +53,8 @@ pub struct FilesList {
     /// The keyboard focus of the tree and of the list of changes; their cursors move inside.
     pub(super) focus: FocusHandle,
     side_focus: [FocusHandle; 2],
-    /// `Not committed`, `Against main`, and the line about a `main` that is old.
-    pub(super) scope_focus: [FocusHandle; 3],
+    /// `Not committed`, `Against main`, the line about a `main` that is old, and the menu.
+    pub(super) scope_focus: [FocusHandle; 4],
     tree_scroll: UniformListScrollHandle,
     find_scroll: UniformListScrollHandle,
     pub(super) change_scroll: UniformListScrollHandle,
@@ -64,7 +64,7 @@ pub struct FilesList {
     pub(super) keymap: Keymap,
     caption: CaptionDrag,
     /// Its width with the left hairline, and how much of its head's right end the caption buttons take.
-    width: f32,
+    pub(super) width: f32,
     seen: f32,
     caption_width: f32,
     chrome: Chrome,
@@ -94,7 +94,7 @@ impl FilesList {
             find,
             focus: stop(cx),
             side_focus: [stop(cx), stop(cx)],
-            scope_focus: [stop(cx), stop(cx), stop(cx)],
+            scope_focus: std::array::from_fn(|_| stop(cx)),
             tree_scroll: UniformListScrollHandle::new(),
             find_scroll: UniformListScrollHandle::new(),
             change_scroll: UniformListScrollHandle::new(),
@@ -183,15 +183,11 @@ impl FilesList {
 
     /// Whether the keyboard is anywhere in it.
     pub fn is_focused(&self, window: &Window, cx: &App) -> bool {
-        let own = [
-            &self.focus,
-            &self.side_focus[0],
-            &self.side_focus[1],
-            &self.scope_focus[0],
-            &self.scope_focus[1],
-            &self.scope_focus[2],
-        ];
-        own.iter().any(|handle| handle.is_focused(window)) || self.find.focus_handle(cx).is_focused(window)
+        let mut own = [&self.focus]
+            .into_iter()
+            .chain(&self.side_focus)
+            .chain(&self.scope_focus);
+        own.any(|handle| handle.is_focused(window)) || self.is_finding(window, cx)
     }
 
     pub(super) fn show_row(&self, at: Option<usize>) {

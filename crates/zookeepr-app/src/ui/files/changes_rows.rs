@@ -14,20 +14,24 @@ use zookeepr_proto::model::LineCount;
 use super::hub::HubEvent;
 use super::list::FilesList;
 use super::look;
-use super::rows::{ahead_behind, chevron, comment_mark, counts, cursor, dragged, letter, name, note, plain, row};
+use super::rows::{
+    Tool, ahead_behind, chevron, comment_mark, counts, counts_width, cursor, dragged, letter, name, note, plain, row,
+    tool, with_menu,
+};
 use crate::icons::Icon;
 use crate::ui::actions::is_menu_key;
+use crate::ui::button::MORE as MORE_ACTIONS;
 use crate::ui::fonts::ui_font;
 use crate::ui::icons::icon;
 use crate::ui::menu;
 use crate::ui::root::UiZoom;
-use crate::ui::tabs::{keep_focus, note_tooltip, tooltip};
+use crate::ui::tabs::{keep_focus, note_tooltip, text_width, tooltip};
 use crate::ui::test_ids::{ui_focus_id, ui_id};
 use crate::ui::theme::{self, RowState};
 use crate::vm::a11y::activates;
 use crate::vm::files::changes::{self, Key, Kind, MORE, Row};
-use crate::vm::files::state::Page;
-use crate::vm::files::tree;
+use crate::vm::files::state::{Page, Side};
+use crate::vm::files::{nested, tree};
 use crate::vm::keymap::ListKey;
 use crate::vm::metrics::ZoomStep;
 use crate::vm::old_branch;
@@ -42,15 +46,32 @@ const OLD_BASE: &str = "changes.old_base";
 const STAGE: &str = "Stage";
 pub(super) const COMMENTED: &str = "has comments";
 const UNSTAGE: &str = "Unstage";
+const LINE_ENDINGS: &str = "Line endings";
 const HEADING_WEIGHT: u16 = 500;
+const LIST_MENU: &str = "changes.menu";
+/// A folder behind a file's name is not drawn in less than this.
+const TAIL_MIN: f32 = 40.0;
 
 /// The id of the row `key`.
 fn row_id(key: &Key) -> String {
     format!("changes.row:{}", key.ui_key())
 }
 
+/// The folder of the file `path` behind its name: the last `count` of its folders, fewer where `room` is less, none where
+/// even the last would be cut to nothing.
+fn folder_behind(path: &str, count: usize, room: f32, zoom: ZoomStep, window: &Window) -> Option<SharedString> {
+    if count == 0 || room < TAIL_MIN {
+        return None;
+    }
+    let tail = |count| plain(&nested::tail(path, count));
+    let fits = |text: &SharedString| text_width(window, text, zoom.scaled(look::SMALL_TEXT)) <= room;
+    let shorter = (2..=count).rev().map(tail).find(fits);
+    Some(shorter.unwrap_or_else(|| tail(1)))
+}
+
 impl FilesList {
-    /// `Not committed` and `Against main ⌄`; the second one chosen again opens the list of branches.
+    /// `Not committed` and `Against main ⌄`; the second one chosen again opens the list of branches. At the end the menu, which
+    /// keeps its place: a long name of a branch is cut.
     fn scope_bar(&self, zoom: ZoomStep, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let files = self.hub.read(cx).files();
         let (committed, base) = match files.against() {
@@ -119,16 +140,32 @@ impl FilesList {
         };
         let first = choice(0, "changes.not_committed", NOT_COMMITTED.to_owned(), committed, cx);
         let second = choice(1, "changes.against", against, !committed, cx);
+        let menu = Tool {
+            id: LIST_MENU,
+            tip: MORE_ACTIONS.into(),
+            icon: Icon::More,
+            on: false,
+            off: false,
+        };
+        let hub = self.hub.clone();
+        let open = move |_: &mut Window, cx: &mut gpui::App| {
+            menu::under(LIST_MENU, cx);
+            hub.update(cx, |_, cx| cx.emit(HubEvent::ListMenu));
+        };
+        let menu = with_menu(LIST_MENU, tool(menu, &self.scope_focus[3], window, open), cx);
         div()
             .flex_none()
             .w_full()
             .px(px(look::PADDING))
             .py(px(look::CODE_PADDING))
             .flex()
+            .items_center()
             .gap(px(look::LEAD_GAP))
             .text_size(px(zoom.scaled(look::ROW_TEXT)))
             .child(first)
             .child(second)
+            .child(div().flex_1())
+            .child(menu)
             .into_any_element()
     }
 
@@ -216,12 +253,21 @@ impl FilesList {
             .into_any_element()
     }
 
+    /// The changes stand otherwise: the row with the cursor is in sight.
+    pub fn show_cursor(&mut self, cx: &mut Context<Self>) {
+        let at = self.hub.read(cx).files().list.cursor_index();
+        if self.side == Side::Changes {
+            self.show_row(at);
+        }
+        cx.notify();
+    }
+
     pub(super) fn change_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let key = self.hub.read(cx).files().list.cursor().cloned();
         if is_menu_key(&event.keystroke) {
-            if let Some(Key::File(id)) = key {
+            if let Some((key, path)) = key.as_ref().and_then(|key| Some((key, key.path()?))) {
                 cx.stop_propagation();
-                self.open_menu(&row_id(&Key::File(id.clone())), &id.path, cx);
+                self.open_menu(&row_id(key), path, cx);
             }
             return;
         }
@@ -361,16 +407,18 @@ impl FilesList {
                     .child(count.clone());
                 (vec![cells.into_any_element()], None, format!("{title}, {count}"), None)
             }
-            Kind::Folder { open } => {
+            Kind::Folder { open, outer, .. } => {
                 let Key::Folder(_, dir) = &of.key else {
                     return div().into_any_element();
                 };
-                let shown = plain(dir);
-                let cells = vec![
-                    chevron(*open).into_any_element(),
-                    muted(shown.clone()).into_any_element(),
-                ];
-                (cells, None, shown.to_string(), None)
+                let whole = plain(dir);
+                let shown = plain(nested::own(dir, *outer));
+                let tip = Tooltip {
+                    title: whole.to_string(),
+                    note: None,
+                };
+                let cells = vec![chevron(*open).into_any_element(), name(shown).into_any_element()];
+                (cells, None, whole.to_string(), Some(tip))
             }
             Kind::Endings { count, open } => {
                 let text = changes::endings_row(*count);
@@ -380,7 +428,7 @@ impl FilesList {
                 ];
                 (cells, None, text, None)
             }
-            Kind::File { at } => {
+            Kind::File { at, tail } => {
                 let Some(change) = list.files().get(*at) else {
                     return div().into_any_element();
                 };
@@ -405,18 +453,33 @@ impl FilesList {
                         .flex_none()
                         .text_size(small)
                         .text_color(theme::MUTED)
-                        .child("Line endings");
+                        .child(LINE_ENDINGS);
                     Some(text)
                 } else {
                     counts(lines, zoom)
                 };
                 let label = format!("{}, {}", plain(&change.path), notes.join(", "));
-                let cells = vec![letter(change.kind).into_any_element(), name(shown).into_any_element()];
+                let told = match changes::only_endings(change) {
+                    true => text_width(window, LINE_ENDINGS, zoom.scaled(look::SMALL_TEXT)),
+                    false => counts_width(lines, zoom, window),
+                };
+                let mark = if commented {
+                    look::ICON_SMALL + look::LEAD_GAP
+                } else {
+                    0.0
+                };
+                let taken = 2.0 * look::PADDING + of.level as f32 * look::INDENT + look::LEAD + 5.0 * look::LEAD_GAP;
+                let taken = taken + text_width(window, &shown, zoom.scaled(look::ROW_TEXT)) + told + mark;
+                let folder = folder_behind(&change.path, *tail, self.width - taken, zoom, window);
+                let folder =
+                    folder.map(|folder| muted(folder).pl(px(look::LEAD_GAP)).text_size(small).into_any_element());
+                let mut cells = vec![letter(change.kind).into_any_element(), name(shown).into_any_element()];
+                cells.extend(folder);
                 (cells, end, label, Some(tip))
             }
         };
         let open = match of.kind {
-            Kind::Folder { open } | Kind::Endings { open, .. } => Some(open),
+            Kind::Folder { open, .. } | Kind::Endings { open, .. } => Some(open),
             Kind::Group { .. } | Kind::File { .. } => None,
         };
         let shows = state.hovered || state.cursor;
@@ -443,8 +506,8 @@ impl FilesList {
                     let key = menu.clone();
                     this.hub
                         .update(cx, |hub, cx| hub.act(cx, |files, _| files.list.set_cursor(&key)));
-                    if let Key::File(id) = &menu {
-                        this.open_menu(&owner, &id.path, cx);
+                    if let Some(path) = menu.path() {
+                        this.open_menu(&owner, path, cx);
                     }
                 }),
             )
@@ -454,9 +517,9 @@ impl FilesList {
                 this.hub
                     .update(cx, |hub, cx| hub.act(cx, |files, _| files.list.hover(&key, hovered)));
             }));
-        let line = match &of.key {
-            Key::File(id) => dragged(line, &id.path),
-            _ => line,
+        let line = match of.key.path() {
+            Some(path) => dragged(line, path),
+            None => line,
         };
         ui_focus_id(line, id, focused).into_any_element()
     }
@@ -492,10 +555,7 @@ impl FilesList {
                 }));
             ui_id(button, id).into_any_element()
         });
-        let more = match key {
-            Key::File(id) => self.more(row, &id.path, state, cx),
-            _ => None,
-        };
+        let more = key.path().and_then(|path| self.more(row, path, state, cx));
         div()
             .absolute()
             .top_0()

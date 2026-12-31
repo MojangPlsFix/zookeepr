@@ -11,6 +11,7 @@ use gpui::{
 
 use crate::ui::edit_modal::{CANCEL, FIELD_HEIGHT, PADDING, SMALL_SIZE, TEXT_SIZE};
 use crate::ui::motion::{OverlaySlide, Slides};
+use crate::ui::press;
 use crate::ui::theme::Hairlines as _;
 use crate::ui::{
     button::{self, Kind, button},
@@ -396,7 +397,7 @@ impl Render for ServerDialogView {
             .bg(theme::SCRIM.alpha(theme::SCRIM_OPACITY))
             .occlude()
             // A click beside it closes what is only being typed, never a connection on its way.
-            .on_click(cx.listener(|this, _, window, cx| {
+            .on_click(press::beside(cx, |this, window, cx| {
                 if !this.dialog.connecting() {
                     this.handle_key(DialogKey::Escape, window, cx);
                 }

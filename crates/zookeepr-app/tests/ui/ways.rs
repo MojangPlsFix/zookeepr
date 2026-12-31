@@ -157,7 +157,9 @@ impl Stage {
 
 fn rests(app: &mut App) {
     app.wait("nothing on its way", |a| {
-        a.read(|r, cx| !r.requests_pending() && !r.inbox_pending() && r.files_hub().read(cx).at_rest())
+        a.read(|r, cx| {
+            !r.requests_pending() && !r.inbox_pending() && !r.update_runs() && r.files_hub().read(cx).at_rest()
+        })
     });
 }
 
@@ -324,6 +326,7 @@ fn end(app: &mut App) -> End {
         pressed_button: None,
         modifiers: gpui::Modifiers::default(),
     }));
+    app.wait("the update's step", |a| a.read(|r, _| !r.update_runs()));
     app.driver.advance(std::time::Duration::from_secs(2));
     let shot = app.driver.layout();
     let there = || shot.ids.iter().filter(|b| b.visible);

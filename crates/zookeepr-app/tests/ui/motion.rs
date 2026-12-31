@@ -2,8 +2,16 @@
 //! over `open_slide_ms` and go back out over `close_slide_ms`; every slide ends exactly where the instant layout is, asks
 //! for frames only while it lasts, and reduced motion draws the end state at once. The side panes are in `panes.rs`.
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::time::Duration;
 
+use gpui::{
+    AppContext as _, Context, HeadlessAppContext, IntoElement, ParentElement as _, Render, Styled as _, Window, div, px,
+};
+use zookeepr_app::ui::motion::{Leaving, OverlaySlide, Slides};
+
+use crate::harness::render::new_context;
 use crate::harness::{Backend, Scenario, Spec, case, render::Driver};
 use crate::tree::root_of;
 
@@ -316,4 +324,60 @@ fn reduced_motion_slides_nothing() {
             settle_then_idle(&mut reduced);
         },
     );
+}
+
+/// A box on its way out, and a window that draws it. The clock moves by `between` after the window looked whether it is
+/// still on its way, as it does by itself in a real frame.
+struct Host {
+    leaving: Vec<Leaving>,
+    between: Duration,
+}
+
+impl Render for Host {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let drawn = Leaving::drawn(&mut self.leaving, window, cx);
+        cx.background_executor().advance_clock(self.between);
+        div().size_full().children(drawn)
+    }
+}
+
+#[derive(Default)]
+struct Boxed(OverlaySlide);
+
+impl Render for Boxed {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.0.place(div().relative().size(px(10.0)), window, cx)
+    }
+}
+
+impl Slides for Boxed {
+    fn slides(&mut self) -> &mut OverlaySlide {
+        &mut self.0
+    }
+}
+
+/// The slide of a closed box can end while the window is being drawn: it is drawn once more then, and still goes.
+#[test]
+fn a_box_whose_slide_ends_while_it_is_drawn_goes() {
+    let ms = motion_ms("close_slide_ms");
+    let (mut cx, _) = new_context(Backend::NoGpu);
+    let host = Rc::new(RefCell::new(None));
+    let window = Driver::open_view(&mut cx, (400.0, 300.0), Rc::default(), |_, cx| {
+        let boxed = cx.new(|_| Boxed::default());
+        let leaving = Leaving::start(boxed, cx).into_iter().collect();
+        let view = cx.new(|_| Host {
+            leaving,
+            between: Duration::from_millis(ms),
+        });
+        *host.borrow_mut() = Some(view.clone());
+        view
+    });
+    let host = host.take().expect("built");
+    cx.run_until_parked();
+    let left = |cx: &mut HeadlessAppContext| cx.update(|cx| host.read(cx).leaving.len());
+    assert_eq!(left(&mut cx), 1, "it was on its way when the window looked");
+    cx.update_window(window, |_, window, cx| window.simulate_next_frame(cx))
+        .expect("the window is open");
+    cx.run_until_parked();
+    assert_eq!(left(&mut cx), 0, "and is gone in the display's next frame");
 }

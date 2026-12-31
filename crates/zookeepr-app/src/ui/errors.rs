@@ -9,6 +9,7 @@ use gpui::{
 
 use crate::icons::Icon;
 use crate::ui::motion::{OverlaySlide, Slides};
+use crate::ui::press;
 use crate::ui::scrollbar::scrollbar;
 use crate::ui::theme::Hairlines as _;
 use crate::ui::{
@@ -243,7 +244,7 @@ impl Render for ErrorsView {
                         .absolute()
                         .inset_0()
                         .bg(theme::SCRIM.alpha(theme::SCRIM_OPACITY))
-                        .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(Command::Close))),
+                        .on_click(press::beside(cx, |_, _, cx| cx.emit(Command::Close))),
                     "errors.scrim",
                 )),
             )

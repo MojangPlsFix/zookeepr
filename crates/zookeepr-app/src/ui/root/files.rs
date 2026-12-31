@@ -90,6 +90,7 @@ impl FilesUi {
         let hub = cx.new(|cx| {
             let mut hub = Hub::new(cx);
             hub.set_as_code(&ui.files.code);
+            hub.set_as_list(ui.files.as_list);
             hub
         });
         let list = cx.new(|cx| FilesList::new(hub.clone(), ui.files.side, keymap.clone(), cx));
@@ -571,6 +572,7 @@ impl RootView {
             }
             HubEvent::Menu(path) => self.open_file_menu(path, window, cx),
             HubEvent::PageMenu => self.open_changes_menu(window, cx),
+            HubEvent::ListMenu => self.open_list_menu(window, cx),
             HubEvent::Run(id) => {
                 self.run_action(id, window, cx);
             }

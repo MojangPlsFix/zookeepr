@@ -774,6 +774,7 @@ The rest of what was planned here ships in alpha 6 too (DECISIONS, 2026-12-25). 
   - A wait whose core was killed with no app running ends with `unavailable` after about 30 s: nothing starts a core.
   - `worktree remove` of a worktree deleted on disk ends with git's own words; `--force` removes it.
   - `project add` refuses the worktree of a bare repository.
+  - After a restart of the core `terminal wait --for` finds a text also where the terminal shows back the command sent before it: what was sent last is not handed over.
   - A usage error's JSON carries the first line only; the argument it names is on stderr.
   - With `XDG_CONFIG_HOME` or `XDG_DATA_HOME` set, `status` still reports `~/.config` and `~/.local/share`.
   - A frozen holder or core fails or delays calls until it runs again.

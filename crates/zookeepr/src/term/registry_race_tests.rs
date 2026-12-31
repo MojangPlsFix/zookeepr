@@ -5,7 +5,9 @@
 
 use std::sync::atomic::AtomicBool;
 
+use zookeepr_proto::frame::CloseReason;
 use zookeepr_proto::model::Word;
+
 use zookeepr_proto::terminal::{TerminalClose, TerminalSend};
 
 use super::*;
@@ -133,4 +135,27 @@ fn a_working_report_lands_before_a_guarded_closes_check_or_after_it() {
     assert!(closed.closed);
     assert!(lock(&entry.info).removed, "a later report is dropped with the tab");
     assert!(f.recs().is_empty());
+}
+
+/// A core that goes away has let go of its terminals before its clients hear of it: a message that waited there is not told
+/// that the agent, which runs on, has ended.
+#[test]
+fn a_terminal_of_a_core_that_goes_away_is_not_called_ended() {
+    let f = fixture(Vec::new(), None);
+    let entry = agent(&f);
+    let id = entry.id.clone();
+    drop(entry);
+    f.terms.hang_up(&CloseReason::Lost);
+    let read = TerminalRead {
+        id: id.clone(),
+        lines: None,
+    };
+    assert_eq!(f.terms.read(&read).unwrap_err().code, ErrorCode::Unavailable);
+    let send = TerminalSend {
+        id,
+        text: "hello".to_owned(),
+        enter: true,
+        force: false,
+    };
+    assert_eq!(f.terms.send(&send).unwrap_err().code, ErrorCode::Unavailable);
 }

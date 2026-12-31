@@ -39,8 +39,8 @@ fn large_and_generated_files_fold_by_themselves_and_are_not_read() {
     let by_itself = [
         ("web/app.min.js", Folded::Generated),
         ("web/package-lock.json", Folded::Generated),
-        ("Cargo.lock", Folded::Generated),
         ("big.rs", Folded::Large),
+        ("Cargo.lock", Folded::Generated),
     ];
     assert_eq!(folded(&view), by_itself.map(|(path, why)| (path.to_owned(), why)));
     assert_eq!(wanted(&view), ["nearly.rs", "lock.rs"], "the nearest first");

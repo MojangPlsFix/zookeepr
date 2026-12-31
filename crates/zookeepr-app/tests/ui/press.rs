@@ -191,4 +191,13 @@ fn a_double_click_answers_no_step_that_it_opened() {
     let more = place.replacen("panel.tree.row", "panel.tree.row.actions.more.hit", 1);
     d.double_click(&more);
     assert!(!d.layout().ids_matching("menu.row:").is_empty());
+    // Nor does it close a box that it opened beside itself.
+    d.keys("escape").double_click("rail.add");
+    assert!(
+        d.layout().has_id("server.scrim"),
+        "{:?}",
+        d.layout().ids_matching("server.")
+    );
+    d.click_at((5.0, 5.0));
+    assert!(!d.layout().has_id("server.scrim"));
 }

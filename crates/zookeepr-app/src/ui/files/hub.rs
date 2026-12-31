@@ -13,6 +13,7 @@ use crate::ui::animation::{self, Moving};
 use crate::ui::guard::aside;
 use crate::ui::markdown::Shown;
 use crate::ui::picture;
+use crate::ui::press::is_second;
 use crate::vm::files::ask::{self, Ask, Call};
 use crate::vm::files::code::Dress;
 use crate::vm::files::compare::Of;
@@ -69,6 +70,8 @@ pub enum HubEvent {
     /// The menu of a file, and of the changes.
     Menu(String),
     PageMenu,
+    /// The menu of the list of changes.
+    ListMenu,
     /// An action of the registry.
     Run(&'static str),
 }
@@ -207,6 +210,7 @@ impl Hub {
             self.forget_oldest();
             self.place = place;
             self.files.set_as_code(&self.drawn.as_code);
+            self.files.list.set_as_list(self.drawn.as_list);
             cx.notify();
         }
         if self.files.is_gone() != status.gone {
@@ -286,8 +290,12 @@ impl Hub {
         }
     }
 
-    /// Whether the press on a stage button means what is under it now ([`Files::means`]).
+    /// Whether the press on a stage button means what is under it now ([`Files::means`]). The second of a double click never
+    /// does: it would take back what the first did.
     pub fn means(&mut self, press: &ClickEvent, cx: &mut Context<Self>) -> bool {
+        if is_second(press.click_count()) {
+            return false;
+        }
         let at = press.position();
         self.act(cx, |files, now| files.means((f32::from(at.x), f32::from(at.y)), now))
     }

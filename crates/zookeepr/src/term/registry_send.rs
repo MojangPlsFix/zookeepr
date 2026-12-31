@@ -232,12 +232,9 @@ impl Terminals {
         if let Some(refused) = control::send_refusal(shown, params.force) {
             return Err(refused);
         }
-        if whole && !bracketed && params.text.trim_end().contains(['\n', '\r']) {
-            return Err(ErrorBody::new(
-                ErrorCode::PromptUnencodable,
-                "this terminal does not take several lines as one message now: each would be submitted by itself",
-            )
-            .with_hint("send it when the agent is at its prompt"));
+        let split = !bracketed && params.text.trim_end().contains(['\n', '\r']);
+        if whole && split {
+            return Err(control::split_refusal());
         }
         checked(&entry);
         let signals = entry.session.signals();
@@ -272,6 +269,9 @@ impl Terminals {
         let line = params.enter && !params.force && (!app || whole);
         if let Some(refused) = state.refuses(&vt, now, guarded, line.then_some(sender)) {
             return Err(refused);
+        }
+        if agent && params.enter && !app && split {
+            return Err(control::split_refusal());
         }
         // A later question of its is answered by `force`.
         guarded &= shown != Some(Shown::Blocked);
@@ -339,6 +339,7 @@ impl Terminals {
             // Keys before the Enter may have typed into the line.
             let text = state.line.typed() || presses.len() > 1;
             state.typed_for = true;
+            state.keyed(now);
             if effect.submits {
                 state.line.clear();
                 state.commands.submitted(now, text);
@@ -351,12 +352,23 @@ impl Terminals {
         Ok(len)
     }
 
+    /// The terminal `id` with its screen, which one that this core did not start has none of.
+    pub(super) fn shown_entry(&self, id: &TerminalId) -> Result<Arc<Entry>, ErrorBody> {
+        self.find(id).map_err(|err| match self.persisted(id) {
+            // Its program runs on, and the next core takes it over.
+            Some(rec) if rec.state == TermState::Running => ErrorBody::new(
+                ErrorCode::Unavailable,
+                format!("the core restarts, and terminal {id} with it"),
+            )
+            .with_hint("try again in a moment"),
+            Some(_) => not_running(id),
+            None => err,
+        })
+    }
+
     /// The terminal `id` whose program runs.
     fn running_entry(&self, id: &TerminalId) -> Result<Arc<Entry>, ErrorBody> {
-        let entry = match self.find(id) {
-            Ok(entry) => entry,
-            Err(err) => return Err(self.persisted(id).map_or(err, |_| not_running(id))),
-        };
+        let entry = self.shown_entry(id)?;
         if entry.session.exit().is_some() {
             return Err(not_running(&entry.id));
         }

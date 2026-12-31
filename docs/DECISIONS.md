@@ -3213,6 +3213,15 @@ From the review. Where a value of an option that takes access away (claude `--di
 many, the agent typed by hand is not started by itself: the shell comes back and says so. Also: a stop the user asked for
 within ten seconds of a resume does not count as that resume being lost.
 
+## A paint carries what is in force (agent, 2026-12-31)
+
+btop as an added program heard nothing of the mouse (user). A paint wrote the modes by their numbers, and of the mouse's modes the last one set counts.
+
+- **What a program can come back to is painted too**: its saved modes and cursor, the kitty key flags below those in force, each screen's cursor shape, the alternate screen by the mode it was entered with. libghostty tells most of
+  that only by going back, so a copy of the terminal without its history does, for under 2 ms.
+- **Not painted**: the text a program left on the alternate screen (47 alone shows it again), and a character set chosen for one character.
+- `paint_modes.rs` compares a program that goes on in its own terminal with one that goes on in a painted one, by what the encoders send and what it is answered.
+
 ## Whose keys they are (user and agent, 2026-12-27)
 
 From the second review: what an agent brought to the front took the user's next command, and typing right after a click on a notification was lost.
@@ -4283,7 +4292,7 @@ machine), and trusted the folder by the Enter of a message that went into that f
 - **After its first turn, or his click that the line is empty, nothing on the screen counts as such a question.** Text of a conversation can look like one.
 - **One message at a time**: while nothing of the last one was seen yet, or its text stands in the agent's input and its sender still waits for the answer, the next waits. The keys of three senders to a starting agent were recorded on a loaded machine: Codex and Claude read all of them at once and made one turn of several.
   Text sent with `--no-enter` still takes the next message behind it.
-- **A text that stands blocks nobody for long** (round 8; before, every later message waited a minute until somebody acted). It gets one more Enter after 1.5 s, where it alone stands there. Then its sender hears `not_taken`, and whoever sends next hears at once `busy`, with what stands there and that `send-key <terminal> enter` sends it off.
+- **A text that stands blocks nobody for long** (round 8; before, every later message waited a minute until somebody acted). It gets one more Enter after 1.5 s, where it alone stands there. Then its sender hears `not_taken`, and whoever sends next hears at once `busy`, with what stands there and that `send-key <terminal> enter` sends it off, or `ctrl+c` takes it away (Codex keeps a `/command` it does not know). A message right behind such a key waits for it.
 - **A message to an agent ends in a blank**, but for commands (`/model`). Enter picked what the agent offered for the last word: `@file` and `$skill` in Codex, `:smile` in Claude, which turned it into a picture; a `\` at the end became a new line in Claude, Pi and Copilot and was gone. With the blank all of them were sent off as they were written. The agents take it off again.
 - **An agent that nothing else names is known by what it shows** (typed into a shell, or `terminal new -- codex`), so `terminal send` keeps to all of this there too: a program of its name with its composer or its first question. For its first 5 s the name will do, since what is typed then may answer that question. After that it is a program like any other, as `codex exec`.
   Nothing is read from a command line. Who is in front is looked at half a second after the last Enter of a command, unless the shell is at its prompt again: Pi trusted the folder by a message that came 50 ms behind `pi`, before its process was there. A slower machine can still miss it. The keys of `send-key` are never held: they are what answers one.
@@ -4330,3 +4339,12 @@ machine), and trusted the folder by the Enter of a message that went into that f
 - **A picture is a file of this computer.** A distro reads it over its mounted drives; a server cannot, so its tab has the sign of a shell in the colour.
 - **A look never stops a program**: a picture that was deleted is left out when the tab opens.
 - **The user reads that an agent changed the look**, not from what to what: he sees it in the menu.
+## Changes as a tree or as a list (user, 2026-12-31)
+
+- **[user]** "I thought the changes are in a tree, but they are not really no? Look how vscode displays it. Either a list of files or a tree with branches like a file system." Until now each folder stood by its whole path in one flat row.
+- **The tree is what one sees first**, the list a choice (approved by picture). Folders that hold nothing but one folder share its row, as VS Code's compact folders. A folder folded once stays folded when its row splits or joins because files came or went.
+- **Both have one order**, that of the tree: folders first, then files, by name as the core sorts `Files`. So the page of changes and the keys through it follow the side in either, and switching moves nothing on the page.
+- **The list shows the last two folders of a file**, more where another file of that name would read the same, and fewer where the row is too narrow; the whole path is in the tooltip.
+- **The choice is the user's look, not a setting**: `⋯` at the right of `Against main`, or the palette; kept in `ui.json` for all worktrees. `⋯` keeps its place: a long name of a branch is cut before it.
+- **(agent)** A folder row has the menu of a folder now, with `Stage` or `Unstage` for all of its files in that group. Files under the row of the line endings have their folder behind them in the tree too: no folder row is above them.
+- **(review)** The bar over the changes gives up the number of files first, then the lines, never a button. The second press of a double click on `+` or `−` does nothing, however slow: it took back what the first did.

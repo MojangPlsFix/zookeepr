@@ -23,6 +23,7 @@ mod kept;
 pub(crate) mod live;
 mod logged;
 mod moving;
+mod nested;
 pub(crate) mod papers;
 mod pictured;
 mod places;
@@ -52,6 +53,11 @@ fn ac_files_14_golden_s_files() {
 #[test]
 fn ac_files_15_golden_s_changes() {
     golden("ac_files_15_golden_s_changes", "AC-FILES-15", "s-changes");
+}
+
+#[test]
+fn ac_files_98_golden_s_changes_list() {
+    golden("ac_files_98_golden_s_changes_list", "AC-FILES-98", "s-changes-list");
 }
 
 #[test]

@@ -632,11 +632,8 @@ impl Render for EditModal {
             .bg(theme::SCRIM.alpha(theme::SCRIM_OPACITY))
             // Modal: nothing under the scrim sees the pointer, so a click there only closes the modal.
             .occlude()
-            .on_click(cx.listener(|this, event: &gpui::ClickEvent, window, cx| {
-                // The first press of a double click may have opened the dialog.
-                if !press::is_second(event.click_count()) {
-                    this.after(Outcome::Close, window, cx);
-                }
+            .on_click(press::beside(cx, |this, window, cx| {
+                this.after(Outcome::Close, window, cx)
             }));
         // `TOP` from the top while the window has room; in a short window that gap gives way first and then the rows
         // scroll, so the buttons stay inside the window, `PADDING` clear of its edges.

@@ -20,6 +20,7 @@ use zookeepr_proto::setup::SetupState;
 
 use crate::icons::Icon;
 use crate::ui::motion::{OverlaySlide, Slides};
+use crate::ui::press;
 use crate::ui::scrollbar::scrollbar;
 use crate::ui::tabs;
 use crate::ui::theme::Hairlines as _;
@@ -724,7 +725,7 @@ impl Render for SkillsView {
                         .absolute()
                         .inset_0()
                         .bg(theme::SCRIM.alpha(theme::SCRIM_OPACITY))
-                        .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(SkillsEvent::Close))),
+                        .on_click(press::beside(cx, |_, _, cx| cx.emit(SkillsEvent::Close))),
                     "skills.scrim",
                 )),
             )

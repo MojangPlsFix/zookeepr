@@ -30,8 +30,10 @@ Demo.guide = (M, point, from) => {
   };
   // A changed file, or the folder it is hidden in.
   const changed = (f) => {
-    const key = `${wt.id}!${f.staged ? "Staged" : "Not staged"}/${f.path.split("/").slice(0, -1).join("/")}`;
-    return S.folders[key] ? to(`fo-${key}`, "Unfold this folder.", 1, 4) : to(`ch-${f.path}`, "Click a changed file.", 1, 4);
+    const parts = f.path.split("/").slice(0, -1);
+    const keys = parts.map((_, i) => `${wt.id}!${f.staged ? "Staged" : "Not staged"}/${parts.slice(0, i + 1).join("/")}`);
+    const key = !S.asList && keys.find((key) => S.folders[key]);
+    return key ? to(`fo-${key}`, "Unfold this folder.", 1, 4) : to(`ch-${f.path}`, "Click a changed file.", 1, 4);
   };
   const answer = (t, step, of) => {
     if (wt.id === t.wt && wt.tab === t.id) return work() || to("opt-0", "Answer the agent.", step + 1, of);
