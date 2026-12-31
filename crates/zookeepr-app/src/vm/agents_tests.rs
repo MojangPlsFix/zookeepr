@@ -527,6 +527,39 @@ fn last_part_of_paths() {
     assert_eq!(last_part(""), "");
 }
 
+/// AC-KEY-18: a result he looked at leaves the list, and the next press goes on behind it, not back to who waits first.
+#[test]
+fn next_waiting_goes_round_while_results_are_seen() {
+    let mut ub = ubuntu();
+    ub.terminals.clear();
+    let at = |id: &str, ago, state| tab(UB, id, "/src/zookeepr", id, Some("claude"), Some((state, ago, "")));
+    ub.terminals.extend([
+        at("t_waits", 9, "blocked"),
+        at("t_1", 8, "done"),
+        at("t_2", 7, "done"),
+        at("t_3", 6, "done"),
+    ]);
+    let (mut current, mut last, mut went) = (None::<String>, None, Vec::new());
+    for _ in 0..5 {
+        let all = sessions(&[ub.lists()]);
+        let (to, jumped) = next_waiting(&all, current.as_deref().map(|t| (UB, t)), last.as_ref()).expect("one waits");
+        let to = to.tab.clone();
+        went.push(to.clone());
+        // He looks at it.
+        if to != "t_waits" {
+            ub.terminals.retain(|t| t.id.as_str() != to);
+            ub.terminals.push(at(&to, 0, "idle"));
+        }
+        (current, last) = (Some(to), Some(jumped));
+    }
+    assert_eq!(went, ["t_waits", "t_1", "t_2", "t_3", "t_waits"]);
+    // From elsewhere it begins with who waits first again.
+    ub.terminals.push(at("t_4", 1, "done"));
+    let all = sessions(&[ub.lists()]);
+    let from = next_waiting(&all, Some((UB, "t_1")), last.as_ref()).map(|(s, _)| s.tab.as_str());
+    assert_eq!(from, Some("t_waits"));
+}
+
 /// AC-KEY-18: `agent.next_blocked` cycles who asks (an unseen error counts), oldest first across the environments, then
 /// what finished, wrapping, whatever the list's order; it skips every other state and stale environments.
 #[test]
@@ -539,7 +572,7 @@ fn next_waiting_cycles_as_attention_lists() {
         blocked_at("t_done", 40, "done"),
     ]);
     let all = sessions(&[ub.lists()]);
-    let tab_of = |current: Option<(&str, &str)>| next_waiting(&all, current).map(|s| s.tab.as_str());
+    let tab_of = |current: Option<(&str, &str)>| next_waiting(&all, current, None).map(|(s, _)| s.tab.as_str());
     // Who asks, oldest first: t_old (30 min), t_err (20), t_plan (2); then what finished: t_done (40).
     assert_eq!(tab_of(None), Some("t_old"));
     assert_eq!(tab_of(Some((UB, "t_old"))), Some("t_err"));
@@ -559,12 +592,12 @@ fn next_waiting_cycles_as_attention_lists() {
     let two = [ub.lists(), arch.lists()];
     let both = sessions(&two);
     assert!(
-        next_waiting(&both, None).is_some_and(|s| s.env == UB),
+        next_waiting(&both, None, None).is_some_and(|(s, _)| s.env == UB),
         "the stale environment's agents never count"
     );
     ub.stale = true;
-    assert_eq!(next_waiting(&sessions(&[ub.lists()]), None), None);
-    assert_eq!(next_waiting(&[], None), None);
+    assert_eq!(next_waiting(&sessions(&[ub.lists()]), None, None), None);
+    assert_eq!(next_waiting(&[], None, None), None);
 }
 
 /// AC-PANEL-61: what is marked as read is every result nobody looked at, a failed one too, and no question.
@@ -797,6 +830,9 @@ fn a_server_is_not_first_by_claiming_an_old_time() {
     let all = sessions(&[lists(BUILD, NOW - 10 * MIN, &server), lists(UB, 0, &own)]);
     let order: Vec<&str> = attention(&all).iter().map(|s| s.tab.as_str()).collect();
     assert_eq!(order, ["t_before", "t_forever", "t_later", "t_after", "t_since"]);
-    assert_eq!(next_waiting(&all, None).map(|s| s.tab.as_str()), Some("t_before"));
+    assert_eq!(
+        next_waiting(&all, None, None).map(|(s, _)| s.tab.as_str()),
+        Some("t_before")
+    );
     assert_eq!(all[0].age(NOW).as_deref(), Some("3h"));
 }

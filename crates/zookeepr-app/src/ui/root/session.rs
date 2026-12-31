@@ -131,6 +131,7 @@ impl RootView {
             notice: None,
             removed: None,
             typed_since: false,
+            jumped: None,
             agent_notices: Vec::new(),
             passing: None,
             full_screen: false,

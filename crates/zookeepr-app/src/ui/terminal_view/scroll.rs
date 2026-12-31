@@ -248,7 +248,7 @@ impl TerminalView {
     }
 
     /// A press on the lane takes the thumb, or goes a page towards the pointer; false when it is not on it.
-    pub(super) fn press_lane(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn press_lane(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) -> bool {
         let Some((sb, c)) = self.history().zip(self.cells).filter(|_| self.on_lane(at)) else {
             return false;
         };

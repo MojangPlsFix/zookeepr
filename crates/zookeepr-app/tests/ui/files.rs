@@ -1,6 +1,7 @@
 //! FILES area: the sidebar "Files and changes" and its tab, on the worktree of `s-files` in which an agent put in promo
 //! codes. What needs a repository that changes, a shell or the CLI is in `files/live.rs`.
 
+use zookeepr_app::conn::{Item, StreamFrame};
 use zookeepr_app::ui::root::RootView;
 use zookeepr_app::vm::files::state::Page;
 use zookeepr_proto::files::Against;
@@ -176,6 +177,36 @@ fn interact(name: &str, ac: &str, scenario: &'static str, run: impl FnOnce(&mut 
     case(name, Some(ac), scenario, "interact", move || {
         let mut d = Scenario::new(scenario).open();
         run(&mut d);
+    });
+}
+
+/// AC-TERM-30, AC-FILES-02: where the sidebar's edge reaches over the terminal's scrollbar the press is the scrollbar's; the
+/// rest of the edge still resizes.
+#[test]
+fn the_edge_leaves_the_terminal_its_scrollbar() {
+    interact("the_edge_leaves_the_terminal_its_scrollbar", "AC-TERM-30", BASE, |d| {
+        let view = root(d, |r, _| r.active_tab().and_then(|id| r.terminal_view(id))).expect("a terminal");
+        let lines: String = (0..500).map(|n| format!("line {n}\r\n")).collect();
+        let stream = root(d, |r, _| r.active_tab().and_then(|id| r.stream_of(id))).expect("attached");
+        let frame = StreamFrame::Data(lines.into_bytes());
+        d.deliver(Item::Stream { stream, frame });
+        let offset = |d: &mut Driver| d.cx.update(|cx| view.read(cx).scrollbar().expect("a scrollbar").offset);
+        let (edge, end) = (d.bounds_now("files.resize"), offset(d));
+        let sidebar = d.bounds_now("files");
+        let width = sidebar.w;
+        // Beside the thumb, which is at the bottom: a page up.
+        let bar = (sidebar.x - 2.0, sidebar.center().1);
+        assert!(edge.x < bar.0, "the edge lies over it");
+        splitter::press(d, bar);
+        splitter::move_to(d, (bar.0, bar.1 - 80.0), true);
+        splitter::release(d, (bar.0, bar.1 - 80.0));
+        assert!(offset(d) < end, "the terminal scrolled");
+        assert_eq!(d.layout().bounds_of("files").w, width);
+        let rest = (edge.right() - 2.0, bar.1);
+        splitter::press(d, rest);
+        splitter::move_to(d, (rest.0 - 40.0, rest.1), true);
+        splitter::release(d, (rest.0 - 40.0, rest.1));
+        assert_eq!(d.layout().bounds_of("files").w, width + 40.0);
     });
 }
 

@@ -516,6 +516,16 @@ impl RootView {
 
     fn files_resize_press(&mut self, event: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
+        // The band reaches over the terminal's scrollbar, which has the press as every other one under such a band.
+        let terminal = self
+            .active_tab()
+            .zip(self.session.as_ref())
+            .filter(|_| !self.files.shown);
+        if let Some(view) = terminal.and_then(|(id, s)| s.mirrors.view(id))
+            && view.update(cx, |view, cx| view.press_lane(event.position, cx))
+        {
+            return;
+        }
         self.panes.end();
         if event.click_count >= 2 {
             self.files.resize.cancel();

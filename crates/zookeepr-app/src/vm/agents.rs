@@ -298,35 +298,60 @@ pub fn drawn_alike((old, old_ms): (&[Session], u64), (new, new_ms): (&[Session],
         && places(old).eq(places(new))
 }
 
+/// Where an agent is in [`attention`]: the lowest is first.
+type Rank = (u8, u64, u64);
+
+fn rank(s: &Session) -> Option<Rank> {
+    let first = match s.status.filter(|_| !s.stale)? {
+        status if counts_blocked(status) => 0,
+        TabStatus::Done => 1,
+        _ => return None,
+    };
+    let since = s.since_ms.unwrap_or(0);
+    Some((first, since.max(s.known_ms), since))
+}
+
 /// The Attention strip (AC-PANEL-20): blocked (unseen errors included) oldest first, then done-unseen oldest
 /// first; none from a stale environment. One that has waited since before its environment was known ranks from then on,
 /// among its like by the time it gives.
 pub fn attention(sessions: &[Session]) -> Vec<&Session> {
-    let mut items: Vec<((u8, u64, u64), &Session)> = sessions
-        .iter()
-        .filter(|s| !s.stale)
-        .filter_map(|s| {
-            let rank = match s.status? {
-                status if counts_blocked(status) => 0,
-                TabStatus::Done => 1,
-                _ => return None,
-            };
-            let since = s.since_ms.unwrap_or(0);
-            Some(((rank, since.max(s.known_ms), since), s))
-        })
-        .collect();
+    let mut items: Vec<(Rank, &Session)> = sessions.iter().filter_map(|s| Some((rank(s)?, s))).collect();
     items.sort_by_key(|&(key, _)| key);
     items.into_iter().map(|(_, s)| s).collect()
 }
 
 /// `agent.next_blocked`: what [`attention`] lists, in its order (who asks first, then what finished), and the one after
-/// `current` (environment id, tab id) in that cycle, wrapping. The first when `current` waits for nothing; `None` when no
-/// agent does.
-pub fn next_waiting<'a>(sessions: &'a [Session], current: Option<(&str, &str)>) -> Option<&'a Session> {
+/// `current` (environment id, tab id) in that cycle, wrapping, with the place it has there. `last` is where the user came by
+/// this before: a result he looked at leaves the list, and it goes on from there all the same while he is still at it. The
+/// first when `current` waits for nothing; `None` when no agent does.
+pub fn next_waiting<'a>(
+    sessions: &'a [Session],
+    current: Option<(&str, &str)>,
+    last: Option<&Jumped>,
+) -> Option<(&'a Session, Jumped)> {
     let waiting = attention(sessions);
     let at = current.and_then(|(env, tab)| waiting.iter().position(|s| s.env == env && s.tab == tab));
-    let next = at.map_or(0, |i| (i + 1) % waiting.len().max(1));
-    waiting.get(next).copied()
+    let left = last.filter(|last| current == Some((&last.env, &last.tab)));
+    let next = match (at, left) {
+        (Some(at), _) => at + 1,
+        (None, Some(left)) => waiting.partition_point(|s| rank(s).is_some_and(|rank| rank < left.rank)),
+        (None, None) => 0,
+    };
+    let to = *waiting.get(next).or(waiting.first())?;
+    let jumped = Jumped {
+        env: to.env.clone(),
+        tab: to.tab.clone(),
+        rank: rank(to)?,
+    };
+    Some((to, jumped))
+}
+
+/// The agent [`next_waiting`] went to, and where it was in Attention then.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Jumped {
+    env: String,
+    tab: String,
+    rank: Rank,
 }
 
 /// `agents.mark_read`: the agents of `sessions` whose result was not looked at yet, done or failed. One that asks something

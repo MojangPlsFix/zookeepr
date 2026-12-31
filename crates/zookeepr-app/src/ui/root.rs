@@ -550,6 +550,8 @@ pub struct RootView {
     /// What comes to the front, and whether by him.
     front: front::Front,
     /// What agents did to the servers, the oldest first, until the user dismisses each: shown when `notice` is empty.
+    /// Where `agent.next_blocked` went last.
+    jumped: Option<crate::vm::agents::Jumped>,
     /// Each with the server it tells of: it goes with it.
     agent_notices: Vec<(crate::vm::notice::Notice, Option<String>)>,
     /// The notice that goes by itself, and the timer that ends it, while it shows.

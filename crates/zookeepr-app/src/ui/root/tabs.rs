@@ -612,8 +612,9 @@ impl RootView {
             .session
             .as_ref()
             .and_then(|s| Some((s.env().spec.id.as_str(), s.active.as_deref()?)));
-        let target = crate::vm::agents::next_waiting(&all, current).map(Target::of);
-        if let Some(target) = target {
+        let next = crate::vm::agents::next_waiting(&all, current, self.jumped.as_ref());
+        if let Some((target, jumped)) = next.map(|(to, jumped)| (Target::of(to), jumped)) {
+            self.jumped = Some(jumped);
             self.open_session(target, window, cx);
         }
     }
