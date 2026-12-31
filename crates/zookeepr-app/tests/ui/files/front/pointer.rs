@@ -63,8 +63,14 @@ fn what_only_the_pointer_does_happens_over_what_he_wrote() {
     let (mut repo, tabs) = tabs();
     repo.app.driver.keys("enter").type_text("echo src/b.txt").keys("enter");
     runs(&mut repo, "src/b.txt");
-    for writes in ["ctrl-shift-s", "ctrl-shift-f"] {
-        repo.app.driver.keys("escape escape").keys(writes).type_text("b");
+    for keys in ["ctrl-shift-s", "ctrl-shift-f"] {
+        // No Escape between two rounds: the terminal has the keyboard by then, and a shell can take it as one for itself (bash
+        // lists its commands after two of them, and what is dropped next answers its question).
+        let writes = |repo: &mut Repo| {
+            repo.app.driver.keys(keys).type_text("b");
+            assert!(!crate::pal::terminal_focused(&mut repo.app.driver), "{keys}");
+        };
+        writes(&mut repo);
         // As a file manager's drag.
         let position = repo.app.driver.cell_at(20, 8);
         let paths = ExternalPaths([repo.dir.join("a.txt")].into_iter().collect());
@@ -84,7 +90,7 @@ fn what_only_the_pointer_does_happens_over_what_he_wrote() {
             repo.app.driver.keys("backspace");
         }
 
-        repo.app.driver.keys("escape escape").keys(writes).type_text("b");
+        writes(&mut repo);
         // The core looks whether there is such a file while the pointer is on its name.
         repo.wait("the file he opens by its name", |a| {
             (0..4).any(|below| {
@@ -95,7 +101,7 @@ fn what_only_the_pointer_does_happens_over_what_he_wrote() {
         repo.app.driver.click(&format!("tabs.tab:{}", tabs.here));
         assert!(!front(&mut repo.app));
 
-        repo.app.driver.keys("escape escape").keys(writes).type_text("b");
+        writes(&mut repo);
         repo.app.driver.double_click("files.tree.row:a.txt");
         repo.wait("the file he clicked twice", front);
         repo.app.driver.click(&format!("tabs.tab:{}", tabs.here));
