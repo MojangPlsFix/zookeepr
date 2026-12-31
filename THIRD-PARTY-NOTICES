@@ -128,7 +128,7 @@ granted. This software is provided "as is" without express or implied warranty, 
 for any purpose."
 
 Overview:
-- Apache License 2.0 (Apache-2.0): 480 crate(s)
+- Apache License 2.0 (Apache-2.0): 491 crate(s)
 - MIT License (MIT): 148 crate(s)
 - Unicode License v3 (Unicode-3.0): 24 crate(s)
 - BSD 3-Clause &quot;New&quot; or &quot;Revised&quot; License (BSD-3-Clause): 12 crate(s)
@@ -583,7 +583,7 @@ Used by:
 Apache License 2.0 (Apache-2.0)
 Used by:
 - linux-raw-sys 0.12.1 <https://github.com/sunfishcode/linux-raw-sys>
-- rustix 1.1.6 <https://github.com/bytecodealliance/rustix>
+- rustix 1.1.7 <https://github.com/bytecodealliance/rustix>
 - wasip2 1.0.4+wasi-0.2.12 <https://github.com/bytecodealliance/wasi-rs>
 - wit-bindgen 0.57.1 <https://github.com/bytecodealliance/wit-bindgen>
 
@@ -1232,9 +1232,19 @@ Used by:
 - windows-result 0.4.1 <https://github.com/microsoft/windows-rs>
 - windows-strings 0.5.1 <https://github.com/microsoft/windows-rs>
 - windows-sys 0.101.0 <https://github.com/microsoft/windows-rs>
+- windows-sys 0.52.0 <https://github.com/microsoft/windows-rs>
 - windows-sys 0.61.2 <https://github.com/microsoft/windows-rs>
+- windows-targets 0.52.6 <https://github.com/microsoft/windows-rs>
 - windows-threading 0.2.1 <https://github.com/microsoft/windows-rs>
 - windows 0.62.2 <https://github.com/microsoft/windows-rs>
+- windows_aarch64_gnullvm 0.52.6 <https://github.com/microsoft/windows-rs>
+- windows_aarch64_msvc 0.52.6 <https://github.com/microsoft/windows-rs>
+- windows_i686_gnu 0.52.6 <https://github.com/microsoft/windows-rs>
+- windows_i686_gnullvm 0.52.6 <https://github.com/microsoft/windows-rs>
+- windows_i686_msvc 0.52.6 <https://github.com/microsoft/windows-rs>
+- windows_x86_64_gnu 0.52.6 <https://github.com/microsoft/windows-rs>
+- windows_x86_64_gnullvm 0.52.6 <https://github.com/microsoft/windows-rs>
+- windows_x86_64_msvc 0.52.6 <https://github.com/microsoft/windows-rs>
 
                                  Apache License
                            Version 2.0, January 2004
@@ -2070,8 +2080,8 @@ Used by:
 Apache License 2.0 (Apache-2.0)
 Used by:
 - moxcms 0.8.2 <https://github.com/awxkee/moxcms.git>
-- pic-scale 0.7.17 <https://github.com/awxkee/pic-scale>
-- pxfm 0.2.2 <https://github.com/awxkee/pxfm>
+- pic-scale 0.7.18 <https://github.com/awxkee/pic-scale>
+- pxfm 0.2.3 <https://github.com/awxkee/pxfm>
 
                                  Apache License
                            Version 2.0, January 2004
@@ -2307,9 +2317,9 @@ Used by:
 - sys-locale 0.3.2 <https://github.com/1Password/sys-locale>
 - unicode-linebreak 0.1.5 <https://github.com/axelf4/unicode-linebreak>
 - ureq 3.6.0 <https://github.com/algesten/ureq>
-- zune-core 0.5.5 <https://github.com/etemesi254/zune-image>
-- zune-inflate 0.2.55 <https://github.com/etemesi254/zune-image/tree/dev/crates/zune-inflate>
-- zune-jpeg 0.5.17 <https://github.com/etemesi254/zune-image/tree/dev/crates/zune-jpeg>
+- zune-core 0.5.6 <https://github.com/etemesi254/zune-image>
+- zune-inflate 0.2.56 <https://github.com/etemesi254/zune-image/tree/dev/crates/zune-inflate>
+- zune-jpeg 0.5.19 <https://github.com/etemesi254/zune-image/tree/dev/crates/zune-jpeg>
 
                                  Apache License
                            Version 2.0, January 2004
@@ -5350,7 +5360,7 @@ Used by:
 - rustc-demangle 0.1.28 <https://github.com/rust-lang/rustc-demangle>
 - rustc-hash 1.1.0 <https://github.com/rust-lang-nursery/rustc-hash>
 - rustc_version 0.4.1 <https://github.com/djc/rustc-version-rs>
-- rustix 1.1.6 <https://github.com/bytecodealliance/rustix>
+- rustix 1.1.7 <https://github.com/bytecodealliance/rustix>
 - rustls-native-certs 0.8.5 <https://github.com/rustls/rustls-native-certs>
 - rustls 0.23.49 <https://github.com/rustls/rustls>
 - scoped-tls 1.0.1 <https://github.com/alexcrichton/scoped-tls>
@@ -5383,7 +5393,7 @@ Used by:
 - unicode-vo 0.1.0 <https://github.com/RazrFalcon/unicode-vo>
 - unicode-width 0.2.3 <https://github.com/unicode-rs/unicode-width>
 - url 2.5.9 <https://github.com/servo/rust-url>
-- uuid 1.29.3 <https://github.com/uuid-rs/uuid>
+- uuid 1.30.0 <https://github.com/uuid-rs/uuid>
 - version_check 0.9.5 <https://github.com/SergioBenitez/version_check>
 - waker-fn 1.2.0 <https://github.com/smol-rs/waker-fn>
 - wasip2 1.0.4+wasi-0.2.12 <https://github.com/bytecodealliance/wasi-rs>
@@ -8869,13 +8879,14 @@ Used by:
 - syn 2.0.119 <https://github.com/dtolnay/syn>
 - syn 3.0.10 <https://github.com/dtolnay/syn>
 - thiserror-impl 1.0.69 <https://github.com/dtolnay/thiserror>
-- thiserror-impl 2.0.21 <https://github.com/dtolnay/thiserror>
+- thiserror-impl 2.0.24 <https://github.com/dtolnay/thiserror>
 - thiserror 1.0.69 <https://github.com/dtolnay/thiserror>
-- thiserror 2.0.21 <https://github.com/dtolnay/thiserror>
+- thiserror 2.0.24 <https://github.com/dtolnay/thiserror>
 - unicode-ident 1.0.27 <https://github.com/dtolnay/unicode-ident>
 - usvg 0.49.0 <https://github.com/linebender/resvg>
 - utf8-zero 0.8.1 <https://github.com/algesten/utf8-zero>
 - utf8parse 0.2.2 <https://github.com/alacritty/vte>
+- uuid-rng-internal 1.30.0 <https://github.com/uuid-rs/uuid>
 - vello_common 0.4.0 <https://github.com/linebender/vello>
 - vello_cpu 0.4.0 <https://github.com/linebender/vello>
 - wgpu-core-deps-apple 31.0.1 <https://github.com/gfx-rs/wgpu>
