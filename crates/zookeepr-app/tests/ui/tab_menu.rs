@@ -117,6 +117,21 @@ fn ac_tabs_38_39_40_a_tab_beside_another_the_others_closed_and_one_moved() {
         ids.collect()
     };
     app.wait("the core to know the place", |_| listed(&home) == now);
+    // As wide as a tab gets, which an elevated console's are by themselves: of the last one a part is in sight.
+    for id in &now {
+        home.cli(
+            &[
+                "terminal",
+                "rename",
+                id,
+                r"Administrator: C:\Program Files\PowerShell\7\pwsh.exe",
+            ],
+            &[],
+        );
+    }
+    app.wait("the wide tabs", |a| {
+        a.driver.layout().strip_tabs().iter().all(|tab| tab.bounds.w == 200.0)
+    });
 
     app.driver.right_click(&format!("tabs.tab:{}", before[1]));
     choose(&mut app, "tab.copy_path");

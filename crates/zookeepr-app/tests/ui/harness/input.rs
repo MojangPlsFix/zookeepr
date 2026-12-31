@@ -1,4 +1,4 @@
-//! Scripted input (TEST-PLAN §3.4): keystrokes in GPUI syntax and mouse events at element centres, dispatched
+//! Scripted input (TEST-PLAN §3.4): keystrokes in GPUI syntax and mouse events on elements ([`Driver::aim`]), dispatched
 //! through the window so the root dispatcher sees them as in production. Each call runs until parked. Every key is
 //! pressed and released, as a keyboard does: win32-input mode (ConPTY) reads an unreleased press followed by a
 //! press of the same key as more than one keystroke.
@@ -218,7 +218,7 @@ impl Driver {
         self.press_at(at, MouseButton::Left)
     }
 
-    /// A right click at the centre of `id`.
+    /// A right click on `id`.
     pub fn right_click(&mut self, id: &str) -> &mut Self {
         let at = self.aim(id);
         self.press_at(at, MouseButton::Right)
@@ -237,7 +237,7 @@ impl Driver {
         self.down_up(Point { x: px(x), y: px(y) }, MouseButton::Left)
     }
 
-    /// A double click at the centre of `id`: the second one comes at the same place, whatever stands there by then.
+    /// A double click on `id`: the second one comes at the same place, whatever stands there by then.
     pub fn double_click(&mut self, id: &str) -> &mut Self {
         let at = self.aim(id);
         self.double_click_at(at)
@@ -276,7 +276,7 @@ impl Driver {
         self.up(position, button)
     }
 
-    /// A press of a side button of the mouse over the centre of `id`.
+    /// A press of a side button of the mouse over `id`.
     pub fn side_button(&mut self, id: &str, to: NavigationDirection) -> &mut Self {
         let position = self.point(id);
         self.point_at(position);
@@ -302,7 +302,7 @@ impl Driver {
         self
     }
 
-    /// The left button goes down at the centre of `id` and stays down; returns where.
+    /// The left button goes down on `id` and stays down; returns where.
     pub fn hold(&mut self, id: &str) -> (f32, f32) {
         let position = self.point(id);
         self.point_at(position);

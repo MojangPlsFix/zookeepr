@@ -639,9 +639,9 @@ impl Driver {
         self.shot(records, icons, None, String::new())
     }
 
-    /// Where the pointer goes for `id`: its centre in a frame drawn now, before anything can move it.
+    /// Where the pointer goes for `id` ([`Shot::aim_at`]) in a frame drawn now, before anything can move it.
     pub(super) fn aim(&mut self, id: &str) -> (f32, f32) {
-        self.layout_as_known().bounds_of(id).center()
+        self.layout_as_known().aim_at(id)
     }
 
     /// Runs until parked, draws one frame and reads it back (TEST-PLAN §2.5 steps 3-6).
