@@ -933,6 +933,9 @@ jobs:
         run: just e2e-coverage
       - name: ui-coverage
         run: just ui-coverage
+      # docs/RULES.md: the points, menus and windows of the website's demo open.
+      - name: demo-walk
+        run: just demo-walk
       # docs/RULES.md: AC ids defined once (AC-BUILD-28), the git hooks block what they promise (AC-BUILD-27), the
       # recurring-failure classifier on canned logs (AC-BUILD-29).
       - name: ac-ids

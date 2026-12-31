@@ -308,6 +308,12 @@ agent-docs:
     {{ python }} ci/agent-docs-check.py --selftest
     {{ python }} ci/agent-docs-check.py
 
+# The website's demo without a browser: every point to its end, and everything that can be pressed once
+# (ci/demo-walk/walk.js, needs node).
+[group('check')]
+demo-walk:
+    node ci/demo-walk/walk.js
+
 # Every changes/*.md is one short line, and product code that differs from `base` comes with one (ci/release-changes.py).
 [group('check')]
 changes-check base="origin/main":
@@ -890,6 +896,7 @@ precheck:
     step just test-policy
     step just agent-docs
     step just changes-check
+    step just demo-walk
     step just e2e-coverage
     step just ui-coverage
     step just licenses-check

@@ -636,10 +636,15 @@ impl RootView {
     }
 
     /// A quick-launch chord or palette action: the program's tab at once when the core reports it, else the
-    /// new-tab chooser, sending nothing (AC-TABS-25).
+    /// new-tab chooser, sending nothing (AC-TABS-25). While a core that just started does not know all programs yet, the tab
+    /// opens too: the core waits for its `PATH`, and what is typed waits in the tab.
     pub(super) fn quick_launch(&mut self, harness: Harness, window: &mut Window, cx: &mut Context<Self>) {
         let Some(s) = self.session.as_ref() else { return };
-        if tabs_vm::available(harness, s.env().harnesses()) {
+        if harness != Harness::Shell && !s.env().state.accepts_input() {
+            let env = s.selected;
+            return self.tell_unsent(env, false, "start the agent", cx);
+        }
+        if tabs_vm::available(harness, s.env().harnesses()) || !s.env().harnesses_known() {
             self.start_tab(harness, window, cx);
             return;
         }

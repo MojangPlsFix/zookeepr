@@ -65,6 +65,7 @@ fn ac_tabs_25_a_chord_for_a_program_off_path_opens_the_chooser() {
             let mut app = App::open(&home);
             untimed(|| app.connected(&mut home));
             app.in_project();
+            app.wait("the list", |a| a.read(|r, _| r.lists_programs()));
             let before = app.read(|r, cx| r.tab_ids(cx));
             app.driver.keys("ctrl-shift-2");
             assert_eq!(
@@ -180,5 +181,79 @@ fn ac_tabs_21_chooser_and_quick_launch_on_a_core_with_agents() {
             assert!(!rows.iter().any(|r| r == "tab.new_pi"), "Pi is hidden: {rows:?}");
             app.kill_bridge_trees();
         },
+    );
+}
+
+/// A home whose core finds `claude` only on the `PATH` of its login shell, which tells it once the file it returns exists. The
+/// project is there already, as after a restart.
+#[cfg(unix)]
+fn with_a_late_path(claude: &str) -> (Home, zookeepr_app::conn::env::EnvSpec, std::path::PathBuf) {
+    let home = Home::new();
+    home.fake_claude_launch(claude);
+    let gate = home.state().join("path-is-known");
+    std::fs::write(&gate, "").expect("the gate");
+    let profile = format!(
+        "while [ ! -e '{}' ]; do sleep 0.02; done\nPATH=\"{}:$PATH\"\nexport PATH\n",
+        gate.display(),
+        home.root().join("fakebin").display()
+    );
+    std::fs::write(home.user().join(".profile"), profile).expect("a profile");
+    home.add_project();
+    home.cli(&["core", "stop"], &[]);
+    std::fs::remove_file(&gate).expect("the gate");
+    let mut spec = home.spec();
+    let env = &mut spec.launch.as_mut().expect("a launch").env;
+    env.retain(|(key, _)| key != "PATH");
+    env.push(("PATH".into(), "/usr/bin:/bin".into()));
+    // Its home is a test's all the same.
+    env.push(("ZOOKEEPR_ALLOW_REAL_HOME".into(), "1".into()));
+    (home, spec, gate)
+}
+
+/// AC-TABS-25: a core that just started has not heard from the login shell where the programs are. The chord opens the agent's
+/// tab and no menu, and what is typed meanwhile reaches the agent.
+#[cfg(unix)]
+#[test]
+fn a_chord_before_the_path_is_known_waits_for_its_agent() {
+    let (mut home, spec, gate) = with_a_late_path("print up\nwait input fix the login\nprint begun\nwait ctl\n");
+    let mut app = App::open_envs(vec![spec], None);
+    app.connected(&mut home);
+    app.in_project();
+    app.driver.keys("ctrl-shift-2").type_text("fix the login").keys("enter");
+    assert_eq!(menu(&mut app), None, "nobody asked for a menu");
+    let front = app.read(|r, _| r.active_tab().map(str::to_owned));
+    assert!(front.is_some_and(|id| id.starts_with("pending:")));
+    std::fs::write(&gate, "").expect("the gate");
+    app.wait("the agent has its task", |a| {
+        a.screen().is_some_and(|text| text.contains("begun"))
+    });
+    let agents = home.cli(&["agent", "list"], &[]);
+    assert_eq!(agents.as_array().map(Vec::len), Some(1), "{agents}");
+}
+
+/// AC-TABS-25: one that is not installed says so where the core did not know yet, and once it tells, the list is there without
+/// a press.
+#[cfg(unix)]
+#[test]
+fn the_programs_are_listed_once_the_path_is_known() {
+    let (mut home, spec, gate) = with_a_late_path("wait ctl\n");
+    let mut app = App::open_envs(vec![spec], None);
+    app.connected(&mut home);
+    app.in_project();
+    app.driver.keys("ctrl-shift-5");
+    assert_eq!(menu(&mut app), None);
+    std::fs::write(&gate, "").expect("the gate");
+    app.wait("why there is no Pi", |a| {
+        a.read(|r, _| {
+            r.notice()
+                .is_some_and(|n| n.text.starts_with("Could not start the agent: pi was not found"))
+        })
+    });
+    assert_eq!(app.read(|r, cx| r.tab_ids(cx)), Vec::<String>::new());
+    app.wait("the list", |a| a.read(|r, _| r.lists_programs()));
+    app.driver.keys("ctrl-shift-5");
+    assert_eq!(
+        menu(&mut app),
+        Some(vec!["harness:shell".to_owned(), "harness:claude".to_owned()])
     );
 }

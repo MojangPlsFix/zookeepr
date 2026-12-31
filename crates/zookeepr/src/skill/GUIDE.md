@@ -25,7 +25,8 @@ them. Every command but this guide and `errors` prints one JSON object; all exit
     zookeepr worktree list                worktrees with their git status and tabs
     zookeepr worktree current             the worktree you are in
     zookeepr terminal list                every terminal (--project P or --worktree W narrows it)
-    zookeepr agent list                   agents with state, since_ms, seen and session_id
+    zookeepr agent list                   agents with state, since_ms, seen and session_id (missing until the agent told it;
+                                          one typed into a shell tells it only where the user set its agent up)
     zookeepr agent list --state blocked   only the agents that need someone
     zookeepr env list                     what the app's rail shows: this computer, WSL distros, servers over SSH; then the
                                           distros without zookeepr, which only the user adds

@@ -179,18 +179,18 @@ fn ac_config_04_a_save_applies_without_a_focus_change() {
     t.cx.run_until_parked();
     std::fs::write(&file, "[terminal]\nscrollback_lines = 3000\n[resume]\nenabled = true\n").expect("whole");
     applied(&mut t, &home, 3000);
-    assert_eq!(t.read(|r, cx| r.config_problem(cx)), None);
+    assert_eq!(t.read(|r, _| r.config_problem()), None);
 
     // A broken file shows while the window has focus, and the message goes with the fix.
     save_by_rename(&file, "[terminal\n");
     t.wait("the banner", |t| {
         t.cx.advance_clock(zookeepr_app::ui::config_watch::SETTLE);
-        t.read(|r, cx| r.config_problem(cx))
+        t.read(|r, _| r.config_problem())
             .is_some_and(|p| p.starts_with("config.toml, line 1: "))
     });
     save_by_rename(&file, &with_lines(4000));
     applied(&mut t, &home, 4000);
-    assert_eq!(t.read(|r, cx| r.config_problem(cx)), None);
+    assert_eq!(t.read(|r, _| r.config_problem()), None);
 
     #[cfg(unix)]
     {

@@ -525,8 +525,21 @@ pub struct EnvConn {
     setup: Option<Result<SetupStatus, String>>,
     /// The first request id under the `harness_hooks` of now: an answer about the setup to an older one is void.
     setup_from: u64,
+    /// The harnesses it lists are all ([`Listing`]).
+    listing: Listing,
     /// The visible tab, once another app shows it (`taken.rs`).
     taken: Option<String>,
+}
+
+/// How far the core's list of installed harnesses goes on this connection.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Listing {
+    /// Perhaps from before it knew the login shell's `PATH`.
+    #[default]
+    Early,
+    /// It knows the `PATH`; the list is asked for with this request.
+    Asked(u64),
+    Whole,
 }
 
 impl EnvConn {
@@ -581,6 +594,7 @@ impl EnvConn {
             versions: HarnessVersions::default(),
             setup: None,
             setup_from: 0,
+            listing: Listing::default(),
             taken: None,
         }
     }
@@ -726,6 +740,12 @@ impl EnvConn {
     /// `core.status {}`: the harnesses on PATH are read again; the answer comes as [`Update::Harnesses`].
     pub fn core_status(&mut self) -> bool {
         self.live_request(CORE_STATUS, json!({}), Pending::CoreStatus)
+    }
+
+    /// Whether [`EnvConn::harnesses`] are all there are. A core that just started lists them before its login shell told the
+    /// `PATH`; false too without a connection.
+    pub fn harnesses_known(&self) -> bool {
+        self.welcome.is_some() && (!self.sets_up() || self.listing == Listing::Whole)
     }
 
     /// The harness keys (`claude`, `codex`, `omp`, `pi`) the core last reported on PATH (`welcome`, `core.status`).

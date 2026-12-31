@@ -523,6 +523,7 @@ pub struct RootView {
     config_generation: Option<u64>,
     /// The banner about problems in `config.toml`.
     config_notice: crate::vm::config::Notice,
+    config_told: config::Told,
     _config: Option<Subscription>,
     /// Follows the keyboard layout (PLAN §Keybindings, layout rule).
     _key_layout: Subscription,
@@ -615,6 +616,11 @@ impl RootView {
     /// Whether the selected environment's connection is subscribed and its first lists arrived ([`EnvConn::listed`]).
     pub fn listed(&self) -> bool {
         self.session.as_ref().is_some_and(|s| s.env().listed())
+    }
+
+    /// Whether the selected environment's core told all agents it has ([`EnvConn::harnesses_known`]).
+    pub fn lists_programs(&self) -> bool {
+        self.session.as_ref().is_some_and(|s| s.env().harnesses_known())
     }
 
     /// Whether the selected environment's tab close still waits for the foreground read that decides it.

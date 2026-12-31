@@ -12,7 +12,7 @@ use zookeepr_proto::usage::USAGE_REFRESH;
 
 use super::features;
 use super::refusal::{could_not, is_waited_for, refused};
-use super::{EnvConn, Pending, Update, clones, files};
+use super::{EnvConn, Listing, Pending, Update, clones, files};
 use crate::vm::close::{Action, StopResult};
 use crate::vm::conn_state::LINK_ENDED;
 use crate::vm::server_state::Linger;
@@ -33,6 +33,7 @@ impl EnvConn {
         self.welcome = None;
         self.refused_build = None;
         self.setup = None;
+        self.listing = Listing::Early;
         self.upgrade = Upgrade::Current;
         self.held_view = None;
         self.link_build = None;

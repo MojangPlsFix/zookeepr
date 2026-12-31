@@ -246,7 +246,7 @@ Demo.view = (M) => {
   };
 
   const { over, desk, toast } = Demo.over(M);
-  const variables = M.page;
+  const variables = M.variablesPage;
 
   // Lists have one stop for Tab; the arrow keys go through them.
   const rove = (frame) => {
@@ -329,7 +329,7 @@ Demo.view = (M) => {
       // What had the focus is there but was moved, or it went: then the first thing of what came, else the window.
       const box = frame.querySelector(".menu .first") || frame.querySelector(".menu button, .dialog .btn, .dialog button");
       const lost = focus && (!frame.contains(document.activeElement) || focus.closest("[inert]"));
-      if (box && !box.closest("[inert]") && box !== this.box && !frame.querySelector(".dialog input:focus")) (box.closest(".dialog")?.querySelector(".btn") || box).focus({ preventScroll: true });
+      if (box && !box.closest("[inert]") && box !== this.box && !frame.querySelector(".dialog :is(input, textarea):focus")) (box.closest(".dialog")?.querySelector(".btn") || box).focus({ preventScroll: true });
       else if (lost && focus.isConnected && !focus.closest("[inert]")) focus.focus({ preventScroll: true });
       else if (lost) (this.back?.isConnected ? this.back : frame.querySelector(".tray") || frame).focus({ preventScroll: true });
       if (box && !this.box) this.back = focus;
