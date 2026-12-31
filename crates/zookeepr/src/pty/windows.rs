@@ -314,7 +314,8 @@ impl Pty {
         let console = Console::create(api, spec.size, below, &in_read, &out_write)?;
         // The console host holds its own duplicates: from here on its end of each pipe is the only one.
         drop((in_read, out_write));
-        let (process, pid, job) = start(&console, &application, &mut line, &block, &cwd)?;
+        let mut title = wide(OsStr::new(&super::console_title(program).unwrap_or_default()));
+        let (process, pid, job) = start(&console, &application, &mut line, &mut title, &block, &cwd)?;
         let shared = Arc::new(Shared {
             pid,
             process,
@@ -551,6 +552,7 @@ fn start(
     console: &Console,
     application: &[u16],
     line: &mut [u16],
+    title: &mut [u16],
     block: &[u16],
     cwd: &[u16],
 ) -> io::Result<(OwnedHandle, u32, OwnedHandle)> {
@@ -581,6 +583,7 @@ fn start(
     let mut startup: STARTUPINFOEXW = unsafe { zeroed() };
     startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
     startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    startup.StartupInfo.lpTitle = title.as_mut_ptr();
     startup.lpAttributeList = attributes.0;
     // SAFETY: an all-zero PROCESS_INFORMATION is a valid out-parameter.
     let mut info: PROCESS_INFORMATION = unsafe { zeroed() };

@@ -132,6 +132,8 @@ struct Info {
     command: Option<CommandState>,
     /// The title the program set (OSC 0/2); empty when none or after a reset.
     vt_title: String,
+    /// [`crate::pty::console_title`] of it.
+    console: Option<String>,
     /// The program's file name, shown when there is no other title.
     program: String,
     cwd: String,
@@ -487,6 +489,7 @@ impl Terminals {
             pinned,
             style,
             vt_title: String::new(),
+            console: spec.argv.first().and_then(|it| crate::pty::console_title(it)),
             program,
             cwd: cwd.to_string_lossy().into_owned(),
             worktree: worktree.0,

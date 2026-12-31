@@ -118,9 +118,7 @@ fn an_own_program_is_asked_about_before_it_ends() {
     let list = home.cli(&["terminal", "list"], &[]);
     let of = |key: &str| list.as_array().expect("tabs")[0][key].clone();
     assert_eq!((of("running"), of("program")), (true.into(), "Mine".into()), "{list}");
-    if cfg!(unix) {
-        assert_eq!(of("title"), "Mine", "{list}");
-    }
+    assert_eq!(of("title"), "Mine", "{list}");
 }
 
 fn tabs(app: &mut App) -> Vec<String> {

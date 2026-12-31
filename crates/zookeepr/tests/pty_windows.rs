@@ -30,6 +30,8 @@ mod book;
 mod grown;
 #[path = "pty_windows/left.rs"]
 mod left;
+#[path = "pty_windows/title.rs"]
+mod title;
 
 const SIZE: Size = Size::new(120, 30);
 const PATIENCE: Duration = Duration::from_secs(20);
