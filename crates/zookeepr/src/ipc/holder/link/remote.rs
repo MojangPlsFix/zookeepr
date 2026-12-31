@@ -3,9 +3,9 @@
 
 use std::io;
 use std::panic::{self, AssertUnwindSafe};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
@@ -45,6 +45,8 @@ pub struct Remote {
     id: u32,
     pid: u32,
     ended: Arc<AtomicBool>,
+    /// The size asked for last. Held while one is sent, so that they arrive in order.
+    size: Arc<Mutex<Size>>,
 }
 
 impl Remote {
@@ -115,7 +117,7 @@ impl Remote {
             id,
             discard: true,
         };
-        Remote::start(starting, pid, rx, output, exited, input)
+        Remote::start(starting, (pid, spec.size), rx, output, exited, input)
     }
 
     /// Takes over `held` (its replay is the caller's): its output and end from now on, input from `input`. Fails
@@ -147,14 +149,14 @@ impl Remote {
             id: held.id,
             discard: ended,
         };
-        Remote::start(starting, held.pid, held.rx, output, exited, input)
+        Remote::start(starting, (held.pid, held.size), held.rx, output, exited, input)
     }
 
     /// Starts the two I/O threads of the program `id`, for a spawn and an adoption alike. When one cannot start,
     /// `starting` decides what becomes of the program, and neither `output` nor `exited` is called.
     fn start<O, E, I>(
         mut starting: Starting,
-        pid: u32,
+        (pid, size): (u32, Size),
         rx: Receiver<Msg>,
         mut output: O,
         exited: E,
@@ -219,7 +221,13 @@ impl Remote {
         })?;
         starting.discard = false;
         let _ = deliver.send(rx);
-        Ok(Remote { link, id, pid, ended })
+        Ok(Remote {
+            link,
+            id,
+            pid,
+            ended,
+            size: Arc::new(Mutex::new(size)),
+        })
     }
 
     pub fn pid(&self) -> u32 {
@@ -227,12 +235,9 @@ impl Remote {
     }
 
     pub fn resize(&self, size: Size) -> io::Result<()> {
-        let msg = proto::Size {
-            cols: size.cols,
-            rows: size.rows,
-            cell: size.cell,
-        };
-        self.link.send(&proto::json(proto::RESIZE, self.id, &msg))
+        let mut last = lock(&self.size);
+        *last = size;
+        send_size(&self.link, self.id, size)
     }
 
     /// Has the program's console forget its screen but for the row of the cursor; false where the holder cannot.
@@ -246,23 +251,29 @@ impl Remote {
     }
 
     /// Resizes down a row and back, a moment apart, so a full-screen program repaints a screen rebuilt from its
-    /// tail.
-    pub fn nudge(&self, size: Size) {
-        let (link, id) = (Arc::clone(&self.link), self.id);
+    /// tail. Back is to the size asked for last: a window may have set its own meanwhile.
+    pub fn nudge(&self) {
+        let (link, id, last) = (Arc::clone(&self.link), self.id, Arc::clone(&self.size));
         let _ = spawn_thread(format!("zk-nudge-{}", self.pid), move || {
-            let send = |rows: u16| {
-                let msg = proto::Size {
-                    cols: size.cols,
-                    rows,
-                    cell: size.cell,
-                };
-                let _ = link.send(&proto::json(proto::RESIZE, id, &msg));
+            let send = |less: u16| {
+                let last = lock(&last);
+                let rows = last.rows.saturating_sub(less).max(1);
+                let _ = send_size(&link, id, Size { rows, ..*last });
             };
-            send(size.rows.saturating_sub(1).max(1));
+            send(1);
             thread::sleep(Duration::from_millis(50));
-            send(size.rows);
+            send(0);
         });
     }
+}
+
+fn send_size(link: &Link, id: u32, size: Size) -> io::Result<()> {
+    let msg = proto::Size {
+        cols: size.cols,
+        rows: size.rows,
+        cell: size.cell,
+    };
+    link.send(&proto::json(proto::RESIZE, id, &msg))
 }
 
 impl Drop for Remote {
