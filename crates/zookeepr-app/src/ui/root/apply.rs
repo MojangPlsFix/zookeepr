@@ -159,8 +159,8 @@ impl RootView {
             .clone()
             .filter(|a| selected && !s.pending.contains(a) && !s.envs[env].plan.is_attached(a))
             .filter(|a| !s.envs[env].is_taken(a));
-        if lost.is_some() {
-            self.show_tab(lost, window, cx);
+        if let Some(lost) = lost {
+            self.tab_came(lost, window, cx);
         }
         self.push_views(window, cx);
         self.read_setup(env);
@@ -270,7 +270,7 @@ impl RootView {
                     && !s.envs[env].plan.is_attached(&terminal)
                     && !s.envs[env].is_taken(&terminal)
                 {
-                    self.show_tab(Some(terminal), window, cx);
+                    self.tab_came(terminal, window, cx);
                 }
             }
             Update::TerminalCreated { request, terminal } => {
@@ -309,10 +309,9 @@ impl RootView {
                     return;
                 }
                 if looking && !pending.reopen {
-                    self.show_tab(Some(terminal), window, cx);
-                } else if looking && let Ok(id) = terminal.parse() {
-                    // It may belong to another worktree: that one shows.
-                    self.show_focus(Focus::tab(env, id), window, cx);
+                    self.tab_came(terminal, window, cx);
+                } else if looking {
+                    self.reopened(env, terminal, window, cx);
                 }
                 self.follow_tabs(false, window, cx);
             }
@@ -354,7 +353,11 @@ impl RootView {
                 s.mirrors.frame(&terminal, frame, cx);
                 // It has the keys that waited for it.
                 if painted && !selected {
-                    self.let_go(env, cx);
+                    // Once what its view tells of them has been heard, such as lines that it may not paste unasked.
+                    let root = cx.weak_entity();
+                    cx.defer(move |cx| {
+                        let _ = root.update(cx, |root, cx| root.let_go(env, cx));
+                    });
                 }
             }
             Update::Closed { terminal, .. } => {

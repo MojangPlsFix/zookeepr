@@ -10,12 +10,12 @@ use super::{EnvConn, Pending};
 
 impl EnvConn {
     /// Makes `terminal` the visible tab (or none): attaches it as the size owner at `grid`, detaches the LRU's
-    /// overflow. Returns the tabs whose mirrors are to be dropped.
-    pub fn show(&mut self, terminal: Option<&str>, grid: (u16, u16)) -> Vec<String> {
+    /// overflow but for those that `stay`. Returns the tabs whose mirrors are to be dropped.
+    pub fn show(&mut self, terminal: Option<&str>, grid: (u16, u16), stay: impl Fn(&str) -> bool) -> Vec<String> {
         self.taken = None;
         let step = match terminal {
-            Some(id) => self.plan.show(id),
-            None => self.plan.hide(),
+            Some(id) => self.plan.show(id, stay),
+            None => self.plan.hide(stay),
         };
         for id in &step.detach {
             if let Some(stream) = self.stream_of(id) {

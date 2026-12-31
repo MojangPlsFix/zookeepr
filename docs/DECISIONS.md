@@ -3784,13 +3784,19 @@ top???"). Amends "Files and changes in a sidebar", "Pinned tabs" and "Tabs out o
 - **They are the app's, in `config.toml`**, as every setting: one place for all environments, to read and to change by hand. Never in the repository: a file there would be shared with
   others, and an opened project could set variables for the user's programs without being asked. A project is known by its environment and its folder, not by an id only we know.
 - **Values may be secrets.** They are plain text in `config.toml` and, for terminals opened while no app runs, in the own folder of every core that was given them (this
-  computer's, and those of the distros and servers that are connected), which only the user can read; the app says both where one is set, and takes other users' right to read the file. A keyring was not taken: none is there in WSL and on servers. No log, error or banner has a value, and the list
+  computer's, and those of the distros and servers that are connected), which only the user can read; the page says where one is set, and `docs/security.md` the rest; the app takes other users' right to read the file. A keyring was not taken: none is there in WSL and on servers. No log, error or banner has a value, and the list
   hides those whose name says that they are secret.
 - **`PATH` is refused** beside zookeepr's own names. It would replace the one of the user's shell and nothing would be found; no `$NAME` in a value is replaced either.
 - **`~` at the start of a value is the user's home** (Main, 2026-12-30), alone or before a slash (on Windows a backslash too), on the machine where the terminal starts, as a shell reads an assignment: Claude Code does not read it and made a folder named `~`
   in the repository. Nowhere else in a value, not for `~name`, and not in quotes, which are part of the value. The file and the lists keep what was typed; a terminal gets the path, and its agent's conversations are looked for there.
-- **In the menu of a project and a worktree too** **[user, 2026-12-30]** ("why are these not directly per right click?"): `Variables…` beside `Edit…`, for the one that was clicked and not the current one,
-  and nothing else comes to the front. After a change he is back in its list, since several are often set at once.
+- **In the menu of a project and a worktree too** **[user, 2026-12-30]** ("why are these not directly per right click?"): `Environment variables…` beside `Edit…`, for the one that was clicked and not the current one,
+  and nothing else comes to the front.
+- **A page of the settings instead of a list in the palette** **[user, 2026-12-31]**, from a picture: choose the place, find, read, change and paste a whole `.env` in one place. The palette list and its steps are gone;
+  its entry and the menu open the page. The rest is by the agent:
+  - **Nothing asks to be saved.** A field is written when it is left, as every setting is. What cannot be written stays as it was typed, with the reason, until it can or is taken back with `Escape`: for another row, another place and the next page too, until the app ends.
+  - **A paste is one write, and `Undo` takes it back**, so it does not ask before it replaces. A line that was not understood is told by its number only, as it may be a secret. `$NAME` in a pasted value stays as it is: what it stood for in the project's own tools is not ours to guess.
+  - **`Change it here` copies a wider one.** To type into a grey one could mean either place, so it says which.
+  - **A secret opens by a click into its field**, not by a button: he who can click there can read `config.toml` too. The search does not look into it, or it would tell the value letter by letter.
 - **No command for agents:** they see their own variables, and the others are none of their business.
 
 ## `Tab` completes zookeepr's commands (user, 2026-12-29)
@@ -4089,7 +4095,10 @@ row of the tree pressed last, which nothing shows, or the terminal behind a file
     that was added does not come to the front: it stands in the tree, the worktree with its shell, and a notice says so. A question does not open over it either. That a field merely has the keyboard is nothing: it gets it back when the step he asked in closes, so that
     what he asked for from the filter or beside a comment stayed away. Nor are the settings or a find line he asked from and has not touched since. `RootView::has_his` alone says it, for every answer that comes to the front. The other choice, that what he asked for comes in any case, closed the step in the middle of a word.
   - **A tab that begins belongs to its worktree.** It took the keys of any other one he went to, so that a command ran in the wrong folder. It comes to the front only where he waits in it. The keys typed into it still reach it when he has gone on: it is
-    attached behind the visible tab, or from another environment until it has them. Only with the window or the connection gone are they lost, and he reads that.
+    attached behind the visible tab, or from another environment until it has them. Only with the window or the connection gone are they lost, and he reads that. However
+    many begin at once, none is detached before it has its keys. The release of a key is nothing typed, and what is pressed in a tab whose program has ended is not lost for anyone.
+  - **Lines that a program would run one by one ask only in front.** The question about a paste belongs to its tab. Where he is elsewhere by the time it is known, or at something else, the lines are not sent and a notice says so; he pastes them there again.
+  - **A closed tab that opens again in another worktree** takes him there only while he waits for it. Otherwise a notice names the folder it is in.
   - A clone that failed elsewhere is told when he comes back, as before, since its step opens again with what was typed.
 - **Pinned tabs first is a rule of the core's model**, for every way a tab comes, moves or returns, and for a file that a build without pins wrote. An index on the other side is the nearest place, no error, as one past the end has always been.
 - **A tab opened again is in the worktree it was in.** It went by its shell's folder, so that one moved to another worktree, or whose shell stood elsewhere, came back somewhere else or in no list at all.

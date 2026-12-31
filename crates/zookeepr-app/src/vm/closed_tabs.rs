@@ -13,6 +13,12 @@ const ROW: &str = "closed:";
 /// What the window says when there is nothing to list.
 pub const NOTHING: &str = "There is no closed tab to reopen.";
 
+/// What it says of a tab opened again in the folder `worktree`, which does not show.
+pub fn open_in(worktree: &str) -> String {
+    let name = worktree.rsplit(['/', '\\']).next().unwrap_or(worktree);
+    format!("The closed tab is open again in {name}.")
+}
+
 /// What it says when the list came while the user was at something else.
 pub const NOT_SHOWN: &str = "The closed tabs were not listed, because you are at something else.";
 
@@ -48,6 +54,13 @@ mod tests {
     use zookeepr_proto::model::Style;
 
     use super::*;
+
+    #[test]
+    fn a_tab_opened_elsewhere_names_its_folder() {
+        for path in ["/home/me/shop", "C:\\work\\shop", "shop"] {
+            assert_eq!(open_in(path), "The closed tab is open again in shop.");
+        }
+    }
 
     #[test]
     fn a_row_names_its_tab_and_says_when_it_was_closed() {

@@ -61,7 +61,7 @@ impl Batch {
             let env = incoming.env;
             let Some(conn) = s.envs.get(env) else { continue };
             if trust::is_server(&conn.spec.id) {
-                let behind = env == s.selected && s.mirrors.waiting() >= BEHIND;
+                let behind = s.mirrors.waiting(env) >= BEHIND;
                 let over = self.begun.contains(&env) && !self.turn.more(Instant::now());
                 // In order: nothing of it overtakes what was held.
                 if behind || over || self.stopped.contains(&env) {

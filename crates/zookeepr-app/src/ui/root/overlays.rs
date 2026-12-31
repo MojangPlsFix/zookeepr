@@ -149,7 +149,6 @@ impl RootView {
             return self.start_program(name, window, cx);
         }
         self.tab_move_pick(key, cx)
-            || self.variable_pick(key, window, cx)
             || self.comment_pick(key, cx)
             || self.file_pick(key, window, cx)
             || self.link_pick(key, window, cx)
@@ -291,7 +290,6 @@ impl RootView {
             let moved = self.editing.moves().is_some_and(|id| gone(Subject::Worktree(id)));
             match view.read(cx).palette().mode() {
                 Mode::Commands | Mode::Pick(_) => about,
-                Mode::Variables(_) => self.variables_of.as_ref().map_or(about, |of| gone(of.subject())),
                 Mode::MoveToGroup => moved,
                 Mode::Text(Step::NewWorktree(source) | Step::From(source, _)) => {
                     gone(Subject::Project(&source.project))
@@ -389,7 +387,6 @@ impl RootView {
                 }
             }
             (Mode::Text(Step::AddProject), None) => cx.emit(RootEvent::AddProject(text.to_owned())),
-            (Mode::Text(Step::Variable(target)), Some(_)) => self.set_variable(target, text, window, cx),
             _ => {}
         }
     }

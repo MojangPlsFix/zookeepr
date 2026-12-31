@@ -125,7 +125,7 @@ impl RootView {
             window: None,
             window_subs: Vec::new(),
             editing: editing::Editing::default(),
-            variables_of: None,
+            variables: Default::default(),
             notice: None,
             removed: None,
             typed_since: false,
@@ -196,6 +196,12 @@ impl RootView {
     #[cfg(feature = "ui-test")]
     pub fn stream_of(&self, terminal: &str) -> Option<u32> {
         self.session.as_ref()?.env().stream_of(terminal)
+    }
+
+    /// The bytes of output of environment `env` that no mirror has parsed yet.
+    #[cfg(feature = "ui-test")]
+    pub fn output_waiting(&self, env: usize) -> usize {
+        self.session.as_ref().map_or(0, |s| s.mirrors.waiting(env))
     }
 
     /// Whether items wait in the inbox for the event pump.

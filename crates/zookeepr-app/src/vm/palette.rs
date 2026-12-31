@@ -56,8 +56,6 @@ pub enum Step {
     AddProject,
     /// `Clone <name> to ›`: the folder the repository of the address goes into, completed as in the step before.
     CloneTo { address: String, name: String },
-    /// `Variable for project shop ›`: `NAME=value` (`vm/variables.rs`).
-    Variable(crate::vm::variables::Target),
     /// `New worktree ›`: the branch name, with Create rows and the project's branches.
     NewWorktree(Source),
     /// `New worktree › <branch> › from ›`: the ref the new branch starts from.
@@ -80,8 +78,6 @@ pub enum Mode {
     MoveToGroup,
     /// A choice among the rows, with what it is for as the placeholder.
     Pick(&'static str),
-    /// The variables of a place, which the placeholder names (`vm/variables.rs`).
-    Variables(Cow<'static, str>),
     /// `Reopen closed tab…` (`vm/closed_tabs.rs`).
     Closed,
     Text(Step),
@@ -94,7 +90,6 @@ impl Mode {
         Some(match step {
             Step::AddProject => Cow::Borrowed(ADD_PROJECT_PATH),
             Step::CloneTo { name, .. } => Cow::Owned(format!("Clone {name} to ›")),
-            Step::Variable(target) => Cow::Owned(target.path().to_owned()),
             Step::NewWorktree(_) => Cow::Borrowed(NEW_WORKTREE_PATH),
             Step::From(_, branch) => Cow::Owned(format!("{NEW_WORKTREE_PATH} {branch} › from ›")),
         })
@@ -104,7 +99,7 @@ impl Mode {
     pub fn placeholder(&self) -> Cow<'static, str> {
         match self {
             Mode::Commands => Cow::Borrowed(COMMAND_PLACEHOLDER),
-            Mode::Confirm { prompt, .. } | Mode::Variables(prompt) => prompt.clone(),
+            Mode::Confirm { prompt, .. } => prompt.clone(),
             Mode::Search => Cow::Borrowed(SEARCH_PLACEHOLDER),
             Mode::MoveToGroup => Cow::Borrowed(MOVE_GROUP_PLACEHOLDER),
             Mode::Pick(what) => Cow::Borrowed(what),
@@ -112,7 +107,6 @@ impl Mode {
             Mode::Text(Step::NewWorktree(_)) => Cow::Borrowed(BRANCH_PLACEHOLDER),
             Mode::Text(Step::AddProject) => Cow::Borrowed(ADD_PROJECT_PLACEHOLDER),
             Mode::Text(Step::CloneTo { .. }) => Cow::Borrowed(CLONE_TO_PLACEHOLDER),
-            Mode::Text(Step::Variable(_)) => Cow::Borrowed("NAME=value"),
             Mode::Text(_) => Cow::Borrowed(""),
         }
     }
@@ -162,8 +156,6 @@ pub struct Palette {
     selected: Option<usize>,
     /// A refusal shown under the field until the text changes (`project.add` failed).
     error: Option<String>,
-    /// What there is to know about the step, under the field.
-    note: Option<&'static str>,
     /// The Create row Enter chose before `worktree.branches` named the base: it runs when the answer arrives.
     pending: Option<String>,
     /// Why `worktree.branches` gave no base (a folder project, a git failure): a Create shows it.
@@ -184,7 +176,6 @@ impl Palette {
             results: Vec::new(),
             selected: None,
             error: None,
-            note: None,
             pending: None,
             no_base: None,
             clone: clone::Asked::default(),
@@ -240,13 +231,6 @@ impl Palette {
         self
     }
 
-    /// The step with `note` under its field, whatever is typed.
-    #[must_use]
-    pub fn noted(mut self, note: &'static str) -> Palette {
-        self.note = Some(note);
-        self
-    }
-
     /// A confirmation step: `accept` runs `action`, Cancel closes.
     pub fn confirm(
         prompt: impl Into<Cow<'static, str>>,
@@ -276,10 +260,6 @@ impl Palette {
 
     pub fn error(&self) -> Option<&str> {
         self.error.as_deref()
-    }
-
-    pub fn note(&self) -> Option<&'static str> {
-        self.note
     }
 
     /// Whether the open step still waits for `worktree.branches` (neither its base nor its failure arrived).
@@ -321,10 +301,7 @@ impl Palette {
 
     /// Whether Enter takes the typed text unless a row was moved to: no row starts selected.
     fn field_first(&self) -> bool {
-        let field = matches!(
-            self.mode,
-            Mode::Text(Step::AddProject | Step::CloneTo { .. } | Step::Variable(_))
-        );
+        let field = matches!(self.mode, Mode::Text(Step::AddProject | Step::CloneTo { .. }));
         field && !self.offers_clone()
     }
 
@@ -510,9 +487,7 @@ impl Palette {
         }
         let Some(item) = self.selected().cloned() else {
             return match (&self.mode, self.query.trim()) {
-                (Mode::Text(Step::AddProject | Step::Variable(_)), text) if !text.is_empty() => {
-                    Outcome::Submit(text.to_owned())
-                }
+                (Mode::Text(Step::AddProject), text) if !text.is_empty() => Outcome::Submit(text.to_owned()),
                 _ => Outcome::Stay,
             };
         };

@@ -2,7 +2,8 @@
 //! where the nearest one wins. They lie in the app's `config.toml`; a core gets those of its environment with
 //! `core.settings`. A value may be a secret: [`Secret`] never prints it, and no error names one.
 
-use std::collections::BTreeMap;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -98,9 +99,15 @@ impl Variables {
             (Scope::Everywhere, Some(&self.everywhere)),
         ];
         let mut all: Vec<Entry<'_>> = Vec::new();
+        let mut nearer = HashSet::new();
         for (scope, named) in scopes {
             for (name, value) in named.into_iter().flatten() {
-                let covered = all.iter().any(|nearer| same_name(nearer.name, name, windows));
+                let known = if windows {
+                    Cow::Owned(name.to_ascii_uppercase())
+                } else {
+                    Cow::Borrowed(name.as_str())
+                };
+                let covered = !nearer.insert(known);
                 all.push(Entry {
                     name,
                     value,
@@ -153,10 +160,6 @@ fn same_folder(a: &str, b: &str, windows: bool) -> bool {
             .collect::<String>()
     };
     folder(a) == folder(b)
-}
-
-fn same_name(a: &str, b: &str, windows: bool) -> bool {
-    a == b || windows && a.eq_ignore_ascii_case(b)
 }
 
 /// The names that are zookeepr's, or that say of a program which terminal it runs in, by their beginning.

@@ -415,7 +415,7 @@ impl TerminalView {
 
     /// Whether something typed waits here for a paint.
     pub fn input_waits(&self) -> bool {
-        self.input_hold.waits()
+        self.input_hold.waits(|key| matches!(key, HeldKey::Press(_)))
     }
 
     /// The host's [`InputOwner`]: text the platform delivers here while another view has the focus goes there.

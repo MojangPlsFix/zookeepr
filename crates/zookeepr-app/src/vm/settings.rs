@@ -8,6 +8,7 @@ pub mod catalog;
 mod environments;
 pub use environments::{PC, PC_TOLD, Pc};
 pub mod select;
+pub mod sheet;
 pub mod shortcuts;
 pub mod shown;
 
@@ -23,6 +24,7 @@ use crate::vm::rail::{EnvState, NativeOs};
 use crate::vm::server_state::ServerBanner;
 use crate::vm::sounds::{self, Ask, Moment};
 use crate::vm::update::{self, Line};
+use crate::vm::variables::{self, Spot};
 use catalog::{Action, Entry, Item, SECTIONS, SERVER_ADD, SHORTCUTS, SHORTCUTS_ABOUT, TOLD, TOLD_SOUND, shown_by};
 use select::Choice;
 
@@ -162,6 +164,8 @@ pub enum Act {
     Select(Vec<Choice>),
     /// Choose or play a sound.
     Sound(sounds::Ask),
+    /// Show the environment variables of this place.
+    Place(String),
 }
 
 /// How a control is drawn.
@@ -254,6 +258,8 @@ pub struct Section {
     pub title: &'static str,
     pub about: Option<&'static str>,
     pub rows: Vec<Row>,
+    /// The list of the environment variables stands behind the rows ([`Page::variables`]).
+    pub sheet: bool,
 }
 
 /// What the page is built from.
@@ -281,6 +287,10 @@ pub struct Input<'a> {
     pub os: NativeOs,
     /// Whether this desktop has a place for zookeepr's own notifications.
     pub own_notices: bool,
+    /// What environment variables can be for, the place they are shown for, and what is in force there.
+    pub places: &'a [Spot],
+    pub place: &'a str,
+    pub variables: sheet::Data,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -289,6 +299,7 @@ pub struct Page {
     pub broken: Option<String>,
     pub close: Cell,
     pub sections: Vec<Section>,
+    pub variables: sheet::Data,
     pub foot: Foot,
 }
 
@@ -453,10 +464,16 @@ impl Page {
         };
         let mut sections: Vec<Section> = SECTIONS
             .iter()
-            .map(|section| Section {
-                title: section.title,
-                about: None,
-                rows: section.items.iter().flat_map(|item| builder.rows(item)).collect(),
+            .map(|section| {
+                let sheet = section.title == variables::TITLE;
+                let places = sheet.then(|| variables::row(input.places, input.place));
+                let rows = section.items.iter().flat_map(|item| builder.rows(item));
+                Section {
+                    title: section.title,
+                    about: None,
+                    rows: places.into_iter().chain(rows).collect(),
+                    sheet,
+                }
             })
             .collect();
         sections.push(Section {
@@ -466,6 +483,7 @@ impl Page {
                 .into_iter()
                 .map(|(group, id, title)| builder.shortcut(group, id, title))
                 .collect(),
+            sheet: false,
         });
         Page {
             broken: input.broken.map(ToString::to_string),
@@ -477,6 +495,7 @@ impl Page {
                 act: Some(Act::Close),
             },
             sections,
+            variables: input.variables.clone(),
             foot: foot(input.about),
         }
     }
