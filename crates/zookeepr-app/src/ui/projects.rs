@@ -24,8 +24,8 @@ use gpui::{
     StyledText, UniformListScrollHandle, Window, div, prelude::FluentBuilder as _, px, uniform_list,
 };
 
-use crate::ui::menu;
 use crate::ui::scrollbar::scrollbar;
+use crate::ui::{menu, press};
 use crate::{
     icons::Icon,
     ui::{
@@ -538,14 +538,18 @@ impl ProjectsView {
                 .tooltip(move |_, cx| tooltip(&tip, cx))
             }
         };
-        let click = row.key.clone();
+        let (click, pressed) = (row.key.clone(), element_id.clone());
         let menu = row.key.clone();
         let hover = row.key.clone();
         let body = body
             .child(self.actions(&key, &row.key, state, cx))
             .children(menu::stand(&element_id, cx))
             .when_some(state.outline(), |d, ink| d.child(outline(ink, window)))
-            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| this.clicked(&click, window, cx)))
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                if press::means(&pressed, event.click_count(), cx) {
+                    this.clicked(&click, window, cx);
+                }
+            }))
             // A right-click opens the `⋯` menu, as on any desktop list.
             .on_mouse_down(
                 MouseButton::Right,
@@ -574,6 +578,7 @@ impl ProjectsView {
         let button = |part: &str, tip: String, c: Icon, more: bool, cx: &mut Context<Self>| {
             let key = key.clone();
             let hit = format!("panel.tree.row.actions.{part}.hit:{ui_key}");
+            let pressed = hit.clone();
             let target = div()
                 .id(SharedString::from(hit.clone()))
                 .role(Role::Button)
@@ -598,7 +603,11 @@ impl ProjectsView {
                         square.into_any_element()
                     }
                 })
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.row_action(&key, more, cx)));
+                .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                    if press::means(&pressed, event.click_count(), cx) {
+                        this.row_action(&key, more, cx);
+                    }
+                }));
             if shown {
                 ui_id(target, hit).into_any_element()
             } else {

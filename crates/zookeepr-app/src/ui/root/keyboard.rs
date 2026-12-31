@@ -35,6 +35,13 @@ impl RootView {
             .or_else(|| of(self.usage_popover()?.focus_handle(cx)))
     }
 
+    /// What is open over the window, for the presses of the pointer.
+    pub(super) fn over(&self, cx: &gpui::App) -> crate::ui::press::Over {
+        let step = self.palette.as_ref();
+        let step = step.map(|palette| palette.read(cx).palette().mode().clone());
+        self.overlay_focus(cx).map(|handle| (handle, step))
+    }
+
     /// The focus to what the user has in front: the topmost thing open, else the settings page, else the page of the
     /// files, else the visible terminal, else the window itself, where the shortcuts work.
     /// What comes by itself leaves the keyboard in what is his.
@@ -72,6 +79,21 @@ impl RootView {
     /// The keyboard to `handle`, of what opens now: whether it may was asked before ([`Self::may_come`], [`Self::may_ask`]).
     pub(super) fn focus_opened(&self, handle: &FocusHandle, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(handle, cx);
+    }
+
+    /// Whether a held key repeats where it was not pressed: its press moved the keyboard, into a field or a new terminal, and
+    /// what comes until the next press is not for that. Keys that go from one thing to the next go on.
+    pub(super) fn strays(&mut self, event: &KeyDownEvent, window: &Window, cx: &gpui::App) -> bool {
+        let at = window.focused(cx);
+        if !event.is_held {
+            self.front.pressed = at;
+            return false;
+        }
+        let walks = matches!(
+            event.keystroke.key.as_str(),
+            "tab" | "up" | "down" | "left" | "right" | "home" | "end" | "pageup" | "pagedown"
+        );
+        !walks && at != self.front.pressed
     }
 
     /// Before anything takes the key: whether he writes or does something ([`crate::vm::stray`]).

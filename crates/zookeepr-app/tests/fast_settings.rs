@@ -211,6 +211,7 @@ fn the_page_says_what_the_spec_says() {
     assert_eq!(copy("programs_fields"), Value::from(programs.fields.to_vec()));
     assert_eq!(copy("variables_for"), Value::from(variables::FOR.to_vec()));
     assert_eq!(copy("variables_steps"), Value::from(sheet::steps::STEPS.to_vec()));
+    assert_eq!(copy("variables_twins"), Value::from(sheet::TWINS.to_vec()));
     assert_eq!(copy("variables_back"), Value::from(sheet::steps::BACK.to_vec()));
     assert_eq!(copy("variables_fields"), Value::from(sheet::FIELDS.to_vec()));
     assert_eq!(copy("variables_places"), Value::from(variables::PLACE_NAMES.to_vec()));
