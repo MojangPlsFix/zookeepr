@@ -184,7 +184,8 @@ impl Queue {
         if self.closed {
             return Err(RejectReason::NotRunning);
         }
-        if bytes.len() > MAX_INPUT {
+        let mut parts = tail.iter().flat_map(|tail| &tail.parts);
+        if bytes.len() > MAX_INPUT || parts.any(|part| part.len() > MAX_INPUT) {
             return Err(RejectReason::TooLarge);
         }
         let len = bytes.len() + tail.as_ref().map_or(0, |tail| tail.parts.iter().map(Vec::len).sum());
@@ -324,6 +325,18 @@ mod tests {
         assert_eq!(queue.admit(vec![b'a'; MAX_INPUT]), Ok(()));
         assert_eq!(queue.input_bytes(), MAX_INPUT);
         assert_eq!(write(&mut queue).len(), MAX_INPUT);
+        // A guarded one's first part is no less an input.
+        let guarded = |queue: &mut Queue, len: usize| {
+            queue.admit_guarded(
+                vec![vec![b'a'; len], vec![b'\r']],
+                Duration::ZERO,
+                Guard::new(|_| May::Go),
+            )
+        };
+        let mut queue = Queue::new();
+        assert_eq!(guarded(&mut queue, MAX_INPUT + 1), Err(RejectReason::TooLarge));
+        assert_eq!(queue.input_bytes(), 0);
+        assert_eq!(guarded(&mut queue, MAX_INPUT), Ok(()));
     }
 
     #[test]

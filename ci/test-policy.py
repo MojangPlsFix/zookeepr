@@ -40,7 +40,8 @@ Rules (each violation prints `test-policy: <rule>: <message>`):
                    other computer for a link's sake; whose paths the other files look at is in ci/whose_path.py
   front-door       in the root of the window (ui/root) the keyboard moves only through ui/root/keyboard.rs, and a task, a timer or
                    a deferred turn reaches the root only by `by_itself`, so that what it brings asks whether something is
-                   his (`RootView::has_his`). What he did himself a moment ago says so
+                   his (`RootView::has_his`). Only what hears him says that he does something (`by_hand`): whatever says
+                   nothing is taken for what comes by itself. What he did a moment ago says so
   Exceptions sit on the line or the line above, with a reason: `// root-safe: <reason>`, `// sleep: <reason>`,
   `// harness-name: <reason>`, `// not-a-skip: <reason>`, `// defaulted: <reason>`, `// one-look: <reason>`,
   `// whose-path: <reason>`, `// his-hand: <reason>`.
@@ -534,9 +535,11 @@ DOOR = "crates/zookeepr-app/src/ui/root"
 DOOR_RULES = [
     (re.compile(r"\bwindow\s*\.focus\(|\bmirrors\s*\.focus\("), ("keyboard.rs", "mirrors.rs"),
      "moves the keyboard: use `focus_shown`, `refocus` or `focus_opened`"),
-    (re.compile(r"\bfront\s*\.(?:by_itself|since\w*)\b"), ("front.rs",), "goes around the door: ask `may_come` or `may_ask`"),
-    (re.compile(r"\b(?:this|root)\s*\.update(?:_in)?\(\s*cx,"), ("front.rs",),
-     "reaches the root as if he did it: use `by_itself` or `by_itself_in`"),
+    (re.compile(r"\bfront\s*\.(?:by_hand|since\w*)\b"), ("front.rs",), "goes around the door: ask `may_come` or `may_ask`"),
+    (re.compile(r"\b(?:this|root)\s*\.update(?:_in)?\(\s*cx,"), (),
+     "may run in the moment he does something: use `by_itself` or `by_itself_in`"),
+    # What hears him: the keys, the pointer, and in front.rs what comes from outside the window.
+    (re.compile(r"\.by_hand\("), ("front.rs", "keyboard.rs", "keys.rs", "trail.rs"), "says that he does something"),
     (re.compile(r"\.as_his\("), (), "says that he did it"),
 ]
 
@@ -925,11 +928,11 @@ def selftest() -> int:
         (door / "keyboard.rs").write_text("fn f() { window.focus(&h, cx); }\n")
         (door / "tabs.rs").write_text(
             "fn f() {\n    window.focus(&h, cx);\n    s.mirrors\n        .focus(id, window, cx);\n"
-            "    self.front.by_itself = false;\n    this.update_in(cx, |this, _, _| ());\n    this.by_itself(cx, |_, _| ());\n"
-            "    // his-hand: he pressed it\n    root.update(cx, |_, _| ());\n    self.as_his(|_| ());\n"
+            "    self.front.by_hand = true;\n    this.update_in(cx, |this, _, _| ());\n    this.by_itself(cx, |_, _| ());\n"
+            "    // his-hand: he pressed it\n    root.update(cx, |_, _| ());\n    self.as_his(|_| ());\n    self.by_hand(cx);\n"
             "    view.update(cx, |_, _| ());\n}\n#[cfg(test)]\nmod tests {\n    fn g() { window.focus(&h, cx); }\n}\n")
         got = [int(re.search(r"tabs\.rs:(\d+):", p).group(1)) for p in check_front_door(root)]
-        if sorted(got) != [2, 3, 5, 6, 10]:
+        if sorted(got) != [2, 3, 5, 6, 10, 11]:
             failures.append(f"front-door found lines {got}")
 
         (root / SITE).mkdir()

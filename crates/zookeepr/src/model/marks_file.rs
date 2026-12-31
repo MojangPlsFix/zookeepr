@@ -39,6 +39,19 @@ struct OfTerminal {
     pinned: bool,
     #[serde(default, skip_serializing_if = "Named::is_empty")]
     folders: Named,
+    /// What the core that handed the terminal over knew of its agent ([`InputLeft`], but for the line, which `tabs.json` has).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    worked: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    composer: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    typed_for: bool,
+}
+
+/// What this file holds of the input a core left: `worked`, `composer` and `typed_for`.
+fn agent(rec: &TerminalRec) -> [bool; 3] {
+    let left = rec.input_left.unwrap_or_default();
+    [left.worked, left.composer, left.typed_for]
 }
 
 fn worktrees(ws: &Workspace) -> impl Iterator<Item = (&EnvPath, &Style)> {
@@ -47,7 +60,7 @@ fn worktrees(ws: &Workspace) -> impl Iterator<Item = (&EnvPath, &Style)> {
         .filter(|(_, style)| **style != Style::default())
 }
 
-fn terminals(ws: &Workspace) -> impl Iterator<Item = (&TermId, &Style, bool, Option<&Named>)> {
+fn terminals(ws: &Workspace) -> impl Iterator<Item = (&TermId, &Style, bool, Option<&Named>, [bool; 3])> {
     let all = ws.terminals.iter().chain(ws.closed.iter().map(|note| &note.terminal));
     all.map(|rec: &TerminalRec| {
         (
@@ -55,9 +68,12 @@ fn terminals(ws: &Workspace) -> impl Iterator<Item = (&TermId, &Style, bool, Opt
             &rec.style,
             rec.pinned,
             rec.folders.as_ref().filter(|folders| !folders.is_empty()),
+            agent(rec),
         )
     })
-    .filter(|(_, style, pinned, folders)| *pinned || **style != Style::default() || folders.is_some())
+    .filter(|(_, style, pinned, folders, left)| {
+        *pinned || **style != Style::default() || folders.is_some() || left.contains(&true)
+    })
 }
 
 /// Whether the file of `next` differs from that of `before`.
@@ -77,12 +93,17 @@ impl Marks {
                 })
                 .collect(),
             terminals: terminals(ws)
-                .map(|(id, style, pinned, folders)| OfTerminal {
-                    id: id.clone(),
-                    style: style.clone(),
-                    pinned,
-                    folders: folders.cloned().unwrap_or_default(),
-                })
+                .map(
+                    |(id, style, pinned, folders, [worked, composer, typed_for])| OfTerminal {
+                        id: id.clone(),
+                        style: style.clone(),
+                        pinned,
+                        folders: folders.cloned().unwrap_or_default(),
+                        worked,
+                        composer,
+                        typed_for,
+                    },
+                )
                 .collect(),
         }
     }
@@ -112,6 +133,11 @@ impl Marks {
                 rec.style.clone_from(&held.style);
                 rec.pinned = held.pinned;
                 rec.folders = Some(held.folders.clone());
+                if let Some(left) = &mut rec.input_left {
+                    left.worked = held.worked;
+                    left.composer = held.composer;
+                    left.typed_for = held.typed_for;
+                }
             }
         }
     }

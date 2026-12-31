@@ -116,7 +116,7 @@ fn perf_focused_idle_only_the_minute_tick_repaints() {
                 let root = root_of(d);
                 let ran =
                     d.cx.update_window(d.window, |_, window, cx| {
-                        root.update(cx, |r, cx| r.run_action(action, window, cx))
+                        root.update(cx, |r, cx| r.hand(cx).run_action(action, window, cx))
                     })
                     .expect("window open");
                 assert!(ran, "{action} runs");

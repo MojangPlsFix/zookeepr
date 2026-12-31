@@ -43,7 +43,7 @@ fn counter_from(ws: &Workspace) -> impl FnMut() -> u32 + use<> {
 
 fn term(id: u32, worktree: &str) -> TerminalRec {
     TerminalRec {
-        line_unfinished: None,
+        input_left: None,
         id: TermId::from_u32(id),
         worktree: EnvPath(worktree.to_owned()),
         kind: TermKind::Shell,

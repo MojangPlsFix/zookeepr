@@ -224,7 +224,7 @@ fn redraws_itself(update: &Update) -> bool {
 
 impl RootView {
     pub(super) fn on_batch(&mut self, batch: Vec<Incoming>, window: &mut Window, cx: &mut Context<Self>) {
-        self.by_itself(cx);
+        self.by_itself();
         let now = (self.now_ms(cx), self.clock.unix_ms());
         let mut changes = Changes::default();
         let mut batch = Batch::new(batch);

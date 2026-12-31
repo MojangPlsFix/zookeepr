@@ -44,7 +44,7 @@ fn run(driver: &mut Driver, root: &Entity<RootView>, id: &str) -> bool {
     let ran = driver
         .cx
         .update_window(driver.window, |_, window, cx| {
-            root.update(cx, |r, cx| r.run_action(id, window, cx))
+            root.update(cx, |r, cx| r.hand(cx).run_action(id, window, cx))
         })
         .unwrap_or_else(|e| panic!("run_action {id}: {e:#}"));
     driver.capture();
@@ -300,7 +300,7 @@ fn text_from_the_previous_tabs_input_handler_reaches_the_switched_to_tab() {
     app.driver
         .cx
         .update_window(window, |_, window, cx| {
-            root.update(cx, |r, cx| r.run_action("tab.prev", window, cx))
+            root.update(cx, |r, cx| r.hand(cx).run_action("tab.prev", window, cx))
         })
         .unwrap_or_else(|e| panic!("tab.prev: {e:#}"));
     app.driver

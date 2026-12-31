@@ -56,7 +56,7 @@ fn go(app: &mut App, (env, name): (&str, &str)) {
     app.driver
         .cx
         .update_window(window, |_, window, cx| {
-            root.update(cx, |r, cx| r.open_worktree(&to, window, cx))
+            root.update(cx, |r, cx| r.hand(cx).open_worktree(&to, window, cx))
         })
         .expect("the window");
     app.wait("the worktree is in front", |a| {
@@ -179,7 +179,7 @@ fn what_he_did_in_a_worktree_ends_there_while_he_is_elsewhere() {
                 assert!(hub.act(cx, |files, _| files.save_writing()));
                 hub.stage(vec!["not/there.txt".to_owned()], true, cx);
             });
-            root.update(cx, |r, cx| r.open_worktree(&elsewhere, window, cx));
+            root.update(cx, |r, cx| r.hand(cx).open_worktree(&elsewhere, window, cx));
             assert_eq!(hub.read(cx).place().map(|place| &place.worktree), Some(&elsewhere));
         })
         .expect("the window");

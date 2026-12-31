@@ -129,6 +129,18 @@ fn closed(message: impl Into<String>) -> ErrorBody {
     ErrorBody::new(ErrorCode::Unavailable, message)
 }
 
+/// `err` of a request that the core got. When the core went away over a message it may be in the agent already: whoever sends
+/// it again would send it twice.
+pub fn unanswered(method: &str, err: ErrorBody) -> ErrorBody {
+    if !matches!(method, "terminal.send" | "terminal.send_key" | "agent.send")
+        || !matches!(err.code, ErrorCode::Unavailable | ErrorCode::Timeout)
+    {
+        return err;
+    }
+    ErrorBody::new(err.code, format!("{}: what you sent may have gone in", err.message))
+        .with_hint("do not send it again before you looked at the terminal (`terminal output`)")
+}
+
 /// What the connection's reader thread passes on: a stream-0 message, or why the connection ended.
 pub type Inbound = Result<DaemonMsg, String>;
 

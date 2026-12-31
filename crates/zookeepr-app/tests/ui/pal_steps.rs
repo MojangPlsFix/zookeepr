@@ -13,7 +13,7 @@ fn run(driver: &mut Driver, root: &Entity<RootView>, id: &str) {
     let ran = driver
         .cx
         .update_window(driver.window, |_, window, cx| {
-            root.update(cx, |r, cx| r.run_action(id, window, cx))
+            root.update(cx, |r, cx| r.hand(cx).run_action(id, window, cx))
         })
         .expect("window open");
     assert!(ran, "{id} ran");

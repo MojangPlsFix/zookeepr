@@ -9,6 +9,9 @@ use zookeepr_app::ui::root::{Errand, RootView};
 use zookeepr_app::vm::tray::menu::Action;
 use zookeepr_proto::msg::DaemonMsg;
 
+mod pointer;
+mod walk;
+
 use super::live::Repo;
 use crate::conn::{App, Home};
 use crate::harness::config::MemConfig;
@@ -361,7 +364,10 @@ fn keys_are_dropped_only_when_the_terminal_came_without_him() {
 type Over = (&'static str, fn(&mut Repo), fn(&RootView, &gpui::App) -> Option<String>);
 
 fn run(repo: &mut Repo, action: &str) {
-    assert!(root(repo, |r, window, cx| r.run_action(action, window, cx)), "{action}");
+    assert!(
+        root(repo, |r, window, cx| r.hand(cx).run_action(action, window, cx)),
+        "{action}"
+    );
 }
 
 fn query(r: &RootView, cx: &gpui::App) -> Option<String> {

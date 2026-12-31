@@ -47,7 +47,9 @@ fn glyph_of(d: &mut Driver, tab: &str) -> Option<TabStatus> {
 fn run(d: &mut Driver, action: &str) {
     let root = root_of(d);
     d.cx.update_window(d.window, |_, window, cx| {
-        root.update(cx, |root, cx| assert!(root.run_action(action, window, cx), "{action}"))
+        root.update(cx, |root, cx| {
+            assert!(root.hand(cx).run_action(action, window, cx), "{action}")
+        })
     })
     .expect("window open");
     d.cx.run_until_parked();

@@ -68,7 +68,7 @@ fn add_project(app: &mut App, dir: &std::path::Path) {
         })
     };
     let before = projects(app);
-    assert!(with_root(app, |r, w, cx| r.run_action("project.add", w, cx)));
+    assert!(with_root(app, |r, w, cx| r.hand(cx).run_action("project.add", w, cx)));
     app.driver.type_text(&dir.to_string_lossy()).keys("enter");
     // The core's list may come before its answer, which brings the project to the front.
     app.wait("the project", |a| current(a).is_some_and(|id| !before.contains(&id)));
@@ -98,7 +98,11 @@ fn every_palette_row_runs() {
         let tree = r.projects().read(cx).tree();
         tree.selected().expect("the worktree").path.as_str().to_owned()
     });
-    assert!(with_root(&mut app, |r, w, cx| r.run_action("palette.open", w, cx)));
+    assert!(with_root(&mut app, |r, w, cx| r.hand(cx).run_action(
+        "palette.open",
+        w,
+        cx
+    )));
     let rows = listed(&mut app);
     for id in ["worktree.create", "session.goto", "project.add", "tab.rename"] {
         assert!(rows.iter().any(|r| r == id), "{id} is handled and listed: {rows:?}");
@@ -127,7 +131,11 @@ fn every_palette_row_runs() {
     let mut rows = rows;
     rows.sort_by_key(|id| turn(id));
     for id in &rows {
-        assert!(with_root(&mut app, |r, w, cx| r.run_action("palette.open", w, cx)));
+        assert!(with_root(&mut app, |r, w, cx| r.hand(cx).run_action(
+            "palette.open",
+            w,
+            cx
+        )));
         assert!(
             with_root(&mut app, |r, w, cx| r.run_row(id, w, cx)),
             "row {id} has no handler"
@@ -173,7 +181,11 @@ fn ac_state_24_add_project_completes_through_the_core() {
     std::fs::write(src.join("zoo.txt"), b"x").expect("file");
     let mut app = App::open(&home);
     app.connected(&mut home);
-    assert!(with_root(&mut app, |r, w, cx| r.run_action("project.add", w, cx)));
+    assert!(with_root(&mut app, |r, w, cx| r.hand(cx).run_action(
+        "project.add",
+        w,
+        cx
+    )));
     let src = src.to_string_lossy().into_owned();
     app.driver.type_text(&format!("{src}/z"));
     let want = [format!("path:{src}/zebra"), format!("path:{src}/zookeepr")];
@@ -205,7 +217,11 @@ fn ac_state_24_add_project_relative_and_home_paths() {
     app.connected(&mut home);
     let added = |a: &mut App| a.read(|r, cx| r.projects().read(cx).tree().projects().len());
     // An empty field lists home's folders.
-    assert!(with_root(&mut app, |r, w, cx| r.run_action("project.add", w, cx)));
+    assert!(with_root(&mut app, |r, w, cx| r.hand(cx).run_action(
+        "project.add",
+        w,
+        cx
+    )));
     app.wait("home's folders", |a| {
         let rows = listed(a);
         ["path:src", "path:test", "path:tools"]
@@ -231,13 +247,21 @@ fn ac_state_24_add_project_relative_and_home_paths() {
     };
     assert_eq!(root(&mut app), [fake.join("test").to_string_lossy().into_owned()]);
     // `~/…` completes spelled with the `~/`, and adds the folder under home.
-    assert!(with_root(&mut app, |r, w, cx| r.run_action("project.add", w, cx)));
+    assert!(with_root(&mut app, |r, w, cx| r.hand(cx).run_action(
+        "project.add",
+        w,
+        cx
+    )));
     app.driver.type_text("~/src/");
     app.wait("the folder under ~", |a| listed(a) == ["path:~/src/app"]);
     app.driver.type_text("app").keys("enter");
     app.wait("the second project", |a| added(a) == 2);
     // A folder that does not exist: the not-found refusal names the resolved path, never "absolute".
-    assert!(with_root(&mut app, |r, w, cx| r.run_action("project.add", w, cx)));
+    assert!(with_root(&mut app, |r, w, cx| r.hand(cx).run_action(
+        "project.add",
+        w,
+        cx
+    )));
     app.driver.type_text("nope").keys("enter");
     let missing = fake.join("nope").to_string_lossy().into_owned();
     app.wait("the refusal", |a| palette_of(a).is_some_and(|p| p.error().is_some()));
@@ -379,7 +403,11 @@ fn unc_prefixes_complete_in_their_distro() {
     let src = src.to_string_lossy().into_owned();
     let mut app = open_envs(&home);
     app.connected(&mut home);
-    assert!(with_root(&mut app, |r, w, cx| r.run_action("project.add", w, cx)));
+    assert!(with_root(&mut app, |r, w, cx| r.hand(cx).run_action(
+        "project.add",
+        w,
+        cx
+    )));
     let typed = unc("Ubuntu", &format!("{src}/z"));
     app.driver.type_text(&typed);
     let want = [
@@ -402,7 +430,11 @@ fn add_project_to_an_unconnected_environment_says_so() {
     let mut home = Home::new();
     let mut app = open_envs(&home);
     app.connected(&mut home);
-    assert!(with_root(&mut app, |r, w, cx| r.run_action("project.add", w, cx)));
+    assert!(with_root(&mut app, |r, w, cx| r.hand(cx).run_action(
+        "project.add",
+        w,
+        cx
+    )));
     let path = unc("Arch", "/home/u/app");
     app.driver.type_text(&path).keys("enter");
     let p = palette_of(&mut app).expect("the step reopens");

@@ -55,7 +55,7 @@ impl From<PromptError> for ErrorBody {
                 ErrorCode::PromptUnencodable,
                 "the harness would read this prompt as a subcommand, a file reference or a shell command, not as a prompt",
             )
-            .with_hint("add words to a prompt that is a subcommand name; do not start a Pi prompt with @ or a Copilot prompt with !"),
+            .with_hint("add words to a prompt that is a subcommand name; do not start a Pi prompt with @ or a Codex or Copilot prompt with !"),
         }
     }
 }

@@ -280,12 +280,14 @@ pub struct Spec {
     pub shared_daemon: bool,
     /// The subcommands (and aliases) a whole operand still names after `--`.
     pub operand_commands: &'static [&'static str],
-    /// The first characters that make its prompt something else than text: Pi attaches `@…` as a file even after `--`, Copilot
-    /// runs `!…` in a shell without a question. In the others both are text (tried, `docs/research/agents.md` §2f).
+    /// The first characters that make its prompt something else than text: Pi attaches `@…` as a file even after `--`, Codex
+    /// and Copilot run `!…` in a shell without a question. In the others both are text (tried, `docs/research/agents.md` §2f).
     pub prompt_signs: &'static [char],
-    /// The first character that makes a message typed into its composer a command it runs in a shell, without a question
-    /// (tried, `docs/research/agents.md` §2f).
-    pub shell_sign: Option<char>,
+    /// What makes a message typed into its composer a command that it runs without a question, by its beginning; a space
+    /// stands for any blank (tried, `docs/research/agents.md` §2f).
+    pub shell_signs: &'static [&'static str],
+    /// What it skips in front of one.
+    pub shell_skips: fn(char) -> bool,
     /// Its version check and updater; `None`: neither is offered. The installed version is the first `x.y.z` its
     /// `--version` prints.
     pub updates: Option<Updates>,
@@ -371,6 +373,18 @@ impl Harness {
     /// The executable looked up on `PATH`.
     pub fn program(self) -> &'static str {
         self.key()
+    }
+
+    /// Whether it would run the message `text` instead of reading it.
+    pub fn runs(self, text: &str) -> bool {
+        let spec = self.spec();
+        let text = text.trim_start_matches(spec.shell_skips);
+        spec.shell_signs.iter().any(|sign| match sign.strip_suffix(' ') {
+            Some(sign) => text
+                .strip_prefix(sign)
+                .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_whitespace() || c.is_ascii_control())),
+            None => text.starts_with(sign),
+        })
     }
 
     /// Whether the process name `name` is this harness's own program (`claude`, `codex.exe`).
@@ -565,6 +579,11 @@ pub fn descriptors() -> Vec<HarnessDescriptor> {
 /// chooser order.
 pub fn available(found: impl Fn(Harness) -> bool) -> Vec<String> {
     supported().filter(|h| found(*h)).map(|h| h.key().to_owned()).collect()
+}
+
+/// For [`Spec::shell_skips`]: every blank and control character, as the programs in JavaScript trim them (`\u{feff}` too).
+pub(super) fn any_blank(c: char) -> bool {
+    c.is_whitespace() || c.is_control() || c == '\u{feff}'
 }
 
 #[cfg(test)]

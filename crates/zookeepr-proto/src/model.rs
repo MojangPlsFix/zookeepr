@@ -640,7 +640,8 @@ pub struct TypedAgent {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub resumed: bool,
     /// The options it was typed with that come back with it, as typed: those its harness lists as safe to repeat.
-    /// Filtered again before anything is launched. Kept in `tabs.json`, not with the record.
+    /// Filtered again before anything is launched. Kept in `tabs.json` and
+    /// `marks.json`, not with the record.
     #[serde(skip)]
     pub options: Vec<String>,
 }
@@ -655,6 +656,19 @@ pub struct Retry {
     pub failures: u32,
     pub next_at_ms: u64,
     pub eligible: bool,
+}
+
+/// What a core knows of a terminal's input and the next one cannot see.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct InputLeft {
+    /// The user had a line typed there and not entered: messages are kept out of it.
+    pub unfinished: bool,
+    /// The agent there took a turn.
+    pub worked: bool,
+    /// It showed its composer: where none is, something else reads.
+    pub composer: bool,
+    /// The text in its composer is a command's.
+    pub typed_for: bool,
 }
 
 /// A terminal tab record, owned by the worktree whose path is `worktree`.
@@ -679,11 +693,10 @@ pub struct TerminalRec {
     /// terminal's last run: the Unix duplicate guard, and the run whose OSC 7577 record may resume.
     #[serde(default)]
     pub pid_start: Option<(u32, u64)>,
-    /// Whether the user had a line typed there and not entered when the core handed the terminal over: the next core keeps
-    /// messages out of it. `None` when no core said so: it crashed, or was one that did not know. Kept in `tabs.json`,
-    /// not with the record.
+    /// What the core that handed the terminal over knew of its input. `None` when none said so: it crashed, or was one that
+    /// did not know. Kept in `tabs.json`, not with the record.
     #[serde(skip)]
-    pub line_unfinished: Option<bool>,
+    pub input_left: Option<InputLeft>,
     #[serde(default)]
     pub retry: Option<Retry>,
     /// A Codex resume without a captured id (`resume --last`, D40): its session is the latest in its directory, a

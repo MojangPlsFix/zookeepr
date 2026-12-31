@@ -494,8 +494,6 @@ impl RootView {
             .on_modifiers_changed(cx.listener(Self::modifiers_changed))
             .capture_key_down(cx.listener(Self::capture_key))
             .capture_key_up(cx.listener(Self::capture_key_up))
-            .capture_any_mouse_down(cx.listener(Self::note_press))
-            .capture_any_mouse_up(cx.listener(|this, _, _, _| this.by_hand()))
             // Nor does a press on what has no focus of its own (a banner's button, an empty place) take the keys away.
             // On the settings page it ends the typing in a field.
             .on_any_mouse_down(cx.listener(|this, _, window, _| {
@@ -507,7 +505,7 @@ impl RootView {
             .size_full()
             .bg(theme::BG)
             .child(press::watch(over))
-            .child(Self::watch_side_buttons(cx));
+            .child(Self::watch_pointer(cx));
         if !self.snapshot {
             return ui_id(root, "window.root").into_any_element();
         }

@@ -160,6 +160,7 @@ impl RootView {
     /// unless the close itself opens something else.
     pub(super) fn follow_cover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.follow_since(window, cx);
+        self.follow_later(window, cx);
         self.follow_jump(cx);
         self.follow_given_up(window, cx);
         self.settle_app_asks(cx);
@@ -207,7 +208,7 @@ impl RootView {
                 self.withdraw_question(window, cx);
             }
         } else if let Some(question) = question
-            && !self.is_typing(window, cx)
+            && self.may_question(window, cx)
         {
             self.open_dialog(question, window, cx);
         }

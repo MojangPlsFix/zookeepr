@@ -72,7 +72,7 @@ fn run(driver: &mut Driver, id: &str) {
     driver
         .cx
         .update_window(driver.window, |_, window, cx| {
-            root.update(cx, |root: &mut RootView, cx| root.run_action(id, window, cx))
+            root.update(cx, |root: &mut RootView, cx| root.hand(cx).run_action(id, window, cx))
         })
         .expect("window open");
     driver.cx.run_until_parked();

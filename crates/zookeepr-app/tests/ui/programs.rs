@@ -161,7 +161,7 @@ fn ac_tabs_29_the_file_applies_to_an_open_menu_and_the_settings_page() {
             app.driver.keys("escape");
             let (root, window) = (app.root.clone(), app.driver.window);
             let opened = app.driver.cx.update_window(window, |_, window, cx| {
-                root.update(cx, |r, cx| r.run_action("settings.open", window, cx))
+                root.update(cx, |r, cx| r.hand(cx).run_action("settings.open", window, cx))
             });
             assert!(opened.expect("window open"));
             let row = app.read(|r, cx| {

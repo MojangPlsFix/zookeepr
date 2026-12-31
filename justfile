@@ -625,9 +625,10 @@ ui-test *args:
     set -euo pipefail
     {{ UI_PREAMBLE }}
     filters=() repeat=1 elapsed=0
-    # Twice the runner's cores: most cases wait for a core's process or for their turn on one. Windows runs 4, and 3 on
-    # a hosted runner's 4 cores: starting processes keeps those busy, and a case shares them with its cores.
-    threads=8
+    # As many as the cores, 8 at most: a case shares them with its cores' processes, and more at once make each one
+    # take longer than max_test_ms on a hosted runner's 4. Windows runs 4, and 3 on 4 cores.
+    threads=$(nproc)
+    ((threads < 8)) || threads=8
     set -- {{ args }}
     while (($#)); do
         case $1 in

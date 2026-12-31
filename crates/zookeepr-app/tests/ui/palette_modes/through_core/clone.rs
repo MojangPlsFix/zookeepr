@@ -47,7 +47,7 @@ fn rows(app: &mut App) -> Vec<String> {
 }
 
 fn type_address(app: &mut App, address: &str) {
-    assert!(with_root(app, |r, w, cx| r.run_action("project.add", w, cx)));
+    assert!(with_root(app, |r, w, cx| r.hand(cx).run_action("project.add", w, cx)));
     app.driver.type_text(address);
 }
 
@@ -90,7 +90,11 @@ fn open() -> (App, Home, GitServer, PathBuf) {
 fn ac_state_30_an_address_asks_for_the_folder_and_opens_the_clone() {
     let (mut app, _home, server, projects) = open();
     server.mood(Mood::StopsHalfway);
-    assert!(with_root(&mut app, |r, w, cx| r.run_action("project.add", w, cx)));
+    assert!(with_root(&mut app, |r, w, cx| r.hand(cx).run_action(
+        "project.add",
+        w,
+        cx
+    )));
     let placeholder = palette_of(&mut app)
         .expect("the step")
         .mode()
@@ -241,7 +245,11 @@ fn ac_state_32_a_failed_clone_says_why_and_keeps_what_was_entered() {
     server.mood(Mood::Serves);
     app.wait("the notice", |a| notice(a).is_some());
     assert!(palette_of(&mut app).is_none());
-    assert!(with_root(&mut app, |r, w, cx| r.run_action("project.add", w, cx)));
+    assert!(with_root(&mut app, |r, w, cx| r.hand(cx).run_action(
+        "project.add",
+        w,
+        cx
+    )));
     assert_eq!(palette_of(&mut app).expect("the step").query(), address);
     app.driver.keys("escape");
 

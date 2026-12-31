@@ -22,7 +22,7 @@ pub(crate) fn act(app: &mut App, id: &str) -> bool {
         .driver
         .cx
         .update_window(window, |_, window, cx| {
-            root.update(cx, |r, cx| r.run_action(id, window, cx))
+            root.update(cx, |r, cx| r.hand(cx).run_action(id, window, cx))
         })
         .expect("the window");
     app.driver.cx.run_until_parked();
@@ -167,8 +167,8 @@ fn close_others_means_the_tabs_beside_it_when_it_was_chosen() {
     let (root, window) = (app.root.clone(), app.driver.window);
     let went = app.driver.cx.update_window(window, |_, window, cx| {
         root.update(cx, |r, cx| {
-            assert!(r.run_action("tab.close_others", window, cx));
-            r.open_worktree(&here, window, cx);
+            assert!(r.hand(cx).run_action("tab.close_others", window, cx));
+            r.hand(cx).open_worktree(&here, window, cx);
         })
     });
     went.expect("the window");
@@ -428,7 +428,7 @@ fn a_tab_opened_from_a_pinned_one_never_stands_between_them() {
     let (root, window) = (app.root.clone(), app.driver.window);
     let at_once = app.driver.cx.update_window(window, |_, window, cx| {
         root.update(cx, |r, cx| {
-            r.run_action("tab.new", window, cx);
+            r.hand(cx).run_action("tab.new", window, cx);
         });
     });
     at_once.expect("the window");

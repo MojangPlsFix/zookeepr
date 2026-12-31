@@ -130,6 +130,21 @@ impl<F: PartialEq> Since<F> {
         };
     }
 
+    /// He uses the settings page: where he asked from it, it is his from now on.
+    pub fn uses_settings(&mut self) {
+        self.from.settings = false;
+    }
+
+    /// He waits for what comes, wherever he wrote before.
+    pub fn waits(&mut self) {
+        self.wrote = None;
+    }
+
+    /// Whether he has written in the field that has the keyboard.
+    pub fn is_written(&self, focused: Option<&F>) -> bool {
+        self.wrote.is_some() && self.wrote.as_ref() == focused
+    }
+
     /// `now` this is open: what he has left and opens again later he opens anew.
     pub fn follow(&mut self, now: Places) {
         self.from.settings &= now.settings;
@@ -139,9 +154,7 @@ impl<F: PartialEq> Since<F> {
     /// Whether he is at something else than where he asked: `now` this is open, and `focused` has the keyboard. That a field
     /// has it says nothing alone, for it gets it back when what he asked in closes.
     pub fn is_elsewhere(&self, now: Places, focused: Option<&F>) -> bool {
-        (now.settings && !self.from.settings)
-            || (now.find && !self.from.find)
-            || (self.wrote.is_some() && self.wrote.as_ref() == focused)
+        (now.settings && !self.from.settings) || (now.find && !self.from.find) || self.is_written(focused)
     }
 }
 
@@ -256,5 +269,25 @@ mod tests {
         hands.wrote(at(0), None);
         hands.entered(at(5));
         assert!(!hands.missed("t_1", at(10)), "his command may have closed the tab");
+    }
+
+    /// The settings he asked from are his once he uses them, and a field he wrote in is none he waits in once he asked for
+    /// something else.
+    #[test]
+    fn what_he_uses_is_his_and_what_he_waits_for_may_come() {
+        let page = Places {
+            settings: true,
+            find: false,
+        };
+        let mut since = Since::<u8>::default();
+        since.asked(page);
+        assert!(!since.is_elsewhere(page, None));
+        since.uses_settings();
+        assert!(since.is_elsewhere(page, None));
+
+        since.wrote(Some(1));
+        assert!(since.is_written(Some(&1)) && !since.is_written(Some(&2)) && !since.is_written(None));
+        since.waits();
+        assert!(!since.is_written(Some(&1)) && !since.is_written(None));
     }
 }

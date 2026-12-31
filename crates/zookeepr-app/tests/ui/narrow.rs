@@ -55,7 +55,7 @@ fn saved_panel(d: &mut Driver) -> (bool, u32) {
 fn run(d: &mut Driver, action: &str) {
     let root = root_of(d);
     d.cx.update_window(d.window, |_, window, cx| {
-        root.update(cx, |r: &mut RootView, cx| r.run_action(action, window, cx))
+        root.update(cx, |r: &mut RootView, cx| r.hand(cx).run_action(action, window, cx))
     })
     .expect("window open");
     d.cx.run_until_parked();

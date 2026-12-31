@@ -413,7 +413,7 @@ pub(super) fn launched(fake: &FakeHarness, wanted: impl Fn(&Value) -> bool) -> u
 pub(super) fn open_page(app: &mut App) {
     let (root, window) = (app.root.clone(), app.driver.window);
     let ran = app.driver.cx.update_window(window, |_, window, cx| {
-        root.update(cx, |r, cx| r.run_action("skills.open", window, cx))
+        root.update(cx, |r, cx| r.hand(cx).run_action("skills.open", window, cx))
     });
     assert!(ran.expect("a window"));
 }
@@ -522,7 +522,7 @@ fn ac_panel_53_the_open_page_follows_the_check_setting() {
         file.put(text);
         let (root, window) = (app.root.clone(), app.driver.window);
         let ran = app.driver.cx.update_window(window, |_, window, cx| {
-            root.update(cx, |r, cx| r.run_action("config.reload", window, cx))
+            root.update(cx, |r, cx| r.hand(cx).run_action("config.reload", window, cx))
         });
         assert!(ran.expect("a window"));
     };

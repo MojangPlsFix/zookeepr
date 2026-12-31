@@ -93,7 +93,7 @@ impl crate::store::Clock for Zero {
 
 fn rec(n: u32, state: TermState) -> TerminalRec {
     TerminalRec {
-        line_unfinished: None,
+        input_left: None,
         id: TermId::from_u32(n),
         worktree: zookeepr_proto::model::EnvPath("/r".to_owned()),
         kind: zookeepr_proto::model::TermKind::Shell,
@@ -567,6 +567,39 @@ fn typed_options_and_closed_tabs_survive_the_next_start() {
     );
 }
 
+/// Each thing that `marks.json` holds of a terminal is kept where it is the only one, and one without any takes no room.
+#[test]
+fn every_mark_of_a_terminal_stands_alone() {
+    use crate::model::marks_file::Marks;
+    use zookeepr_proto::model::InputLeft;
+    let plain = || rec(1, TermState::Running);
+    let changes: [fn(&mut TerminalRec); 4] = [
+        |rec| rec.pinned = true,
+        |rec| rec.style.color = Some("clay".to_owned()),
+        |rec| {
+            rec.input_left = Some(InputLeft {
+                composer: true,
+                ..InputLeft::default()
+            });
+        },
+        |rec| {
+            rec.input_left = Some(InputLeft {
+                unfinished: true,
+                ..InputLeft::default()
+            });
+        },
+    ];
+    let held = changes.map(|change| {
+        let mut ws = Workspace::new(EnvId::Native, false);
+        let mut rec = plain();
+        change(&mut rec);
+        ws.terminals = vec![rec];
+        let marks = serde_json::to_value(Marks::of(&ws)).unwrap();
+        marks["terminals"].as_array().map_or(0, Vec::len)
+    });
+    assert_eq!(held, [1, 1, 1, 0], "the line itself stands in tabs.json");
+}
+
 /// The next core reads whether the user had a line in each terminal, or that nobody said so.
 #[test]
 fn what_is_known_of_the_users_lines_survives_the_next_start() {
@@ -583,19 +616,38 @@ fn what_is_known_of_the_users_lines_survives_the_next_start() {
     let mut ws = Workspace::new(EnvId::Native, false);
     ws.terminals = (1..=3).map(|n| rec(n, TermState::Running)).collect();
     fs.files().insert(file.clone(), to_bytes(&ws).unwrap());
-    for left in [[Some(true), Some(false), None], [None, Some(true), Some(false)]] {
+    use zookeepr_proto::model::InputLeft;
+    let line = |unfinished| {
+        Some(InputLeft {
+            unfinished,
+            ..InputLeft::default()
+        })
+    };
+    let agent = |worked, composer, typed_for| {
+        Some(InputLeft {
+            unfinished: false,
+            worked,
+            composer,
+            typed_for,
+        })
+    };
+    for left in [
+        [line(true), line(false), None],
+        [None, line(true), line(false)],
+        [
+            agent(true, false, false),
+            agent(false, true, false),
+            agent(false, false, true),
+        ],
+        [agent(true, true, true), line(false), line(false)],
+    ] {
         let mut lines = left.into_iter();
         let says = |rec: &mut TerminalRec| {
-            rec.line_unfinished = lines.next().unwrap();
+            rec.input_left = lines.next().unwrap();
             true
         };
         start().update_terminals(says).unwrap();
-        let kept: Vec<_> = start()
-            .workspace()
-            .terminals
-            .iter()
-            .map(|rec| rec.line_unfinished)
-            .collect();
+        let kept: Vec<_> = start().workspace().terminals.iter().map(|rec| rec.input_left).collect();
         assert_eq!(kept, left);
     }
 }

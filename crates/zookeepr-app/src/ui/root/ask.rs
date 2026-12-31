@@ -60,6 +60,8 @@ impl RootView {
     /// Shows environment `id`, also one that the rail does not list.
     #[cfg(feature = "ui-test")]
     pub fn show_env(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        // his-hand: a click in the rail does the same.
+        self.by_hand(cx);
         self.rail_action(crate::vm::rail::RailAction::SelectEnv(id.to_owned()), window, cx);
     }
 
@@ -333,7 +335,7 @@ impl RootView {
             self.close_question(window, cx);
             return;
         };
-        if self.covered_for_question() || (self.asking.open.is_none() && self.is_typing(window, cx)) {
+        if self.covered_for_question() || (self.asking.open.is_none() && !self.may_question(window, cx)) {
             return;
         }
         // One dialog after another keeps its place and the focus to return to.

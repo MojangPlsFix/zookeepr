@@ -141,7 +141,7 @@ fn run(app: &mut App, action: &'static str) {
         .cx
         .update_window(window, |_, window, cx| {
             root.update(cx, |r: &mut RootView, cx| {
-                assert!(r.run_action(action, window, cx), "{action}")
+                assert!(r.hand(cx).run_action(action, window, cx), "{action}")
             })
         })
         .expect("window");
@@ -301,8 +301,9 @@ fn set_up_again(app: &mut App, harness: &str) -> Option<String> {
     summary(app)
 }
 
-const ALMOST: Duration = Duration::from_millis(5900);
-const REST: Duration = Duration::from_millis(200);
+/// Short of `motion.setup_summary_ms` by more than a motion, whose frames the capture before it may have delivered.
+const ALMOST: Duration = Duration::from_millis(5600);
+const REST: Duration = Duration::from_millis(500);
 
 /// AC-PANEL-51, AC-BUD-01: what a "Set up all" did goes by itself after `motion.setup_summary_ms` when nothing is left to
 /// act on, in the bar and on the page; no timer outlives it.
