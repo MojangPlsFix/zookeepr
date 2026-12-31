@@ -3,6 +3,7 @@
 //! Derived from herdr-app src/terminal.rs (the `EntityInputHandler` impl), Apache-2.0; modified (see
 //! `ui/terminal_view.rs`).
 
+use crate::ui::press;
 use gpui::{Bounds, ClipboardItem, Context, EntityInputHandler, Pixels, Point, UTF16Selection, Window, point};
 
 use super::{TerminalView, report};
@@ -71,6 +72,7 @@ impl EntityInputHandler for TerminalView {
             }
             return;
         }
+        press::composed(cx);
         if self.marked.take().is_some() {
             cx.notify();
         }
@@ -95,6 +97,7 @@ impl EntityInputHandler for TerminalView {
             }
             return;
         }
+        press::composed(cx);
         self.marked = (!text.is_empty()).then(|| text.to_owned());
         cx.notify();
     }

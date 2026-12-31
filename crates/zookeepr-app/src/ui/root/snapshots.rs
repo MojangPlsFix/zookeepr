@@ -15,6 +15,7 @@ use zookeepr_proto::model::EnvId;
 
 use super::RootView;
 use super::batch::ListChange;
+use super::front::ByItself as _;
 use crate::ui::window::AppConfig;
 use crate::vm::env_snapshot::{self, EnvKey, Snapshots, Writes};
 use crate::vm::rail::wsl_env_id;
@@ -106,7 +107,7 @@ impl RootView {
                 let wait = Duration::from_millis(due.saturating_sub(now));
                 cx.background_executor().timer(wait).await;
                 // The root may be gone; it saved everything when the app quit.
-                let _ = this.update(cx, |this, cx| this.save_due(due, cx));
+                let _ = this.by_itself(cx, |this, cx| this.save_due(due, cx));
             })
         });
     }

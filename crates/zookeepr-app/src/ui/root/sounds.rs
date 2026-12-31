@@ -8,6 +8,7 @@ use gpui::{App, BorrowAppContext as _, Context, Global, PathPromptOptions};
 use toml::Value;
 
 use super::RootView;
+use super::front::ByItself as _;
 use crate::ui::window::AppConfig;
 use crate::vm::attention::Kind;
 use crate::vm::sounds::{self, Ask, Moment, Pace, Play};
@@ -84,7 +85,7 @@ impl RootView {
             let Ok(Ok(Some(paths))) = paths.await else { return };
             let Some(path) = paths.into_iter().next() else { return };
             // The app may be gone by now.
-            let _ = this.update(cx, |_, cx| Self::take_sound_file(moment, path, cx));
+            let _ = this.by_itself(cx, |_, cx| Self::take_sound_file(moment, path, cx));
         })
         .detach();
     }
@@ -100,7 +101,7 @@ impl RootView {
         cx.spawn(async move |this, cx| {
             let read = read.await;
             // The app may be gone by now.
-            let _ = this.update(cx, |root, cx| match read {
+            let _ = this.by_itself(cx, |root, cx| match read {
                 Ok(path) => root.set_sound(moment, &path, cx),
                 Err(why) => root.refuse_setting(moment.path(), format!("Not taken: {why}."), cx),
             });

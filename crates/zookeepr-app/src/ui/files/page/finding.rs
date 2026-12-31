@@ -73,7 +73,7 @@ impl FilesPage {
     }
 
     /// Whether the keyboard is in the open line.
-    pub(super) fn finds(&self, window: &Window, cx: &gpui::App) -> bool {
+    pub fn finds(&self, window: &Window, cx: &gpui::App) -> bool {
         self.find.as_ref().is_some_and(|open| open.stops.focused(window, cx))
     }
 

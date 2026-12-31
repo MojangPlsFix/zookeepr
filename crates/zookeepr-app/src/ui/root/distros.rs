@@ -7,6 +7,7 @@
 use gpui::{App, AppContext as _, Context, Entity, Window};
 
 use super::RootView;
+use super::front::ByItself as _;
 use crate::conn;
 use crate::ui::press::released;
 use crate::ui::tray::Mailbox;
@@ -27,7 +28,7 @@ pub fn follow_distros(root: &Entity<RootView>, cx: &mut App) {
             let read = readings.next().await;
             released(cx).await;
             for now in read {
-                if root.update(cx, |root, cx| root.distros_registered(now, cx)).is_err() {
+                if root.by_itself(cx, |root, cx| root.distros_registered(now, cx)).is_err() {
                     return;
                 }
             }
@@ -51,11 +52,11 @@ impl RootView {
         let root = cx.weak_entity();
         cx.defer(move |cx| {
             let shown = cx.update_window(handle, |_, window, cx| {
-                root.update(cx, |root, cx| root.apply_registrations(&now, Some(window), cx))
+                root.by_itself(cx, |root, cx| root.apply_registrations(&now, Some(window), cx))
             });
             // Closed before its close handler ran.
             if shown.is_err() {
-                let _ = root.update(cx, |root, cx| root.apply_registrations(&now, None, cx));
+                let _ = root.by_itself(cx, |root, cx| root.apply_registrations(&now, None, cx));
             }
         });
     }
@@ -125,7 +126,7 @@ impl RootView {
         self.finding_distros = Some(cx.spawn(async move |this, cx| {
             let running = cx.background_executor().spawn(async move { query() }).await;
             released(cx).await;
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.by_itself(cx, |this, cx| {
                 // What was started, hidden or unregistered meanwhile is none of these any more.
                 for (env, name) in this.stopped_distros(cx) {
                     if env_chooser::runs(running.as_deref(), &name) == Some(true) {

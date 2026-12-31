@@ -64,6 +64,7 @@ impl RootView {
         let chord = self.keymap.chord_for(SESSION_GOTO);
         panel_search::row(&self.search_focus, chord, UiZoom::get(cx), window, move |window, cx| {
             // The root may be gone with its window; then nothing opens.
+            // his-hand: he pressed it.
             let _ = root.update(cx, |root, cx| root.run_action(SESSION_GOTO, window, cx));
         })
         .into_any_element()

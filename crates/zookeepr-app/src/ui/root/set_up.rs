@@ -1,9 +1,11 @@
 //! Asks before zookeepr is put anywhere for the first time (DECISIONS "A distro is added by the user"). The words and where
 //! the focus starts are `vm/set_up.rs`'s.
 
+use crate::ui::root::front::Wants;
 use gpui::{Context, Window};
 
 use super::RootView;
+use super::front::ByItself as _;
 use super::servers::key_of;
 use crate::conn::Before;
 use crate::ssh_errand::met;
@@ -21,6 +23,7 @@ impl RootView {
         let Some(distro) = wsl_id::distro_of(id).map(str::to_owned) else {
             return;
         };
+        self.note_asked(Wants::Front, window, cx);
         let config = AppConfig::get(cx);
         if config.distros().iter().any(|d| wsl_id::same_name(&d.name, &distro)) {
             return self.add_distro(id, on_page, window, cx);
@@ -39,7 +42,7 @@ impl RootView {
         cx.spawn_in(window, async move |this, cx| {
             let (runs, there) = look.await;
             released(cx).await;
-            let _ = this.update_in(cx, |this, window, cx| {
+            let _ = this.by_itself_in(cx, |this, window, cx| {
                 if there == Some(true) {
                     return this.add_distro(&id, on_page, window, cx);
                 }
@@ -107,7 +110,13 @@ impl RootView {
             windows: Self::server(&id, cx).is_some_and(|server| met(&server.destination) == System::Windows),
             stopped: false,
         };
-        self.open_dialog(question(place, from, who.as_deref()), window, cx);
+        let question = question(place, from, who.as_deref());
+        if from == From::Agent {
+            self.open_dialog(question, window, cx);
+        } else {
+            // his-hand: he connects, and this is a step of it; whether something else is open was looked at above.
+            self.as_his(|this| this.open_dialog(question, window, cx));
+        }
     }
 
     /// The server whose connection waits for the user's yes.

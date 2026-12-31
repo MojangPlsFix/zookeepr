@@ -8,6 +8,7 @@ use gpui::{
     Window, WindowBounds,
 };
 
+use super::front::ByItself as _;
 use super::{RootView, UiZoom, to_u16};
 use crate::ui::{motion, panel};
 use crate::vm::keymap::{KeyLayout, Keymap};
@@ -299,7 +300,7 @@ impl RootView {
                 .timer(Duration::from_millis(SAVE_DEBOUNCE_MS))
                 .await;
             // The root may be gone; it saved everything when the app quit.
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.by_itself(cx, |this, cx| {
                 this.save_task = None;
                 this.save_due(this.now_ms(cx), cx);
             });

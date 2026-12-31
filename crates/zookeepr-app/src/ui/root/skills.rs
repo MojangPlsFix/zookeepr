@@ -9,6 +9,7 @@ use gpui::{AppContext as _, Context, Focusable as _, KeyDownEvent, Window};
 use zookeepr_proto::setup::SetupStatus;
 
 use super::RootView;
+use super::front::ByItself as _;
 use super::setup::serving;
 use crate::ui::actions;
 use crate::ui::skills::{SkillsEvent, SkillsView};
@@ -42,7 +43,7 @@ impl RootView {
         })
         .detach();
         self.note_invoker(window, cx);
-        window.focus(&view.focus_handle(cx), cx);
+        self.focus_opened(&view.focus_handle(cx), window, cx);
         self.replace_leaving(cx);
         self.skills = Some(view);
         for env in read {
@@ -177,7 +178,7 @@ impl RootView {
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(ELSEWHERE).await;
                 // The root may be gone, and the environment with it.
-                let _ = this.update(cx, |this, cx| {
+                let _ = this.by_itself(cx, |this, cx| {
                     if let Some(at) = this.env_at(&id)
                         && let Some(s) = &mut this.session
                     {

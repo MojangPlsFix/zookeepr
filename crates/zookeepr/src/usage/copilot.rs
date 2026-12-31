@@ -266,7 +266,11 @@ impl<S: System> Copilot<S> {
         if out.code != Some(0) {
             let verdict = classify_stderr(&out.stderr);
             tracing::info!(?verdict, "usage: gh gave no Copilot usage");
-            return Err((verdict == GhVerdict::NoSubscription).then_some(Why::NoSubscription));
+            return Err(match verdict {
+                GhVerdict::NoSubscription => Some(Why::NoSubscription),
+                GhVerdict::RateLimited => Some(Why::RateLimited),
+                _ => None,
+            });
         }
         // A startup file of the login shell may have printed before it.
         let json = out.stdout.find('{').map(|at| &out.stdout[at..]);
@@ -287,7 +291,7 @@ impl<S: System> Copilot<S> {
 
     /// The numbers of the account in use, or why there are none.
     fn current(&self, ctx: &FetchCtx<'_>, logins: &[Login]) -> Result<Reading, FetchError> {
-        let (why, asked) = match self.asked(ctx, logins) {
+        let (mut why, asked) = match self.asked(ctx, logins) {
             Ok(reading) => return Ok(reading),
             Err(missing) => missing,
         };
@@ -302,6 +306,8 @@ impl<S: System> Copilot<S> {
         if !why.is_github() {
             match self.by_gh(ctx, who) {
                 Ok(reading) => return Ok(reading),
+                // It passes, and older numbers stand meanwhile.
+                Err(Some(Why::RateLimited)) => why = Why::RateLimited,
                 Err(Some(why)) => return Err(why.error(Some(who))),
                 Err(None) => {}
             }

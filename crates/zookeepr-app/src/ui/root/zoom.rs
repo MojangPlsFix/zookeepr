@@ -9,6 +9,7 @@ use gpui::{
     AnyElement, Context, IntoElement as _, ParentElement as _, SharedString, Styled as _, Task, Window, div, px,
 };
 
+use super::front::ByItself as _;
 use super::{RootView, UiZoom};
 use crate::ui::clipboard;
 use crate::ui::theme::Hairlines as _;
@@ -62,7 +63,7 @@ impl RootView {
         };
         let timer = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_millis(PILL_MS)).await;
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.by_itself(cx, |this, cx| {
                 this.pill = None;
                 cx.notify();
             });

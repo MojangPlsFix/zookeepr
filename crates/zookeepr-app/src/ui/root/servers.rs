@@ -317,7 +317,7 @@ impl RootView {
             }
             if launch.is_none() {
                 self.end_questions(env, cx);
-                self.removal_left(&key, cx);
+                self.removal_left(&key, End::Lost, cx);
             }
             self.relaunch(env, launch, window.as_deref_mut(), cx);
             if !connects {

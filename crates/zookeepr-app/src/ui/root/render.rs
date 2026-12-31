@@ -375,6 +375,7 @@ impl RootView {
                 let id = id.clone();
                 let row = notice_row(&notice, &self.notice_focus, window, move |window, cx| {
                     // The root may be gone with its window; then nothing is started.
+                    // his-hand: he pressed it.
                     let _ = root.update(cx, |root, cx| root.start_asked(&id, window, cx));
                 });
                 // Without a snapshot there is no tree to show, and no project can be added to a stopped distro.
@@ -492,6 +493,7 @@ impl RootView {
             .capture_key_down(cx.listener(Self::capture_key))
             .capture_key_up(cx.listener(Self::capture_key_up))
             .capture_any_mouse_down(cx.listener(Self::note_press))
+            .capture_any_mouse_up(cx.listener(|this, _, _, _| this.by_hand()))
             // Nor does a press on what has no focus of its own (a banner's button, an empty place) take the keys away.
             // On the settings page it ends the typing in a field.
             .on_any_mouse_down(cx.listener(|this, _, window, _| {

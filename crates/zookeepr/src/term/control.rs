@@ -4,6 +4,7 @@
 
 use std::time::Duration;
 
+use crate::model::closed::{last_part, title_of};
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::model::{EnvPath, Shown, TermId, TermState, TerminalRec};
 
@@ -167,17 +168,27 @@ pub fn removal_set(
     stop_busy: bool,
 ) -> Result<Vec<TermId>, ErrorBody> {
     let inside = || records.iter().filter(|t| t.worktree == *path);
-    let moved = records
-        .iter()
-        .filter(|t| t.worktree != *path && gone(t.last_cwd.as_ref().unwrap_or(&t.start_cwd)));
-    let shown = inside()
-        .chain(moved)
-        .filter(|t| t.state == TermState::Running)
-        .map(|t| crate::status::shown(&t.status));
-    match removal_refusal(shown, stop_busy) {
-        Some(busy) => Err(busy),
-        None => Ok(inside().map(|t| t.id.clone()).collect()),
+    let folder = |t: &TerminalRec| t.last_cwd.clone().unwrap_or_else(|| t.start_cwd.clone());
+    let shown = |t: &TerminalRec| {
+        let running = t.state == TermState::Running;
+        running.then(|| crate::status::shown(&t.status)).flatten()
+    };
+    if let Some(busy) = removal_refusal(inside().map(shown), stop_busy) {
+        return Err(busy);
     }
+    // The user does not find it in the worktree: where its tab is.
+    let mut moved = records.iter().filter(|t| t.worktree != *path && gone(&folder(t)));
+    if let Some((tab, busy)) = moved.find_map(|t| Some((t, removal_refusal([shown(t)], stop_busy)?))) {
+        let title = title_of(tab, folder(tab).as_str());
+        let place = last_part(tab.worktree.as_str());
+        return Err(ErrorBody {
+            message: format!(
+                "the agent in the tab {title} of {place} is working in its folder, or waits for an answer"
+            ),
+            ..busy
+        });
+    }
+    Ok(inside().map(|t| t.id.clone()).collect())
 }
 
 /// The bytes typing `text` writes: a bracketed paste when the program enabled mode 2004 (`bracketed`), else the
@@ -327,8 +338,11 @@ mod tests {
         moved.start_cwd = EnvPath("/r/a/src".to_owned());
         let gone = |folder: &EnvPath| folder.as_str().starts_with("/r/a/");
         let away = [idle.clone(), moved];
-        let busy = removal_set(&away, &path, gone, false).map_err(|err| err.code);
-        assert_eq!(busy, Err(ErrorCode::Busy));
+        let busy = removal_set(&away, &path, gone, false).expect_err("busy");
+        assert_eq!(busy.code, ErrorCode::Busy);
+        // It says where the tab is, which the worktree does not show.
+        assert!(busy.message.contains("the tab src of b"), "{}", busy.message);
+        assert!(busy.hint.is_some_and(|hint| hint.contains("--force")));
         assert_eq!(
             removal_set(&away, &path, gone, true),
             Ok(vec![idle.id.clone()]),

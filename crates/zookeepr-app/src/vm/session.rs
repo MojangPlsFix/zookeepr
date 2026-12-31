@@ -90,6 +90,13 @@ impl Jump {
         }
     }
 
+    /// The core of environment `env` is given up: a jump that waits for it is over. One whose start is still to be confirmed is not.
+    pub fn given_up(&mut self, env: &str) {
+        if matches!(self, Jump::Waiting(target) if target.env == env) {
+            *self = Jump::Idle;
+        }
+    }
+
     /// Nothing is pending any more.
     pub fn cancel(&mut self) {
         *self = Jump::Idle;

@@ -8,6 +8,7 @@ use std::time::Duration;
 use gpui::{AppContext as _, Context, Task, Window};
 use zookeepr_proto::terminal::PUT_FILE_MAX;
 
+use super::front::ByItself as _;
 use super::status::tab_harness;
 use super::{RootView, Session};
 use crate::conn::env::EnvConn;
@@ -115,9 +116,7 @@ impl RootView {
         let Some(s) = self.session.as_ref() else { return };
         let env = s.mirrors.env_of(tab).unwrap_or(s.selected);
         let in_front = env == s.selected && s.active.as_deref() == Some(tab);
-        if in_front && !self.has_his(window, cx) {
-            self.open_dialog(paste::confirm_dialog(tab, text.to_owned()), window, cx);
-        } else {
+        if !(in_front && self.open_dialog(paste::confirm_dialog(tab, text.to_owned()), window, cx)) {
             self.tell_of(env, Notice::new(NoticeKind::Info, paste::NOT_ASKED.to_owned()), cx);
         }
     }
@@ -130,12 +129,12 @@ impl RootView {
         });
         let task = cx.spawn(async move |this, cx| {
             let data = encode.await;
-            let sent = this.update(cx, |root, cx| root.send_image(id, data, cx));
+            let sent = this.by_itself(cx, |root, cx| root.send_image(id, data, cx));
             if !matches!(sent, Ok(true)) {
                 return;
             }
             cx.background_executor().timer(SENDING_AFTER).await;
-            let _ = this.update(cx, |root, cx| {
+            let _ = this.by_itself(cx, |root, cx| {
                 if root.image_paste.waiting(id) {
                     root.paste_notice(NoticeKind::Progress, SENDING.to_owned(), cx);
                 }

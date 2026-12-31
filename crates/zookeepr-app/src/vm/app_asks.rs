@@ -199,7 +199,7 @@ pub fn not_connected(server: &Server, end: &End) -> ErrorBody {
             error(ErrorCode::NotConnected, unquoted(name, "could not start zookeepr"))
         }
         End::Same { .. } => error(ErrorCode::Conflict, server_words::failure(server, end)),
-        End::NotInstalled(_) | End::Unreachable(_) | End::Ssh(_) | End::Bundle(_) | End::Lost => {
+        End::NotInstalled(_) | End::Unreachable(_) | End::Ssh(_) | End::CannotAsk(_) | End::Bundle(_) | End::Lost => {
             error(ErrorCode::NotConnected, server_words::failure(server, end))
         }
     }

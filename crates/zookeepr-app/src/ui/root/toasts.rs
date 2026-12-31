@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use gpui::{App, AppContext as _, BorrowAppContext as _, Context, Global, Task, Window};
 
+use super::front::ByItself as _;
 use super::{Errand, RootView, Update};
 use crate::conn::env::EnvConn;
 use crate::notify_sys;
@@ -158,7 +159,7 @@ impl RootView {
                 let window = this.read_with(cx, |root, _| root.window).ok().flatten();
                 let focused =
                     window.and_then(|window| cx.update_window(window, |_, window, _| window.is_window_active()).ok());
-                let _ = this.update(cx, |root, cx| root.tell_who_asks(focused == Some(true), cx));
+                let _ = this.by_itself(cx, |root, cx| root.tell_who_asks(focused == Some(true), cx));
             })
         });
         cx.update_global::<Toasts, _>(|toasts, _| toasts.look = look);

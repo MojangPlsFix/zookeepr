@@ -8,6 +8,7 @@ use gpui::{AnyElement, AppContext as _, Context, IntoElement as _, ParentElement
 use zookeepr_proto::setup::SetupStatus;
 
 use super::bar::{bar, bar_action, bar_text};
+use super::front::ByItself as _;
 use super::{RootView, Session};
 use crate::conn::env::EnvConn;
 use crate::ui::{press::released, tabs, test_ids::ui_id};
@@ -96,7 +97,7 @@ impl RootView {
             cx.defer(move |cx| {
                 // The window may be gone, and the question with it.
                 let _ = cx.update_window(window, |_, window, cx| {
-                    root.update(cx, |root, cx| root.withdraw_question(window, cx))
+                    root.by_itself(cx, |root, cx| root.withdraw_question(window, cx))
                 });
             });
         }
@@ -159,6 +160,7 @@ impl RootView {
     /// unless the close itself opens something else.
     pub(super) fn follow_cover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.follow_since(window, cx);
+        self.follow_jump(cx);
         self.follow_given_up(window, cx);
         self.settle_app_asks(cx);
         self.follow_set_up(window, cx);
@@ -299,7 +301,7 @@ impl RootView {
             cx.background_executor().timer(Duration::from_millis(stays)).await;
             released(cx).await;
             // The root may be gone, and the notice with it.
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.by_itself(cx, |this, cx| {
                 // Another one may have come while no frame was drawn (a minimized window).
                 if let Some((timed, _)) = this.passing.take()
                     && this.notice.as_ref() == Some(&timed)

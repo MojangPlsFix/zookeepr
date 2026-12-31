@@ -1,11 +1,13 @@
 //! The environments' links as the root runs them: an attempt, what follows a loss, the reconnect at its backoff time, and
 //! the actions of the banner that tells about it.
 
+use crate::ui::root::front::Wants;
 use std::time::Duration;
 
 use gpui::{Context, Window};
 
 use super::RootView;
+use super::front::ByItself as _;
 use crate::conn::{Before, Launch};
 use crate::ui::press::released;
 use crate::ui::window::AppConfig;
@@ -29,6 +31,8 @@ impl RootView {
         if let Err(e) = s.envs[env].connect(&s.inbox, now) {
             tracing::error!(error = e, "a connection did not start");
             self.schedule_retry(env, cx);
+            self.refresh_rail(cx);
+            cx.notify();
         }
     }
 
@@ -53,7 +57,7 @@ impl RootView {
         let task = cx.spawn(async move |this, cx| {
             let running = cx.background_executor().spawn(async move { query() }).await;
             released(cx).await;
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.by_itself(cx, |this, cx| {
                 if env_chooser::reconnects_after_loss(env_chooser::runs(running.as_deref(), &name)) {
                     this.schedule_retry(env, cx);
                     return;
@@ -80,7 +84,7 @@ impl RootView {
         let task = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(wait).await;
             // The root may be gone; nothing is left to reconnect then.
-            let _ = this.update(cx, |this, cx| this.spawn_link(env, cx));
+            let _ = this.by_itself(cx, |this, cx| this.spawn_link(env, cx));
         });
         s.retry.insert(env, task);
     }
@@ -121,7 +125,10 @@ impl RootView {
                 cx.notify();
             }
             Act::Copy(command) => self.copy_text(command.clone(), cx),
-            Act::RestartHere => self.ask_restart_here(cx),
+            Act::RestartHere => {
+                self.note_asked(Wants::Deed, window, cx);
+                self.ask_restart_here(cx);
+            }
             Act::Read => {
                 if let Some(s) = self.session.as_mut() {
                     s.envs[s.selected].read_network();

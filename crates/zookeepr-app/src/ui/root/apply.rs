@@ -5,6 +5,7 @@ use gpui::{Context, Window};
 
 use super::batch::Changes;
 use super::focus::Focus;
+use super::front::ByItself as _;
 use super::{RootView, Update};
 use crate::conn::StreamFrame;
 use crate::ui::clipboard;
@@ -104,7 +105,7 @@ impl RootView {
             Update::CloseRefused(id) => self.ask_refused_close(env, &id, window, cx),
             Update::RestartRefused(id, why) => self.ask_refused_restart(env, &id, &why, window, cx),
             Update::Refused(notice) | Update::ProjectNotice(notice) => self.tell_of(env, notice, cx),
-            Update::ProjectAdded(id) => self.project_added(env, &id, window.as_deref(), cx),
+            Update::ProjectAdded(id) => self.project_added(env, &id, window, cx),
             Update::ProjectAddFailed { path, message } => self.add_refused(env, &path, &message, window, cx),
             Update::FilePut { terminal, result } => self.file_put(env, &terminal, result, cx),
             Update::TerminalNewFailed { request, message } => self.tab_refused(env, request, &message, window, cx),
@@ -160,7 +161,7 @@ impl RootView {
             .filter(|a| selected && !s.pending.contains(a) && !s.envs[env].plan.is_attached(a))
             .filter(|a| !s.envs[env].is_taken(a));
         if let Some(lost) = lost {
-            self.tab_came(lost, window, cx);
+            self.show_tab(Some(lost), window, cx);
         }
         self.push_views(window, cx);
         self.read_setup(env);
@@ -270,14 +271,14 @@ impl RootView {
                     && !s.envs[env].plan.is_attached(&terminal)
                     && !s.envs[env].is_taken(&terminal)
                 {
-                    self.tab_came(terminal, window, cx);
+                    self.show_tab(Some(terminal), window, cx);
                 }
             }
             Update::TerminalCreated { request, terminal } => {
                 // The pending tab becomes the terminal's: its view, focus and held keys stay.
                 let Some(pending) = s.pending.take(env, request) else {
                     if selected {
-                        self.follow_tabs(false, window, cx);
+                        self.refresh_tabs(window, cx);
                     }
                     return;
                 };
@@ -297,10 +298,7 @@ impl RootView {
                     s.active = Some(terminal.clone());
                 } else {
                     // The user is elsewhere: it takes the keys that wait for it, and stays where it is.
-                    if s.mirrors.waits(&terminal, cx) {
-                        let grid = s.attach_grid(self.font, self.ui.zoom_state().terminal);
-                        s.envs[env].show_behind(&terminal, grid);
-                    }
+                    self.keys_behind(env, &terminal, cx);
                     if pending.front {
                         self.tab_shows_next(env, &terminal, cx);
                     }
@@ -309,11 +307,11 @@ impl RootView {
                     return;
                 }
                 if looking && !pending.reopen {
-                    self.tab_came(terminal, window, cx);
+                    self.show_tab(Some(terminal), window, cx);
                 } else if looking {
                     self.reopened(env, terminal, window, cx);
                 }
-                self.follow_tabs(false, window, cx);
+                self.refresh_tabs(window, cx);
             }
             Update::ClosedTabs(tabs) => {
                 if selected {
@@ -356,7 +354,7 @@ impl RootView {
                     // Once what its view tells of them has been heard, such as lines that it may not paste unasked.
                     let root = cx.weak_entity();
                     cx.defer(move |cx| {
-                        let _ = root.update(cx, |root, cx| root.let_go(env, cx));
+                        let _ = root.by_itself(cx, |root, cx| root.let_go(env, cx));
                     });
                 }
             }

@@ -47,7 +47,7 @@ impl RootView {
             this.menu_event(event, window, cx);
         })
         .detach();
-        window.focus(&view.focus_handle(cx), cx);
+        self.focus_opened(&view.focus_handle(cx), window, cx);
         self.menu = Some(OpenMenu { view, invoker });
         cx.notify();
         true

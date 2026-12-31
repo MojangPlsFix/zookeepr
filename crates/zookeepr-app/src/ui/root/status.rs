@@ -9,6 +9,7 @@ use zookeepr_proto::msg::TerminalInfo;
 
 use super::RootView;
 use super::batch::Changes;
+use super::front::ByItself as _;
 use crate::conn::env::EnvConn;
 use crate::ui::status::Spinner;
 use crate::vm::projects::tab_worktree;
@@ -78,13 +79,13 @@ impl RootView {
             if let Some(handle) = window
                 && cx
                     .update_window(handle, |_, window, cx| {
-                        this.update(cx, |this, cx| this.release_statuses(env, window, cx))
+                        this.by_itself(cx, |this, cx| this.release_statuses(env, window, cx))
                     })
                     .is_ok()
             {
                 return;
             }
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.by_itself(cx, |this, cx| {
                 this.releases.0.remove(&env);
                 this.release_held_statuses(env, cx);
             });

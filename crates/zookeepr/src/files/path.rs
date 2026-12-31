@@ -67,10 +67,12 @@ pub fn is_share(target: &str) -> bool {
         return false;
     };
     // `\\?\C:\…` is the long form of a local path, `\??\C:\…` what the system makes of one, and `\\?\Volume{…}\` a disk of
-    // this computer without its letter, as a folder that one is mounted in leads to.
+    // this computer without its letter, as a folder that one is mounted in leads to. A `..` in one climbs over that beginning
+    // too: `\\?\C:\..\UNC\server` is a share.
     !rest.strip_prefix(r"?\").is_some_and(|local| {
         let volume = local.get(..7).is_some_and(|name| name.eq_ignore_ascii_case("Volume{"));
-        volume || local.as_bytes().get(1) == Some(&b':')
+        let up = |part: &str| part.starts_with("..") && part.trim_end_matches(['.', ' ']).is_empty();
+        (volume || local.as_bytes().get(1) == Some(&b':')) && !local.split('\\').any(up)
     })
 }
 
@@ -251,10 +253,25 @@ mod tests {
             r"/\server\share",
             r"\/server/share",
             r"\??\UNC\server\share",
+            r"\\?\C:\..\UNC\server\share",
+            "//?/C:/../UNC/server/share",
+            "//?/c:/x/../../unc/server/share",
+            r"\??\C:\.. \UNC\server\share",
+            &format!(r"{VOLUME}..\UNC\server\share"),
         ] {
             assert!(is_share(target), "{target}");
         }
-        for target in [r"\\?\C:\x", "//?/C:/x", r"\??\C:\x", r"C:\x", "../x", "/home/x", VOLUME] {
+        for target in [
+            r"\\?\C:\x",
+            "//?/C:/x",
+            r"\??\C:\x",
+            r"C:\x",
+            r"C:\..\x",
+            r"\\?\C:\..x\y",
+            "../x",
+            "/home/x",
+            VOLUME,
+        ] {
             assert!(!is_share(target), "{target}");
         }
     }

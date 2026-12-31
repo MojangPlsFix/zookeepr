@@ -51,24 +51,43 @@ impl RootView {
 
     /// Makes the first worktree of `project` current in the selected environment; remembered now, as in
     /// [`Self::open_worktree`].
-    pub(super) fn open_project(&mut self, project: &str, cx: &mut Context<Self>) {
+    /// False when it may not come to the front now.
+    pub(super) fn open_project(&mut self, project: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.may_come(window, cx) {
+            return false;
+        }
+        self.leave_settings(window, cx);
         self.projects.update(cx, |p, cx| p.select_project(project, cx));
         let current = self.projects.read(cx).tree().selected();
         let current = current.filter(|w| w.project.as_str() == project).map(|w| w.id.clone());
         if let Some(worktree) = current {
             self.remember_worktree(worktree.as_str(), cx);
         }
+        true
     }
 
     /// Makes `worktree` current in the selected environment, as a click in the tree does: the strip shows its
-    /// tabs and its terminal takes focus (also the palette's jump, M2.U2).
-    pub fn open_worktree(&mut self, worktree: &str, window: &mut Window, cx: &mut Context<Self>) {
+    /// tabs and its terminal takes focus (also the palette's jump, M2.U2). False when it may not
+    /// come to the front now.
+    pub fn open_worktree(&mut self, worktree: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.may_come(window, cx) {
+            return false;
+        }
+        self.chose();
         self.projects.update(cx, |p, cx| p.select(worktree, cx));
         // Remembered now, not only once the tree's `Selected` event is delivered: a `feed_tree` from a later update
         // of the same batch would otherwise make the previous worktree current again.
         self.remember_worktree(worktree, cx);
         self.leave_settings(window, cx);
         self.focus_shown(window, cx);
+        true
+    }
+
+    /// He goes somewhere: a jump that still waits for its environment is over.
+    pub(super) fn chose(&mut self) {
+        if self.is_by_hand() {
+            self.lists.jump.cancel();
+        }
     }
 
     /// One [`ProjectsEvent`] of the tree.
@@ -84,6 +103,7 @@ impl RootView {
                 }
             }
             ProjectsEvent::Opened(_) => {
+                self.chose();
                 self.leave_settings(window, cx);
                 self.focus_shown(window, cx);
             }

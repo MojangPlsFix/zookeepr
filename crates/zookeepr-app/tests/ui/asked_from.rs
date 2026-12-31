@@ -371,3 +371,246 @@ fn a_tab_that_comes_leaves_him_where_he_writes() {
             .wait("a tab he had", |a| active(a).is_some_and(|id| id.starts_with("t_")));
     }
 }
+
+/// AC-TABS-48: what he typed into a closed tab of another worktree runs there, though he has gone on to something else.
+#[cfg(unix)]
+#[test]
+fn keys_typed_into_a_reopened_tab_run() {
+    let mut repo = open();
+    close_one_in(&mut repo, "left");
+    repo.app.wait("the project", |a| {
+        worktrees(a).iter().any(|(_, path)| path.ends_with("left"))
+    });
+    let held = crate::begins::Held::new(&mut repo.app);
+    assert!(act(&mut repo.app, "tab.reopen"));
+    repo.app.driver.type_text("echo kept > kept.txt").keys("enter");
+    repo.app.driver.keys("ctrl-shift-p");
+    drop(held);
+    let file = repo.home.root.join("left/kept.txt");
+    repo.app.wait("its line", |_| {
+        std::fs::read_to_string(&file).is_ok_and(|text| text == "kept\n")
+    });
+    assert!(repo.app.read(|r, _| r.palette().is_some()));
+}
+
+const PAGE_FIND: &str = "the find line of a file";
+
+/// Something of his, and whether the page of a file is in front before he asks.
+const HIS: [(&str, Goes, bool); 7] = [
+    ("the settings", PLACES[6].1, false),
+    ("the filter", PLACES[1].1, false),
+    // The list of commands is about what is current, and goes with it.
+    (
+        "a step",
+        |repo| {
+            assert!(act(&mut repo.app, "project.add"));
+            repo.app.driver.type_text("ab");
+        },
+        false,
+    ),
+    ("the find line", PLACES[5].1, false),
+    (
+        PAGE_FIND,
+        |repo| {
+            repo.app.driver.keys("ctrl-shift-f").type_text("li");
+            assert!(repo.app.driver.layout().has_id("page.find"));
+        },
+        true,
+    ),
+    (
+        "the error list",
+        |repo| {
+            assert!(act(&mut repo.app, "errors.open"));
+        },
+        false,
+    ),
+    (
+        "the filter, by an input method",
+        |repo| {
+            repo.app.driver.keys("ctrl-shift-s");
+            let (root, window) = (repo.app.root.clone(), repo.app.driver.window);
+            let done = repo.app.driver.cx.update_window(window, |_, window, cx| {
+                let input = root.read(cx).projects().read(cx).filter_input(cx);
+                input.update(cx, |input, cx| {
+                    gpui::EntityInputHandler::replace_and_mark_text_in_range(input, None, "に", None, window, cx);
+                });
+            });
+            done.expect("the window");
+            repo.app.driver.cx.run_until_parked();
+        },
+        false,
+    ),
+];
+
+fn focused(app: &mut App) -> Option<gpui::FocusHandle> {
+    let window = app.driver.window;
+    let focused = app.driver.cx.update_window(window, |_, window, cx| window.focused(cx));
+    focused.expect("the window")
+}
+
+/// Whatever comes by itself, and however: `starts` it, `comes` once it is there. What is his keeps the keyboard and stays open.
+/// `but`: what goes with the thing itself.
+fn takes_nothing(what: &str, but: &[&str], starts: impl Fn(&mut Repo, usize), comes: impl Fn(&mut Repo, usize)) {
+    let mut repo = open();
+    let all = HIS.into_iter().filter(|(his, ..)| !but.contains(his));
+    for (n, (his, does, on_page)) in all.enumerate() {
+        at_home(&mut repo);
+        if on_page {
+            repo.changes();
+            repo.app.driver.click("changes.row:unstaged/a.txt");
+            repo.wait("the page", |a| a.driver.layout().has_id("page"));
+        }
+        starts(&mut repo, n);
+        does(&mut repo);
+        let state = |a: &mut App| {
+            let open = a.read(|r, _| (r.settings().is_some(), r.palette().is_some()));
+            (open, a.driver.layout().has_id("page.find"), focused(a))
+        };
+        let before = state(&mut repo.app);
+        comes(&mut repo, n);
+        repo.app.driver.capture();
+        assert!(state(&mut repo.app) == before, "{what} takes {his}");
+        assert!(
+            !terminal_focused(&mut repo.app.driver),
+            "{what} takes the keys from {his}"
+        );
+    }
+}
+
+/// AC-MODAL-46 and DECISIONS "What he does meanwhile stays", for what a command brings.
+#[test]
+fn a_command_takes_nothing_of_his() {
+    takes_nothing(
+        "terminal new --focus",
+        &[],
+        |_, _| {},
+        |repo, n| {
+            let dir = repo.home.root.join(format!("agent-{n}"));
+            std::fs::create_dir_all(&dir).expect("a folder");
+            let dir = dir.to_str().expect("UTF-8").to_owned();
+            repo.home.cli(&["project", "add", "--folder", &dir], &[]);
+            // However long he thinks.
+            repo.app.driver.advance(std::time::Duration::from_secs(3));
+            let new = repo.app.cli(&repo.home, &["terminal", "new", "--focus", "--cwd", &dir]);
+            assert_eq!(new["focused"], serde_json::json!(false), "{new}");
+        },
+    );
+}
+
+/// The settings and what he writes stay when the current worktree goes; behind them the next one is current.
+#[test]
+fn a_worktree_that_goes_takes_nothing_of_his() {
+    takes_nothing(
+        "a removed project",
+        &["the find line", PAGE_FIND],
+        |repo, n| {
+            let dir = repo.home.root.join(format!("goes-{n}"));
+            std::fs::create_dir_all(&dir).expect("a folder");
+            let dir = dir.to_str().expect("UTF-8").to_owned();
+            repo.home.cli(&["project", "add", "--folder", &dir], &[]);
+            repo.app
+                .wait("it", |a| worktrees(a).iter().any(|(_, path)| *path == dir));
+            let all = worktrees(&mut repo.app);
+            let (id, _) = all.into_iter().find(|(_, path)| *path == dir).expect("it");
+            repo.app.driver.click(&format!("panel.tree.row:{id}"));
+            assert_eq!(current(&mut repo.app), dir);
+        },
+        |repo, n| {
+            let project = repo.app.read(|r, cx| {
+                let tree = r.projects().read(cx).tree();
+                tree.selected().expect("it").project.as_str().to_owned()
+            });
+            repo.home.cli(&["project", "remove", &project, "--force"], &[]);
+            repo.app
+                .wait("the next one", |a| !current(a).ends_with(&format!("goes-{n}")));
+        },
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_worktree_that_gets_ready_takes_nothing_of_his() {
+    use std::cell::RefCell;
+
+    use crate::answers::told;
+    use crate::begins::Held;
+
+    let held = RefCell::new(None);
+    takes_nothing(
+        "a worktree",
+        &[],
+        |repo, n| {
+            if n == 1 {
+                repo.app.new_tab_and_run("echo other", "other");
+            }
+            assert!(act(&mut repo.app, "worktree.create"));
+            crate::files::live::git(&repo.home, &repo.dir, &["branch", &format!("old-{n}")]);
+            // An Enter before the branches are there waits for them.
+            repo.app.wait("the branches", |a| {
+                a.read(|r, cx| {
+                    let step = r.palette().expect("the step").read(cx).palette();
+                    step.items().iter().any(|item| item.id == "branch:main") || !r.requests_pending()
+                })
+            });
+            *held.borrow_mut() = Some(Held::new(&mut repo.app));
+            repo.app.driver.type_text(&format!("made-{n}")).keys("enter");
+        },
+        |repo, n| {
+            // In the filter: what he has done where it is meanwhile gives nothing up.
+            if n == 1 {
+                assert!(act(&mut repo.app, "tab.close_others"));
+            }
+            held.borrow_mut().take();
+            repo.app
+                .wait("the word", |a| told(a) == Some(format!("made-{n} is ready.")));
+        },
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn an_answer_about_tabs_takes_nothing_of_his() {
+    use std::cell::RefCell;
+
+    use crate::answers::told;
+    use crate::begins::Held;
+
+    let held = RefCell::new(None);
+    takes_nothing(
+        "Close other tabs",
+        &[PAGE_FIND],
+        |repo, _| {
+            repo.app.new_tab_and_run("echo other", "other");
+            *held.borrow_mut() = Some(Held::new(&mut repo.app));
+            assert!(act(&mut repo.app, "tab.close_others"));
+        },
+        |repo, _| {
+            held.borrow_mut().take();
+            repo.app.wait("one tab", |a| a.read(|r, cx| r.tab_ids(cx)).len() == 1);
+        },
+    );
+    takes_nothing(
+        "a refused tab",
+        &["the find line", PAGE_FIND],
+        |repo, n| {
+            let dir = repo.home.root.join(format!("gone-{n}"));
+            std::fs::create_dir_all(&dir).expect("a folder");
+            let path = dir.to_str().expect("UTF-8");
+            repo.home.cli(&["project", "add", "--folder", path], &[]);
+            repo.app.wait("it", |a| worktrees(a).iter().any(|(_, of)| of == path));
+            let all = worktrees(&mut repo.app);
+            let (id, _) = all.into_iter().find(|(_, of)| of == path).expect("it");
+            repo.app.driver.click(&format!("panel.tree.row:{id}"));
+            repo.app.new_tab_and_run("echo here; cd /", "here");
+            std::fs::remove_dir_all(&dir).expect("it goes");
+            *held.borrow_mut() = Some(Held::new(&mut repo.app));
+            repo.app.driver.keys("ctrl-shift-t");
+        },
+        |repo, _| {
+            held.borrow_mut().take();
+            repo.app.wait("the refusal", |a| {
+                told(a).is_some_and(|text| text.starts_with("Could not"))
+            });
+        },
+    );
+}

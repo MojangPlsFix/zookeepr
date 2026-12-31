@@ -46,7 +46,7 @@ use crate::ssh_deploy::{Session, Told};
 use crate::vm::server::End;
 pub use inbox::Inbox;
 pub use launch::{Before, Launch, bin_name, locate_zookeepr, wsl_launch};
-use launch::{Opened, Process, native_build};
+use launch::{Failed, Opened, Process, native_build};
 
 /// The `build` this app reports in `hello`: its product version. What a link's core is held against is the build
 /// of the `zookeepr` its bridge runs ([`Item::Build`]).
@@ -313,6 +313,7 @@ impl Link {
         };
         let session = Session::new(&launch.label);
         let ssh = matches!(before, Before::Server(_)).then(|| CloseOnDrop(Arc::clone(&session)));
+        let is_server = ssh.is_some();
         let launch = launch.clone();
         let inbox = inbox.clone();
         let started_pid = pid.clone();
@@ -338,8 +339,12 @@ impl Link {
                         let pid = process.pid().unwrap_or_default();
                         started_pid.store(pid, Ordering::Release);
                         tracing::info!(target: "deploy", "bridge[{}] link {link} started, pid {pid}", launch.label);
-                        pump((stdin, stdout, process), queued, &inbox, env, link, move || Some(build))
-                            .map_err(|e| e.to_string().into())
+                        pump((stdin, stdout, process), queued, &inbox, env, link, move || Some(build)).map_err(|e| {
+                            Failed {
+                                text: e.to_string(),
+                                end: is_server.then(|| End::Ssh(e.to_string())),
+                            }
+                        })
                     });
                 if let Err(failed) = started {
                     tracing::warn!(target: "deploy", "{}", failed.text);

@@ -3,6 +3,7 @@
 use gpui::{AppContext as _, Context, Window};
 
 use super::RootView;
+use super::front::ByItself as _;
 use super::servers::id_of;
 use crate::conn::Launch;
 use crate::ssh_remove::Removal;
@@ -92,14 +93,16 @@ impl RootView {
             cx.spawn(async move |this, cx| {
                 let result = run.await;
                 crate::ui::press::released(cx).await;
-                let _ = this.update(cx, |this, cx| this.uninstalled(&server, result, cx));
+                let _ = this.by_itself(cx, |this, cx| this.uninstalled(&server, result, cx));
             })
             .detach();
         };
         if asking {
-            let cancelled = move |this: &mut Self, cx: &mut Context<Self>| {
+            let cancelled = move |this: &mut Self, why: End, cx: &mut Context<Self>| {
                 cancelled.cancel();
-                this.removal_left(&key, cx);
+                // He gave up himself, or nothing can ask him.
+                let why = if why == End::SignIn { End::Lost } else { why };
+                this.removal_left(&key, why, cx);
             };
             self.with_questions(env, launch, cancelled, run, cx);
         } else {
@@ -109,10 +112,10 @@ impl RootView {
     }
 
     /// Nothing can ask for the server `key` any more: a removal that waited for that never begins.
-    pub(super) fn removal_left(&mut self, key: &ServerKey, cx: &mut Context<Self>) {
+    pub(super) fn removal_left(&mut self, key: &ServerKey, why: End, cx: &mut Context<Self>) {
         let removal = self.servers.removal.as_ref();
         if let Some((server, _)) = removal.filter(|(server, removal)| server.key == *key && !removal.begun()) {
-            self.uninstalled(&server.clone(), Err(ssh_remove::Kept::NoLink(End::Lost)), cx);
+            self.uninstalled(&server.clone(), Err(ssh_remove::Kept::NoLink(why)), cx);
         }
     }
 
@@ -151,7 +154,7 @@ impl RootView {
             cx.defer(move |cx| {
                 // Closed meanwhile, the file's change is followed without the window.
                 let _ = cx.update_window(handle, |_, window, cx| {
-                    root.update(cx, |root, cx| {
+                    root.by_itself(cx, |root, cx| {
                         root.drop_server(&key, Some(window), cx);
                         // Showing another environment clears the notice, and this one is about no environment any more.
                         if root.notice.is_none() {

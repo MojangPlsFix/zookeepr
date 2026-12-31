@@ -37,7 +37,11 @@ impl RootView {
 
     /// The focus to what the user has in front: the topmost thing open, else the settings page, else the page of the
     /// files, else the visible terminal, else the window itself, where the shortcuts work.
+    /// What comes by itself leaves the keyboard in what is his.
     pub(super) fn focus_shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.keeps_keys(window, cx) {
+            return;
+        }
         if let Some(handle) = self.overlay_focus(cx) {
             window.focus(&handle, cx);
             return;
@@ -64,8 +68,14 @@ impl RootView {
         }
     }
 
+    /// The keyboard to `handle`, of what opens now: whether it may was asked before ([`Self::may_come`], [`Self::may_ask`]).
+    pub(super) fn focus_opened(&self, handle: &FocusHandle, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(handle, cx);
+    }
+
     /// Before anything takes the key: whether he writes or does something ([`crate::vm::stray`]).
     pub(super) fn note_key(&mut self, event: &KeyDownEvent, window: &Window, cx: &mut Context<Self>) {
+        self.by_hand();
         let stroke = &event.keystroke;
         let m = stroke.modifiers;
         let chord = crate::ui::actions::chord_from_keystroke(stroke);
@@ -84,8 +94,8 @@ impl RootView {
             "enter" | "escape" | "tab" | "up" | "down" | "left" | "right" | "home" | "end" => false,
             _ => !chorded,
         };
-        if writes && !over && terminal.is_none() && self.in_field(window, cx) {
-            self.front.since.wrote(window.focused(cx));
+        if writes && terminal.is_none() {
+            self.note_wrote(window, cx);
         }
         if chorded && terminal.is_none() {
             return;
@@ -115,6 +125,7 @@ impl RootView {
 
     /// Likewise for a press of the pointer: one on the page of the files goes on with what is there.
     pub(super) fn note_press(&mut self, event: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.by_hand();
         // What a press asks a menu for, it says itself.
         crate::ui::menu::take(cx);
         if !(self.files_page_shown() && self.files.page.read(cx).covers(event.position)) {
@@ -125,6 +136,9 @@ impl RootView {
     /// Focus back to `invoker` (AC-TERM-08, AC-KEY-07) while it is still drawn and nothing else is open, else to what is
     /// shown.
     pub(super) fn refocus(&mut self, invoker: Option<FocusHandle>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.keeps_keys(window, cx) {
+            return;
+        }
         match invoker.filter(|handle| handle.is_rendered(window) && self.overlay_focus(cx).is_none()) {
             Some(handle) => window.focus(&handle, cx),
             None => self.focus_shown(window, cx),

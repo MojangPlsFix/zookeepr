@@ -246,6 +246,12 @@ impl ProjectsView {
         cx.notify();
     }
 
+    /// The field of the filter.
+    #[cfg(feature = "ui-test")]
+    pub fn filter_input(&self, cx: &gpui::App) -> Entity<crate::ui::text_input::TextInput> {
+        self.filter.read(cx).input().clone()
+    }
+
     /// Whether the filter has keyboard focus.
     pub fn filter_focused(&self, window: &Window, cx: &gpui::App) -> bool {
         self.filter.focus_handle(cx).is_focused(window)

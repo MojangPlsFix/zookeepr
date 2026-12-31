@@ -78,8 +78,10 @@ if status is-interactive; and not set -q __zk_integrated
             __zk_report_cwd
         end
 
+        # zookeepr hears none of a mark of over 2048 bytes: the begin of the command is said.
         function __zk_preexec --on-event fish_preexec
-            printf '\e]133;C\a'
+            set -l begins (string sub -l 160 -- "$argv" | string collect)
+            printf '\e]133;C;cmdline_url=%s\a' (string escape --style=url -- "$begins")
         end
 
         function __zk_postexec --on-event fish_postexec

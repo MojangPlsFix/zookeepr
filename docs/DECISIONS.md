@@ -3165,6 +3165,10 @@ it does not know, at an unchanged version, and it refuses such a file.
   never released.
 - **From alpha 8 to alpha 7 with a zsh or fish that runs on and has a right prompt**: alpha 7 takes the mark before that
   prompt (`133;D;-133`) for the end of a command, so `terminal wait` there may report exit code -133. A new shell ends it.
+- **From alpha 8 to alpha 7, the app's own files** (seen on Windows 11, 2026-12-31): `ui.json` (version 11) and the kept
+  project lists under `envs/` (version 2) are newer than alpha 7 reads. It shows 4 errors, starts its window from the
+  defaults and saves no window state; projects, tabs, settings and the pinned tab are there again on alpha 8. The README
+  says so where it says how to pick a version.
 
 ## What a terminal shows back is no answer, and the wheel is no typing (agent, 2026-12-27)
 
@@ -4101,9 +4105,16 @@ row of the tree pressed last, which nothing shows, or the terminal behind a file
   - What would ask him first is not done while he cannot be asked, and a notice says what keeps it (`Linux: Could not close the tab: npm is still running in main.`). A question about another environment would take the keys from what he does now.
   - Every end he waits for is told: a refusal, a request that could not be sent, a connection that ended before the answer. The core may have done it all the same; the lists show that once it is back.
   - Only what comes to the front comes where he is. A worktree made elsewhere is what shows when he goes there, with its shell, and a notice says that it is ready. The app no longer asks the core to bring it to the front, which pulled him out of the environment he had gone to.
-  - **What he does meanwhile stays.** While something is open over the window that he opened (a step, the Edit window, the palette, a menu, the settings, the find line), or he goes on in a field he has written in since he asked, a worktree that gets ready or a project
-    that was added does not come to the front: it stands in the tree, the worktree with its shell, and a notice says so. A question does not open over it either. That a field merely has the keyboard is nothing: it gets it back when the step he asked in closes, so that
-    what he asked for from the filter or beside a comment stayed away. Nor are the settings or a find line he asked from and has not touched since. `RootView::has_his` alone says it, for every answer that comes to the front. The other choice, that what he asked for comes in any case, closed the step in the middle of a word.
+  - **What he does meanwhile stays.** His is whatever is open over the window (a step, the Edit window, the palette, a menu, the error list, the Agents page), the settings and a find line he has opened since he asked, and a field he has written in since, by keys or by an
+    input method. Nothing that comes by itself takes the front or the keyboard from it: an answer, an event, a command, a timer. A worktree that gets ready stands in the tree with its shell, a question does not open, and a notice says so. That a field merely has the
+    keyboard is nothing: it gets it back when the step he asked in closes. Nor are the settings or a find line he asked from and has not touched since.
+    - **One door.** The root knows whether he does something just now or something else runs (`RootView::by_itself`), and what moves the front or the keyboard asks there (`may_come`, `may_ask`, `focus_shown`), so that no caller chooses. `front-door` in `ci/test-policy.py`
+      keeps others from going around it. What waited for an answer and is his all the same, an Enter in a step or `Quit`, says so (`as_his`).
+    - The settings stay when the current worktree goes away; behind them the next one is current.
+    - A jump to a tab, from the search, the lists, a notification or the tray, that waits for its environment ends when he goes elsewhere, is at something else when the place is there, or the environment does not come. A server that is away is connected for it, as by
+      `Connect`; the questions of its `ssh` belong to the wait, and its first failure ends it, which the banner tells. What cannot start on this computer (`ssh`, or what asks for it) is such a failure, and is not tried again by itself.
+    - What he asks to be done where it is, such as closing another tab, does not give up what he wrote since he asked for something that comes to the front.
+    - A worktree is not deleted while an agent works in its folder whose tab was moved elsewhere. The refusal names the tab and where it is. The app offers no way to force it, for he does not see that agent there.
   - **A tab that begins belongs to its worktree.** It took the keys of any other one he went to, so that a command ran in the wrong folder. It comes to the front only where he waits in it. The keys typed into it still reach it when he has gone on: it is
     attached behind the visible tab, or from another environment until it has them. Only with the window or the connection gone are they lost, and he reads that. However
     many begin at once, none is detached before it has its keys. The release of a key is nothing typed, and what is pressed in a tab whose program has ended is not lost for anyone.
@@ -4189,7 +4200,7 @@ files were checked first; the review after it asked for the rest of the core.
   disk, so a path that was not checked cannot be opened by mistake. The rule `whose-path` of `just test-policy` holds the core to it: every other file that looks at the disk says whose paths those are.
 - **It covers** the files and changes of a worktree, taking lines into the index (git is never given a link to read), notes, names in a terminal, icons, prompt files, a project's `.claude` settings, and the `.git` of a folder where no git
   is installed.
-- **A folder that a text reports is not taken when it is on a share.** Any printed file can report one (OSC 9;9), without a link or by one, and the next terminal would have started in it. A disk of this computer that is mounted in a folder is no share. Each folder is looked at once, not at every prompt. For one on a share zookeepr then asks the system where the program is. A shell that
+- **A folder that a text reports is not taken when it is on a share.** Any printed file can report one (OSC 9;9), without a link or by one, and the next terminal would have started in it. A disk of this computer that is mounted in a folder is no share. A long path with a `..` counts as a share: `\\?\C:\..\UNC\server` climbs out of the disk to one. Each folder is looked at once, not at every prompt. For one on a share zookeepr then asks the system where the program is. A shell that
   goes to a share itself starts its next terminal in the last folder on this computer.
 - **What the user names himself is his**: a project, an icon or a prompt file on a share works by its own path. An icon or a prompt file behind a link to a share does not, his own link too: whose it is cannot be told.
 - **Not covered**: what git, an agent or another program does with the repository by itself, and what the app opens on this computer, such as an icon that became a link after it was chosen.

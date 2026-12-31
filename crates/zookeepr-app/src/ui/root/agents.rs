@@ -2,6 +2,8 @@
 //! from every environment the rail shows, laying the sections out each frame, persisting the splitter caps, and going to
 //! a place (M3.U11).
 
+use crate::ui::root::front::Wants;
+use crate::vm::notice::{Notice, NoticeKind};
 use std::time::Duration;
 
 use gpui::{AppContext as _, Context, Entity, MouseButton, MouseMoveEvent, Subscription, Task, Window};
@@ -13,9 +15,11 @@ use crate::ui::projects::ProjectsView;
 use crate::ui::{panel_filter, panel_search};
 use crate::vm::agents::{EnvLists, Session, sessions, unread};
 use crate::vm::attention::mark_target;
+use crate::vm::conn_state::Phase;
 use crate::vm::rail::{EnvState, env_label};
 use crate::vm::sections::{self, Caps};
 use crate::vm::session::{Jump, Target, listed};
+use crate::vm::trust::is_server;
 
 /// `agent.next_blocked` (`Ctrl+Shift+J`, M3.U7, AC-KEY-18): the next agent that needs the user.
 pub(super) const AGENT_NEXT_BLOCKED: &str = "agent.next_blocked";
@@ -70,6 +74,9 @@ impl Lists {
         }
     }
 }
+
+/// The jump of a search ends where he is at something else by the time its place is there.
+const NOT_GONE_TO: &str = "What you chose is there now. It was not opened, because you are at something else.";
 
 impl RootView {
     /// The window-bound subscriptions: the lists' events, and the minute tick following window focus.
@@ -322,10 +329,19 @@ impl RootView {
         self.rail_action(crate::vm::rail::RailAction::SelectEnv(target.env.clone()), window, cx);
         match state {
             EnvState::Stopped | EnvState::Away => {
+                self.note_asked(Wants::Front, window, cx);
                 self.ask_to_start(&target.env, window, cx);
-                self.lists.jump.ask(target);
+                if is_server(&target.env) {
+                    // It is being connected already.
+                    self.lists.jump.wait(target);
+                } else {
+                    self.lists.jump.ask(target);
+                }
             }
-            EnvState::Starting => self.lists.jump.wait(target),
+            EnvState::Starting => {
+                self.note_asked(Wants::Front, window, cx);
+                self.lists.jump.wait(target);
+            }
             EnvState::Connected => self.show_session(&target, window, cx),
         }
     }
@@ -342,7 +358,31 @@ impl RootView {
             (t.tab.is_none() || conn.terminals_live()) && listed(t, &conn.terminals, conn.projects(), conn.worktrees())
         });
         if let Some(target) = target {
-            self.show_session(&target, window, cx);
+            if self.may_come(window, cx) {
+                self.show_session(&target, window, cx);
+            } else {
+                self.notice = Some(Notice::new(NoticeKind::Info, NOT_GONE_TO.to_owned()));
+                cx.notify();
+            }
+        }
+    }
+
+    /// After every change of the root: a jump whose environment will not come is over, and what says why stands there.
+    pub(super) fn follow_jump(&mut self, cx: &mut Context<Self>) {
+        let now = self.now_ms(cx);
+        let Some(conn) = self.session.as_ref().map(|s| s.env()) else {
+            return;
+        };
+        let id = &conn.spec.id;
+        let over = if is_server(id) {
+            // While `ssh` asks, or before it runs, it may come yet.
+            let ended = matches!(conn.rail_state(), EnvState::Stopped | EnvState::Away) && !self.signing_in(id);
+            ended || matches!(conn.state.phase(), Phase::Refused { .. })
+        } else {
+            matches!(conn.state.phase(), Phase::Refused { .. } | Phase::Disconnected { .. }) && conn.state.given_up(now)
+        };
+        if over {
+            self.lists.jump.given_up(id);
         }
     }
 
@@ -351,7 +391,7 @@ impl RootView {
         if let Some(worktree) = &target.worktree {
             self.open_worktree(worktree, window, cx);
         } else if let Some(project) = &target.project {
-            self.open_project(project, cx);
+            self.open_project(project, window, cx);
         }
         if let Some(tab) = &target.tab {
             self.select_tab(Some(tab.clone()), window, cx);

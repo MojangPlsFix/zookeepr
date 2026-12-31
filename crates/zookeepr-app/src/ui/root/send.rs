@@ -11,6 +11,7 @@ use gpui::{
 };
 
 use super::bar::sign;
+use super::front::ByItself as _;
 use super::{RootView, Session, TERM_PADDING_X, UiZoom};
 use crate::conn::env::EnvConn;
 use crate::conn::local_files;
@@ -137,7 +138,7 @@ impl RootView {
         cx.spawn(async move |this, cx| {
             let after = Duration::from_millis(sends::TELL_AFTER_MS);
             cx.background_executor().timer(after).await;
-            let _ = this.update(cx, |_, cx| cx.notify());
+            let _ = this.by_itself(cx, |_, cx| cx.notify());
         })
         .detach();
     }
@@ -171,7 +172,7 @@ impl RootView {
         let env = env.to_owned();
         work.task = Some(cx.spawn(async move |this, cx| {
             let opened = open.await;
-            let _ = this.update(cx, |root, cx| match opened {
+            let _ = this.by_itself(cx, |root, cx| match opened {
                 Ok(out) => root.read_part(&env, id, out, cx),
                 Err(why) => root.stop_sending(&env, id, why, cx),
             });
@@ -192,7 +193,7 @@ impl RootView {
         let env = env.to_owned();
         work.task = Some(cx.spawn(async move |this, cx| {
             let (out, at, part) = read.await;
-            let _ = this.update(cx, |root, cx| root.send_part(&env, id, (out, at), part, cx));
+            let _ = this.by_itself(cx, |root, cx| root.send_part(&env, id, (out, at), part, cx));
         }));
     }
 
