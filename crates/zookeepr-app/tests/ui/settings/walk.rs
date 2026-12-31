@@ -217,7 +217,8 @@ fn walk(kind: Kind, seed: u64, steps: usize, others: bool) {
             },
             0..=3 if is_open.is_none() && !rows.is_empty() => {
                 let row = rows[dice.roll(rows.len())].clone();
-                match dice.roll(4) {
+                let way = dice.roll(4);
+                match way {
                     0 => drop(d.click(&row)),
                     1 => drop(d.click(&row).hold_key("enter", 3)),
                     2 => {
@@ -230,7 +231,7 @@ fn walk(kind: Kind, seed: u64, steps: usize, others: bool) {
                     assert_eq!(row, id(&format!("row:{shown}")), "seed {seed}: {}", log.join("; "));
                     of = Some((table.clone(), Some(shown)));
                 }
-                format!("open {row}")
+                format!("open {row} by way {way}")
             }
             4 if is_open.is_none() => {
                 let id = id("add");
@@ -304,6 +305,10 @@ fn walk(kind: Kind, seed: u64, steps: usize, others: bool) {
                     assert_stands(&mut d, &log);
                     assert_eq!(config.text(), format!("{new}\n[[["));
                     edit(&mut d, &new);
+                    // That key may have been one for the categories.
+                    if window(&mut d).is_none() {
+                        page(&mut d, kind);
+                    }
                 }
                 format!("outside {to:?}")
             }

@@ -271,7 +271,8 @@ fn unfold(folded: &mut BTreeSet<String>, path: &str) {
 }
 
 impl ChangeList {
-    /// The core's list in the place of the last one; folded folders stay so, and the cursor where it was.
+    /// The core's list in the place of the last one; folded folders stay so, and the cursor where it was. Is its row gone, as
+    /// after a stage, it goes on to the next one of its group that is still there, else back to the one before.
     pub fn set(&mut self, changes: Changes) {
         let at = self.cursor_index();
         self.files = changes.files;
@@ -280,10 +281,20 @@ impl ChangeList {
         self.more = changes.more;
         self.count = self.files.iter().map(|file| &file.path).collect::<HashSet<_>>().len();
         self.whole = self.whole();
+        let before = std::mem::take(&mut self.rows);
         self.rebuild();
-        if self.cursor.is_some() && self.cursor_index().is_none() {
+        if let Some(cursor) = &self.cursor
+            && self.cursor_index().is_none()
+        {
+            let there: HashSet<&Key> = self.rows.iter().map(|row| &row.key).collect();
+            let near = at.and_then(|at| {
+                let stays = |row: &&Row| row.key.group() == cursor.group() && there.contains(&row.key);
+                let below = before[at..].iter().find(stays);
+                below.or_else(|| before[..at].iter().rfind(stays))
+            });
             let last = self.rows.len().checked_sub(1);
-            self.cursor = at.zip(last).map(|(at, last)| self.rows[at.min(last)].key.clone());
+            let near = near.or_else(|| Some(&self.rows[at?.min(last?)]));
+            self.cursor = near.map(|row| row.key.clone());
         }
     }
 
@@ -314,8 +325,12 @@ impl ChangeList {
         }
     }
 
-    pub fn is_list(&self) -> bool {
-        self.as_list
+    /// Another comparison begins: nothing of the last one stays. How the files stand is his choice for all of them.
+    pub fn clear(&mut self) {
+        *self = ChangeList {
+            as_list: self.as_list,
+            ..ChangeList::default()
+        };
     }
 
     pub fn files(&self) -> &[Change] {

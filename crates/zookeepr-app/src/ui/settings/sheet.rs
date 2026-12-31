@@ -199,6 +199,11 @@ impl SettingsView {
     pub fn written(&mut self, write: &Write, result: Result<Done, String>, cx: &mut Context<Self>) {
         self.sheets[write.kind].sheet.written(write, result);
         self.show_chosen_row(write.kind);
+        // The line that says so, with `Undo`, may be below the window's edge.
+        if let Some(at) = self.shown.sheet_place(write.kind) {
+            let above = usize::from(self.narrow && self.page().broken.is_some());
+            self.scroll.scroll_to_item(above + at + Part::Undo.line());
+        }
         cx.notify();
     }
 

@@ -135,6 +135,13 @@ fn the_tree_of_changes_is_used_with_the_keys() {
         a.driver.layout().has_id("changes.row:staged/app/src/vm/rows.rs")
     });
     assert_eq!(staged(&repo).len(), 3, "also what is folded");
+    // The next key is about what was below it, not about a row that moved there.
+    assert_eq!(on(&mut repo), "app/build.rs");
+    repo.app.driver.keys("space");
+    repo.wait("the next file", |a| {
+        a.driver.layout().has_id("changes.row:staged/app/build.rs")
+    });
+    assert_eq!((staged(&repo).len(), on(&mut repo)), (4, "app/Zed.toml".to_owned()));
 }
 
 /// AC-FILES-97: the list has a file in each row, in the order of the tree, and behind its name as much of its folder as tells
@@ -189,6 +196,57 @@ fn the_changes_stand_as_a_list() {
     let tree = rows(&mut repo);
     assert!(tree.contains(&"app/src/vm/".to_owned()), "{tree:?}");
     assert!(!repo.app.read(|r, _| r.ui_state().files.as_list));
+}
+
+/// AC-FILES-97: the list stays whatever is compared, whoever chose that, and after the core was away.
+#[test]
+fn the_list_stays_whatever_is_compared() {
+    let mut repo = Repo::start(true);
+    write(&repo, &FILES);
+    for args in [
+        &["branch", "topic"][..],
+        &["checkout", "-q", "-b", "work"],
+        &["add", "app"],
+        &["commit", "-qm", "the app"],
+    ] {
+        git(&repo.home, &repo.dir, args);
+    }
+    let path = repo.dir.to_str().expect("UTF-8").to_owned();
+    let made = repo.home.cli(&["terminal", "new", "--cwd", &path], &[]);
+    let terminal = made["id"].as_str().expect("an id").to_owned();
+    repo.app.wait("the tab", |a| a.read(|r, _| r.active_tab().is_some()));
+    repo.refresh();
+    repo.changes();
+    repo.wait("the usual branch", |a| {
+        a.read(|r, cx| r.files_hub().read(cx).files().base() == Some("main"))
+    });
+    repo.app.driver.click("changes.menu").click("menu.row:changes.as_list");
+
+    let listed = |repo: &mut Repo, when: &str, file: &str| {
+        let row = format!("changes.row:{file}");
+        repo.wait(when, |a| a.driver.layout().has_id(&row));
+        let folders: Vec<String> = rows(repo).into_iter().filter(|row| row.ends_with('/')).collect();
+        assert_eq!(folders, Vec::<String>::new(), "{when}");
+    };
+    listed(&mut repo, "at first", "unstaged/docs/guide/start.md");
+    repo.app.driver.click("changes.against");
+    listed(&mut repo, "against main", "branch/app/build.rs");
+    repo.app.driver.click("changes.against").click("menu.row:base:topic");
+    listed(&mut repo, "against another branch", "branch/app/build.rs");
+    repo.app.driver.click("changes.not_committed");
+    listed(&mut repo, "not committed", "unstaged/docs/guide/start.md");
+    let said = repo.run(&terminal, &["changes", "open", "--against", "main", "--focus"]);
+    assert_eq!(said["ok"], serde_json::json!(true), "{said}");
+    listed(&mut repo, "as an agent compares", "branch/app/build.rs");
+
+    repo.home.cli(&["core", "stop"], &[]);
+    repo.app.wait("the loss", |a| {
+        a.banner().is_some_and(|banner| !banner.actions().is_empty())
+    });
+    let act = repo.app.banner().expect("the banner").actions()[0].clone();
+    repo.app.driver.click(&format!("term.banner.action:{act}"));
+    write(&repo, &[("app/late.rs", "x\n")]);
+    listed(&mut repo, "after a lost link", "branch/app/late.rs");
 }
 
 /// AC-FILES-07: in a narrow window the number of files gives way, then the lines; every button stays whole.

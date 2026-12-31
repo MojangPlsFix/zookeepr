@@ -7,6 +7,7 @@ mod programs;
 mod servers;
 mod shown;
 mod sounds;
+mod typing;
 mod variables;
 mod version;
 mod walk;
@@ -370,11 +371,7 @@ fn ac_config_11_a_typed_value_is_checked_and_saved_by_enter_or_by_leaving() {
             d.click(integration);
             assert_eq!(label(&mut d, FONT), "20 px");
             assert_eq!(label(&mut d, integration), "Off");
-            // Left with a wrong text: as it was.
-            d.click(FONT);
-            d.type_text("x");
-            d.click(integration);
-            assert_eq!(label(&mut d, FONT), "20 px");
+            assert!(config.text().contains("font_size = 20"));
 
             let shell = "settings.control:shell.unix";
             go_to(&mut d, "Terminal", "settings.choice.0:shell.unix");

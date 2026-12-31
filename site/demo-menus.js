@@ -238,11 +238,16 @@ Demo.menus = (M) => {
   };
 
   // ---------- finding on the page ----------
+  // The files of the side and of the page: staged first; in each folder the folders, then its files.
+  M.inOrder = (files) => {
+    const key = (f) => f.path.split("/").map((part, i, all) => (i < all.length - 1 ? "0" : "1") + part.toLowerCase()).join("/");
+    return [...files].sort((a, b) => b.staged - a.staged || (key(a) < key(b) ? -1 : 1));
+  };
   M.hits = () => {
     const wt = here();
     const what = S.find?.text.toLowerCase();
     if (!what || wt.tab !== "page") return [];
-    const rows = wt.page.kind === "file" ? M.text(wt, wt.page.path).map((text, i) => ({ id: i, text })) : wt.files.toSorted((a, b) => b.staged - a.staged).flatMap((f) => f.rows.map((r) => ({ id: r.id, text: r.text, path: f.path })));
+    const rows = wt.page.kind === "file" ? M.text(wt, wt.page.path).map((text, i) => ({ id: i, text })) : M.inOrder(wt.files).flatMap((f) => f.rows.map((r) => ({ id: r.id, text: r.text, path: f.path })));
     return rows.flatMap((r) => {
       const line = r.text.toLowerCase();
       const found = [];
@@ -296,7 +301,7 @@ Demo.menus = (M) => {
     unnotice: did(() => (S.notice = null)),
     style: did((what) => Object.assign(S.edit, what)),
     named: (name) => {
-      Object.assign(S.edit, { name, wrong: S.edit.wrong && !name.trim() });
+      Object.assign(S.edit, { name, wrong: name.trim() ? null : S.edit.wrong });
       Demo.changed();
     },
     saveEdit: did(() => {

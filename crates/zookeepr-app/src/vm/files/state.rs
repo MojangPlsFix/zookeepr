@@ -831,7 +831,7 @@ impl Files {
         self.switched = true;
         self.listing.replace();
         self.listed = None;
-        self.list = ChangeList::default();
+        self.list.clear();
         self.changes.forget();
         self.comparing = None;
         self.going = None;

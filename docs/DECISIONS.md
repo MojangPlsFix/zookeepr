@@ -3837,6 +3837,13 @@ top???"). Amends "Files and changes in a sidebar", "Pinned tabs" and "Tabs out o
   and so does a key whose press an input method took.
 - **The keyboard is never on a part that is not drawn.** The page draws and focuses by the same question (`SheetView::draws`).
 
+## A thing has a window, a setting applies at once (user, 2026-12-31)
+
+- **Making or editing a thing** (a project, a server, a variable, a program) **is a window with `Cancel` and a button.** Nothing exists or changes before the button.
+- **A single setting** (a switch, a choice, a field) **applies at once and has `Reset`.**
+- **Nothing he typed goes away without a word.** A wrong value stays in its field with the reason when he goes elsewhere, and holds nothing: the setting keeps its old value until a right one, `Escape`, `Reset` or the end of the page.
+  Another category is not the end: the text is there when he comes back (agent).
+
 ## `Tab` completes zookeepr's commands (user, 2026-12-29)
 
 - **In our terminals only, by the shell integration** that is there already. Nothing is written into the user's shell files or completion folders ("nothing is auto installed. I think that

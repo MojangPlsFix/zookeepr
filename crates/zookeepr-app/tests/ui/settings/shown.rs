@@ -139,12 +139,12 @@ fn ac_config_15_a_refused_value_brings_its_category_back() {
             let mut d = scene("s-settings-small");
             let config = file(&mut d);
             edit(&mut d, TEMPLATE);
-            // Choosing a category leaves the field: a wrong text is dropped, a right one saved.
+            // Choosing a category leaves the field: a wrong text waits there, a right one is saved.
             show(&mut d, "Usage");
             assert_eq!(chosen(&mut d), Some("Usage"));
             assert_eq!(config.text(), TEMPLATE);
             show(&mut d, "Terminal");
-            d.click(FONT);
+            d.click(FONT).keys("ctrl-a");
             d.type_text("20");
             show(&mut d, "Usage");
             assert_eq!(label(&mut d, FONT), "20 px");

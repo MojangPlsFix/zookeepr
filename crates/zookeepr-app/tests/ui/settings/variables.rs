@@ -176,8 +176,11 @@ fn ac_config_27_a_place_shows_the_wider_ones_and_whose_they_are() {
             assert_eq!(crate::menus::ids(&mut d), ["entry.edit"]);
             d.keys("enter");
             assert!(d.text_dump().has("Set for all terminals.") && d.text_dump().has("For project zookeepr"));
-            d.click("modal.second").type_text("9");
-            assert_eq!(window(&mut d).expect("the window")[2], "12");
+            for part in ["modal.name", "modal.second"] {
+                d.click(part).type_text("9");
+                assert_eq!(focus(&mut d), ADD, "{part} is only read");
+            }
+            assert_eq!(window(&mut d).expect("the window")[1..], ["PORT", "12"]);
             d.click(ADD);
             assert_eq!(config.text(), start);
             assert_eq!(

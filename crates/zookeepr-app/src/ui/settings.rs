@@ -12,6 +12,7 @@ mod row;
 mod select;
 mod sheet;
 mod side;
+mod typing;
 
 use std::collections::BTreeMap;
 
@@ -44,6 +45,7 @@ use crate::vm::settings::{Act, CLOSE_ID, Cell, Look, Page, Pc, Row, Section, Ser
 use crate::vm::sounds;
 use crate::vm::update;
 use crate::vm::variables::PLACES;
+use typing::Editing;
 
 pub use sheet::Part;
 use sheet::Sheets;
@@ -159,15 +161,6 @@ pub enum SettingsEvent {
     Close,
 }
 
-/// A value being typed.
-struct Editing {
-    path: &'static str,
-    /// The field it is typed in.
-    stop: String,
-    before: String,
-    input: Entity<TextInput>,
-}
-
 pub struct SettingsView {
     shown: Shown,
     /// Whether the categories stand above the rows.
@@ -191,6 +184,8 @@ pub struct SettingsView {
     /// A focused stop that is gone from the page.
     lost: Option<(String, FocusHandle)>,
     editing: Option<Editing>,
+    /// The fields that were left with something wrong in them.
+    left: Vec<Editing>,
     /// The lists of the environment variables and of the programs.
     sheets: Sheets,
     /// The select box whose list is open.
@@ -238,6 +233,7 @@ impl SettingsView {
             focused: None,
             lost: None,
             editing: None,
+            left: Vec::new(),
             open: None,
             places: Default::default(),
             recording: None,
@@ -340,14 +336,17 @@ impl SettingsView {
         } else if id == category_id(self.shown.category()) {
             Some(self.categories.clone())
         } else {
-            self.stops.get(id).cloned().or_else(|| self.sheets.handle_of(id, cx))
+            let typed = self.edit_in(id).map(|edit| edit.input.focus_handle(cx));
+            typed
+                .or_else(|| self.stops.get(id).cloned())
+                .or_else(|| self.sheets.handle_of(id, cx))
         }
     }
 
     /// Puts the focus where the page starts: on its first control, else on its category.
     pub fn focus_first(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let first = self.shown.first_control().and_then(|id| self.stops.get(id));
-        window.focus(first.unwrap_or(&self.categories), cx);
+        let first = self.shown.first_control().and_then(|id| self.handle(id, cx));
+        window.focus(first.as_ref().unwrap_or(&self.categories), cx);
     }
 
     /// Whether the keyboard is on the page.
@@ -424,8 +423,14 @@ impl SettingsView {
             Act::Keep => {}
             Act::Close => cx.emit(SettingsEvent::Close),
             Act::Run(action) => cx.emit(SettingsEvent::Run(action)),
-            Act::Set { path, value } => cx.emit(SettingsEvent::Set { path, value }),
-            Act::Reset(paths) => cx.emit(SettingsEvent::Reset(paths)),
+            Act::Set { path, value } => {
+                self.drop_typed(&[&path]);
+                cx.emit(SettingsEvent::Set { path, value });
+            }
+            Act::Reset(paths) => {
+                self.drop_typed(&paths);
+                cx.emit(SettingsEvent::Reset(paths));
+            }
             Act::Show { id, shown } => cx.emit(SettingsEvent::Show { id, shown }),
             Act::Copy(text) => self.copy(text, cx),
             Act::Open(address) => cx.open_url(&address),
@@ -442,56 +447,9 @@ impl SettingsView {
         cx.notify();
     }
 
-    fn edit(&mut self, path: &'static str, stop: &str, text: String, window: &mut Window, cx: &mut Context<Self>) {
-        let name = self.page().cell(stop).map(|cell| cell.name.clone()).unwrap_or_default();
-        let input = cx.new(|cx| TextInput::new("", TextInputStyle::field(), cx).named(name).tab_stop());
-        input.update(cx, |input, cx| {
-            input.set_text(&text, window, cx);
-            input.select_all_text(window, cx);
-        });
-        let handle = input.focus_handle(cx);
-        window.focus(&handle, cx);
-        self.editing = Some(Editing {
-            path,
-            stop: stop.to_owned(),
-            before: text,
-            input,
-        });
-    }
-
-    /// Ends the typing: with Enter, which keeps a wrong text open and says why, or by leaving the field, which saves
-    /// what is right in it.
-    fn finish_edit(&mut self, with_enter: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(edit) = self.editing.take() else { return };
-        self.refused = None;
-        match entered(edit.path, &edit.before, edit.input.read(cx).text()) {
-            Ok(Some(Act::Set { path, value })) => cx.emit(SettingsEvent::Set { path, value }),
-            Ok(_) => {}
-            Err(why) if with_enter => {
-                self.refuse(edit.path, format!("{why}."), cx);
-                self.editing = Some(edit);
-                return;
-            }
-            Err(_) => {}
-        }
-        if with_enter {
-            self.focus_stop(&edit.stop, window, cx);
-        }
-        cx.notify();
-    }
-
-    /// The change that leaving the field being typed in makes: its key and value.
-    pub fn typed(&self, cx: &gpui::App) -> Option<(String, Option<Value>)> {
-        let edit = self.editing.as_ref()?;
-        match entered(edit.path, &edit.before, edit.input.read(cx).text()) {
-            Ok(Some(Act::Set { path, value })) => Some((path, value)),
-            _ => None,
-        }
-    }
-
     fn focus_stop(&self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(handle) = self.stops.get(id) {
-            window.focus(handle, cx);
+        if let Some(handle) = self.handle(id, cx) {
+            window.focus(&handle, cx);
         }
     }
 
@@ -501,21 +459,10 @@ impl SettingsView {
         if self.list_key(event, window, cx) {
             return;
         }
+        self.take_up(window, cx);
         let key = event.keystroke.key.as_str();
         let plain = !event.keystroke.modifiers.modified();
-        if let Some(edit) = &self.editing {
-            match key {
-                "enter" if plain => self.finish_edit(true, window, cx),
-                "escape" if plain => {
-                    let stop = edit.stop.clone();
-                    self.editing = None;
-                    self.refused = None;
-                    self.focus_stop(&stop, window, cx);
-                }
-                _ => return,
-            }
-            cx.stop_propagation();
-            cx.notify();
+        if self.typing_key(key, plain, window, cx) {
             return;
         }
         if self.sheet_key(event, window, cx) {
@@ -608,12 +555,10 @@ impl SettingsView {
             cx.defer_in(window, move |this, window, cx| this.focus_stop(&to, window, cx));
             return;
         }
-        if let Some(edit) = &self.editing
-            && !edit.input.focus_handle(cx).is_focused(window)
-        {
-            cx.defer_in(window, |this, window, cx| this.finish_edit(false, window, cx));
+        if self.leaves_field(window, cx) {
             return;
         }
+        self.take_up(window, cx);
         let now = self.focused_stop(window, cx);
         self.check_list(now.as_deref(), window);
         if let Some(action) = self.recording

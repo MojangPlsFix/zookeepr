@@ -200,11 +200,17 @@ impl Edit {
         Outcome::Stay
     }
 
+    /// Where the keyboard goes for the second text: one that is only read has no field.
+    fn second_stop(&self) -> Stop {
+        let fixed = self.second.as_ref().is_some_and(|second| second.fixed);
+        if fixed { Stop::Primary } else { Stop::Second }
+    }
+
     fn second_wrong(&mut self, why: String) -> Outcome {
         if let Some(second) = &mut self.second {
             second.error = Some(why);
         }
-        self.focus = Stop::Second;
+        self.focus = self.second_stop();
         Outcome::Stay
     }
 
@@ -212,7 +218,9 @@ impl Edit {
     pub(super) fn save_own(&mut self) -> Option<Outcome> {
         let second = self.second.as_ref()?;
         let (text, typed) = (second.now.clone(), second.now != second.before);
-        let renamed = self.name != self.initial_name;
+        // A blank at its end cannot be seen.
+        let typed_name = self.name.trim().to_owned();
+        let renamed = self.name != self.initial_name && typed_name != self.initial_name;
         Some(match self.kind.clone() {
             Kind::Variable { far: true, spot, .. } => {
                 // The same one for this place, to change and to add.
@@ -227,14 +235,14 @@ impl Edit {
                     second.fixed = what.is_some();
                     second.note = what.map_or_else(|| KEPT.to_owned(), |what| ODD.replace("{what}", what));
                 }
-                self.focus = Stop::Second;
+                self.focus = self.second_stop();
                 Outcome::Stay
             }
             Kind::Variable { of: Some(_), .. } if !renamed && !typed => Outcome::Close,
             Kind::Variable { spot, of, .. } => {
                 let name = match &of {
                     Some(of) if !renamed => of.clone(),
-                    _ => self.name.clone(),
+                    _ => typed_name,
                 };
                 if let Some(why) = refused(&name) {
                     let who = if name.is_empty() { "This" } else { &name };
@@ -255,7 +263,7 @@ impl Edit {
             Kind::Program(of) => {
                 let name = match &of {
                     Some(of) if !renamed => of.name.clone(),
-                    _ => self.name.clone(),
+                    _ => typed_name,
                 };
                 if let Err(why) = Program::typed(&name, "x") {
                     return Some(self.name_wrong(format!("{why}.")));

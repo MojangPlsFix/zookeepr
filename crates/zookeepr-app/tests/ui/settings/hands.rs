@@ -42,6 +42,50 @@ fn ac_config_27_a_held_key_is_one_press() {
             d.type_text("A").hold_key("enter", 5);
             assert_eq!(window(&mut d), None);
             assert_ne!(config.text(), before);
+            // Of one of a wider place it opens the window, and does not press `Change it here`.
+            super::variables::choose_place(&mut d, 1);
+            d.click("variables.row:B").hold_key("enter", 5);
+            assert_eq!(window(&mut d).expect("the window")[0], "Edit variable");
+        },
+    );
+}
+
+/// `Shift+Enter` types, so it goes on while it is held.
+#[test]
+fn ac_config_27_a_held_line_break_goes_on() {
+    case(
+        "ac_config_27_a_held_line_break_goes_on",
+        Some("AC-CONFIG-27"),
+        "s-rail-settings",
+        "interact",
+        || {
+            let mut d = over(V, FIVE);
+            d.double_click("variables.row:A")
+                .keys("tab end")
+                .hold_key("shift-enter", 3);
+            assert_eq!(window(&mut d).expect("the window")[2], "1\n\n\n\n");
+        },
+    );
+}
+
+/// What was done, with its `Undo`, is in view in a window as low as it gets.
+#[test]
+fn ac_config_27_what_was_done_is_in_view() {
+    case(
+        "ac_config_27_what_was_done_is_in_view",
+        Some("AC-CONFIG-27"),
+        "s-rail-settings",
+        "layout, interact",
+        || {
+            let mut d = over(V, FIVE);
+            crate::narrow::resize_to(&mut d, (700.0, 480.0));
+            d.click("variables.row:A").keys("delete");
+            let shot = d.layout();
+            let (page, undo) = (shot.bounds_of("settings.page"), shot.bounds_of("variables.undo"));
+            assert!(
+                undo.y >= page.y && undo.bottom() <= page.bottom().min(480.0),
+                "{undo:?} {page:?}"
+            );
         },
     );
 }

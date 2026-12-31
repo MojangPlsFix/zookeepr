@@ -23,7 +23,7 @@ use std::ffi::OsString;
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 
-use clap::Parser;
+use clap::{CommandFactory, Parser};
 use serde_json::Value;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::layout::Layout;
@@ -53,7 +53,7 @@ fn print_with(outcome: &Result<Value, ErrorBody>, result: Option<&Value>) -> i32
 /// A clap error: help and version print and exit 0; anything else is a usage error (exit 2) with clap's text
 /// on stderr and a `bad_request` envelope on stdout. The version is this binary's build (`<ver>+<hash8>`, the name
 /// of its versioned copy), worked out only when asked for.
-fn usage(err: &clap::Error) -> i32 {
+fn usage(args: &[OsString], err: &clap::Error) -> i32 {
     if err.kind() == clap::error::ErrorKind::DisplayVersion {
         let _ = writeln!(std::io::stdout(), "zookeepr {}", crate::ipc::launch::own_build());
         return EXIT_OK;
@@ -70,11 +70,40 @@ fn usage(err: &clap::Error) -> i32 {
         .unwrap_or_default()
         .trim_start_matches("error: ");
     let mut told = ErrorBody::bad_request(first);
-    if err.kind() == clap::error::ErrorKind::UnknownArgument && rendered.contains("as a value, use '--") {
-        told = told.with_hint("a text that begins with - goes behind --: `zookeepr agent send <terminal> -- \"- a\"`");
+    if let Some(hint) = dashed(args, rendered.contains("as a value, use '--")) {
+        told = told.with_hint(hint);
     }
     print(&Err(told));
     EXIT_USAGE
+}
+
+/// How to give the text in `args` that begins with `-` and was taken for an option. `tip`: clap says that there is one, which
+/// it does not of every.
+fn dashed(args: &[OsString], tip: bool) -> Option<String> {
+    let args: Vec<&str> = args.iter().map(|arg| arg.to_str().unwrap_or_default()).collect();
+    // No option has a blank in its name.
+    let is_text = |arg: &str| {
+        let name = arg.split('=').next().unwrap_or_default();
+        arg.starts_with('-') && name.contains(char::is_whitespace)
+    };
+    let end = args.iter().position(|arg| *arg == "--").unwrap_or(args.len());
+    let at = args[..end].iter().position(|arg| is_text(arg));
+    let before = at
+        .and_then(|at| args.get(at.checked_sub(1)?))
+        .copied()
+        .unwrap_or_default();
+    let root = Cli::command();
+    let mut command = &root;
+    while let Some(next) = args.iter().skip(1).find_map(|name| command.find_subcommand(name)) {
+        command = next;
+    }
+    let option = before.strip_prefix("--");
+    let takes = |arg: &clap::Arg| option.is_some() && arg.get_long() == option && arg.get_action().takes_values();
+    if command.get_arguments().any(takes) {
+        return Some(format!("a value that begins with - goes behind a =: {before}=\"- a\""));
+    }
+    (at.is_some() || tip)
+        .then(|| "a text that begins with - goes behind --: `zookeepr agent send <terminal> -- \"- a\"`".to_owned())
 }
 
 /// Whether the public command `args` (with the program name) answers with a JSON envelope: all but help, the version,
@@ -119,9 +148,10 @@ where
 {
     // The only failure is a subscriber already installed, and `run` is this process's one entry point.
     let _ = crate::log::init_cli();
-    let cli = match Cli::try_parse_from(args) {
+    let args: Vec<OsString> = args.into_iter().map(Into::into).collect();
+    let cli = match Cli::try_parse_from(&args) {
         Ok(cli) => cli,
-        Err(err) => return usage(&err),
+        Err(err) => return usage(&args, &err),
     };
     let cwd = std::env::current_dir().ok();
     let plan = args::plan(cli.noun, cwd.as_deref().unwrap_or(&PathBuf::new()));

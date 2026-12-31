@@ -218,7 +218,8 @@ fn nothing_is_written_before_the_button() {
     );
     assert!(!file.save(&mut edit));
     assert!(errors(&edit)[0].is_some_and(|why| why.starts_with("This ")));
-    edit.set_name("NEW");
+    // A blank that nobody sees is none of the name.
+    edit.set_name(" NEW ");
     // Enter goes on to the value that is missing, then it is the button.
     assert_eq!(errors(&edit), [None, None]);
     assert_eq!(edit.handle(ModalKey::Enter), Outcome::Stay);
@@ -322,6 +323,13 @@ fn one_of_a_wider_place_becomes_one_of_this_place() {
     assert_eq!(file.text, before);
     assert!(file.save(&mut edit));
     assert_eq!(file.text, format!("{before}EDITOR = \"nvim\"\n"));
+    // Without a field for the value the keyboard is on the button.
+    let mut file = File::new();
+    file.edit("nvim", "a\\tb");
+    let mut edit = file.window(Some("EDITOR"));
+    assert!(!file.save(&mut edit));
+    assert_eq!((edit.primary(), edit.focus()), ("Add", Stop::Primary));
+    assert!(file.save(&mut edit) && file.text.ends_with("EDITOR = \"a\\tb\"\n"));
 }
 
 #[test]
