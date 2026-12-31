@@ -3211,6 +3211,15 @@ From the review. Where a value of an option that takes access away (claude `--di
 many, the agent typed by hand is not started by itself: the shell comes back and says so. Also: a stop the user asked for
 within ten seconds of a resume does not count as that resume being lost.
 
+## A paint carries what is in force (agent, 2026-12-31)
+
+btop as an added program heard nothing of the mouse (user). A paint wrote the modes by their numbers, and of the mouse's modes the last one set counts.
+
+- **What a program can come back to is painted too**: its saved modes and cursor, the kitty key flags below those in force, each screen's cursor shape, the alternate screen by the mode it was entered with. libghostty tells most of
+  that only by going back, so a copy of the terminal without its history does, for under 2 ms.
+- **Not painted**: the text a program left on the alternate screen (47 alone shows it again), and a character set chosen for one character.
+- `paint_modes.rs` compares a program that goes on in its own terminal with one that goes on in a painted one, by what the encoders send and what it is answered.
+
 ## Whose keys they are (user and agent, 2026-12-27)
 
 From the second review: what an agent brought to the front took the user's next command, and typing right after a click on a notification was lost.
