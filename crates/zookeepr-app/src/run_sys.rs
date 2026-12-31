@@ -2,6 +2,18 @@
 //! and that is no crash. Windows: the logon session (a shutdown with fast startup keeps the boot, not the logon). Linux: the boot,
 //! the start of process 1 (a WSL distro has its own, under one boot of the VM) and the desktop's session.
 
+#![cfg_attr(target_os = "linux", allow(unsafe_code))]
+
+/// Lets this process wait for its children: a caller that ignores `SIGCHLD` hands that on, and the system then drops their exit
+/// codes. A sound that was played counted as failed, and the next player played it again.
+#[cfg(all(target_os = "linux", feature = "gui"))]
+pub fn sys_keep_exit_codes() {
+    // SAFETY: `signal` with `SIG_DFL` installs no handler and takes numbers alone. It cannot fail for `SIGCHLD`.
+    unsafe {
+        libc::signal(libc::SIGCHLD, libc::SIG_DFL);
+    }
+}
+
 /// A name for the running login or boot; empty when the system does not say.
 #[cfg(windows)]
 pub fn session() -> String {

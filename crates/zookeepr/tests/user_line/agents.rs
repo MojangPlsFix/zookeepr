@@ -396,6 +396,19 @@ fn a_text_that_begins_with_a_dash_is_explained() {
         "{mistyped}"
     );
     assert_eq!(mistyped["error"]["hint"], serde_json::Value::Null, "{mistyped}");
+    for wrong in [&["--base", "-x"][..], &["--base=-x"], &["--base", "- x"]] {
+        let refused = inst
+            .cli()
+            .args(["worktree", "create", "a"])
+            .args(wrong.iter().copied())
+            .run();
+        let refused = refused.envelope.unwrap();
+        assert!(
+            refused["error"]["message"].as_str().unwrap().contains("'--base'"),
+            "{refused}"
+        );
+        assert_eq!(refused["error"]["hint"], serde_json::Value::Null, "{refused}");
+    }
     // What is told works: no core runs that could take it.
     let taken = inst
         .cli()

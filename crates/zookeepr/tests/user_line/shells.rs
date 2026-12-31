@@ -2,6 +2,8 @@
 //! restart of the core, and `--for` after an earlier run printed the same.
 
 use std::fs;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use serde_json::json;
 use zookeepr_testkit::{PATIENCE, wait_for};
@@ -124,6 +126,13 @@ fn an_empty_line_holds_nothing_after_a_resize() {
     }
 }
 
+/// Whether the program of [`blocked`] runs in terminal `t`.
+fn runs(inst: &Rig, t: &str) -> bool {
+    let rows = ok(inst, &["terminal", "list"]);
+    let mut rows = rows.as_array().unwrap().iter();
+    rows.any(|row| row["id"] == t && row["foreground"] == "zk-test-block")
+}
+
 /// A shell that draws its prompt anew between the Enter and the command's start: the command has not ended.
 #[test]
 fn a_resize_right_after_enter_ends_no_wait() {
@@ -135,11 +144,15 @@ fn a_resize_right_after_enter_ends_no_wait() {
             ok(&inst, &["terminal", "send", &t, &command]);
             app.resize(stream, seq, cols, 30);
             let call = waiting(&inst, &["terminal", "wait", &t, "--timeout", "5"], WATCHING);
-            wait_for("the command running", PATIENCE, || {
-                let rows = ok(&inst, &["terminal", "list"]);
-                let row = rows.as_array().unwrap().iter().find(|r| r["id"] == t.as_str())?.clone();
-                (row["foreground"] == "zk-test-block").then_some(())
-            });
+            let start = Instant::now();
+            while !runs(&inst, &t) {
+                assert!(
+                    start.elapsed() < PATIENCE,
+                    "{shell:?} {seq} runs nothing: {}",
+                    screen(&inst, &t)
+                );
+                thread::sleep(Duration::from_millis(10));
+            }
             advance(&inst, 5_000);
             let out = call.join().unwrap();
             assert_eq!(out["result"]["timed_out"], true, "{shell:?} {seq}: it runs: {out}");

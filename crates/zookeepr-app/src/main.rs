@@ -20,6 +20,8 @@ fn console() {
     reason = "`--version` and the usage are a command's output"
 )]
 fn main() {
+    #[cfg(target_os = "linux")]
+    zookeepr_app::run_sys::sys_keep_exit_codes();
     // The processes that draw an SVG or the pages of a PDF: nothing of the app is started in them.
     match std::env::args_os().nth(1) {
         Some(arg) if arg == zookeepr_app::svg_sys::FLAG => zookeepr_app::svg_sys::serve(),

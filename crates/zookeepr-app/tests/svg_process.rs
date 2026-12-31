@@ -171,3 +171,39 @@ fn a_hostile_file_ends_in_time() {
     }
     assert!(drawn(Art::Svg, &svg(""), &FIT).is_ok());
 }
+
+/// Whoever starts the app may ignore the end of its children (a window manager's autostart). The app then never learnt how a
+/// program ended, and played a sound with every player there is. Seen in the drawing process: it needs no screen.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_app_hears_how_its_programs_end() {
+    let mut app = std::process::Command::new("sh")
+        .args([
+            "-c",
+            "trap '' CHLD; exec \"$0\" \"$1\"",
+            env!("CARGO_BIN_EXE_zookeepr-app"),
+        ])
+        .arg(zookeepr_app::svg_sys::FLAG)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    // The shell comes first, and does not ignore it from its first moment on.
+    let ignores = || {
+        let runs = std::fs::read_link(format!("/proc/{}/exe", app.id())).unwrap();
+        if runs != std::path::Path::new(env!("CARGO_BIN_EXE_zookeepr-app")) {
+            return true;
+        }
+        let status = std::fs::read_to_string(format!("/proc/{}/status", app.id())).unwrap();
+        let mask = status.lines().find_map(|line| line.strip_prefix("SigIgn:")).unwrap();
+        u64::from_str_radix(mask.trim(), 16).unwrap() & (1 << 16) != 0
+    };
+    let start = Instant::now();
+    while ignores() && start.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let still = ignores();
+    app.kill().unwrap();
+    app.wait().unwrap();
+    assert!(!still, "the app still ignores the end of its children");
+}
