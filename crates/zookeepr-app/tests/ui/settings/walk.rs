@@ -468,9 +468,12 @@ fn walk(kind: Kind, seed: u64, steps: usize, others: bool) {
         let own = removing && seen.about.as_ref().is_some_and(|(.., wider)| *wider) && seen.value.contains("hunter2");
         let entered = own || left || in_value(&focus_before, &seen) || in_value(&focus, &next);
         // Under a name that says nothing it is no secret any more.
-        let known = now
+        let known = was
             .iter()
+            .chain(&now)
             .any(|((_, name), value)| value.contains("hunter2") && !name.contains("TOKEN"));
+        // Nor while it has such a name between two steps of one press: written as its field was left, and then removed.
+        let known = known || seen.typed && seen.value.contains("hunter2") && !seen.name.contains("TOKEN");
         assert!(
             entered || known || !d.was_drawn("hunter2"),
             "a secret was drawn: {}",
