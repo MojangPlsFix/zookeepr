@@ -118,6 +118,16 @@ fn hand_typed_agent_resumes_inside_its_shell(harness: &str, app: &str, resumed: 
         (typed["harness"] == harness && typed["session_id"] == U && typed["path"] == path).then_some(())
     });
 
+    // AC-CLI-27: `agent list` names it too.
+    let named = |session: &str| {
+        wait_for("the session in agent list", PATIENCE, || {
+            let agents = ok(&inst, &["agent", "list"]);
+            let row = agents.as_array()?.iter().find(|row| row["terminal"] == t)?.clone();
+            (row["session_id"] == session).then_some(())
+        });
+    };
+    named(U);
+
     lose(&inst);
     let launch = wait_for("the resume inside the shell", PATIENCE, || {
         launches(&inst, &t).get(1).cloned()
@@ -136,6 +146,7 @@ fn hand_typed_agent_resumes_inside_its_shell(harness: &str, app: &str, resumed: 
     wait_for("the cleared session on the record", PATIENCE, || {
         (record(&inst, &t)["typed_agent"]["session_id"] == V).then_some(())
     });
+    named(V);
 
     // Quitting the agent returns to the shell (with its integration: the prompt mark ends the record).
     inst.fake().ctl(pid).send("exit 0");
