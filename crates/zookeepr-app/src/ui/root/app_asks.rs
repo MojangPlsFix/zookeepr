@@ -383,9 +383,7 @@ impl RootView {
     /// How many programs run in environment `env`, as far as it said.
     fn running(&self, env: usize) -> usize {
         let conn = self.session.as_ref().map(|s| &s.envs[env]);
-        conn.map_or(0, |conn| {
-            conn.terminals.iter().filter(|t| t.running).count() + conn.unlisted()
-        })
+        conn.map_or(0, |conn| conn.running())
     }
 
     /// Refuses to end the connection of environment `env` where its terminals end with it.

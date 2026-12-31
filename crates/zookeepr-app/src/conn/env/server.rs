@@ -90,6 +90,12 @@ impl EnvConn {
         if let Some(Banner::DistroStarting { setting_up, .. }) = &mut banner {
             *setting_up = self.installing.is_some();
         }
+        // The core's refusal of the silent restart counted those of that moment.
+        if let Some(Banner::Update { live_terminals, .. }) = &mut banner
+            && self.terminals_live()
+        {
+            *live_terminals = u32::try_from(self.running()).unwrap_or(u32::MAX);
+        }
         let Some(server) = self.server() else {
             return banner.or_else(|| self.network_banner(None));
         };
