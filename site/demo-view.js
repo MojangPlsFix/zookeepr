@@ -246,7 +246,7 @@ Demo.view = (M) => {
   };
 
   const { over, desk, toast } = Demo.over(M);
-  const variables = M.page;
+  const variables = M.variablesPage;
 
   // Lists have one stop for Tab; the arrow keys go through them.
   const rove = (frame) => {
