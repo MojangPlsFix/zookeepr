@@ -30,6 +30,7 @@ impl RootView {
                 view.select(worktree, cx);
             }
         });
+        self.variable_places_changed(cx);
     }
 
     /// The selected environment's current worktree is `worktree` now: `ui.json` remembers it and its project.

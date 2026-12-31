@@ -4,14 +4,14 @@
 
 use serde::{Deserialize, Serialize};
 use toml::Spanned;
-use toml::de::DeValue;
+use toml::de::{DeTable, DeValue};
 
 use super::Section;
 use super::check::{IGNORED, Walk};
 use super::servers::named;
 
-const NAME: &str = "name";
-const COMMAND: &str = "command";
+pub(super) const NAME: &str = "name";
+pub(super) const COMMAND: &str = "command";
 /// What applies in place of a wrong entry.
 const NOT_LISTED: &str = "It is not in the menu";
 
@@ -21,6 +21,64 @@ pub struct Program {
     pub name: String,
     /// The program and its arguments, at least the program.
     pub command: Vec<String>,
+}
+
+impl Program {
+    /// The program typed as `name` and `line`, or what is wrong with it.
+    pub fn typed(name: &str, line: &str) -> Result<Program, String> {
+        let command = split(line).ok_or("The command has a quote that is not closed")?;
+        Program::new(name, command)
+    }
+
+    pub fn new(name: &str, command: Vec<String>) -> Result<Program, String> {
+        let name = named(name).ok_or("The program needs a name")?;
+        if command.first().is_none_or(String::is_empty) {
+            return Err("The program needs a command".to_owned());
+        }
+        Ok(Program { name, command })
+    }
+
+    /// The command as one line, which reads back as it is.
+    pub fn line(&self) -> String {
+        line(&self.command)
+    }
+}
+
+/// `words` as the line that [`split`] makes them of.
+pub(super) fn line(words: &[String]) -> String {
+    let quoted = |word: &String| {
+        let plain = |c: char| !c.is_whitespace() && !matches!(c, '"' | '\'');
+        match word {
+            word if !word.is_empty() && word.chars().all(plain) => word.clone(),
+            word if word.contains('"') && !word.contains('\'') => format!("'{word}'"),
+            word => format!("\"{}\"", word.replace('"', "\"'\"'\"")),
+        }
+    };
+    words.iter().map(quoted).collect::<Vec<_>>().join(" ")
+}
+
+/// Every entry of `text`, with its program where it is right and the first of its name.
+pub(super) fn written(text: &str) -> Vec<Option<Program>> {
+    let file = DeTable::parse(text).ok();
+    let entries = file
+        .as_ref()
+        .and_then(|file| file.get_ref().get(Section::Programs.name()));
+    let mut programs: Vec<Option<Program>> = Vec::new();
+    for entry in entries
+        .and_then(|entries| entries.get_ref().as_array())
+        .into_iter()
+        .flatten()
+    {
+        let program = entry.get_ref().as_table().and_then(|entry| {
+            let name = named(entry.get(NAME)?.get_ref().as_str()?)?;
+            let command = command(entry.get(COMMAND)?.get_ref()).ok()?;
+            Some(Program { name, command })
+        });
+        let first = |new: &Program| !programs.iter().flatten().any(|program| program.name == new.name);
+        let program = program.filter(first);
+        programs.push(program);
+    }
+    programs
 }
 
 /// `line` as a program and its arguments: split at white space, with a part in single or double quotes kept whole.
@@ -150,6 +208,8 @@ mod tests {
             ("", &[]),
         ] {
             assert_eq!(split(line).expect(line), words, "{line}");
+            let words: Vec<String> = words.iter().map(|&word| word.to_owned()).collect();
+            assert_eq!(split(&super::line(&words)).expect(line), words, "{line}");
         }
         for line in ["a 'b", "a \"b'", "\""] {
             assert_eq!(split(line), None, "{line}");

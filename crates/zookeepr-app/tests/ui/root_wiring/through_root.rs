@@ -269,7 +269,8 @@ fn ac_state_06_07_stopped_distro_notice_through_the_root() {
                     "Environment: Ubuntu",
                     "Environment: Arch",
                     "Edit environment…",
-                    "Move environment down"
+                    "Move environment down",
+                    "Edit environment variables…"
                 ]
             );
             driver.keys("escape");

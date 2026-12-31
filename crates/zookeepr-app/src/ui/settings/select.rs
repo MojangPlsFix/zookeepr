@@ -15,6 +15,9 @@ use crate::vm::settings::select::{self, Choice};
 /// `metrics.select`.
 const WIDTH: f32 = EDIT_WIDTH - COLUMN_GAP / 2.0 - CELL_HEIGHT;
 const LIST_WIDTH: f32 = 200.0;
+/// Of the places, which have the names of projects and worktrees in them.
+const WIDE: f32 = 200.0;
+const WIDE_LIST: f32 = 320.0;
 const ICON: f32 = 12.0;
 const LIST: &str = "settings.options";
 
@@ -133,7 +136,7 @@ impl SettingsView {
         base.role(Role::ComboBox)
             .aria_value(cell.label.clone())
             .aria_expanded(open.is_some())
-            .w(px(WIDTH))
+            .w(px(if cell.id == PLACES { WIDE } else { WIDTH }))
             .max_w_full()
             .justify_between()
             .gap(px(COLUMN_GAP))
@@ -165,7 +168,8 @@ impl SettingsView {
             .collect();
         let size = window.viewport_size().map(f32::from);
         let height = pick_list::height(rows.len() as f32 * pick_list::ROW_HEIGHT).min(select::LIST_MAX);
-        let width = f32::from(field.size.width).max(LIST_WIDTH);
+        let width = if open.stop == PLACES { WIDE_LIST } else { LIST_WIDTH };
+        let width = f32::from(field.size.width).max(width);
         let anchor = Anchor::BelowEnd([field.left(), field.top(), field.right(), field.bottom()].map(f32::from));
         let place = place(anchor, (width, height), (size.width, size.height));
         let name = (Role::ListBox, cell.name.clone().into());

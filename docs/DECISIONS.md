@@ -3782,13 +3782,19 @@ top???"). Amends "Files and changes in a sidebar", "Pinned tabs" and "Tabs out o
 - **They are the app's, in `config.toml`**, as every setting: one place for all environments, to read and to change by hand. Never in the repository: a file there would be shared with
   others, and an opened project could set variables for the user's programs without being asked. A project is known by its environment and its folder, not by an id only we know.
 - **Values may be secrets.** They are plain text in `config.toml` and, for terminals opened while no app runs, in the own folder of every core that was given them (this
-  computer's, and those of the distros and servers that are connected), which only the user can read; the app says both where one is set, and takes other users' right to read the file. A keyring was not taken: none is there in WSL and on servers. No log, error or banner has a value, and the list
+  computer's, and those of the distros and servers that are connected), which only the user can read; the page says where one is set, and `docs/security.md` the rest; the app takes other users' right to read the file. A keyring was not taken: none is there in WSL and on servers. No log, error or banner has a value, and the list
   hides those whose name says that they are secret.
 - **`PATH` is refused** beside zookeepr's own names. It would replace the one of the user's shell and nothing would be found; no `$NAME` in a value is replaced either.
 - **`~` at the start of a value is the user's home** (Main, 2026-12-30), alone or before a slash (on Windows a backslash too), on the machine where the terminal starts, as a shell reads an assignment: Claude Code does not read it and made a folder named `~`
   in the repository. Nowhere else in a value, not for `~name`, and not in quotes, which are part of the value. The file and the lists keep what was typed; a terminal gets the path, and its agent's conversations are looked for there.
-- **In the menu of a project and a worktree too** **[user, 2026-12-30]** ("why are these not directly per right click?"): `Variables…` beside `Edit…`, for the one that was clicked and not the current one,
-  and nothing else comes to the front. After a change he is back in its list, since several are often set at once.
+- **In the menu of a project and a worktree too** **[user, 2026-12-30]** ("why are these not directly per right click?"): `Environment variables…` beside `Edit…`, for the one that was clicked and not the current one,
+  and nothing else comes to the front.
+- **A page of the settings instead of a list in the palette** **[user, 2026-12-31]**, from a picture: choose the place, find, read, change and paste a whole `.env` in one place. The palette list and its steps are gone;
+  its entry and the menu open the page. The rest is by the agent:
+  - **Nothing asks to be saved.** A field is written when it is left, as every setting is. What cannot be written stays as it was typed, with the reason, until it can or is taken back with `Escape`: for another row, another place and the next page too, until the app ends.
+  - **A paste is one write, and `Undo` takes it back**, so it does not ask before it replaces. A line that was not understood is told by its number only, as it may be a secret. `$NAME` in a pasted value stays as it is: what it stood for in the project's own tools is not ours to guess.
+  - **`Change it here` copies a wider one.** To type into a grey one could mean either place, so it says which.
+  - **A secret opens by a click into its field**, not by a button: he who can click there can read `config.toml` too. The search does not look into it, or it would tell the value letter by letter.
 - **No command for agents:** they see their own variables, and the others are none of their business.
 
 ## `Tab` completes zookeepr's commands (user, 2026-12-29)

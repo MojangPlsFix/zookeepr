@@ -29,6 +29,8 @@ mod core_settings;
 mod edit;
 #[path = "fast_config/problems.rs"]
 mod problems;
+#[path = "fast_config/program_edit.rs"]
+mod program_edit;
 #[path = "fast_config/programs.rs"]
 mod programs;
 #[path = "fast_config/std_fs.rs"]

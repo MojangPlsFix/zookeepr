@@ -28,9 +28,14 @@ fn kept(text: String) -> &'static str {
     text
 }
 
+/// The id of the action that starts the program called `name`.
+pub fn id(name: &str) -> String {
+    format!("{ACTION}{name}")
+}
+
 /// The action that starts `program`.
 pub fn action(program: &Program) -> &'static str {
-    kept(format!("{ACTION}{}", program.name))
+    kept(id(&program.name))
 }
 
 /// Its title, as the built-in programs have theirs (`copy.quick_launch_actions`).
