@@ -567,6 +567,39 @@ fn typed_options_and_closed_tabs_survive_the_next_start() {
     );
 }
 
+/// Each thing that `marks.json` holds of a terminal is kept where it is the only one, and one without any takes no room.
+#[test]
+fn every_mark_of_a_terminal_stands_alone() {
+    use crate::model::marks_file::Marks;
+    use zookeepr_proto::model::InputLeft;
+    let plain = || rec(1, TermState::Running);
+    let changes: [fn(&mut TerminalRec); 4] = [
+        |rec| rec.pinned = true,
+        |rec| rec.style.color = Some("clay".to_owned()),
+        |rec| {
+            rec.input_left = Some(InputLeft {
+                composer: true,
+                ..InputLeft::default()
+            });
+        },
+        |rec| {
+            rec.input_left = Some(InputLeft {
+                unfinished: true,
+                ..InputLeft::default()
+            });
+        },
+    ];
+    let held = changes.map(|change| {
+        let mut ws = Workspace::new(EnvId::Native, false);
+        let mut rec = plain();
+        change(&mut rec);
+        ws.terminals = vec![rec];
+        let marks = serde_json::to_value(Marks::of(&ws)).unwrap();
+        marks["terminals"].as_array().map_or(0, Vec::len)
+    });
+    assert_eq!(held, [1, 1, 1, 0], "the line itself stands in tabs.json");
+}
+
 /// The next core reads whether the user had a line in each terminal, or that nobody said so.
 #[test]
 fn what_is_known_of_the_users_lines_survives_the_next_start() {

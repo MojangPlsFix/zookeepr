@@ -2,7 +2,7 @@
 //! and the harness folders a tab was started with ([`TerminalRec::folders`]; [`super::beside`]).
 
 use serde::{Deserialize, Serialize};
-use zookeepr_proto::model::{EnvPath, InputLeft, Style, TermId, TerminalRec, WorktreeMeta};
+use zookeepr_proto::model::{EnvPath, Style, TermId, TerminalRec, WorktreeMeta};
 use zookeepr_proto::statefile::StateFile;
 use zookeepr_proto::variables::Named;
 
@@ -48,12 +48,10 @@ struct OfTerminal {
     typed_for: bool,
 }
 
-/// What this file holds of the input a core left.
-fn agent(rec: &TerminalRec) -> InputLeft {
-    InputLeft {
-        unfinished: false,
-        ..rec.input_left.unwrap_or_default()
-    }
+/// What this file holds of the input a core left: `worked`, `composer` and `typed_for`.
+fn agent(rec: &TerminalRec) -> [bool; 3] {
+    let left = rec.input_left.unwrap_or_default();
+    [left.worked, left.composer, left.typed_for]
 }
 
 fn worktrees(ws: &Workspace) -> impl Iterator<Item = (&EnvPath, &Style)> {
@@ -62,7 +60,7 @@ fn worktrees(ws: &Workspace) -> impl Iterator<Item = (&EnvPath, &Style)> {
         .filter(|(_, style)| **style != Style::default())
 }
 
-fn terminals(ws: &Workspace) -> impl Iterator<Item = (&TermId, &Style, bool, Option<&Named>, InputLeft)> {
+fn terminals(ws: &Workspace) -> impl Iterator<Item = (&TermId, &Style, bool, Option<&Named>, [bool; 3])> {
     let all = ws.terminals.iter().chain(ws.closed.iter().map(|note| &note.terminal));
     all.map(|rec: &TerminalRec| {
         (
@@ -74,7 +72,7 @@ fn terminals(ws: &Workspace) -> impl Iterator<Item = (&TermId, &Style, bool, Opt
         )
     })
     .filter(|(_, style, pinned, folders, left)| {
-        *pinned || **style != Style::default() || folders.is_some() || *left != InputLeft::default()
+        *pinned || **style != Style::default() || folders.is_some() || left.contains(&true)
     })
 }
 
@@ -95,15 +93,17 @@ impl Marks {
                 })
                 .collect(),
             terminals: terminals(ws)
-                .map(|(id, style, pinned, folders, left)| OfTerminal {
-                    id: id.clone(),
-                    style: style.clone(),
-                    pinned,
-                    folders: folders.cloned().unwrap_or_default(),
-                    worked: left.worked,
-                    composer: left.composer,
-                    typed_for: left.typed_for,
-                })
+                .map(
+                    |(id, style, pinned, folders, [worked, composer, typed_for])| OfTerminal {
+                        id: id.clone(),
+                        style: style.clone(),
+                        pinned,
+                        folders: folders.cloned().unwrap_or_default(),
+                        worked,
+                        composer,
+                        typed_for,
+                    },
+                )
                 .collect(),
         }
     }
