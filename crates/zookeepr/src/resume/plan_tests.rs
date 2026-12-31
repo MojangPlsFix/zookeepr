@@ -540,6 +540,29 @@ fn hand_typed_agent_resumes_inside_its_shell_in_the_last_cwd() {
     assert_eq!(held.stops, vec![(id(1), SAFE_MODE)]);
 }
 
+/// A command's tab is a shell once it came back, though its record still names the command.
+#[test]
+fn an_agent_typed_into_a_tab_that_came_back_from_a_command_resumes() {
+    let argv = vec!["lazygit".to_owned()];
+    let command = |mut rec: TerminalRec| {
+        rec.kind = TermKind::Command { argv: argv.clone() };
+        rec
+    };
+    let world = Fake::new(&["/w", "/w/sub"]);
+    let typed = command(typed_shell(1, "claude", U, 5));
+    assert_eq!(typed::session(&typed).map(|session| session.id), Some(U));
+    assert_eq!(decide(&typed, &world), decide(&typed_shell(1, "claude", U, 5), &world));
+    let gone = command(typed_shell(2, "claude", "x; touch pwned", 0));
+    let same = command(typed_shell(3, "claude", U, 1));
+    let plan = plan(&[typed, gone, same], Gate::Resume, false, &world);
+    assert_eq!((plan.agents, plan.shells), (vec![id(1)], vec![id(2), id(3)]));
+    assert_eq!(
+        plan.forget,
+        [id(2), id(3)],
+        "one that cannot come back is none any more"
+    );
+}
+
 /// An agent whose restrictions cannot all be repeated does not come back; its shell does, and its record stays until the
 /// shell has said so.
 #[test]

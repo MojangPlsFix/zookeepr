@@ -345,6 +345,7 @@ fn steady_tab(a: &TerminalInfo, b: &TerminalInfo) -> bool {
         persistence,
         foreground: _,
         program: _,
+        file: _,
         jobs: _,
         resumable: _,
         status: _,

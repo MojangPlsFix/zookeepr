@@ -4392,6 +4392,13 @@ machine), and trusted the folder by the Enter of a message that went into that f
 - **One place does it**, `ui/projects/follow.rs`: every way to a worktree makes it current there. What the front door keeps back never gets there, and a changed list of projects (`restore`) moves nothing.
 - **Nothing unfolds**: no click on a row unfolds one by itself, and he folded it. The row of the folded project or group stands for what is in it.
 
+## The first round on a real Windows (Main, 2026-12-31)
+
+- **A window the user asked for takes the keyboard**, also the first one of a process that Windows never had in front: from the tray, from a notification, by a second start. One that a program asks for (`--focus`) opens without it.
+- **What reads a path decides its quotes**: the tab's own program where it is a shell (`TerminalInfo::file`), else the default shell.
+- **A command's tab that came back is a shell**, so an agent typed into it has its session listed and is resumed. The record still names the command, which is said again while no agent comes back.
+- **`Ctrl+Enter` saves a comment too**, as in the windows of the settings; `Enter` stays.
+- **A click on a notification of Windows itself shows the tab without the keyboard.** Windows grants the front only to a process that the click starts: that takes a registered COM activator or an own link protocol, with its clean-up at the uninstall. Our own notifications, the default, are not concerned.
 ## What a command takes off the list can be undone (review, 2026-12-31)
 
 An agent's `project remove` closed seven tabs of idle agents. The window said nothing, and nothing brought them back, though the core had kept all it needs.

@@ -553,7 +553,11 @@ impl Resumer {
                 rec.typed_agent = None;
                 (cwd, Vec::new(), note)
             }
-            Respawn::Command { cwd, command } => (cwd, Vec::new(), Some(command_note(&command))),
+            Respawn::Command { cwd, command } => {
+                let note = returns::left_out(shared, &rec).unwrap_or_else(|| command_note(&command));
+                rec.typed_agent = None;
+                (cwd, Vec::new(), Some(note))
+            }
             Respawn::Typed { harness, argv, cwd } => {
                 // A session whose transcript is gone has nothing to resume: the shell forgets it.
                 let available = typed_there(harness, &rec, &cwd, &Real::of(shared), &on_disk);

@@ -237,7 +237,8 @@ pub fn show(rec: &mut TerminalRec, reported: &TypedAgent) {
 /// The conversation `rec`'s agent has, in a tab of its own or typed into a shell; `None` when no session is known.
 pub fn session(rec: &TerminalRec) -> Option<Session<'_>> {
     match &rec.kind {
-        TermKind::Shell => reported(rec),
+        // A command that was lost came back as a shell, whatever its record keeps of it.
+        TermKind::Shell | TermKind::Command { .. } => reported(rec),
         TermKind::Agent { harness, session_id } => shown(rec).or_else(|| {
             (!session_id.is_empty()).then_some(Session {
                 harness,
@@ -245,7 +246,7 @@ pub fn session(rec: &TerminalRec) -> Option<Session<'_>> {
                 file: None,
             })
         }),
-        TermKind::Command { .. } | TermKind::Unknown => None,
+        TermKind::Unknown => None,
     }
 }
 

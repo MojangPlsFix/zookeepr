@@ -82,6 +82,23 @@ fn running(inst: &Instance, t: &str) -> bool {
 
 #[test]
 fn hand_typed_claude_resumes_inside_pwsh() {
+    claude_resumes_in_the_tab_of(&[]);
+}
+
+/// The tab of a program is a shell once it came back.
+#[test]
+fn hand_typed_claude_resumes_in_a_tab_that_came_back_from_a_program() {
+    claude_resumes_in_the_tab_of(&["--", "cmd"]);
+}
+
+fn lose(inst: &Instance) {
+    let mut daemon = inst.daemon();
+    daemon.kill9_with_holders();
+    daemon.wait_exit(PATIENCE);
+    inst.start_daemon_direct();
+}
+
+fn claude_resumes_in_the_tab_of(program: &[&str]) {
     // AC-RESUME-27 on Windows: the session hook runs through PowerShell (`"shell": "powershell"`), and the resumed
     // PowerShell runs the helper that starts `claude --resume U` from its launch file, then stays.
     const U: &str = "0150dfa9-cfda-469c-aca4-03b1d25b2a8f";
@@ -103,11 +120,15 @@ fn hand_typed_claude_resumes_inside_pwsh() {
     let cwd = cwd.to_string_lossy().into_owned();
     let new = inst
         .cli()
-        .args(["terminal", "new", "--cwd", &cwd])
+        .args([&["terminal", "new", "--cwd", &cwd], program].concat())
         .run()
         .assert_ok()
         .clone();
     let t = new["id"].as_str().unwrap().to_owned();
+    if !program.is_empty() {
+        lose(&inst);
+        wait_for("the shell in its place", PATIENCE, || running(&inst, &t).then_some(()));
+    }
     let claude = inst.path("fakebin/claude.exe");
     let typed_line = format!("& '{}'", claude.display());
     inst.cli().args(["terminal", "send", &t, &typed_line]).run().assert_ok();
@@ -118,10 +139,7 @@ fn hand_typed_claude_resumes_inside_pwsh() {
     });
 
     // A loss the terminals do not survive (a `core restart` keeps them running in their PTY holder).
-    let mut daemon = inst.daemon();
-    daemon.kill9_with_holders();
-    daemon.wait_exit(PATIENCE);
-    inst.start_daemon_direct();
+    lose(&inst);
     let resumed = wait_for("the resume inside pwsh", PATIENCE, || {
         launches(&inst, &t).get(1).cloned()
     });
@@ -130,7 +148,8 @@ fn hand_typed_claude_resumes_inside_pwsh() {
         (resumed["name"].as_str(), args),
         (Some("claude"), vec!["--resume".to_owned(), U.to_owned()])
     );
-    assert_eq!(record(&inst, &t)["kind"]["type"], "shell");
+    let kind = if program.is_empty() { "shell" } else { "command" };
+    assert_eq!(record(&inst, &t)["kind"]["type"], kind);
     // The record keeps the worktree with Windows separators; `inst.path` joined `src/w`.
     assert_eq!(
         std::path::Path::new(resumed["cwd"].as_str().unwrap()),

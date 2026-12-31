@@ -100,7 +100,7 @@ fn a_comment_is_written_with_the_pointer_and_the_keys() {
     assert_eq!(kept(&repo), [users("draft", "why\ntwo lines?")]);
 
     // The keyboard is back on the page, and on the comment: Enter changes it, Delete takes it away.
-    repo.app.driver.keys("enter").type_text(" Yes.").keys("enter");
+    repo.app.driver.keys("enter").type_text(" Yes.").keys("ctrl-enter");
     let text = |a: &mut App| {
         a.read(|r, cx| {
             let files = r.files_hub().read(cx).files();

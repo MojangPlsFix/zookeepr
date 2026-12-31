@@ -171,6 +171,48 @@ fn hand_typed_agent_resumes_inside_its_shell(harness: &str, app: &str, resumed: 
     assert_eq!(launches(&inst, &t).len(), 2, "an exited agent is not resumed");
 }
 
+/// The tab of a command is a shell once it came back: an agent typed into it is one like any other.
+#[test]
+fn an_agent_typed_into_a_tab_that_came_back_from_a_command_resumes() {
+    let inst = Instance::builder().fake_harnesses(&["claude"]).build();
+    inst.fake().plan("[default]\nscript = \"typed.zkfake\"\n");
+    inst.fake().script(
+        "typed.zkfake",
+        &format!("session hook {U}\nemit 7501 state=working app=claude-code\nwait ctl\n"),
+    );
+    inst.start_daemon_direct();
+    TestApp::connect(&inst).set_up_agents();
+    let dir = inst.path("src/w");
+    inst.add_folder(&dir);
+    let new = ["terminal", "new", "--cwd", dir.to_str().unwrap(), "--", "cat"];
+    let t = ok(&inst, &new)["id"].as_str().unwrap().to_owned();
+    lose(&inst);
+    wait_for("the shell in its place", PATIENCE, || running(&inst, &t).then_some(()));
+    let program = inst.path("fakebin/claude");
+    ok(&inst, &["terminal", "send", &t, program.to_str().unwrap()]);
+    let told = |inst: &Instance| {
+        wait_for("the session in agent list", PATIENCE, || {
+            let agents = ok(inst, &["agent", "list"]);
+            let row = agents.as_array()?.iter().find(|row| row["terminal"] == t)?.clone();
+            (row["session_id"] == U).then_some(())
+        });
+    };
+    told(&inst);
+
+    lose(&inst);
+    let launch = wait_for("the resume inside the shell", PATIENCE, || {
+        launches(&inst, &t).get(1).cloned()
+    });
+    assert_eq!(argv(&launch), ["claude", "--resume", U]);
+    told(&inst);
+
+    // Once it was quit nothing of it is left.
+    inst.fake().ctl(launch["pid"].as_u64().unwrap()).send("exit 0");
+    wait_for("the agent forgotten", PATIENCE, || {
+        record(&inst, &t).get("typed_agent").is_none().then_some(())
+    });
+}
+
 /// What was typed beside the program comes back with the session: the options that are safe to repeat, read from the
 /// process; no prompt, one-time flag, secret or unknown option. The resumed agent's own report keeps them.
 #[test]

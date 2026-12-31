@@ -20,6 +20,7 @@ fn info(harness: Option<&str>, status: Option<StatusView>) -> TerminalInfo {
         persistence: Persistence::Durable,
         foreground: None,
         program: None,
+        file: None,
         jobs: Vec::new(),
         resumable: false,
         status,

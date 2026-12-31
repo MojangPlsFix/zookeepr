@@ -717,7 +717,8 @@ impl FilesPage {
         let m = event.keystroke.modifiers;
         match event.keystroke.key.as_str() {
             // What an input method composes is not done yet.
-            "enter" if !m.modified() && self.field.read(cx).edit().marked().is_none() => {
+            // With Ctrl as in the windows of the settings.
+            "enter" if !(m.shift || m.alt || m.platform) && self.field.read(cx).edit().marked().is_none() => {
                 self.write_with(window, cx, Files::save_writing);
             }
             "escape" if !m.modified() => self.write_with(window, cx, Files::close_writing),

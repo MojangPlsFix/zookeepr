@@ -354,10 +354,17 @@ pub fn decide(rec: &TerminalRec, world: &dyn World) -> Decision {
             }
         }
         TermKind::Unknown => return Decision::Stop(SESSION_INVALID),
-        TermKind::Command { argv } => Respawn::Command {
-            cwd: first_dir(world, &[last, start]),
-            command: argv.join(" "),
-        },
+        TermKind::Command { argv } => {
+            let cwd = first_dir(world, &[last, start]);
+            // Its tab may have come back as a shell before, into which he typed an agent.
+            match typed(rec, world, &cwd) {
+                Some((harness, argv)) => Respawn::Typed { harness, argv, cwd },
+                None => Respawn::Command {
+                    cwd,
+                    command: argv.join(" "),
+                },
+            }
+        }
         TermKind::Agent { harness, session_id } => {
             let Some(harness) = Harness::from_key(harness) else {
                 return Decision::Stop(HARNESS_UNSUPPORTED);
@@ -556,7 +563,9 @@ pub fn plan(records: &[TerminalRec], gate: Gate, with_safe_mode: bool, world: &d
             Decision::Stop(reason) => plan.stops.push((rec.id.clone(), reason)),
             Decision::Respawn(respawn) if respawn.is_agent() => agents.push((rec, respawn)),
             // One left out for a reason the user is told stays on the record until its shell has said so.
-            Decision::Respawn(Respawn::Shell { .. }) if rec.typed_agent.as_ref().is_some_and(quietly_left) => {
+            Decision::Respawn(Respawn::Shell { .. } | Respawn::Command { .. })
+                if rec.typed_agent.as_ref().is_some_and(quietly_left) =>
+            {
                 plan.shells.push(rec.id.clone());
                 plan.forget.push(rec.id.clone());
             }

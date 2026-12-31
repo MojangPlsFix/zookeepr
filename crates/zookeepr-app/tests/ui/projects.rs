@@ -183,3 +183,34 @@ fn ac_state_02_a_refused_path_reopens_the_prompt_with_the_refusal_until_it_is_ed
         },
     );
 }
+
+/// What git says has several lines: they stand below each other, under the field, in the narrowest window too.
+#[test]
+fn an_error_of_several_lines_is_not_drawn_over_the_field() {
+    let mut app = open_root(Backend::NoGpu, &state_dir("long-error"));
+    let root = app.root.clone();
+    let git = "fatal: detected dubious ownership in repository at '//server/share/a-folder/shop'\n\
+               To add an exception for this directory, call:\n\n\
+               \tgit config --global --add safe.directory '%(prefix)///server/share/a-folder/shop'";
+    let refuse = |window: &mut gpui::Window, cx: &mut gpui::App| {
+        root.update(cx, |root, cx| {
+            root.add_project_failed("//server/share", git, window, cx)
+        });
+    };
+    let window = app.driver.window;
+    app.driver
+        .cx
+        .update_window(window, |_, window, cx| refuse(window, cx))
+        .expect("window open");
+    let height = |app: &mut crate::panel::App| {
+        let shot = app.driver.layout();
+        let (input, error) = (shot.bounds_of("palette.query"), shot.bounds_of("palette.error"));
+        assert!(error.y >= input.bottom());
+        shot.assert_inside("palette.error", "palette");
+        error.h
+    };
+    let wide = height(&mut app);
+    assert!(wide >= 4.0 * 16.0, "{wide}");
+    crate::narrow::resize_to(&mut app.driver, (360.0, 400.0));
+    assert!(height(&mut app) > wide);
+}
