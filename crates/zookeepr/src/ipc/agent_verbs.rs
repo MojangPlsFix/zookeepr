@@ -46,8 +46,12 @@ pub fn list(shared: &Shared, list: &AgentList, caller: &Caller) -> Result<Vec<Ag
         let rec = records.iter().find(|rec| rec.id == info.id);
         let stored = rec.map_or_else(rows::Stored::default, |rec| {
             let tab = matches!(rec.kind, TermKind::Agent { .. });
+            // One typed into a shell counts while that very agent runs there.
+            let runs = |harness: &str| tab || info.harness.as_deref() == Some(harness);
             rows::Stored {
-                session_id: typed::session(rec).filter(|_| tab).map_or("", |session| session.id),
+                session_id: typed::session(rec)
+                    .filter(|session| runs(session.harness))
+                    .map_or("", |session| session.id),
                 ambiguous: tab && rec.session_ambiguous,
                 quiet: rec.quiet,
             }
