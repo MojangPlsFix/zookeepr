@@ -423,7 +423,7 @@ Changing any of these is a spec change (§9): it needs the user's approval and a
 ## 5. Golden baseline lifecycle
 
 1. **Generate.** `just ui-golden-update <scenario…|--all>` renders on the current backend and writes candidates to `tests/ui/golden/pending/<platform>/`. That directory is gitignored. Approved baselines are never touched.
-2. **Review (user, once per scenario).** `just ui-report` puts each candidate beside its mockup PNG (`docs/mockups/png/<id>.png` when one exists) and the diff. The user compares them against the mockup and the ACs.
+2. **Review (user, once per scenario).** `just ui-report` puts each candidate beside its mockup PNG (`docs/mockups/png/<id>.png` when one exists) and the diff. The user looks at them on one page in his browser (user, 2026-12-31: "always via the website"): the skill `idea-deck`, one candidate per page as it is, one plain sentence of what is new, `Looks good` or `Change something`, a comment. For a changed picture the sentence says what changed.
 3. **Approve (user only).** `just ui-golden-approve <scenario…>`:
    - moves the candidates into `golden/<platform>/`;
    - appends to `APPROVALS.toml`: `{ scenario, platform, scale, sha256, approved_by = "user", date, decision }`, where `decision` is `"initial"` or a D/R reference.
