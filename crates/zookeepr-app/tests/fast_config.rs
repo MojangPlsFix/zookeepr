@@ -206,6 +206,8 @@ fn mutators() -> Vec<Mutator> {
             c.programs.push(Program {
                 name: "Dev server".to_owned(),
                 command: ["npm", "run", "dev"].map(str::to_owned).to_vec(),
+                icon: Some("md-rocket".to_owned()),
+                color: Some("teal".to_owned()),
             });
         }),
         (Section::Variables, |c| {

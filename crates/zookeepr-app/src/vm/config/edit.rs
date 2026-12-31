@@ -214,8 +214,13 @@ impl<'t> File<'t> {
     }
 
     fn set(&self, key: Key<'_>, value: &Value) -> Option<String> {
+        self.set_at(self.place(key.table)?, key, value)
+    }
+
+    /// [`File::set`] in the table at `place`.
+    fn set_at(&self, place: Place<'t>, key: Key<'_>, value: &Value) -> Option<String> {
         let entry = format!("{} = {value}", toml_edit::Key::new(key.name));
-        match self.place(key.table)? {
+        match place {
             Place::Section(table) => {
                 if let Some(old) = table.get(key.name) {
                     return self.replace_value(old.as_value()?, key, value);
@@ -317,7 +322,12 @@ impl<'t> File<'t> {
     }
 
     fn reset(&self, key: Key<'_>) -> Option<String> {
-        let (table, in_section) = match self.place(key.table)? {
+        self.reset_at(self.place(key.table)?, key)
+    }
+
+    /// [`File::reset`] in the table at `place`.
+    fn reset_at(&self, place: Place<'t>, key: Key<'_>) -> Option<String> {
+        let (table, in_section) = match place {
             Place::Section(table) => (table, true),
             Place::Dotted(table) => (table, false),
             Place::Inline(table) => {

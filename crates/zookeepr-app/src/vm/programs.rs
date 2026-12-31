@@ -105,6 +105,8 @@ mod tests {
         let programs = ["lazygit", "Dev server"].map(|name| Program {
             name: name.to_owned(),
             command: vec!["x".to_owned()],
+            icon: None,
+            color: None,
         });
         let keys = BTreeMap::from([("program.Dev server".to_owned(), "Ctrl+Shift+6".to_owned())]);
         let (keymap, warnings) = Keymap::from_config(&keys, programs.iter().map(action));

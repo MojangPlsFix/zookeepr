@@ -139,14 +139,24 @@ fn of_programs(text: &str, now: &Config, write: &Write) -> Result<(String, Done)
         let program = now.programs.iter().find(|program| program.name == name);
         program.map(|program| Secret::new(program.line()))
     };
-    let typed = |name: &str, line: &Secret| Program::typed(name, line.reveal()).map_err(ChangeError::Refused);
+    // The sheet shows no look: that of the program it stands for stays.
+    let typed = |name: &str, line: &Secret, of: Option<&str>| {
+        let was = now.programs.iter().find(|program| Some(program.name.as_str()) == of);
+        let look = was.map(Program::look).unwrap_or_default();
+        let program = Program::typed(name, line.reveal()).map_err(ChangeError::Refused)?;
+        Ok::<_, ChangeError>(program.with_look(look))
+    };
     let (mut stay, mut shortcut) = (Vec::new(), None);
     let edit = match &write.of {
         For::Fields { of, name, value, .. } => {
             let was = of
                 .as_ref()
                 .map(|of| line(of).ok_or_else(|| ChangeError::Refused(gone(of))));
-            let to = typed(name, &value.clone().or(was.transpose()?).unwrap_or_default())?;
+            let to = typed(
+                name,
+                &value.clone().or(was.transpose()?).unwrap_or_default(),
+                of.as_deref(),
+            )?;
             Some(match of {
                 Some(of) => ProgramEdit::Change { name: of.clone(), to },
                 None => ProgramEdit::Add(to),
@@ -164,15 +174,15 @@ fn of_programs(text: &str, now: &Config, write: &Write) -> Result<(String, Done)
             match (old, new) {
                 (Some((old, value)), Some((name, _))) => Some(ProgramEdit::Change {
                     name: name.clone(),
-                    to: typed(old, value)?,
+                    to: typed(old, value, Some(name))?,
                 }),
                 (Some((old, value)), None) => Some(match line(old) {
-                    Some(_) if step.done.second => ProgramEdit::Before(typed(old, value)?),
+                    Some(_) if step.done.second => ProgramEdit::Before(typed(old, value, None)?),
                     Some(_) => ProgramEdit::Change {
                         name: old.clone(),
-                        to: typed(old, value)?,
+                        to: typed(old, value, Some(old))?,
                     },
-                    None => ProgramEdit::Add(typed(old, value)?),
+                    None => ProgramEdit::Add(typed(old, value, None)?),
                 }),
                 (None, Some((name, _))) if step.done.kept => Some(ProgramEdit::TakeBack(name.clone())),
                 (None, Some((name, _))) => Some(ProgramEdit::Remove(name.clone())),
