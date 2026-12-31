@@ -35,6 +35,14 @@ pub fn placed(
     worktree: Option<&str>,
     caller: &Caller,
 ) -> Result<TerminalNew, ErrorBody> {
+    // A picture that is gone keeps no program from its start.
+    params.icon = params.icon.filter(|icon| {
+        let icon = Some(icon.as_str());
+        let guard = shared.projects.lock();
+        guard
+            .as_ref()
+            .is_some_and(|model| model.look(Choices { icon, color: None }).is_ok())
+    });
     if let Some(sel) = worktree {
         shared.git.read_branches(shared, worktree, caller);
         params.cwd = Some(worktree_path(shared, sel, caller)?);

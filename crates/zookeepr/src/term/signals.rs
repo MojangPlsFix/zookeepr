@@ -528,13 +528,18 @@ impl Signals {
     /// The agent there began a turn at `now`: it took what Enter sent. Returns whether that ends anything.
     pub fn turn_began(&self, now: u64) -> bool {
         let mut state = self.lock();
-        let message = state.message.as_mut().map(|message| *message = Message::Taken);
-        state.typed_for = false;
+        // One that stands after its sender was told so got no Enter, or none that the agent took: the turn is that of another.
+        let stands = state.told && matches!(state.message, Some(Message::Shown | Message::Left));
+        let taken = state.message.is_some() && !stands;
+        if taken {
+            state.message = Some(Message::Taken);
+        }
+        state.typed_for &= stands;
         let line = state.line.entered(now, TURN_MS);
         if line {
             state.line.clear();
         }
-        line || message.is_some()
+        line || taken
     }
 
     /// `bytes` were parsed into `vt`, which the caller holds. Returns whether a waited text appeared.

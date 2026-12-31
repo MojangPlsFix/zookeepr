@@ -106,14 +106,25 @@ pub enum AppOp {
     /// token.
     ProgramList,
     /// Puts one below the others → [`ProgramRow`]. Nothing is started.
-    ProgramAdd { name: String, command: Vec<String> },
-    /// → [`ProgramRow`]. What is absent stays; its shortcut stays with it.
+    ProgramAdd {
+        name: String,
+        command: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        icon: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        color: Option<String>,
+    },
+    /// → [`ProgramRow`]. What is absent stays; its shortcut stays with it. `none` as icon or colour takes it away.
     ProgramEdit {
         name: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         new_name: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         command: Option<Vec<String>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        icon: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        color: Option<String>,
     },
     /// → [`ProgramRemoved`]. Its shortcut goes with it; a terminal it runs in stays.
     ProgramRemove { name: String },
@@ -306,12 +317,22 @@ pub struct ConfigRow {
 pub struct Program {
     /// The program and its arguments.
     pub command: Vec<String>,
+    /// The look of its tab, as `terminal.new` takes it in the environment that asks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
 }
 
 /// One of the user's own programs.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProgramRow {
     pub name: String,
+    /// As [`AppOp::ProgramEdit`] takes them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
 }
 
 /// [`AppOp::ProgramRemove`]'s result.

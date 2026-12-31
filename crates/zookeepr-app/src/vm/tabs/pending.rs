@@ -1,5 +1,7 @@
 //! Tabs opened before their terminal exists (`tab.new`, quick launch, Start fresh), bound to their request.
 
+use zookeepr_proto::model::Style;
+
 use crate::vm::closed_tabs;
 use crate::vm::notice::Notice;
 use crate::vm::remove::spawn_failed;
@@ -27,6 +29,8 @@ pub struct PendingTab {
     pub worktree: Option<String>,
     /// It is the one that shows of its worktree, also while another worktree or environment does.
     pub front: bool,
+    /// The look its terminal is started with.
+    pub style: Style,
     pub(super) env: usize,
     pub(super) request: u64,
 }
@@ -53,6 +57,13 @@ impl PendingTabs {
     /// returns its key.
     pub fn open(&mut self, place: (usize, Option<String>), request: u64, previous: Option<String>) -> String {
         self.push(place, request, previous, false, None)
+    }
+
+    /// The tab opened last looks as `style` says.
+    pub fn dress(&mut self, style: Style) {
+        if let Some(pending) = self.0.last_mut() {
+            pending.style = style;
+        }
     }
 
     /// As [`Self::open`] for a `terminal.reopen` `request`.
@@ -94,6 +105,7 @@ impl PendingTabs {
             replaces,
             worktree,
             front: false,
+            style: Style::default(),
             env,
             request,
         });

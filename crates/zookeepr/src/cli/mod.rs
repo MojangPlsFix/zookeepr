@@ -154,6 +154,11 @@ where
         },
         Plan::Program { ask, mut new } => print(&request(&layout, ask, cwd.as_deref()).and_then(|program| {
             new.params["argv"] = program["command"].clone();
+            for look in ["icon", "color"] {
+                if let Some(chosen) = program.get(look) {
+                    new.params[look] = chosen.clone();
+                }
+            }
             request(&layout, new, cwd.as_deref())
         })),
         Plan::Show(show) => print(&request(&layout, show.list_call(), cwd.as_deref()).and_then(|listed| {

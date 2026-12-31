@@ -26,7 +26,7 @@ use super::config::{self, ConfigCmd};
 use super::env::{self, EnvCmd};
 use super::files::{self, ChangesCmd, FilesCmd, Hunks, Show};
 use super::program::{self, ProgramCmd};
-use super::terminal::SendArgs;
+use super::terminal::{SendArgs, Style};
 use crate::agent::harness;
 use crate::core::info::VERSION;
 use crate::ipc::client::{CoreCmd, Then};
@@ -167,15 +167,6 @@ pub enum ProjectCmd {
         #[command(flatten)]
         style: Style,
     },
-}
-
-/// `--icon` / `--color` (`none` clears).
-#[derive(Debug, Args)]
-pub struct Style {
-    #[arg(long)]
-    pub icon: Option<String>,
-    #[arg(long)]
-    pub color: Option<String>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -617,7 +608,7 @@ pub fn plan(noun: Noun, cwd: &Path) -> Plan {
         Noun::Changes(cmd) => files::changes(cmd),
         Noun::Env(cmd) => env::plan(cmd, cwd),
         Noun::Config(cmd) => config::plan(cmd),
-        Noun::Program(cmd) => program::plan(cmd),
+        Noun::Program(cmd) => program::plan(cmd, cwd),
         Noun::Update(UpdateCmd::Check) => env::update_check(),
         Noun::Notify { text: body, title } => wire(
             "notify",

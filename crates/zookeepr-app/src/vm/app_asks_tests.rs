@@ -199,6 +199,7 @@ fn copy_matches_the_spec() {
         program_removed("{who}", "{name}", "{command}"),
         program_renamed("{who}", "{old}", "{new}"),
         program_changed("{who}", "{name}", ("{old}", "{new}")),
+        program_looks("{who}", "{name}"),
     ];
     assert_eq!(spec["copy"]["agent_programs"], toml::Value::from(programs.to_vec()));
     assert_eq!(spec["copy"]["agent_servers"], toml::Value::from(ours.to_vec()));

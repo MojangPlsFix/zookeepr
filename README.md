@@ -181,6 +181,8 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 
 On Linux: `u=https://github.com/MojangPlsFix/zookeepr/releases/latest/download; curl -fsSL -O "$u/install.sh" -O "$u/SHA256SUMS" && sha256sum --ignore-missing -c SHA256SUMS && bash install.sh`. `SHA256SUMS` comes from the same release, so this catches a damaged or swapped download, not a compromised release (releases are not signed yet).
 
+**If PowerShell closes while installing**, a virus scanner probably ended it: some of those that companies use stop a script that is loaded and run in one line. Install from the zip then, or run the line in Windows PowerShell instead of PowerShell 7.
+
 **From the zip.** Download `zookeepr-<version>-windows-x86_64.zip` and `SHA256SUMS` from the [Releases](../../releases) page, unzip, and run `install.ps1` from the unzipped folder (right-click › Run with PowerShell, or `powershell -ExecutionPolicy Bypass -File .\install.ps1`). It verifies the zip when the zip and `SHA256SUMS` sit beside the script or beside the unzipped folder; from a bare unzipped folder it installs without a check and says so. The unzipped folder also runs as it is: start `zookeepr-app.exe`, keeping the files of the zip together (`ghostty-vt.dll`, `conpty\`, `linux\`, `icons\` belong beside the executables).
 
 **Unsigned Windows builds.** zookeepr is not signed. Windows may warn when you open a browser-downloaded build; check the
@@ -332,6 +334,8 @@ The settings under Programs, or `[[programs]]` entries in `config.toml`, add pro
 [[programs]]
 name = "lazygit"
 command = "lazygit"
+icon = "md-git"
+color = "teal"
 
 [[programs]]
 name = "Dev server"
@@ -341,6 +345,8 @@ command = ["npm", "run", "dev"]
 An agent can do it too when you ask for it (`zookeepr program add lazygit -- lazygit`); zookeepr shows you what it changed.
 
 For a shortcut, search for the program's name in the settings under Keyboard shortcuts, or put `"program.lazygit" = "Ctrl+Shift+6"` into the `[keys]` table that the file already has.
+
+`icon` and `color` are what the menu and the program's tabs show; leave them out for the usual sign. An icon is a glyph (`md-git`, `U+F02A2`) or the full path of a `.png` or `.svg`, a colour a name such as `teal` or `#7fb4ca`.
 
 The command is a list, or a line that is split at spaces (quotes keep a part together). No shell reads it; for pipes or variables use one, such as `["sh", "-c", "…"]`. It runs in the current worktree of the environment you are in, and where the program is not installed, zookeepr says so. After a restart such a tab comes back as a shell, like any other command.
 

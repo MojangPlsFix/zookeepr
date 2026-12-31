@@ -53,6 +53,23 @@ fn an_agent_changes_the_users_own_programs() {
     agent.ok("program edit Git --name Git -- tig --all");
     assert_eq!(agent.notice(), None, "nothing changed");
 
+    let looked = agent.ok("program edit Git --icon md-git --color teal");
+    assert_eq!(looked, json!({"name": "Git", "icon": "md-git", "color": "teal"}));
+    told(&mut agent, "changed the icon or colour of the program “Git”.");
+    let list = agent.ok("program list");
+    assert_eq!(
+        list,
+        json!([{"name": "Git", "icon": "md-git", "color": "teal"}, {"name": "Dev"}])
+    );
+    agent.ok("program edit Git -- tig --all");
+    assert_eq!(agent.ok("program list"), list, "the rest of it stays");
+    for line in ["program edit Git --icon nope!", "program add x --color nope -- x"] {
+        assert_eq!(agent.refused(line).0, "invalid_name", "{line}");
+    }
+    agent.ok("program edit Git --icon none --color none");
+    assert_eq!(agent.file.text(), now);
+    agent.app.driver.click("term.notice.action:Dismiss");
+
     for (line, why) in [
         ("program add Dev -- x", "There is a program called Dev already"),
         ("program edit Dev --name Git", "There is a program called Git already"),
