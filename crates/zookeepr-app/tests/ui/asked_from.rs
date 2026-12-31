@@ -100,7 +100,9 @@ fn add(repo: &mut Repo, text: &str) {
 }
 
 fn shows(app: &mut App, from: &str, end: &str) {
-    app.wait(&format!("{end} from {from}"), |a| current(a).ends_with(end));
+    app.wait(&format!("{end} from {from}"), |a| {
+        current(a).replace('\\', "/").ends_with(end)
+    });
 }
 
 fn open() -> Repo {
@@ -145,6 +147,30 @@ fn a_project_comes_from_everywhere() {
     });
 }
 
+/// AC-STATE-02: it comes also where the core tells of another change right behind its answer.
+#[test]
+fn a_project_comes_with_another_change_behind_it() {
+    let mut repo = open();
+    let dirs = ["mine", "other"].map(|name| repo.home.root.join(name));
+    for dir in &dirs {
+        std::fs::create_dir_all(dir).expect("a folder");
+    }
+    let [mine, other] = dirs.each_ref().map(|dir| dir.to_str().expect("UTF-8"));
+    // A repository, which the core adds at the first request.
+    crate::files::live::git(&repo.home, &dirs[0], &["init", "-q"]);
+    add(&mut repo, mine);
+    // The app takes nothing in before both are there.
+    let begun = std::time::Instant::now();
+    while !repo.home.cli(&["project", "list"], &[]).to_string().contains("mine") {
+        assert!(begun.elapsed().as_secs() < 20, "the core has it");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    repo.home.cli(&["project", "add", "--folder", other], &[]);
+    repo.app
+        .wait("the other", |a| worktrees(a).iter().any(|(_, path)| path == other));
+    shows(&mut repo.app, "a batch", "mine");
+}
+
 /// AC-STATE-30
 #[test]
 fn a_clone_comes_from_everywhere() {
@@ -156,7 +182,9 @@ fn a_clone_comes_from_everywhere() {
         add(repo, &server.url("ada/zoo.git"));
         repo.app.driver.type_text(to.to_str().expect("UTF-8"));
         repo.app.wait("where it goes", |a| {
-            let title = |row: &zookeepr_app::vm::palette::PaletteItem| row.title.contains(&format!("cloned-{n}/zoo"));
+            let title = |row: &zookeepr_app::vm::palette::PaletteItem| {
+                row.title.replace('\\', "/").contains(&format!("cloned-{n}/zoo"))
+            };
             a.read(|r, cx| {
                 r.palette()
                     .is_some_and(|step| step.read(cx).palette().items().iter().any(title))
@@ -300,5 +328,46 @@ fn what_he_does_since_he_asked_stays() {
         repo.app.wait(what, |a| told(a) == Some(format!("made-{n} is ready.")));
         assert_eq!(current(&mut repo.app), here, "{what}");
         assert!(!terminal_focused(&mut repo.app.driver), "{what}");
+    }
+}
+
+/// A new tab whose terminal comes, and a closed one that opens again, leave him where he writes, and in the settings.
+#[cfg(unix)]
+#[test]
+fn a_tab_that_comes_leaves_him_where_he_writes() {
+    use crate::answers::told;
+    use crate::begins::Held;
+
+    let mut repo = open();
+    let came = |a: &mut App| a.read(|r, cx| r.tab_ids(cx).iter().all(|id| id.starts_with("t_")));
+    for (what, does) in [PLACES[1], PLACES[3], PLACES[5]] {
+        at_home(&mut repo);
+        let held = Held::new(&mut repo.app);
+        repo.app.driver.keys("ctrl-shift-t").keys("enter");
+        does(&mut repo);
+        drop(held);
+        repo.app.wait(what, came);
+        assert!(!terminal_focused(&mut repo.app.driver), "{what}");
+    }
+    for (n, (what, does)) in [PLACES[1], PLACES[6], PLACES[7]].into_iter().enumerate() {
+        at_home(&mut repo);
+        let here = current(&mut repo.app);
+        let name = format!("left-{n}");
+        close_one_in(&mut repo, &name);
+        repo.app.wait("the project", |a| {
+            worktrees(a).iter().any(|(_, path)| path.ends_with(&name))
+        });
+        let held = Held::new(&mut repo.app);
+        assert!(act(&mut repo.app, "tab.reopen"));
+        does(&mut repo);
+        drop(held);
+        let word = format!("The closed tab is open again in {name}.");
+        repo.app.wait(what, |a| told(a).as_ref() == Some(&word));
+        assert_eq!(current(&mut repo.app), here, "{what}");
+        assert!(!terminal_focused(&mut repo.app.driver), "{what}");
+        assert_eq!(repo.app.read(|r, _| r.settings().is_some()), n == 1, "{what}");
+        assert_eq!(repo.app.read(|r, _| r.palette().is_some()), n == 2, "{what}");
+        repo.app
+            .wait("a tab he had", |a| active(a).is_some_and(|id| id.starts_with("t_")));
     }
 }

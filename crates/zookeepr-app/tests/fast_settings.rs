@@ -10,6 +10,7 @@ use zookeepr_app::vm::config::{Config, Edit, Environments, Unparsable, check, ke
 use zookeepr_app::vm::keymap::{Chord, DEFAULT_KEYS, Key, KeyLayout, Keymap};
 use zookeepr_app::vm::rail::NativeOs;
 use zookeepr_app::vm::settings::catalog::{Item, SECTIONS};
+use zookeepr_app::vm::settings::sheet::{self, Data};
 use zookeepr_app::vm::settings::shortcuts::{GROUPS, PROGRAMS, RECORDING, REMOVE_LABEL, Shortcuts, grouped};
 use zookeepr_app::vm::settings::shown::{SEARCH_PLACEHOLDER, Shown};
 use zookeepr_app::vm::settings::{
@@ -17,6 +18,7 @@ use zookeepr_app::vm::settings::{
 };
 use zookeepr_app::vm::sounds::{Ask, Moment, OWN_TITLE, PLAY, SOUNDS, wav::NOT_WAV};
 use zookeepr_app::vm::update::{self, Line};
+use zookeepr_app::vm::variables::{self, Spot};
 
 #[path = "fast_settings/environments.rs"]
 mod environments;
@@ -83,6 +85,9 @@ fn page_offering(text: &str, servers: &[ServerRow], offered: &[String]) -> Page 
         editor: Some("Zed"),
         os: NativeOs::Windows,
         own_notices: true,
+        places: &[Spot::default()],
+        place: "",
+        variables: Data::default(),
     })
 }
 
@@ -174,6 +179,37 @@ fn the_page_says_what_the_spec_says() {
         .map(|sound| Value::from(vec![sound.id, sound.name, sound.line]));
     assert_eq!(copy("sounds"), Value::from(sounds.collect::<Vec<_>>()));
     assert_eq!(copy("settings_play"), Value::from(PLAY));
+    for (key, text) in [
+        ("variables_title", variables::TITLE),
+        ("variables_find", sheet::FIND),
+        ("variables_paste", sheet::PASTE),
+        ("variables_add", sheet::ADD),
+        ("variables_new", sheet::NEW),
+        ("variables_none", sheet::NONE),
+        ("variables_hidden", sheet::HIDDEN),
+        ("variables_kept", sheet::KEPT),
+        ("variables_set_for", sheet::SET_FOR),
+        ("variables_own", sheet::OWN),
+        ("variables_undo", sheet::UNDO),
+        ("variables_no_text", sheet::NO_TEXT),
+    ] {
+        assert_eq!(copy(key), Value::from(text), "{key}");
+    }
+    let programs = &sheet::PROGRAMS;
+    for (key, text) in [
+        ("programs_title", programs.title),
+        ("programs_about", sheet::PROGRAMS_ABOUT),
+        ("programs_find", programs.find),
+        ("programs_new", programs.new),
+        ("programs_none", programs.none),
+        ("programs_note", programs.note),
+    ] {
+        assert_eq!(copy(key), Value::from(text), "{key}");
+    }
+    assert_eq!(copy("programs_fields"), Value::from(programs.fields.to_vec()));
+    assert_eq!(copy("variables_for"), Value::from(variables::FOR.to_vec()));
+    assert_eq!(copy("variables_fields"), Value::from(sheet::FIELDS.to_vec()));
+    assert_eq!(copy("variables_places"), Value::from(variables::PLACE_NAMES.to_vec()));
     assert_eq!(copy("settings_sound_own"), Value::from(OWN_TITLE));
     assert_eq!(copy("settings_sound_wrong"), Value::from(NOT_WAV));
 }
@@ -233,14 +269,13 @@ fn every_row_is_in_a_category_and_found_by_its_title() {
         run,
         [
             ("config.open", "config.open", "settings.control:config.open"),
-            ("variables.open", "variables.open", "settings.control:variables.open"),
             ("server.add", "server.add", "settings.control:server.add"),
             ("skills.open", "skills.open", "settings.control:skills.open"),
             ("errors.open", "errors.open", "settings.control:errors.open"),
             ("logs.open", "logs.open", "settings.control:logs.open"),
         ]
     );
-    assert_eq!(page.sections[5].rows[0].id, "skills.open", "first of Agents");
+    assert_eq!(page.sections[7].rows[0].id, "skills.open", "first of Agents");
 }
 
 /// AC-CONFIG-16: a search goes by title, explanation, category, action and keys, in any case, as one run.
@@ -523,7 +558,10 @@ fn a_broken_file_leaves_nothing_to_change() {
                 "settings.control:config.open",
             ][..],
         ),
-        ("Terminal", &["settings.control:variables.open"]),
+        ("Terminal", &[]),
+        // Which place is shown changes nothing in the file.
+        ("Environment variables", &["settings.control:variables"]),
+        ("Programs", &[]),
         ("Agents", &["settings.control:skills.open"]),
         ("Log", &["settings.control:errors.open", "settings.control:logs.open"]),
         ("Keyboard shortcuts", &[]),
@@ -550,7 +588,6 @@ fn the_keys_move_by_line_and_within_one() {
     let font = "settings.control:terminal.font_size";
     let reset = "settings.reset:terminal.font_size";
     let integration = "settings.control:shell_integration.enabled";
-    let variables = "settings.control:variables.open";
     shown.choose("Terminal");
     for (from, key, to) in [
         (font, Step::Up, None),
@@ -565,10 +602,9 @@ fn the_keys_move_by_line_and_within_one() {
             Some("settings.choice.0:shell.windows"),
         ),
         (integration, Step::Up, Some("settings.choice.0:shell.unix")),
-        (integration, Step::Down, Some(variables)),
-        (variables, Step::Down, None),
+        (integration, Step::Down, None),
         (integration, Step::First, Some(font)),
-        (font, Step::Last, Some(variables)),
+        (font, Step::Last, Some(integration)),
         ("settings.close", Step::Down, None),
         ("nowhere", Step::Down, None),
     ] {

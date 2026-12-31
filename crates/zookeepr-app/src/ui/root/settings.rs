@@ -71,7 +71,8 @@ impl RootView {
         let Some(page) = self.build_settings(cx) else { return };
         let invoker = self.chrome_focus(window, cx);
         let last = self.settings_category;
-        let view = cx.new(|cx| SettingsView::new(page, last, cx));
+        let drafts = std::mem::take(&mut self.variables.drafts);
+        let view = cx.new(|cx| SettingsView::new(page, last, drafts, cx));
         cx.subscribe_in(
             &view,
             window,
@@ -93,6 +94,8 @@ impl RootView {
                     }
                 }
                 SettingsEvent::Sound(ask) => this.sound_asked(ask, cx),
+                SettingsEvent::Place(id) => this.show_variables_of(id, cx),
+                SettingsEvent::Write(write) => this.write_sheet(write, cx),
                 SettingsEvent::Update(action) => this.run_update(*action, cx),
                 SettingsEvent::Server { id, what } => this.page_server_act(id, *what, window, cx),
                 SettingsEvent::Distro { id, add: true } => this.choose_distro(id, true, window, cx),
@@ -110,6 +113,7 @@ impl RootView {
             if let Some((path, value)) = view.typed(cx) {
                 this.change_setting(&path, value.as_ref(), cx);
             }
+            this.keep_sheets(view, cx);
         })
         .detach();
         view.update(cx, |view, cx| view.focus_first(window, cx));
@@ -123,6 +127,11 @@ impl RootView {
         let typed = self.settings.as_ref().and_then(|open| open.view.read(cx).typed(cx));
         if let Some((path, value)) = typed {
             self.change_setting(&path, value.as_ref(), cx);
+        }
+        let view = self.settings.as_ref().map(|open| open.view.clone());
+        let writes = view.map(|view| view.update(cx, |view, _| view.unwritten()));
+        for write in writes.into_iter().flatten() {
+            self.write_sheet(&write, cx);
         }
         self.flush(cx);
         Self::withdraw_every_toast(cx);
@@ -215,6 +224,7 @@ impl RootView {
                 }
             })
             .collect();
+        let places = self.variable_places(cx);
         let ids = |distros: &[Distro]| -> Vec<String> { distros.iter().map(|d| wsl_env_id(&d.name)).collect() };
         Some(Page::build(&Input {
             config: config.config(),
@@ -235,6 +245,9 @@ impl RootView {
                 .map(|editor| editor.name.as_str()),
             os: super::native_host(cx),
             own_notices: notices::possible(cx),
+            places: &places,
+            place: &self.variables.at,
+            variables: self.variables_shown(&places, cx),
         }))
     }
 
@@ -264,6 +277,7 @@ impl RootView {
     /// The file was read again, or the environments changed: the open page shows them.
     pub(super) fn sync_settings(&mut self, cx: &mut Context<Self>) {
         let Some(view) = self.settings().cloned() else { return };
+        self.settle_variables(cx);
         if let Some(page) = self.build_settings(cx) {
             view.update(cx, |view, cx| view.set_page(page, cx));
         }

@@ -194,7 +194,7 @@ const AFTER: &[ActionDef] = &[
     def("distro.remove", "Remove WSL distro…", Ctx::Global),
     def("usage.refresh", "Reload usage", Ctx::Global),
     def("settings.open", "Open settings", Ctx::Global),
-    def("variables.open", "Edit variables…", Ctx::Palette),
+    def("variables.open", "Edit environment variables…", Ctx::Palette),
     def("config.open", "Open config file", Ctx::Global),
     def("config.reload", "Reload config", Ctx::Global),
     def(crate::vm::update::CHECK, "Check for updates", Ctx::Global),
@@ -289,7 +289,7 @@ pub fn listed_items(ids: &[&str], keymap: &Keymap, handles: &dyn Fn(&str) -> boo
 /// What a title says of the thing it is about, by its action, and what stands for that in the thing's own menu, where one
 /// sees it.
 const SHORT: [(&str, &str, &str); 29] = [
-    ("variables.open", "Edit variables", "Variables"),
+    ("variables.open", "Edit environment variables", "Environment variables"),
     ("tab.copy_path", " of tab", ""),
     ("tab.to_worktree", " tab", ""),
     ("tab.pin", " tab", ""),

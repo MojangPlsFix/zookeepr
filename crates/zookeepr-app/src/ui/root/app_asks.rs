@@ -1,4 +1,4 @@
-//! What a terminal of this computer asks of the app (`zookeepr env …`, `config …`, `terminal new --program`): done through the same
+//! What a terminal of this computer asks of the app (`zookeepr env …`, `config …`, `program …`, `terminal new --program`): done through the same
 //! functions as the user's clicks, with a window or in the tray, but never with a question of `ssh`. What is refused, and
 //! every word of an answer, is `vm/app_asks.rs`'s.
 
@@ -134,18 +134,26 @@ impl RootView {
         };
         match asked.op {
             AppOp::EnvList => value(&rows).map(Done::Now),
+            AppOp::ProgramList => value(&programs::rows(cx)).map(Done::Now),
+            AppOp::ProgramAdd { name, command } => {
+                let row = self.add_program_for_agent(&name, command, &who, cx)?;
+                value(&row).map(Done::Now)
+            }
+            AppOp::ProgramEdit {
+                name,
+                new_name,
+                command,
+            } => {
+                let row = self.edit_program_for_agent(&name, (new_name, command), &who, cx)?;
+                value(&row).map(Done::Now)
+            }
+            AppOp::ProgramRemove { name } => {
+                let gone = self.remove_program_for_agent(&name, &who, cx)?;
+                value(&gone).map(Done::Now)
+            }
             AppOp::Program { name } => {
-                let own = programs::own(cx);
-                match own.iter().find(|program| program.name == name) {
-                    Some(program) => value(&Program {
-                        command: program.command.clone(),
-                    })
-                    .map(Done::Now),
-                    None => {
-                        let names: Vec<&str> = own.iter().map(|program| program.name.as_str()).collect();
-                        Err(app_asks::no_program(&name, &names))
-                    }
-                }
+                let command = programs::named(&name, cx)?.command;
+                value(&Program { command }).map(Done::Now)
             }
             AppOp::EnvAdd { address, .. } if wsl_id::distro_of(&address).is_some() => {
                 let row = find(&address)?;

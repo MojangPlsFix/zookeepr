@@ -15,6 +15,7 @@ pub mod env;
 mod errors;
 pub mod files;
 pub mod outcome;
+pub mod program;
 mod session;
 pub mod terminal;
 

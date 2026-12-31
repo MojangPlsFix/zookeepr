@@ -174,6 +174,17 @@ fn the_user_reads_which_terminal_did_it() {
     assert_eq!(who(Some(&long[..40])), format!("The terminal “{}”", &long[..40]));
 }
 
+/// AC-CLI-70: a command stays on its line, and what does not fit is counted.
+#[test]
+fn the_user_reads_the_command_of_a_program() {
+    let said = program_added("W", "a”. “b", "sh -c \"x”.\n\u{202e}y\"");
+    assert_eq!(said, "W added the program “a. b”. It runs “sh -c \"x\". y\"”.");
+    let long = "x".repeat(230);
+    let said = program_removed("W", "a", &long);
+    let shown = format!("{}… (30 more characters)", &long[..199]);
+    assert_eq!(said, format!("W removed the program “a”. It ran “{shown}”."));
+}
+
 #[test]
 fn copy_matches_the_spec() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/ui/ui-spec.toml");
@@ -183,6 +194,13 @@ fn copy_matches_the_spec() {
         removed("{who}", "{name}"),
         moved("{who}", "{name}", "{address}"),
     ];
+    let programs = [
+        program_added("{who}", "{name}", "{command}"),
+        program_removed("{who}", "{name}", "{command}"),
+        program_renamed("{who}", "{old}", "{new}"),
+        program_changed("{who}", "{name}", ("{old}", "{new}")),
+    ];
+    assert_eq!(spec["copy"]["agent_programs"], toml::Value::from(programs.to_vec()));
     assert_eq!(spec["copy"]["agent_servers"], toml::Value::from(ours.to_vec()));
     let ours = distro_removed("{who}", "{name}");
     assert_eq!(spec["copy"]["agent_distro_removed"], toml::Value::from(ours));

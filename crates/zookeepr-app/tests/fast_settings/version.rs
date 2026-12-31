@@ -40,6 +40,9 @@ fn the_versions_row_leads_to_its_news() {
         Page::build(&Input {
             os: NativeOs::Windows,
             own_notices: true,
+            places: &[Spot::default()],
+            place: "",
+            variables: Data::default(),
             config: &config,
             is_set: &|_| false,
             problems: &[],

@@ -5,9 +5,11 @@ use zookeepr_proto::closed::ClosedTab;
 use zookeepr_proto::ids::TerminalId;
 
 use super::RootView;
+use super::focus::Focus;
 use crate::vm::closed_tabs;
 use crate::vm::notice::{Notice, NoticeKind};
 use crate::vm::palette::{Mode, Palette};
+use crate::vm::projects::tab_worktree;
 
 impl RootView {
     /// Asks the selected environment's core to open the closed tab `id` again, the last closed one without, behind a
@@ -24,7 +26,33 @@ impl RootView {
         };
         let key = s.pending.open_reopen((env, worktree), request, s.active.clone());
         self.select_tab(Some(key), window, cx);
+        self.note_asked(window, cx);
         self.refresh_tabs(window, cx);
+    }
+
+    /// The tab he opened again in the selected environment `env`, and waits in, is terminal `tab`. It may belong to another
+    /// worktree: that one shows, unless he is at something else since; then he reads where it is.
+    pub(super) fn reopened(&mut self, env: usize, tab: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(s) = self.session.as_mut() else { return };
+        let info = s.envs[env].terminals.iter().find(|t| t.id.as_str() == tab);
+        let path = info.map(|t| tab_worktree(&t.worktree, &t.cwd).to_owned());
+        let here = self.projects.read(cx).tree().selected();
+        let is_here = here.map(|w| w.path.as_str()) == path.as_deref();
+        if is_here {
+            self.tab_came(tab, window, cx);
+        } else if !self.has_his(window, cx) {
+            if let Ok(id) = tab.parse() {
+                self.show_focus(Focus::tab(env, id), window, cx);
+            }
+        } else {
+            // It is in no strip here: the tab he came from shows again.
+            if let Some(s) = self.session.as_mut() {
+                s.active = None;
+            }
+            self.tab_shows_next(env, &tab, cx);
+            let text = closed_tabs::open_in(path.as_deref().unwrap_or_default());
+            self.tell_of(env, Notice::new(NoticeKind::Done, text), cx);
+        }
     }
 
     /// `tab.closed`: the list is asked for; it opens on the answer.

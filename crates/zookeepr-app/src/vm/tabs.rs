@@ -565,12 +565,12 @@ impl TabStrip {
         if next == *self {
             return false;
         }
-        let drag = next.drag.take().filter(|_| next.has_tabs_of(self));
-        *self = TabStrip {
-            widths: Vec::new(),
-            drag,
-            ..next
-        };
+        // The widths hold until the next frame measures the titles again: a drag goes by them before that.
+        if !next.has_tabs_of(self) {
+            next.widths.clear();
+            next.drag = None;
+        }
+        *self = next;
         true
     }
 

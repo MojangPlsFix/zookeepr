@@ -92,6 +92,9 @@ More commands:
                                           the server too. A distro comes back only by the user
     zookeepr config list [SECTION]       the app's settings: value, default, `allowed`; the shortcuts with `config list keys`
     zookeepr config get KEY  |  config set KEY VALUE  |  config reset KEY      KEY as in config.toml: terminal.font_size
+    zookeepr program list                the user's own programs in the `+` menu, by name
+    zookeepr program add NAME -- CMD…  |  program edit NAME [--name NEW] [-- CMD…]  |  program remove NAME
+                                          CMD is taken word for word, no shell; for a pipe: -- sh -c "a | b". Nothing starts
     zookeepr update check                asks for zookeepr's newest release now; `reason` says why there was no answer
     zookeepr notify "build finished" [--title T] a notification tagged with your terminal
     zookeepr skill install|remove [--target claude|agents]   install or remove the skill stub that points here
@@ -157,6 +160,8 @@ work around it with `ssh`, `ssh-keygen` or `known_hosts`. A new server stays in 
 - Change a setting only when the user asked for it; he reads in the window what it was. "Make the font bigger" is
   `config get terminal.font_size`, then `config set terminal.font_size 15`. One with `changeable: false` is his alone:
   tell him what `instead` says, and do not edit `config.toml` to get around it.
+- Add, change or remove one of the user's own programs only when he asked for it; he reads the command in the window, so put no
+  password or token into it. A shortcut for one is his to give.
 - Close or remove only what you created. `terminal close`, `worktree remove`, `project remove` and `env remove` act at once.
 - Add, change or remove a server only when the user asked for it; he reads in the window which terminal did it.
 - Give an agent its task with `--prompt` (or `--prompt-file`) at the start, not by typing into a fresh tab.

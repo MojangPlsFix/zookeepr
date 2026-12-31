@@ -2298,13 +2298,16 @@ new-tab menu and the palette; small and simple; no harness and no resume command
 - **With an entry `+` always opens the menu**, also where the shell was the only choice and opened at once. The program started
   last from the menu is chosen the next time, like a built-in one.
 - **Its action is `program.<name>`**, so `[keys]` gives it a shortcut as it does any action, and it has its row under Keyboard
-  shortcuts on the settings page. There is no default one. The entries themselves are changed in the file only.
+  shortcuts on the settings page. There is no default one. The entries themselves are changed on the settings
+  page, in the file, or by an agent ("An agent may change the own programs").
 - **A tab is called what every command's tab is**: the title the program sets, else the program's name, not the entry's, which
   would hide a title for good.
 - **After a restart it is a command like any other** (D41): a fresh shell that says the command was not run again, unless the
   program reports how to resume itself (OSC 7577). `Restart` below a program that failed opens a shell too, as for any command.
 - **A wrong entry is left out alone** and named in the banner with its line; of two with one name the first counts. What a
   command says is not repeated there or in the log, since it may hold a token.
+- **A page of the settings** **[user, 2026-12-31]**, with the same parts as that of the environment variables, so that nobody has to write TOML for a menu entry. The rest is by the agent: the list has the order of the
+  file and so of the menu; it is changed in the file, as dragging would need a move of whole entries with their comments. `Undo` brings a removed one back with its shortcut, but at the end.
 
 ## A Windows terminal that grows (agent, 2026-12-24)
 
@@ -2444,13 +2447,14 @@ agent's.)
   stay, an open page and the cores follow. A value is written as in the file, a word also without quotes.
 - **Whose a setting is stands in one table** (`vm/settings/agent.rs`). An agent changes looks and amounts: font, line height,
   scrollback, shell integration, how many agents resume at once, system notifications, used or left, reduced motion and the log's
-  detail. The user's alone is what starts programs or says how (`shell.*`, start at login, resuming, Codex's daemon), what is
+  detail. The user's alone is what makes zookeepr start programs by itself or says how (`shell.*`, start at login, resuming, Codex's daemon), what is
   written into agent programs' settings (hooks, status line), what uses a login (`usage.*.enabled`, `usage.claude.poll`), what
   goes to the internet (both `check_updates`) and what answers a question for him (`update_before_resume`). That is `needs_user`,
   with where he changes it. `reset` is a change too.
 - **A key without a class is the user's**, and a test fails until it has one.
-- **`environments.hidden` is refused** and names `zookeepr env hide`, which looks after the terminals that would end. `[[programs]]`,
-  servers and looks are no settings here; the command of a program, which may hold a token, is not shown.
+- **`environments.hidden` is refused** and names `zookeepr env hide`, which looks after the terminals that would end. Servers and
+  looks are no settings here, and neither is `[[programs]]`, which has `zookeepr program`; the command of a program, which may hold a
+  token, is not shown.
 - **Shortcuts are an agent's to change** (`keys.<action>`), as on the page: no chord another action has, only those D29 allows. Not
   the shortcut of one of the user's own programs, which would start it. They are listed only with `config list keys`.
 - **The user reads each change** with the old value, in the notice of `zookeepr env`, which stays until he dismisses it. Undoing it
@@ -3782,13 +3786,19 @@ top???"). Amends "Files and changes in a sidebar", "Pinned tabs" and "Tabs out o
 - **They are the app's, in `config.toml`**, as every setting: one place for all environments, to read and to change by hand. Never in the repository: a file there would be shared with
   others, and an opened project could set variables for the user's programs without being asked. A project is known by its environment and its folder, not by an id only we know.
 - **Values may be secrets.** They are plain text in `config.toml` and, for terminals opened while no app runs, in the own folder of every core that was given them (this
-  computer's, and those of the distros and servers that are connected), which only the user can read; the app says both where one is set, and takes other users' right to read the file. A keyring was not taken: none is there in WSL and on servers. No log, error or banner has a value, and the list
+  computer's, and those of the distros and servers that are connected), which only the user can read; the page says where one is set, and `docs/security.md` the rest; the app takes other users' right to read the file. A keyring was not taken: none is there in WSL and on servers. No log, error or banner has a value, and the list
   hides those whose name says that they are secret.
 - **`PATH` is refused** beside zookeepr's own names. It would replace the one of the user's shell and nothing would be found; no `$NAME` in a value is replaced either.
 - **`~` at the start of a value is the user's home** (Main, 2026-12-30), alone or before a slash (on Windows a backslash too), on the machine where the terminal starts, as a shell reads an assignment: Claude Code does not read it and made a folder named `~`
   in the repository. Nowhere else in a value, not for `~name`, and not in quotes, which are part of the value. The file and the lists keep what was typed; a terminal gets the path, and its agent's conversations are looked for there.
-- **In the menu of a project and a worktree too** **[user, 2026-12-30]** ("why are these not directly per right click?"): `Variables…` beside `Edit…`, for the one that was clicked and not the current one,
-  and nothing else comes to the front. After a change he is back in its list, since several are often set at once.
+- **In the menu of a project and a worktree too** **[user, 2026-12-30]** ("why are these not directly per right click?"): `Environment variables…` beside `Edit…`, for the one that was clicked and not the current one,
+  and nothing else comes to the front.
+- **A page of the settings instead of a list in the palette** **[user, 2026-12-31]**, from a picture: choose the place, find, read, change and paste a whole `.env` in one place. The palette list and its steps are gone;
+  its entry and the menu open the page. The rest is by the agent:
+  - **Nothing asks to be saved.** A field is written when it is left, as every setting is. What cannot be written stays as it was typed, with the reason, until it can or is taken back with `Escape`: for another row, another place and the next page too, until the app ends.
+  - **A paste is one write, and `Undo` takes it back**, so it does not ask before it replaces. A line that was not understood is told by its number only, as it may be a secret. `$NAME` in a pasted value stays as it is: what it stood for in the project's own tools is not ours to guess.
+  - **`Change it here` copies a wider one.** To type into a grey one could mean either place, so it says which.
+  - **A secret opens by a click into its field**, not by a button: he who can click there can read `config.toml` too. The search does not look into it, or it would tell the value letter by letter.
 - **No command for agents:** they see their own variables, and the others are none of their business.
 
 ## `Tab` completes zookeepr's commands (user, 2026-12-29)
@@ -4087,7 +4097,10 @@ row of the tree pressed last, which nothing shows, or the terminal behind a file
     that was added does not come to the front: it stands in the tree, the worktree with its shell, and a notice says so. A question does not open over it either. That a field merely has the keyboard is nothing: it gets it back when the step he asked in closes, so that
     what he asked for from the filter or beside a comment stayed away. Nor are the settings or a find line he asked from and has not touched since. `RootView::has_his` alone says it, for every answer that comes to the front. The other choice, that what he asked for comes in any case, closed the step in the middle of a word.
   - **A tab that begins belongs to its worktree.** It took the keys of any other one he went to, so that a command ran in the wrong folder. It comes to the front only where he waits in it. The keys typed into it still reach it when he has gone on: it is
-    attached behind the visible tab, or from another environment until it has them. Only with the window or the connection gone are they lost, and he reads that.
+    attached behind the visible tab, or from another environment until it has them. Only with the window or the connection gone are they lost, and he reads that. However
+    many begin at once, none is detached before it has its keys. The release of a key is nothing typed, and what is pressed in a tab whose program has ended is not lost for anyone.
+  - **Lines that a program would run one by one ask only in front.** The question about a paste belongs to its tab. Where he is elsewhere by the time it is known, or at something else, the lines are not sent and a notice says so; he pastes them there again.
+  - **A closed tab that opens again in another worktree** takes him there only while he waits for it. Otherwise a notice names the folder it is in.
   - A clone that failed elsewhere is told when he comes back, as before, since its step opens again with what was typed.
 - **Pinned tabs first is a rule of the core's model**, for every way a tab comes, moves or returns, and for a file that a build without pins wrote. An index on the other side is the nearest place, no error, as one past the end has always been.
 - **A tab opened again is in the worktree it was in.** It went by its shell's folder, so that one moved to another worktree, or whose shell stood elsewhere, came back somewhere else or in no list at all.
@@ -4244,3 +4257,16 @@ machine), and trusted the folder by the Enter of a message that went into that f
 - **`terminal move --worktree` names a worktree as every other command does**, from where the caller is: `current` and `.` too. Until now it was read as from the tab that moves, so `current` answered ok and moved nothing.
 - **A worktree is not removed under an agent at work whose tab was moved away**: its program stays in the folder that goes, so the removal is refused as if the tab were there still. With `--force` the worktree goes and the agent is left alone: it is not that
   worktree's any more. Taking a worktree or project off the list deletes no folder and asks nothing of it.
+
+## An agent may change the own programs (user and agent, 2026-12-31)
+
+(The user wants his own programs as a page in the settings, and "also make sure an agent can do it on their own". What follows is the agent's.)
+
+- **`zookeepr program list|add|edit|remove`** asks the app (`app.ask`), as `zookeepr env` and `config` do: only this computer's cores. This amends "Agents and the settings": the entries of `[[programs]]` are an agent's to change, though they say what runs.
+- **Adding starts nothing.** The program stands in the `+` menu and the palette, and runs when the user picks it or somebody calls `terminal new --program`. An agent can run any command with `terminal new -- …` already, so it gains no way to run something; what it
+  gains is a place in the user's menu. So the user reads the whole change: who, the name and the command, for a changed one what it was. It stands in quotes that nothing in it can end. Of a long one he reads the first 200 characters and how many more there are.
+- **An answer never holds a command**, `list` has the names alone: a command may hold a token. The one way to get it stays `terminal new --program`, inside the command line. The notice shows it to the user, also the old one, so that he can put it back.
+- **The shortcut stays the user's.** It goes along with a new name and is taken away with the program, or `config.toml` would have a mistake. An agent can change what stands behind a key he gave; the notice is what tells him.
+- **The command comes behind `--`, word for word**, as for `terminal new`. No shell reads it.
+- **Variables stay without a command** (user, 2026-12-31).
+- **An older core** does not know the questions and would answer `bad_request`: it lists `app.programs`, and the command asks no core without it (`zookeepr_proto::since::ASKS`).

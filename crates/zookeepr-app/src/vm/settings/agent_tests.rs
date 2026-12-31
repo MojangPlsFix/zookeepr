@@ -93,7 +93,7 @@ fn an_agent_changes_looks_and_amounts_alone() {
         assert_eq!(program.code, ErrorCode::NeedsUser);
         assert!(program.hint.unwrap().contains("under Keyboard shortcuts"));
         for (path, hint) in [
-            ("programs", "--program"),
+            ("programs", "zookeepr program"),
             ("servers.box.destination", "zookeepr env"),
             ("environments.native.name", "zookeepr env"),
             ("terminal.colour", "config list"),

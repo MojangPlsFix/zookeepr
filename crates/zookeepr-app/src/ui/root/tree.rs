@@ -30,6 +30,7 @@ impl RootView {
                 view.select(worktree, cx);
             }
         });
+        self.variable_places_changed(cx);
     }
 
     /// The selected environment's current worktree is `worktree` now: `ui.json` remembers it and its project.
@@ -46,6 +47,17 @@ impl RootView {
         };
         self.ui.record_worktree(&s.env().spec.id, project.as_str(), worktree);
         self.changed(cx);
+    }
+
+    /// Makes the first worktree of `project` current in the selected environment; remembered now, as in
+    /// [`Self::open_worktree`].
+    pub(super) fn open_project(&mut self, project: &str, cx: &mut Context<Self>) {
+        self.projects.update(cx, |p, cx| p.select_project(project, cx));
+        let current = self.projects.read(cx).tree().selected();
+        let current = current.filter(|w| w.project.as_str() == project).map(|w| w.id.clone());
+        if let Some(worktree) = current {
+            self.remember_worktree(worktree.as_str(), cx);
+        }
     }
 
     /// Makes `worktree` current in the selected environment, as a click in the tree does: the strip shows its

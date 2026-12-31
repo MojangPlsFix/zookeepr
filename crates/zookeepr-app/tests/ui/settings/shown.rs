@@ -1,6 +1,8 @@
 //! What of the page is in view: its categories and its search (AC-CONFIG-13, AC-CONFIG-15, AC-CONFIG-16).
 
 use zookeepr_app::ui::palette::NO_MATCHES;
+use zookeepr_app::ui::settings::Part;
+use zookeepr_app::vm::settings::sheet::Kind;
 
 use super::*;
 use crate::harness::{ids::Rect, render::Shot};
@@ -11,7 +13,24 @@ const PALETTE: &str = "settings.control:keys.palette.open";
 /// The focus stops in view, in Tab order.
 pub(super) fn stops(d: &mut Driver) -> Vec<String> {
     read(d, |root, cx| {
-        root.settings().expect("the page").read(cx).shown().stops()
+        let page = root.settings().expect("the page").read(cx);
+        let mut stops = page.shown().stops();
+        // The list of the variables has stops of its own, behind the category's rows.
+        for kind in Kind::ALL {
+            if page.shown().sheet_place(kind).is_none() {
+                continue;
+            }
+            let parts = [Part::Find, Part::Paste, Part::Add, Part::List].into_iter();
+            // Only variables come from a file.
+            let parts = parts.filter(|part| *part != Part::Paste || kind == Kind::Variables);
+            let sheet = parts.map(|part| part.id(kind));
+            let end = stops
+                .iter()
+                .position(|stop| stop == "settings.about")
+                .expect("the version");
+            stops.splice(end..end, sheet);
+        }
+        stops
     })
 }
 
@@ -51,6 +70,8 @@ fn ac_config_15_one_category_is_in_view() {
                     "General",
                     "Notifications",
                     "Terminal",
+                    "Environment variables",
+                    "Programs",
                     "Environments",
                     "Files and changes",
                     "Agents",
@@ -72,7 +93,7 @@ fn ac_config_15_one_category_is_in_view() {
             assert!(shot.has_id(FONT) && shot.id(LOGIN).is_none(), "no other row is built");
             // The keys go through the list, and only there.
             for (keys, title) in [
-                ("down", "Environments"),
+                ("down", "Environment variables"),
                 ("end", "Keyboard shortcuts"),
                 ("down", "Keyboard shortcuts"),
                 ("up", "Log"),
@@ -422,10 +443,10 @@ fn ac_config_13_every_control_is_whole_beside_the_files() {
     );
 }
 
-/// The categories stand beside the rows while a row's controls fit beside its name. Lower than 384 the column scrolls
+/// The categories stand beside the rows while a row's controls fit beside its name. Lower than 432 the column scrolls
 /// (`ac_config_13_a_bar_above_the_page_puts_nothing_out_of_reach`).
 fn fits_wide_windows(scenario: &str) {
-    fits(scenario, &[(1280.0, 800.0), (1029.0, 500.0), (1029.0, 384.0)], true);
+    fits(scenario, &[(1280.0, 800.0), (1029.0, 500.0), (1029.0, 432.0)], true);
 }
 
 /// Above the rows in a narrower window, down to the smallest.

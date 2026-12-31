@@ -84,11 +84,6 @@ pub enum EnvCmd {
     },
 }
 
-/// The question about the user's own program `name`.
-pub(super) fn program(name: String) -> Call {
-    ask(AppOp::Program { name }, None)
-}
-
 /// How long `update check` waits, in seconds: longer than the check may take.
 const CHECK_TIMEOUT_S: u64 = 60;
 

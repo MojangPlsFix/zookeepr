@@ -153,6 +153,8 @@ pub struct TextInput {
     /// The text is a secret: bullets stand for it on the screen, for assistive technology and the input method, and it is
     /// never copied.
     masked: bool,
+    /// Stands for the text, on the screen and for assistive technology, until the field has the focus.
+    cover: Option<&'static str>,
 }
 
 impl EventEmitter<TextInputEvent> for TextInput {}
@@ -179,7 +181,18 @@ impl TextInput {
             is_selecting: false,
             wrapped: None,
             masked: false,
+            cover: None,
         }
+    }
+
+    /// Covers the text with a word, or shows it. The host does so as the focus comes and goes, before it is drawn.
+    pub fn cover(&mut self, with: Option<&'static str>) {
+        self.cover = with;
+    }
+
+    /// The word in the place of the text.
+    pub(super) fn covered(&self) -> Option<&'static str> {
+        self.cover.filter(|_| !self.edit.is_empty())
     }
 
     /// Makes it a field for a secret.
@@ -198,7 +211,9 @@ impl TextInput {
 
     /// What is drawn for the text.
     fn display(&self) -> SharedString {
-        if self.masked {
+        if let Some(cover) = self.covered() {
+            cover.into()
+        } else if self.masked {
             self.edit.masked().into()
         } else {
             SharedString::from(self.edit.content().to_owned())
@@ -249,6 +264,15 @@ impl TextInput {
         let changed = self.edit.content() != text;
         self.edit.set_text(text);
         self.after_edit(changed, window, cx);
+    }
+
+    /// [`TextInput::set_text`] by a host without its window: for a field that no input method is writing in.
+    pub fn fill(&mut self, text: &str, cx: &mut Context<Self>) {
+        if self.edit.content() != text {
+            self.edit.set_text(text);
+            cx.emit(TextInputEvent::Changed);
+            cx.notify();
+        }
     }
 
     /// Replaces the accessible name.
@@ -332,6 +356,11 @@ impl TextInput {
 
     fn on_mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus_handle, cx);
+        if self.covered().is_some() {
+            // The place under the pointer is one in the word that covers the text.
+            self.motion(Motion::End, false, window, cx);
+            return;
+        }
         let offset = self.index_at(event.position);
         match event.click_count {
             0 | 1 => {
@@ -382,6 +411,9 @@ impl EntityInputHandler for TextInput {
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<String> {
+        if self.covered().is_some() {
+            return None;
+        }
         let (text, actual) = self.edit.text_for_range_utf16(&range_utf16);
         actual_range.replace(actual);
         if self.masked {

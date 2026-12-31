@@ -1,20 +1,38 @@
-//! `Edit variables…` against a real core (AC-PAL-29, AC-CONFIG-24).
+//! The environment variables of the settings page against a real core (AC-PAL-29, AC-CONFIG-24, AC-CONFIG-27).
 
+use zookeepr_app::vm::settings::sheet::Kind;
 use zookeepr_app::vm::tree::RowKey;
 
 use crate::conn::{App, Home};
 use crate::harness::{config::MemConfig, report::untimed};
-use crate::narrow::resize_to;
 use crate::root_wiring::through_root::config;
 
-/// Chooses the row `id` of the open palette.
-fn choose(app: &mut App, id: &str) {
-    app.driver.click(&format!("palette.row:{id}"));
+fn open(app: &mut App) {
+    app.driver
+        .keys("ctrl-shift-p")
+        .type_text("environment variables")
+        .keys("enter");
+    assert!(app.driver.layout().has_id("variables.list"));
 }
 
-fn open(app: &mut App) {
-    app.driver.keys("ctrl-shift-p").type_text("variables").keys("enter");
-    assert!(app.driver.layout().has_id("palette.query.input"));
+/// The place the open page shows, and the chosen name.
+fn shown(app: &mut App) -> (String, Option<String>) {
+    app.driver.layout();
+    app.read(|root, cx| {
+        let view = root.settings().expect("the page").read(cx);
+        let place = view.page().cell("settings.control:variables").expect("the place");
+        let name = view
+            .sheet(Kind::Variables)
+            .fields()
+            .map(|fields| fields.name.to_owned());
+        (place.label.clone(), name)
+    })
+}
+
+/// Adds `name` with `value` for the place shown.
+fn add(app: &mut App, name: &str, value: &str) {
+    app.driver.click("variables.add");
+    app.driver.type_text(name).keys("enter").type_text(value).keys("enter");
 }
 
 #[test]
@@ -24,45 +42,35 @@ fn ac_pal_29_a_variable_is_set_for_a_project_and_new_terminals_have_it() {
     let mut app = App::open_with_config(&home, Some(config(&file, Vec::new())));
     untimed(|| app.connected(&mut home));
     app.in_project();
-    let shown = |app: &mut App, text: &str| app.driver.text_dump().has(text);
-
-    // What is in force, and whose it is; a secret is not shown.
     open(&mut app);
-    assert!(shown(&mut app, "GREETING") && shown(&mut app, "hello") && shown(&mut app, "all terminals"));
-    assert!(shown(&mut app, "MY_TOKEN") && shown(&mut app, "hidden") && !shown(&mut app, "hunter2"));
-
-    // In the narrowest window the note on where values are kept still says all of it, above the rows.
-    let wide = app.driver.layout().window_rect();
-    resize_to(&mut app.driver, (460.0, 360.0));
-    let layout = app.driver.layout();
-    layout.assert_inside("palette.note", "window");
-    let (note, row) = (
-        layout.bounds_of("palette.note"),
-        layout.bounds_of("palette.row:var:everywhere:GREETING"),
-    );
-    assert!(note.y + note.h <= row.y + layout.layout_tolerance(), "{note:?} {row:?}");
-    resize_to(&mut app.driver, (wide.w, wide.h));
-
-    // One that is zookeepr's own is refused where it is typed.
-    choose(&mut app, "varadd:project:");
-    app.driver.type_text("TERM=x").keys("enter");
+    assert!(shown(&mut app).0.starts_with("Worktree "), "the current one");
     let dump = app.driver.text_dump();
-    assert!(dump.has("TERM is set by zookeepr itself."), "{:?}", dump.strings());
-    app.driver.keys("ctrl-a").type_text("GREETING=goodbye").keys("enter");
-    assert!(!app.driver.layout().has_id("palette.query.input"));
+    assert!(dump.has("GREETING") && dump.has("hello") && dump.has("all terminals"));
+    assert!(dump.has("MY_TOKEN") && dump.has("hidden") && !dump.has("hunter2"));
+
+    app.driver
+        .click("settings.control:variables")
+        .click("settings.option:1");
+    assert!(shown(&mut app).0.starts_with("Project "));
+    // Its own takes the place of the one of all terminals.
+    add(&mut app, "GREETING", "goodbye");
+    assert!(!app.driver.text_dump().has("hello"));
     let text = file.text();
     assert!(
         text.starts_with("# mine\n[variables]\nGREETING = \"hello\"") && text.contains("[project_variables."),
         "{text}"
     );
+    app.driver.keys("escape");
     let (greeting, token) = (has("GREETING"), has("MY_TOKEN"));
     app.new_tab_and_run(&format!("echo \"[{greeting} {token}]\""), "[goodbye hunter2]");
 
     open(&mut app);
-    assert!(shown(&mut app, "all terminals, overridden"));
-    choose(&mut app, "var:project:GREETING");
-    choose(&mut app, "varremove:project:GREETING");
+    app.driver
+        .click("settings.control:variables")
+        .click("settings.option:1");
+    app.driver.click("variables.row:GREETING").click("variables.act");
     assert!(!file.text().contains("goodbye"));
+    app.driver.keys("escape");
     app.new_tab_and_run(&format!("echo \"[{greeting}]\""), "[hello]");
 }
 
@@ -94,18 +102,8 @@ fn has(name: &str) -> String {
     }
 }
 
-/// The palette's placeholder and its marked row.
-fn listed(app: &mut App) -> (String, String) {
-    app.driver.layout();
-    app.read(|root, cx| {
-        let palette = root.palette().expect("the list").read(cx).palette();
-        let marked = palette.selected().expect("a row").title.to_string();
-        (palette.mode().placeholder().into_owned(), marked)
-    })
-}
-
 /// AC-PAL-29, AC-TREE-12: the menu of a project and of a worktree that are not current leads to their own variables. Nothing
-/// else comes to the front, and he is back in the same list after each change.
+/// else comes to the front.
 #[test]
 fn ac_pal_29_the_menu_of_a_row_leads_to_its_variables() {
     let file = MemConfig::new("[variables]\nGREETING = \"hello\"\n");
@@ -155,58 +153,33 @@ fn ac_pal_29_the_menu_of_a_row_leads_to_its_variables() {
     }
 
     app.driver.right_click(&row(&project));
-    assert_eq!(crate::menus::titles(&mut app.driver)[..2], ["Edit…", "Variables…"]);
+    assert_eq!(
+        crate::menus::titles(&mut app.driver)[..2],
+        ["Edit…", "Environment variables…"]
+    );
     crate::menus::choose(&mut app.driver, "variables.open");
-    let of_shop = || {
-        (
-            "Variables of project shop".to_owned(),
-            "Add for project shop…".to_owned(),
-        )
-    };
-    assert_eq!(listed(&mut app), of_shop());
-    assert!(!app.driver.layout().has_id("palette.row:varadd:worktree:"));
+    assert_eq!(
+        shown(&mut app),
+        ("Project shop".to_owned(), Some("GREETING".to_owned()))
+    );
+    assert_eq!(app.driver.layout().focus(), Some("variables.list"));
     assert_eq!(still(&mut app).as_ref(), Some(&current));
-    app.driver.keys("enter").type_text("GREETING=shop").keys("enter");
-    assert_eq!(listed(&mut app), of_shop(), "back in the list");
-    assert!(app.driver.layout().has_id("palette.row:var:project:GREETING"));
+    add(&mut app, "GREETING", "shop");
     app.driver.keys("escape");
 
     // The worktree's by the keyboard, over the project's. The tree has the keys again afterwards.
     app.driver.keys("ctrl-shift-e end");
     assert_eq!(crate::pal::cursor(&mut app.driver), Some(login.clone()));
-    app.driver.keys("shift-f10");
-    assert_eq!(crate::menus::titles(&mut app.driver)[..2], ["Edit…", "Variables…"]);
-    app.driver.keys("down enter");
-    let of_login = || {
-        (
-            "Variables of worktree login".to_owned(),
-            "Add for worktree login…".to_owned(),
-        )
-    };
-    assert_eq!(listed(&mut app), of_login());
-    app.driver.keys("enter").type_text("GREETING=login").keys("enter");
-    app.driver.type_text("add for wor");
-    app.driver.keys("enter").type_text("EXTRA=1").keys("enter");
-    assert_eq!(listed(&mut app), of_login());
-    choose(&mut app, "var:worktree:EXTRA");
-    choose(&mut app, "varset:worktree:EXTRA");
-    app.driver.keys("ctrl-a").type_text("EXTRA=2").keys("enter");
-    assert_eq!(listed(&mut app), of_login());
-    assert!(file.text().contains("EXTRA = \"2\""), "{}", file.text());
-    choose(&mut app, "var:worktree:EXTRA");
-    assert_eq!(listed(&mut app).0, of_login().0);
-    choose(&mut app, "varremove:worktree:EXTRA");
-    assert_eq!(listed(&mut app), of_login());
-    assert!(!file.text().contains("EXTRA"));
+    app.driver.keys("shift-f10 down enter");
+    assert_eq!(shown(&mut app).0, "Worktree shop › login");
+    assert!(app.driver.text_dump().has("project shop"));
+    add(&mut app, "GREETING", "login");
+    // Over the open page the menu of another one leads there.
+    app.driver.right_click(&row(&project));
+    crate::menus::choose(&mut app.driver, "variables.open");
+    assert_eq!(shown(&mut app).0, "Project shop");
     app.driver.keys("escape");
-    assert!(crate::pal::tree_focused(&mut app.driver));
     assert_eq!(still(&mut app).as_ref(), Some(&current), "nothing came to the front");
-
-    // The palette's own is about the current worktree, and closes after a change.
-    open(&mut app);
-    assert_eq!(listed(&mut app).0, "Variables of new terminals and agents");
-    assert!(!app.driver.text_dump().has("project shop"));
-    app.driver.keys("escape");
 
     let greeting = has("GREETING");
     app.new_tab_and_run(&format!("echo \"[{greeting}]\""), "[hello]");

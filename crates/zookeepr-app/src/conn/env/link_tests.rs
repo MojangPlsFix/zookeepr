@@ -357,7 +357,7 @@ fn a_core_stopped_from_elsewhere_stays_stopped() {
 fn a_tab_that_another_app_took_says_so_until_it_is_taken_back() {
     use zookeepr_proto::frame::CloseReason;
     let attach = |c: &mut EnvConn, rx: &mpsc::Receiver<Vec<u8>>, link, id: &str, stream: u32| {
-        c.show(Some(id), (80, 24));
+        c.show(Some(id), (80, 24), |_| false);
         let ok = Reply::Ok(json!({ "stream": stream }));
         let id = last_request(rx).id;
         c.on_item(link, Item::Msg(DaemonMsg::Response(Response { id, reply: ok })), 2);

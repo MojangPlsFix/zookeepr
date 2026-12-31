@@ -110,7 +110,7 @@ fn this_app_works_on_the_released_core() {
     };
     assert_eq!(app.conn.plan_clone(&question).is_err(), older);
 
-    app.conn.show(Some(&t), (80, 24));
+    app.conn.show(Some(&t), (80, 24), |_| false);
     app.until("the attach", |app| app.conn.stream_of(&t).is_some());
     let stream = app.conn.stream_of(&t).unwrap();
     let screen = |inst: &Instance| cli(inst, &previous, &["terminal", "read", &t]);

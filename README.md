@@ -324,7 +324,7 @@ The left side is the action id; the right side is a chord such as `Ctrl+Shift+K`
 
 ### Your own programs in the `+` menu
 
-`[[programs]]` entries in `config.toml` add programs to the menu of `+` (`Ctrl+Shift+T`) and to the palette, below the built-in ones, for example lazygit or an agent zookeepr does not know:
+The settings under Programs, or `[[programs]]` entries in `config.toml`, add programs to the menu of `+` (`Ctrl+Shift+T`) and to the palette, below the built-in ones, for example lazygit or an agent zookeepr does not know:
 
 ```toml
 [[programs]]
@@ -335,6 +335,8 @@ command = "lazygit"
 name = "Dev server"
 command = ["npm", "run", "dev"]
 ```
+
+An agent can do it too when you ask for it (`zookeepr program add lazygit -- lazygit`); zookeepr shows you what it changed.
 
 For a shortcut, search for the program's name in the settings under Keyboard shortcuts, or put `"program.lazygit" = "Ctrl+Shift+6"` into the `[keys]` table that the file already has.
 

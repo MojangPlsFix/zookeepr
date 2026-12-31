@@ -2,9 +2,11 @@
 //! search are in `settings/shown.rs`.
 
 mod hover;
+mod programs;
 mod servers;
 mod shown;
 mod sounds;
+mod variables;
 mod version;
 
 use zookeepr_app::ui::root::RootView;
@@ -500,7 +502,9 @@ fn ac_config_13_the_controls_have_roles_and_names(cx: &mut gpui::TestAppContext)
     use zookeepr_app::vm::about::{About, Own, windows};
     use zookeepr_app::vm::update::{Action, Line};
     use zookeepr_app::vm::{config::Config, keymap::Keymap, settings};
+    use zookeepr_proto::variables::{Secret, Variables};
 
+    let spot = zookeepr_app::vm::variables::Spot::default();
     let titles: Vec<_> = actions::ACTIONS.iter().map(|a| (a.id, a.title)).collect();
     let page = settings::Page::build(&settings::Input {
         config: &Config::default(),
@@ -522,6 +526,15 @@ fn ac_config_13_the_controls_have_roles_and_names(cx: &mut gpui::TestAppContext)
         editor: None,
         os: zookeepr_app::vm::rail::NativeOs::Windows,
         own_notices: true,
+        places: std::slice::from_ref(&spot),
+        place: "",
+        variables: spot.data(
+            &Variables {
+                everywhere: [("MY_TOKEN".to_owned(), Secret::new("hunter2"))].into(),
+                ..Variables::default()
+            },
+            false,
+        ),
         about: &About {
             own: Own {
                 version: "0.1.0-alpha.6".into(),
@@ -532,7 +545,7 @@ fn ac_config_13_the_controls_have_roles_and_names(cx: &mut gpui::TestAppContext)
             cores: Vec::new(),
         },
     });
-    let named: [(&str, &[(&str, &str)]); 9] = [
+    let named: [(&str, &[(&str, &str)]); 11] = [
         (
             "General",
             &[
@@ -553,6 +566,24 @@ fn ac_config_13_the_controls_have_roles_and_names(cx: &mut gpui::TestAppContext)
             ],
         ),
         ("Terminal", &[("Font size: 13 px", "Button")]),
+        (
+            "Environment variables",
+            &[
+                ("Environment variables for All terminals", "ComboBox"),
+                ("Find a variable", "TextInput"),
+                ("Environment variables", "ListBox"),
+                ("Paste .env", "Button"),
+                ("Add", "Button"),
+            ],
+        ),
+        (
+            "Programs",
+            &[
+                ("Find a program", "TextInput"),
+                ("Programs", "ListBox"),
+                ("Add", "Button"),
+            ],
+        ),
         ("Environments", &[("Show Arch", "Switch")]),
         (
             "Files and changes",
@@ -580,7 +611,7 @@ fn ac_config_13_the_controls_have_roles_and_names(cx: &mut gpui::TestAppContext)
     );
     for (title, controls) in named {
         let page = page.clone();
-        let (_, cx) = cx.add_window_view(|_, cx| SettingsView::new(page, Some(title), cx));
+        let (_, cx) = cx.add_window_view(|_, cx| SettingsView::new(page, Some(title), Default::default(), cx));
         cx.simulate_accessibility_activation();
         cx.run_until_parked();
         let json = cx.update(|window, cx| {
@@ -588,7 +619,10 @@ fn ac_config_13_the_controls_have_roles_and_names(cx: &mut gpui::TestAppContext)
             window.draw(cx).clear(cx);
             window.debug_a11y_tree_json()
         });
-        let tree = A11yTree::parse(&json.expect("a tree")).expect("parses");
+        let json = json.expect("a tree");
+        assert!(!json.contains("hunter2"), "a secret is told");
+        assert_eq!(json.contains("\"hidden\""), title == "Environment variables");
+        let tree = A11yTree::parse(&json).expect("parses");
         let find = |name: &str, role: &str| {
             tree.nodes
                 .values()
@@ -604,7 +638,9 @@ fn ac_config_13_the_controls_have_roles_and_names(cx: &mut gpui::TestAppContext)
         for (name, role) in controls.iter().copied().chain(page) {
             assert!(find(name, role), "{title}: {role} {name}");
         }
-        let options: Vec<_> = tree.walk().into_iter().filter(|n| n.role == "ListBoxOption").collect();
+        let options = tree.walk().into_iter().filter(|n| n.role == "ListBoxOption");
+        // The page's own list of variables has one too, chosen as it is the first.
+        let options: Vec<_> = options.filter(|n| n.label.as_deref() != Some("MY_TOKEN")).collect();
         assert!(
             options
                 .iter()

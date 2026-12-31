@@ -18,6 +18,8 @@ use super::tabs::short_name;
 
 /// The most characters of a terminal's title and of a server's name in a notice.
 const TITLE_MAX: usize = 40;
+/// The most characters of a command in a notice; behind them it says how many are left out.
+const COMMAND_MAX: usize = 200;
 /// After a sign-in was refused, an agent's next attempt before this many ms gets the same answer without one: servers lock
 /// out an address that keeps failing.
 const REFUSED_FOR_MS: u64 = 30_000;
@@ -293,6 +295,41 @@ fn quoted(raw: &str) -> String {
     short_name(&raw, TITLE_MAX)
 }
 
+/// `copy.agent_programs`: the user reads what an agent did to his own programs, with the command.
+pub fn program_added(who: &str, name: &str, command: &str) -> String {
+    format!(
+        "{who} added the program “{}”. It runs “{}”.",
+        quoted(name),
+        line(command)
+    )
+}
+
+pub fn program_removed(who: &str, name: &str, command: &str) -> String {
+    format!(
+        "{who} removed the program “{}”. It ran “{}”.",
+        quoted(name),
+        line(command)
+    )
+}
+
+pub fn program_renamed(who: &str, old: &str, new: &str) -> String {
+    format!("{who} renamed the program “{}” to “{}”.", quoted(old), quoted(new))
+}
+
+pub fn program_changed(who: &str, name: &str, (old, new): (&str, &str)) -> String {
+    let (name, old, new) = (quoted(name), line(old), line(new));
+    format!("{who} changed the program “{name}” from “{old}” to “{new}”.")
+}
+
+/// `command`, which an agent may have chosen, on one line inside the quotes of a sentence.
+fn line(command: &str) -> String {
+    let command = &command.replace(['“', '”', '„', '‟'], "\"");
+    match command.chars().count().saturating_sub(COMMAND_MAX) {
+        0 => short_name(command, COMMAND_MAX),
+        more => format!("{} ({more} more characters)", short_name(command, COMMAND_MAX)),
+    }
+}
+
 /// `copy.agent_who`: the terminal called `title` that asked, or a command that ran in none.
 pub fn who(title: Option<&str>) -> String {
     let title = title.map(quoted);
@@ -305,7 +342,7 @@ pub fn who(title: Option<&str>) -> String {
 /// There is no program `name` among the user's `names`.
 pub fn no_program(name: &str, names: &[&str]) -> ErrorBody {
     let hint = if names.is_empty() {
-        "there are none: the user adds them as [[programs]] in config.toml, or run the command after --".to_owned()
+        "there are none: zookeepr program add NAME -- COMMAND adds one when the user asks for it".to_owned()
     } else {
         format!("there are: {}", names.join(", "))
     };

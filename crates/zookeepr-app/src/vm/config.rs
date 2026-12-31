@@ -3,7 +3,7 @@
 //! problems ([`Notice`]).
 //!
 //! The file is the user's. It is written from [`TEMPLATE`] when it does not exist, and after that one key at a time, for
-//! the settings page ([`ConfigLoader::change`], [`change()`]).
+//! the settings page ([`ConfigLoader::change`], [`change()`], [`change_program()`]).
 
 use std::collections::BTreeMap;
 
@@ -33,7 +33,7 @@ pub mod servers;
 pub mod variables;
 
 pub use check::{Checked, Problem, Unparsable, check, keys_path};
-pub use edit::{Edit, EditError, Key, change};
+pub use edit::{Edit, EditError, Key, ProgramEdit, change, change_program};
 pub use load::{
     ChangeError, ConfigFs, ConfigLoader, ConfigPaths, FileStamp, Reload, Stamp, StdFs, Trigger, should_reload,
     watched_dirs,

@@ -7,6 +7,9 @@ use crate::vm::rail::NativeOs;
 use crate::vm::server_dialog::ADD_TITLE;
 use crate::vm::sounds::{self, Moment};
 use crate::vm::update;
+use crate::vm::variables;
+
+use super::sheet::PROGRAMS;
 
 /// The action that opens `config.toml`.
 pub const CONFIG_OPEN: &str = "config.open";
@@ -142,7 +145,7 @@ pub struct Section {
 pub const SHORTCUTS: &str = "Keyboard shortcuts";
 pub const SHORTCUTS_ABOUT: &str = "Choose a shortcut, then press the new keys. Escape cancels.";
 
-pub const SECTIONS: [Section; 8] = [
+pub const SECTIONS: [Section; 10] = [
     Section {
         title: "General",
         items: &[
@@ -265,14 +268,17 @@ pub const SECTIONS: [Section; 8] = [
                 "Shell integration",
                 "Lets a shell report its folder and its prompts.",
             ),
-            Item::Action(Action {
-                id: crate::vm::variables::OPEN,
-                title: "Variables",
-                about: "Environment variables for new terminals and agents, for all, a project or a worktree. Kept as plain text.",
-                button: "Edit",
-                name: "Edit variables",
-            }),
         ],
+    },
+    // Its list is no row of keys (`vm/settings/sheet.rs`).
+    Section {
+        title: variables::TITLE,
+        items: &[],
+    },
+    // Nor is that of `[[programs]]`.
+    Section {
+        title: PROGRAMS.title,
+        items: &[],
     },
     Section {
         title: "Environments",

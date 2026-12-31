@@ -25,6 +25,8 @@ use zookeepr_proto::workspace::{
 use super::config::{self, ConfigCmd};
 use super::env::{self, EnvCmd};
 use super::files::{self, ChangesCmd, FilesCmd, Hunks, Show};
+use super::program::{self, ProgramCmd};
+use super::terminal::SendArgs;
 use crate::agent::harness;
 use crate::core::info::VERSION;
 use crate::ipc::client::{CoreCmd, Then};
@@ -82,6 +84,9 @@ pub enum Noun {
     /// The app's settings: the keys of config.toml. Some are the user's alone to change.
     #[command(subcommand)]
     Config(ConfigCmd),
+    /// The user's own programs in the app's `+` menu. None is started here.
+    #[command(subcommand)]
+    Program(ProgramCmd),
     /// zookeepr's own updates; installing one is the user's click in the app.
     #[command(subcommand)]
     Update(UpdateCmd),
@@ -280,18 +285,6 @@ pub struct Scope {
     pub project: Option<String>,
     #[arg(long)]
     pub worktree: Option<String>,
-}
-
-#[derive(Debug, Args)]
-pub struct SendArgs {
-    pub terminal: String,
-    pub text: String,
-    /// Do not press Enter after the text.
-    #[arg(long)]
-    pub no_enter: bool,
-    /// Send at once: even to an agent that waits for the user, or while the user has an unfinished line there.
-    #[arg(long)]
-    pub force: bool,
 }
 
 #[derive(Debug, Subcommand)]
@@ -624,6 +617,7 @@ pub fn plan(noun: Noun, cwd: &Path) -> Plan {
         Noun::Changes(cmd) => files::changes(cmd),
         Noun::Env(cmd) => env::plan(cmd, cwd),
         Noun::Config(cmd) => config::plan(cmd),
+        Noun::Program(cmd) => program::plan(cmd),
         Noun::Update(UpdateCmd::Check) => env::update_check(),
         Noun::Notify { text: body, title } => wire(
             "notify",
@@ -839,7 +833,7 @@ fn terminal(cmd: TerminalCmd, cwd: &Path) -> Plan {
             };
             match program {
                 Some(name) => Plan::Program {
-                    ask: env::program(name),
+                    ask: program::command_of(name),
                     new,
                 },
                 None => Plan::Wire(new),

@@ -13,6 +13,10 @@ use toml_edit::{Array, Document, InlineTable, Item, Table, Value as Node};
 use super::TEMPLATE;
 use super::check::{Unparsable, line_of};
 
+mod programs;
+
+pub use programs::{ProgramEdit, change_program};
+
 /// The section of the shortcuts.
 const KEYS: &str = "keys";
 
@@ -70,6 +74,35 @@ pub fn change(text: &str, key: Key<'_>, value: Option<&Value>) -> Result<String,
     })?
     .filter(|new| only_changed(text, new, key, value))
     .ok_or(EditError::ByHand)
+}
+
+/// `text` with each of `keys`, names of the table at `table`, set or no longer set, as [`change`] does it for one. None may be
+/// there twice.
+pub fn change_many(text: &str, table: &str, keys: &[(&str, Option<&Value>)]) -> Result<String, EditError> {
+    if let Some(rest) = text.strip_prefix('\u{feff}') {
+        return Ok(format!("\u{feff}{}", change_many(rest, table, keys)?));
+    }
+    let made = with_file(text, |file| file.set_many(table, keys))?;
+    if let Some(made) = made.filter(|new| only_these_changed(text, new, table, keys)) {
+        return Ok(made);
+    }
+    // Written in a form that is seldom: one after the other.
+    keys.iter().try_fold(text.to_owned(), |text, (name, value)| {
+        change(&text, Key { table, name }, *value)
+    })
+}
+
+/// [`only_changed`] for several names of one table.
+fn only_these_changed(old: &str, new: &str, table: &str, keys: &[(&str, Option<&Value>)]) -> bool {
+    let (Ok(mut old), Ok(mut new)) = (old.parse::<toml::Table>(), new.parse::<toml::Table>()) else {
+        return false;
+    };
+    let mut right = true;
+    for (name, value) in keys {
+        take(&mut old, parts(table), name);
+        right &= take(&mut new, parts(table), name).as_ref() == *value;
+    }
+    right && old.to_string() == new.to_string()
 }
 
 /// What `edit` makes of the parsed `text`.
@@ -212,19 +245,75 @@ impl<'t> File<'t> {
                 let items: Vec<Range<usize>> = table.iter().filter_map(|(_, v)| v.span()).collect();
                 self.add_item(table.span()?, &items, &format!(" {entry} "), &entry)
             }
+            Place::Absent => Some(self.new_section(key.table, &format!("{entry}{}", self.newline))),
+        }
+    }
+
+    /// With a section for the table at `path` at the end, which holds `lines`.
+    fn new_section(&self, path: &str, lines: &str) -> String {
+        let nl = self.newline;
+        let gap = match self.text {
+            "" => String::new(),
+            text if text.ends_with('\n') => nl.to_owned(),
+            _ => nl.repeat(2),
+        };
+        let header: Vec<String> = parts(path).map(|part| toml_edit::Key::new(part).to_string()).collect();
+        format!("{}{gap}[{}]{nl}{lines}", self.text, header.join("."))
+    }
+
+    /// All in one pass; `None` where the table is not written below a header of its own.
+    fn set_many(&self, path: &str, keys: &[(&str, Option<&Value>)]) -> Option<String> {
+        let nl = self.newline;
+        let line = |name: &str, value: &Value| format!("{} = {value}{nl}", toml_edit::Key::new(name));
+        let table = match self.place(path)? {
+            Place::Section(table) => table,
             Place::Absent => {
-                let nl = self.newline;
-                let gap = match self.text {
-                    "" => String::new(),
-                    text if text.ends_with('\n') => nl.to_owned(),
-                    _ => nl.repeat(2),
-                };
-                let header: Vec<String> = parts(key.table)
-                    .map(|part| toml_edit::Key::new(part).to_string())
-                    .collect();
-                Some(format!("{}{gap}[{}]{nl}{entry}{nl}", self.text, header.join(".")))
+                let lines = keys.iter().filter_map(|(name, value)| Some(line(name, (*value)?)));
+                let lines: String = lines.collect();
+                return Some(if lines.is_empty() {
+                    self.text.to_owned()
+                } else {
+                    self.new_section(path, &lines)
+                });
+            }
+            Place::Dotted(_) | Place::Inline(_) => return None,
+        };
+        let mut edits: Vec<(Range<usize>, String)> = Vec::new();
+        let mut added = String::new();
+        for (name, value) in keys {
+            match (table.get_key_value(name), value) {
+                (Some((_, old)), Some(value)) => edits.push((old.as_value()?.span()?, value.to_string())),
+                (Some((key, old)), None) => {
+                    let end = old.as_value()?.span()?.end;
+                    let line_end = self.line_end(end);
+                    let comment = self.text[end..line_end].find('#');
+                    let start = self.line_start(key.span()?.start);
+                    edits.push((start..comment.map_or(line_end, |at| end + at), String::new()));
+                }
+                (None, Some(value)) => added.push_str(&line(name, value)),
+                (None, None) => {}
             }
         }
+        if !added.is_empty() {
+            let at = match values_end(table) {
+                Some(end) => self.line_end(end),
+                None => self.comments_end(self.body(table)?.start),
+            };
+            if !self.text[..at].ends_with('\n') {
+                added.insert_str(0, nl);
+                added.truncate(added.len() - nl.len());
+            }
+            edits.push((at..at, added));
+        }
+        edits.sort_by_key(|(range, _)| (range.start, range.end));
+        let (mut made, mut done) = (String::with_capacity(self.text.len()), 0);
+        for (range, with) in &edits {
+            made.push_str(self.text.get(done..range.start)?);
+            made.push_str(with);
+            done = range.end;
+        }
+        made.push_str(&self.text[done..]);
+        Some(made)
     }
 
     fn reset(&self, key: Key<'_>) -> Option<String> {
@@ -503,6 +592,40 @@ fn collect_headers(table: &Table, out: &mut Vec<usize>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Many at once are what one after the other makes, wherever the table stands.
+    #[test]
+    fn many_keys_are_as_one_after_the_other() {
+        let value = |text: &str| Value::String(text.to_owned());
+        let (one, two, long) = (value("1"), value("x \"y\""), value("a\nb"));
+        let keys = [
+            ("A", Some(&one)),
+            ("NEW", Some(&two)),
+            ("C", None),
+            ("GONE", None),
+            ("LONG", Some(&long)),
+        ];
+        for text in [
+            "",
+            "x = 1",
+            "[variables]\n",
+            "[variables]\n# mine\n\n[app]\nx = 1\n",
+            "[variables]\nA = \"0\" # why\nB = \"2\"\nC = \"3\" # stays\n\n[app]\nx = 1\n",
+            "[variables]\r\nC = '''\r\nthree\r\n'''\r\nB = \"2\"",
+            "variables = { A = \"0\", C = \"3\" }\n",
+            "variables.A = \"0\"\nvariables.C = \"3\"\n",
+        ] {
+            let single = keys.iter().fold(text.to_owned(), |text, (name, value)| {
+                let table = "variables";
+                change(&text, Key { table, name }, *value).expect(name)
+            });
+            let many = change_many(text, "variables", &keys).expect(text);
+            assert_eq!(many, single, "{text}");
+        }
+        let place = "project_variables.wsl:Ubuntu:/a.b";
+        let made = change_many("", place, &keys[..1]).expect("made");
+        assert_eq!(made, "[project_variables.\"wsl:Ubuntu:/a.b\"]\nA = \"1\"\n");
+    }
 
     /// The last check before a write: neither another key nor another value slips through.
     #[test]

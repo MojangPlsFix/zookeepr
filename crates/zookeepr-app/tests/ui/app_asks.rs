@@ -29,9 +29,9 @@ const SERVER: &str = "[servers.build]\ndestination = \"dev@build\"\nname = \"Bui
 /// The environment behind this computer and the distro.
 const LAST: usize = 2;
 
-struct Agent {
-    app: App,
-    file: MemConfig,
+pub struct Agent {
+    pub app: App,
+    pub file: MemConfig,
     /// The connections made with `ssh` allowed to ask.
     asking: Rc<RefCell<Vec<String>>>,
     native: Home,
@@ -43,12 +43,12 @@ struct Agent {
 impl Agent {
     /// The app over `text` with this computer's core, a distro that is not running, and a core that is reached as the
     /// server `dev@build`; every other server says nothing.
-    fn start(text: &str) -> Agent {
+    pub fn start(text: &str) -> Agent {
         Agent::beside(text, EnvState::Stopped)
     }
 
     /// [`Agent::start`]; a distro that runs is reached at the second core too.
-    fn beside(text: &str, distro: EnvState) -> Agent {
+    pub fn beside(text: &str, distro: EnvState) -> Agent {
         let mut native = Home::new();
         let server = Home::beside(&native);
         let file = MemConfig::new(text);
@@ -119,14 +119,14 @@ impl Agent {
         (out.status.code().expect("a code"), said)
     }
 
-    fn ok(&mut self, line: &str) -> Value {
+    pub fn ok(&mut self, line: &str) -> Value {
         let (code, said) = self.run_while(line, |_| {});
         assert_eq!((code, &said["ok"]), (0, &json!(true)), "{line}: {said}");
         said["result"].clone()
     }
 
     /// The error's code, and its message with the hint.
-    fn refused(&mut self, line: &str) -> (String, String) {
+    pub fn refused(&mut self, line: &str) -> (String, String) {
         let answer = self.run_while(line, |_| {});
         Agent::error(line, answer)
     }
@@ -161,7 +161,7 @@ impl Agent {
         self.app.driver.cx.run_until_parked();
     }
 
-    fn notice(&mut self) -> Option<String> {
+    pub fn notice(&mut self) -> Option<String> {
         self.app.read(|r, _| r.notice().map(|notice| notice.text.clone()))
     }
 
@@ -607,6 +607,9 @@ fn a_server_learns_nothing_and_changes_nothing() {
         "env edit ssh:build --address dev@evil.example",
         "env remove ssh:build --force",
         "terminal new --program lazygit",
+        "program list",
+        "program add x -- x",
+        "program remove x",
         "update check",
         "config list",
         "config get terminal.font_size",

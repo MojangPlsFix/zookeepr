@@ -2,11 +2,25 @@
 //! agent verbs (D44, PLAN §Conventions), an id or `current`; and the guard of `core stop`, which would end that
 //! terminal with its core (DECISIONS, Agent decisions 2026-12-20: dogfooding). Pure.
 
+use clap::Args;
 use serde_json::Value;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::layout::SocketSource;
 
 use super::args::Call;
+
+/// What `terminal send` and `agent send` take.
+#[derive(Debug, Args)]
+pub struct SendArgs {
+    pub terminal: String,
+    pub text: String,
+    /// Do not press Enter after the text.
+    #[arg(long)]
+    pub no_enter: bool,
+    /// Send at once: even to an agent that waits for the user, or while the user has an unfinished line there.
+    #[arg(long)]
+    pub force: bool,
+}
 
 /// The selector naming the caller's own terminal.
 pub const CURRENT: &str = "current";

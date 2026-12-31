@@ -623,6 +623,7 @@ fn serve() -> i32 {
         files::CHANGES_COMPARED,
         zookeepr_proto::closed::TERMINAL_CLOSED,
         zookeepr_proto::since::WHEEL,
+        zookeepr_proto::app_ask::APP_PROGRAMS,
         terminal::TERMINAL_LINE_EMPTY,
         terminal::TERMINAL_CLEAR,
         terminal::TERMINAL_LOCATE,
