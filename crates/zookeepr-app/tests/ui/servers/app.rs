@@ -266,7 +266,7 @@ impl App {
     pub(crate) fn run(&mut self, action: &str) -> bool {
         let root = self.root.clone();
         let ran = self.d.cx.update_window(self.d.window, |_, window, cx| {
-            root.update(cx, |r, cx| r.run_action(action, window, cx))
+            root.update(cx, |r, cx| r.hand(cx).run_action(action, window, cx))
         });
         self.d.capture();
         ran.expect("the window")

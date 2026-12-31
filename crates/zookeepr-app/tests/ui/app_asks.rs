@@ -638,7 +638,7 @@ fn an_agent_changes_the_users_settings() {
     let mut agent = Agent::start(text);
     let (root, window) = (agent.app.root.clone(), agent.app.driver.window);
     let open = agent.app.driver.cx.update_window(window, |_, window, cx| {
-        root.update(cx, |r, cx| r.run_action("settings.open", window, cx))
+        root.update(cx, |r, cx| r.hand(cx).run_action("settings.open", window, cx))
     });
     open.expect("the window");
     let on_page = |agent: &mut Agent, key: &str| {

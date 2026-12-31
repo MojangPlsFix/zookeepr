@@ -160,7 +160,7 @@ fn ac_files_06_the_keys_and_the_others_take_the_page_for_a_tab() {
         let root = app.root.clone();
         let window = app.driver.window;
         let ran = app.driver.cx.update_window(window, |_, window, cx| {
-            root.update(cx, |root, cx| root.run_action(action, window, cx))
+            root.update(cx, |root, cx| root.hand(cx).run_action(action, window, cx))
         });
         assert!(ran.expect("a window"), "{action}");
         app.driver.cx.run_until_parked();

@@ -33,7 +33,7 @@ fn run_action(app: &mut App, id: &str) -> bool {
         .driver
         .cx
         .update_window(app.driver.window, |_, window, cx| {
-            root.update(cx, |root, cx| root.run_action(id, window, cx))
+            root.update(cx, |root, cx| root.hand(cx).run_action(id, window, cx))
         })
         .expect("run_action");
     app.driver.cx.run_until_parked();

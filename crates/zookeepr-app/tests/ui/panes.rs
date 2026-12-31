@@ -32,7 +32,7 @@ fn open(scenario: &str, size: (f32, f32), slides: bool) -> Driver {
 fn run(d: &mut Driver, action: &str) {
     let root = root_of(d);
     d.cx.update_window(d.window, |_, window, cx| {
-        root.update(cx, |r: &mut RootView, cx| r.run_action(action, window, cx))
+        root.update(cx, |r: &mut RootView, cx| r.hand(cx).run_action(action, window, cx))
     })
     .expect("window open");
 }

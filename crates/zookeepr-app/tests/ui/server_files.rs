@@ -239,7 +239,7 @@ fn escape_is_the_programs_unless_the_line_has_the_keys() {
     assert!(line(&mut app).is_some());
     let (root, window) = (app.root.clone(), app.driver.window);
     let tree = app.driver.cx.update_window(window, |_, window, cx| {
-        root.update(cx, |r, cx| r.run_action("sidebar.focus", window, cx))
+        root.update(cx, |r, cx| r.hand(cx).run_action("sidebar.focus", window, cx))
     });
     assert!(tree.expect("the window"));
     let on_button = |app: &mut App| app.driver.capture().focus() == Some("term.sending.action");

@@ -14,6 +14,8 @@ use crate::vm::trust::Asked;
 
 const DROPPED: &str = "This came to the front while you were typing. The keys you pressed since then were not used.";
 
+const ASKS_LATER: &str = "A question waits for you. It opens once you leave the field you write in.";
+
 /// Brings something to the front, or with `false` only leaves a sign where the user finds it.
 pub(super) type Come = Box<dyn FnOnce(&mut RootView, bool, &mut Window, &mut Context<RootView>)>;
 
@@ -27,10 +29,10 @@ pub(super) struct Front {
     since: Since<FocusHandle>,
     /// Likewise since he asked for anything: a question about it may open where he is still at that.
     since_any: Since<FocusHandle>,
-    /// What runs now is an answer, an event, a command or a timer, and nothing he did just now ([`RootView::by_itself`]).
-    by_itself: bool,
-    /// Ends that.
-    _over: Option<Task<()>>,
+    /// What runs now is his doing ([`RootView::by_hand`]). Else it is an answer, an event, a command or a timer.
+    by_hand: bool,
+    /// A question that came by itself waits until he leaves the field he writes in, and he was told.
+    asks_later: bool,
     /// What the last tab that was to come to the front did, for the command that asked.
     pub(super) came_as: Option<Asked>,
     /// He was told that his keys go nowhere.
@@ -69,7 +71,7 @@ impl ByItself for WeakEntity<RootView> {
         does: impl FnOnce(&mut RootView, &mut Context<RootView>) -> R,
     ) -> gpui::Result<R> {
         self.update(cx, |root, cx| {
-            root.by_itself(cx);
+            root.by_itself();
             does(root, cx)
         })
     }
@@ -80,7 +82,7 @@ impl ByItself for WeakEntity<RootView> {
         does: impl FnOnce(&mut RootView, &mut Window, &mut Context<RootView>) -> R,
     ) -> gpui::Result<R> {
         self.update_in(cx, |root, window, cx| {
-            root.by_itself(cx);
+            root.by_itself();
             does(root, window, cx)
         })
     }
@@ -93,33 +95,46 @@ impl Front {
 }
 
 impl RootView {
-    /// What runs from here on, with all the events it leads to, is an answer, an event, a command or a timer: it takes nothing
-    /// that is his ([`Self::has_his`]). Over once the root has done it, so that everything else is his doing: the keys, the
-    /// pointer, a screen reader.
-    pub(super) fn by_itself(&mut self, cx: &mut Context<Self>) {
-        self.front.by_itself = true;
-        self.front._over = Some(cx.spawn(async move |this, cx| {
-            // The root may be gone.
-            let _ = this.update(cx, |this, _| this.front.by_itself = false);
-        }));
+    /// What runs from here on is an answer, an event, a command or a timer: it takes nothing that is his
+    /// ([`Self::has_his`]). So is whatever says nothing; this only ends at once what he did in the same moment.
+    pub(super) fn by_itself(&mut self) {
+        self.front.by_hand = false;
     }
 
-    /// He does something, also before that is over.
-    pub(super) fn by_hand(&mut self) {
-        self.front.by_itself = false;
+    /// He does something: what runs from here on, with all the events it leads to, is his doing. Only what hears him says so:
+    /// the keys, the pointer, an input method, a screen reader (which presses), a click on a notification or in the tray, a
+    /// second start of the app, the way to its window.
+    pub(super) fn by_hand(&mut self, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.front.by_hand, true) {
+            return;
+        }
+        // Not before all of that is done, for a task never runs in the middle of it.
+        cx.spawn(async move |this, cx| {
+            // The root may be gone.
+            // his-hand: this ends it.
+            let _ = this.update(cx, |root, _| root.by_itself());
+        })
+        .detach();
+    }
+
+    /// What the harness calls next is his doing, though no key or press led there.
+    #[cfg(feature = "ui-test")]
+    pub fn hand(&mut self, cx: &mut Context<Self>) -> &mut Self {
+        self.by_hand(cx);
+        self
     }
 
     /// `does` is what he did a moment ago, which waited for an answer: an Enter in a step, `Quit`.
     pub(super) fn as_his<R>(&mut self, does: impl FnOnce(&mut Self) -> R) -> R {
-        let before = std::mem::replace(&mut self.front.by_itself, false);
+        let before = std::mem::replace(&mut self.front.by_hand, true);
         let done = does(self);
-        self.front.by_itself = before;
+        self.front.by_hand = before;
         done
     }
 
     /// Whether what runs now is his doing.
     pub(super) fn is_by_hand(&self) -> bool {
-        !self.front.by_itself
+        self.front.by_hand
     }
 
     /// The door to the front: whether what runs now may put something else there, or the keyboard elsewhere. What he does
@@ -131,6 +146,56 @@ impl RootView {
     /// Whether what runs now may ask him something, or open a step again.
     pub(super) fn may_ask(&self, window: &Window, cx: &gpui::App) -> bool {
         self.is_by_hand() || !self.is_since(&self.front.since_any, window, cx)
+    }
+
+    /// Whether a question that opens on its own may do so now, whatever led here: a step he closed is no yes to a question.
+    /// Not while he types, and then it is looked at again; nor while the keyboard is in a field he has written in since he
+    /// asked for something, and then a notice says so until he leaves the field.
+    pub(super) fn may_question(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
+        if self.is_writing(window, cx) {
+            if !std::mem::replace(&mut self.front.asks_later, true) {
+                self.notice = Some(Notice::new(NoticeKind::Info, ASKS_LATER.to_owned()));
+                cx.notify();
+            }
+            return false;
+        }
+        !self.is_typing(window, cx)
+    }
+
+    fn is_writing(&self, window: &Window, cx: &gpui::App) -> bool {
+        self.front.since_any.is_written(window.focused(cx).as_ref())
+    }
+
+    /// After every change of the root: a question that waited for him to leave his field opens.
+    pub(super) fn follow_later(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.front.asks_later || self.is_writing(window, cx) {
+            return;
+        }
+        self.front.asks_later = false;
+        self.notice.take_if(|notice| notice.text == ASKS_LATER);
+        cx.notify();
+        self.open_waiting(window, cx);
+    }
+
+    /// He connects a server: what its `ssh` asks is what he waits for, wherever he wrote before.
+    pub(super) fn note_connects(&mut self) {
+        self.front.since_any.waits();
+    }
+
+    /// He uses what has the keyboard. The settings he asked from are his again by that.
+    pub(super) fn note_used(&mut self, cx: &mut Context<Self>) {
+        if self.settings.is_some() && self.overlay_focus(cx).is_none() {
+            self.front.since.uses_settings();
+            self.front.since_any.uses_settings();
+        }
+        self.look_later(cx);
+    }
+
+    /// The keyboard may leave the field a question waits for.
+    pub(super) fn look_later(&self, cx: &mut Context<Self>) {
+        if self.front.asks_later {
+            cx.notify();
+        }
     }
 
     /// Whether the keyboard stays where it is: in something that is his, against what comes by itself.
@@ -235,7 +300,7 @@ impl RootView {
 
     /// An input method put text into the field or the terminal with the keyboard: no key came for it.
     pub(super) fn note_composed(&mut self, window: &Window, cx: &mut Context<Self>) {
-        self.by_hand();
+        self.by_hand(cx);
         self.note_wrote(window, cx);
         let active = self.active_tab().map(str::to_owned).zip(self.session.as_ref());
         let terminal = active.filter(|(id, s)| s.mirrors.is_focused(id, window, cx));
@@ -284,9 +349,10 @@ impl RootView {
         self.front.timer = Some(cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(wait).await;
             // The window may be gone: what waits comes with the next one.
-            let _ = this.update_in(cx, |this, window, cx| {
+            let _ = this.by_itself_in(cx, |this, window, cx| {
                 this.bring_waiting(window, cx);
                 this.open_waiting(window, cx);
+                cx.notify();
             });
         }));
     }
@@ -300,6 +366,7 @@ impl RootView {
     /// Likewise from outside the window: a click on a notification or in the tray, a second start of the app, the window
     /// he went to.
     pub(super) fn came(&mut self, cx: &mut Context<Self>) {
+        self.by_hand(cx);
         self.front.hands.came();
         self.hear(cx);
     }

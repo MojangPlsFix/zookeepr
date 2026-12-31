@@ -42,6 +42,7 @@ impl RootView {
         if self.keeps_keys(window, cx) {
             return;
         }
+        self.look_later(cx);
         if let Some(handle) = self.overlay_focus(cx) {
             window.focus(&handle, cx);
             return;
@@ -75,7 +76,8 @@ impl RootView {
 
     /// Before anything takes the key: whether he writes or does something ([`crate::vm::stray`]).
     pub(super) fn note_key(&mut self, event: &KeyDownEvent, window: &Window, cx: &mut Context<Self>) {
-        self.by_hand();
+        self.by_hand(cx);
+        self.note_used(cx);
         let stroke = &event.keystroke;
         let m = stroke.modifiers;
         let chord = crate::ui::actions::chord_from_keystroke(stroke);
@@ -125,7 +127,8 @@ impl RootView {
 
     /// Likewise for a press of the pointer: one on the page of the files goes on with what is there.
     pub(super) fn note_press(&mut self, event: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        self.by_hand();
+        self.by_hand(cx);
+        self.note_used(cx);
         // What a press asks a menu for, it says itself.
         crate::ui::menu::take(cx);
         if !(self.files_page_shown() && self.files.page.read(cx).covers(event.position)) {

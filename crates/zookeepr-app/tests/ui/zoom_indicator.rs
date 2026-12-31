@@ -29,7 +29,7 @@ fn run(driver: &mut Driver, action: &str) {
     let ran = driver
         .cx
         .update_window(driver.window, |_, window, cx| {
-            root.update(cx, |r, cx| r.run_action(action, window, cx))
+            root.update(cx, |r, cx| r.hand(cx).run_action(action, window, cx))
         })
         .expect("window open");
     assert!(ran, "{action} runs");

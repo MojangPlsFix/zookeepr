@@ -632,7 +632,11 @@ fn ac_modal_25_rename_is_never_inline() {
                 .collect();
             assert_eq!(before.len(), after.len(), "the tree's elements are unchanged");
             // The palette's Edit worktree… runs the same modal on the current worktree.
-            assert!(with_root(&mut app, |r, w, cx| r.run_action("worktree.rename", w, cx)));
+            assert!(with_root(&mut app, |r, w, cx| r.hand(cx).run_action(
+                "worktree.rename",
+                w,
+                cx
+            )));
             assert_eq!(
                 edit(&app).map(|e| e.title().to_owned()).as_deref(),
                 Some("Edit worktree")

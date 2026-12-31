@@ -637,6 +637,9 @@ impl ConnState {
 
     /// Whether nobody waits for the core at `now`: it is not tried by itself any more, or the window says that it does not run.
     pub fn given_up(&self, now: u64) -> bool {
+        if self.starting {
+            return false;
+        }
         match self.phase {
             Phase::NotDeployed | Phase::Refused { .. } => true,
             Phase::Disconnected { since } => now.saturating_sub(since) >= FALLBACK_MS || self.retry_at(now).is_none(),

@@ -74,7 +74,11 @@ fn ac_modal_01_04_edit_project_layout_and_focus() {
         || {
             let mut app = c3_app(Backend::NoGpu, "ac-modal-01");
             // Without the keyboard in the tree the action is about the current project, not about dotfiles, folded last.
-            assert!(with_root(&mut app, |r, w, cx| r.run_action("project.rename", w, cx)));
+            assert!(with_root(&mut app, |r, w, cx| r.hand(cx).run_action(
+                "project.rename",
+                w,
+                cx
+            )));
             assert_eq!(
                 edit(&app).map(|e| e.initial_name().to_owned()).as_deref(),
                 Some("zookeepr")
@@ -580,7 +584,9 @@ fn m2_u5_remove_group_sends_group_remove() {
                 [("group.remove", json!({"project": P_ZK, "group": "Experiments"}))]
             );
             // From the current worktree's group.
-            with_root(&mut app, |r, w, cx| r.open_worktree(crate::tree::W_REPLAY, w, cx));
+            with_root(&mut app, |r, w, cx| {
+                r.hand(cx).open_worktree(crate::tree::W_REPLAY, w, cx)
+            });
             assert!(with_root(&mut app, |r, _, cx| r.handles("group.remove", cx)));
         },
     );

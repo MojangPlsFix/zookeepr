@@ -493,7 +493,7 @@ impl RootView {
             .capture_key_down(cx.listener(Self::capture_key))
             .capture_key_up(cx.listener(Self::capture_key_up))
             .capture_any_mouse_down(cx.listener(Self::note_press))
-            .capture_any_mouse_up(cx.listener(|this, _, _, _| this.by_hand()))
+            .capture_any_mouse_up(cx.listener(|this, _, _, cx| this.by_hand(cx)))
             // Nor does a press on what has no focus of its own (a banner's button, an empty place) take the keys away.
             // On the settings page it ends the typing in a field.
             .on_any_mouse_down(cx.listener(|this, _, window, _| {

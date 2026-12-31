@@ -98,7 +98,8 @@ impl RootView {
             .or_else(|| terminals.first().map(|t| t.id.as_str().to_owned()));
         let changed = active != s.active;
         let left = s.active.is_some() && changed;
-        if moved && went {
+        // Who goes to another environment leaves them there; where the shown one is removed on the page itself, it stays.
+        if moved && went && same_env {
             self.leave_settings(window, cx);
         }
         // Behind the page of a file no tab was in front.
