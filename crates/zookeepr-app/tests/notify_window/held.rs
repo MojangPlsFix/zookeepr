@@ -17,6 +17,7 @@ use crate::screen::Screen;
 
 /// Key codes of the server's own keyboard.
 const ESCAPE: u8 = 9;
+const TAB: u8 = 23;
 const ENTER: u8 = 36;
 const CTRL: u8 = 37;
 const SHIFT: u8 = 50;
@@ -86,7 +87,9 @@ fn a_held_key_is_one_press_on_x11() {
         key(&screen, true, DELETE);
         repeats(DELETE);
         key(&screen, false, DELETE);
-        [ENTER, NINE, ENTER].iter().for_each(|code| press(&screen, &[*code]));
+        // The window of the next variable, and in it from the name to the value.
+        let edits = [ENTER, TAB, NINE, ENTER];
+        edits.iter().for_each(|code| press(&screen, &[*code]));
         (0..40)
             .any(|_| {
                 std::thread::sleep(Duration::from_millis(50));
