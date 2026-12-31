@@ -113,6 +113,8 @@ pub struct PaletteItem {
     pub end: Option<Cow<'static, str>>,
     /// Whether `end` has the counters of a branch, which are coloured ([`crate::vm::ahead`]).
     pub counted: bool,
+    /// Of rows of which one is in force: whether it is this one, which has a check at its end.
+    pub checked: Option<bool>,
     /// Listed for every query, before the ranked rows of its group and without a highlight (the Create rows).
     pub fixed: bool,
     /// Matched but not drawn (a session's harness names).
@@ -136,6 +138,7 @@ impl PaletteItem {
             second: None,
             end: None,
             counted: false,
+            checked: None,
             fixed: false,
             keywords: None,
             typed_only: false,

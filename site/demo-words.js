@@ -100,7 +100,9 @@ Demo.words = {
     "Unfold",
     "Stage",
     "Unstage",
-    "Give to agent…"
+    "Give to agent…",
+    "Show as list",
+    "Show as tree"
   ],
   "modal_edit_worktree": "Edit worktree",
   "modal_edit_tab": "Edit tab",

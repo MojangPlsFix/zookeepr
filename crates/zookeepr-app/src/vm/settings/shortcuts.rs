@@ -100,6 +100,8 @@ pub const GROUPS: [(&str, &[&str]); 9] = [
             "change.prev",
             "changes.base",
             "changes.split",
+            "changes.as_list",
+            "changes.as_tree",
             "changes.spacing",
             "file.show",
             "file.code",

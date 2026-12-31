@@ -4312,3 +4312,13 @@ machine), and trusted the folder by the Enter of a message that went into that f
 - **The command comes behind `--`, word for word**, as for `terminal new`. No shell reads it.
 - **Variables stay without a command** (user, 2026-12-31).
 - **An older core** does not know the questions and would answer `bad_request`: it lists `app.programs`, and the command asks no core without it (`zookeepr_proto::since::ASKS`).
+
+## Changes as a tree or as a list (user, 2026-12-31)
+
+- **[user]** "I thought the changes are in a tree, but they are not really no? Look how vscode displays it. Either a list of files or a tree with branches like a file system." Until now each folder stood by its whole path in one flat row.
+- **The tree is what one sees first**, the list a choice (approved by picture). Folders that hold nothing but one folder share its row, as VS Code's compact folders. A folder folded once stays folded when its row splits or joins because files came or went.
+- **Both have one order**, that of the tree: folders first, then files, by name as the core sorts `Files`. So the page of changes and the keys through it follow the side in either, and switching moves nothing on the page.
+- **The list shows the last two folders of a file**, more where another file of that name would read the same, and fewer where the row is too narrow; the whole path is in the tooltip.
+- **The choice is the user's look, not a setting**: `⋯` at the right of `Against main`, or the palette; kept in `ui.json` for all worktrees. `⋯` keeps its place: a long name of a branch is cut before it.
+- **(agent)** A folder row has the menu of a folder now, with `Stage` or `Unstage` for all of its files in that group. Files under the row of the line endings have their folder behind them in the tree too: no folder row is above them.
+- **(review)** The bar over the changes gives up the number of files first, then the lines, never a button. The second press of a double click on `+` or `−` does nothing, however slow: it took back what the first did.

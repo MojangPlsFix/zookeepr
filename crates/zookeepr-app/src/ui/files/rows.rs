@@ -18,8 +18,9 @@ use crate::icons::Icon;
 use crate::ui::button;
 use crate::ui::fonts::{mono_font, tabular_font, ui_font};
 use crate::ui::icons::icon;
+use crate::ui::menu;
 use crate::ui::root::UiZoom;
-use crate::ui::tabs::{keep_focus, said_tooltip};
+use crate::ui::tabs::{keep_focus, said_tooltip, text_width};
 use crate::ui::test_ids::{ui_focus_id, ui_id};
 use crate::ui::theme::{self, Color, Hairlines as _, RowState};
 use crate::vm::a11y::{Name, activates};
@@ -92,6 +93,18 @@ pub fn counts(lines: LineCount, zoom: ZoomStep) -> Option<Div> {
             .children(added)
             .children(removed)
     })
+}
+
+/// How wide [`counts`] are.
+pub fn counts_width(lines: LineCount, zoom: ZoomStep, window: &Window) -> f32 {
+    let side = |n: u32| match n {
+        0 => None,
+        _ => Some(text_width(window, &format!("+{n}"), zoom.scaled(look::SMALL_TEXT))),
+    };
+    match (side(lines.added), side(lines.removed)) {
+        (Some(added), Some(removed)) => added + look::LEAD_GAP + removed,
+        (added, removed) => added.or(removed).unwrap_or(0.0),
+    }
 }
 
 /// `text` with the counters of a branch in it coloured: what it is ahead of the other as added lines are, what it is behind
@@ -296,4 +309,19 @@ pub fn tool(
         })
         .tooltip(tips);
     ui_focus_id(button, id, focused).into_any_element()
+}
+
+/// The button `id`, which opens a menu under itself.
+pub fn with_menu(id: &'static str, button: AnyElement, cx: &App) -> Div {
+    div()
+        .relative()
+        .flex_none()
+        .rounded(px(theme::RADIUS_MAX))
+        .bg(if menu::held(id, cx) {
+            theme::FILL_HOVER
+        } else {
+            theme::BG
+        })
+        .child(button)
+        .children(menu::stand(id, cx))
 }

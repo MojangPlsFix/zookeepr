@@ -19,6 +19,9 @@ pub struct FilesState {
     pub side: Side,
     /// A change shows its old lines beside the new ones where there is room.
     pub split: bool,
+    /// The changed files stand in the sidebar as a list, and not as a tree under their folders.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub as_list: bool,
     /// The kinds of files that are shown as their code, and not as what it is for.
     pub code: Vec<shown::Kind>,
     /// Per environment id and worktree id: the open folders.
@@ -72,6 +75,7 @@ impl Default for FilesState {
             visible: false,
             side: Side::default(),
             split: false,
+            as_list: false,
             code: Vec::new(),
             open: BTreeMap::new(),
             recent: BTreeMap::new(),

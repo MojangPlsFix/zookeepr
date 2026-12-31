@@ -139,6 +139,8 @@ const AFTER: &[ActionDef] = &[
     def("change.prev", "Previous change", Ctx::Global),
     def("changes.base", "Compare changes with…", Ctx::Palette),
     def("changes.split", "Show changes side by side", Ctx::Global),
+    def("changes.as_list", "Show changes as list", Ctx::Palette),
+    def("changes.as_tree", "Show changes as tree", Ctx::Palette),
     def("changes.spacing", "Hide spacing changes", Ctx::Global),
     def("file.show", "Open file", Ctx::List),
     def("file.code", "Show code or rendered", Ctx::Global),
@@ -288,7 +290,7 @@ pub fn listed_items(ids: &[&str], keymap: &Keymap, handles: &dyn Fn(&str) -> boo
 
 /// What a title says of the thing it is about, by its action, and what stands for that in the thing's own menu, where one
 /// sees it.
-const SHORT: [(&str, &str, &str); 29] = [
+const SHORT: [(&str, &str, &str); 31] = [
     ("variables.open", "Edit environment variables", "Environment variables"),
     ("tab.copy_path", " of tab", ""),
     ("tab.to_worktree", " tab", ""),
@@ -318,6 +320,8 @@ const SHORT: [(&str, &str, &str); 29] = [
     ("file.reveal", " file", ""),
     ("worktree.reveal", " folder", ""),
     ("changes.base", " changes", ""),
+    ("changes.as_list", " changes", ""),
+    ("changes.as_tree", " changes", ""),
 ];
 
 /// The rows of a menu in fewer words than the palette has, where nothing says what is meant.

@@ -30,6 +30,8 @@ const SETTLED: Duration = Duration::from_millis(150);
 pub(in crate::ui::files) struct Drawn {
     /// The kinds of files he looks at as code, in every worktree.
     pub(super) as_code: Vec<Kind>,
+    /// The changed files stand as a list, in every worktree.
+    pub(super) as_list: bool,
     pictures: Pictures,
     /// The page they are of.
     of: Option<(Place, Page)>,
@@ -57,6 +59,12 @@ impl Hub {
     pub fn set_as_code(&mut self, kinds: &[Kind]) {
         self.drawn.as_code = kinds.to_vec();
         self.files.set_as_code(kinds);
+    }
+
+    /// The changed files of every worktree as a list, or as a tree.
+    pub fn set_as_list(&mut self, as_list: bool) {
+        self.drawn.as_list = as_list;
+        self.files.list.set_as_list(as_list);
     }
 
     /// Turns the file on the page between its code and what that is for: the kinds that are code now.

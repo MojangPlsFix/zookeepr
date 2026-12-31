@@ -160,7 +160,7 @@ Demo.view = (M) => {
         named("prev", press("ic", "Previous change", () => A.step(-1), icon("chevron-up"))), named("next", press("ic", "Next change", () => A.step(1), icon("chevron-down"))),
         h(".ic.off.far", icon("whitespace")), h(".ic.off.far", icon("split-view")), h(".ic.off.far", icon("more"))),
       findLine(),
-      h(".code", { key: `c-${wt.id}`, keep: `c-${wt.id}` }, wt.files.length ? [...wt.files].sort((a, b) => b.staged - a.staged).map((f) => fileOf(wt, f)) : h(".none", "No changes.")),
+      h(".code", { key: `c-${wt.id}`, keep: `c-${wt.id}` }, wt.files.length ? inOrder(wt.files).map((f) => fileOf(wt, f)) : h(".none", "No changes.")),
     ];
   };
   const notice = () =>
@@ -174,9 +174,15 @@ Demo.view = (M) => {
     return t ? h(".term", { key: t.id, keep: t.id, end: 1, tabindex: 0, role: "region", "aria-label": `Terminal ${M.title(t)}` }, terminal(t)) : h(".none", { key: "none" }, "No tab is open here.");
   };
 
+  // Staged first; in each folder the folders, then its files.
+  const inOrder = (files) => {
+    const key = (f) => f.path.split("/").map((part, i, all) => (i < all.length - 1 ? "0" : "1") + part.toLowerCase()).join("/");
+    return [...files].sort((a, b) => b.staged - a.staged || (key(a) < key(b) ? -1 : 1));
+  };
+
   const side = () => {
     const wt = M.here();
-    const files = [...wt.files].sort((a, b) => b.staged - a.staged);
+    const files = inOrder(wt.files);
     const tree = (paths, pre) => {
       const dirs = [...new Set(paths.filter((p) => p.slice(pre.length).includes("/")).map((p) => p.slice(pre.length).split("/")[0]))].sort();
       const pad = `padding-left:${12 + 16 * (pre.split("/").length - 1)}px`;
@@ -193,21 +199,36 @@ Demo.view = (M) => {
         }),
       ];
     };
-    // The changed files stand below their folders, which fold.
-    const group = (title, list) =>
-      list.length > 0 && h(".grp", { key: title, grow: "h" }, h(".sh", `${title} ${list.length}`), [...new Set(list.map((f) => dir(f.path)))].sort().flatMap((d) => {
-        const key = `${wt.id}!${title}/${d}`;
-        const shut = S.folders[key];
+    // The changed files stand under their folders, which fold, or as a list. One order for both, and for the page.
+    const group = (title, list) => {
+      const row = (f, level, where) => {
+        const talk = wt.notes.filter((n) => n.path === f.path).length;
+        const mark = isNew(f) ? "A" : "M";
+        return withMenu("file", f.path, named(f.path, press(`row${wt.tab === "page" && wt.page.kind === "changes" && wt.page.path === f.path ? ".sel" : ""}`, `Changes of ${f.path}`, () => A.changes(f.path), h(`span.lead.${mark}`, mark), h("span.name", base(f.path)), where && h("span.mut.where", dir(f.path)), h("span.git", talk > 0 && icon("comment"), sum(M.count([f])))), { grow: "h", style: `padding-left:${12 + 16 * level}px`, "data-g": `ch-${f.path}` }),
+          press("dots", f.staged ? "Unstage" : "Stage", () => A.stage(f), icon(f.staged ? "remove" : "add")));
+      };
+      const under = (files, pre, level) => {
+        const inside = files.filter((f) => f.path.slice(pre.length).includes("/"));
+        const dirs = [...new Set(inside.map((f) => f.path.slice(pre.length).split("/")[0]))];
         return [
-          named(key, press("row.dir", `Folder ${d}`, () => A.folder(key), h("span.lead", icon(shut ? "chevron-right" : "chevron-down")), h("span.name", d)), { style: "padding-left:12px", "data-g": `fo-${key}`, "aria-expanded": String(!shut) }),
-          ...(shut ? [] : list.filter((f) => dir(f.path) === d)).map((f) => {
-            const talk = wt.notes.filter((n) => n.path === f.path).length;
-            const mark = isNew(f) ? "A" : "M";
-            return withMenu("file", f.path, named(f.path, press(`row${wt.tab === "page" && wt.page.kind === "changes" && wt.page.path === f.path ? ".sel" : ""}`, `Changes of ${f.path}`, () => A.changes(f.path), h(`span.lead.${mark}`, mark), h("span.name", base(f.path)), h("span.git", talk > 0 && icon("comment"), sum(M.count([f])))), { grow: "h", style: "padding-left:28px", "data-g": `ch-${f.path}` }),
-              press("dots", f.staged ? "Unstage" : "Stage", () => A.stage(f), icon(f.staged ? "remove" : "add")));
+          ...dirs.flatMap((name) => {
+            let whole = `${pre}${name}`;
+            const here = inside.filter((f) => f.path.startsWith(`${whole}/`));
+            // One that holds nothing but a folder stands in one row with it.
+            const next = () => new Set(here.map((f) => f.path.slice(whole.length + 1).split("/").slice(0, -1)[0]));
+            for (let only = next(); only.size === 1 && !only.has(undefined); only = next()) whole += `/${[...only][0]}`;
+            const key = `${wt.id}!${title}/${whole}`;
+            const shut = S.folders[key];
+            return [
+              named(key, press("row.dir", `Folder ${whole}`, () => A.folder(key), h("span.lead", icon(shut ? "chevron-right" : "chevron-down")), h("span.name", whole.slice(pre.length))), { grow: "h", style: `padding-left:${12 + 16 * level}px`, "data-g": `fo-${key}`, "aria-expanded": String(!shut) }),
+              ...(shut ? [] : under(here, `${whole}/`, level + 1)),
+            ];
           }),
+          ...files.filter((f) => !inside.includes(f)).map((f) => row(f, level)),
         ];
-      }));
+      };
+      return list.length > 0 && h(".grp", { key: title, grow: "h" }, h(".sh", `${title} ${list.length}`), S.asList ? list.map((f) => row(f, 0, true)) : under(list, "", 0));
+    };
     // `client.ts:7` opens a file at that line; an empty field has the files opened last.
     const [, sought, line] = S.seek.trim().toLowerCase().match(/^(?:\.\/)?(.*?)(?::(\d+)(?::\d+)?)?$/);
     const onPage = wt.tab === "page" && wt.page.kind === "file" && wt.page.path;
@@ -227,7 +248,7 @@ Demo.view = (M) => {
         M.small() ? named("sx", press("cap", "Close the sidebar", () => A.side(), icon("close")), { "data-g": "side-x" }) : caps()),
       S.side === "files"
         ? [h(".seek", { key: "seek" }, icon("search"), h("input", { key: "in", value: S.seek, placeholder: "Find a file", "aria-label": "Find a file", oninput: (e) => A.seek(e.target.value) })), h(".list", { key: `l-${wt.id}`, keep: `l-${wt.id}` }, files_())]
-        : [h(".against", { key: "ag" }, h("span.on", "Not committed"), h("span.off", "Against main ", icon("chevron-down"))), h(".list", { key: `g-${wt.id}`, keep: `g-${wt.id}` }, wt.files.length ? [group("Staged", files.filter((f) => f.staged)), group("Not staged", files.filter((f) => !f.staged))] : h(".none", "No changes."))]));
+        : [h(".against", { key: "ag" }, h("span.on", "Not committed"), h("span.off", "Against main ", icon("chevron-down")), press("lm", "More", (e) => Demo.menuUnder(e.currentTarget, "changes", wt.id), icon("more"))), h(".list", { key: `g-${wt.id}`, keep: `g-${wt.id}` }, wt.files.length ? [group("Staged", files.filter((f) => f.staged)), group("Not staged", files.filter((f) => !f.staged))] : h(".none", "No changes."))]));
   };
 
   const { over, desk, toast } = Demo.over(M);
