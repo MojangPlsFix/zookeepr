@@ -329,7 +329,7 @@ name = "notify_window"
 path = "tests/notify_window.rs"
 required-features = ["gui", "int-tests"]
 
-# The system caret of the real window (AC-TERM-39), as another process sees it (needs `target/e2e/bin`).
+# The system caret of the real window (AC-TERM-39), as another process sees it, and the keys typed into it (AC-TERM-40) (needs `target/e2e/bin`).
 [[test]]
 name = "caret_windows"
 path = "tests/caret_windows.rs"

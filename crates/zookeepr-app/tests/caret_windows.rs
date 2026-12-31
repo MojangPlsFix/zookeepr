@@ -8,16 +8,18 @@ use std::process::{Child, Stdio};
 use std::ptr::null_mut;
 use std::time::{Duration, Instant};
 
-use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
+use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, HWND, POINT, RECT};
 use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
-use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+use windows_sys::Win32::System::Threading::{
+    AttachThreadInput, GetCurrentThreadId, OpenThread, ResumeThread, SuspendThread, THREAD_SUSPEND_RESUME,
+};
 use windows_sys::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    SetFocus, SetKeyboardState, VK_CONTROL, VK_ESCAPE, VK_LCONTROL, VK_LSHIFT, VK_SHIFT,
+    SetFocus, SetKeyboardState, VK_CONTROL, VK_ESCAPE, VK_LCONTROL, VK_LSHIFT, VK_RETURN, VK_SHIFT,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GUI_CARETBLINKING, GUITHREADINFO, GetGUIThreadInfo, GetWindowThreadProcessId, PostMessageW, SWP_NOACTIVATE,
-    SWP_NOSIZE, SWP_NOZORDER, SetWindowPos, WM_CHAR, WM_KEYDOWN,
+    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetWindowPos, WM_ACTIVATE, WM_CHAR, WM_KEYDOWN,
 };
 use zookeepr_testkit::sys_windows::top_windows;
 use zookeepr_testkit::{Instance, PATIENCE, wait_for};
@@ -35,6 +37,19 @@ impl Drop for App {
 struct Window {
     hwnd: HWND,
     thread: u32,
+}
+
+/// The app's thread stands still until this is dropped.
+struct Frozen(HANDLE);
+
+impl Drop for Frozen {
+    fn drop(&mut self) {
+        // SAFETY: the handle `freeze` opened, closed once.
+        unsafe {
+            ResumeThread(self.0);
+            CloseHandle(self.0);
+        }
+    }
 }
 
 /// `[left, top, right, bottom]` in the client area's pixels.
@@ -126,6 +141,16 @@ impl Window {
         out.expect("it was done")
     }
 
+    /// The app draws nothing and takes nothing for a while, as when the computer is busy; what is typed waits in its queue.
+    fn freeze(&self) -> Frozen {
+        // SAFETY: the id of the thread that owns the window.
+        let thread = unsafe { OpenThread(THREAD_SUSPEND_RESUME, 0, self.thread) };
+        assert!(!thread.is_null(), "its thread");
+        // SAFETY: a thread of the app, not of this process; resumed on drop.
+        unsafe { SuspendThread(thread) };
+        Frozen(thread)
+    }
+
     fn focus(&self, on: bool) {
         let to = if on { self.hwnd } else { null_mut() };
         self.attached(|| {
@@ -134,6 +159,9 @@ impl Window {
         });
     }
 }
+
+/// Lines typed amid everything; 600 of them went through with every core busy twice over (2026-12-31).
+const ROUNDS: usize = 24;
 
 fn near(a: Rect, b: Rect) -> bool {
     a.iter().zip(b).all(|(a, b)| (a - b).abs() <= 1)
@@ -220,4 +248,150 @@ fn ac_term_39_the_system_caret_stands_where_the_text_cursor_does() {
         unsafe { ClientToScreen(window.hwnd, &raw mut screen) };
         near(at, back) && (left..right).contains(&screen.x) && (top..bottom).contains(&screen.y)
     });
+}
+
+/// AC-TERM-40: whatever comes between two keys, every key arrives, once, in its order and in the terminal it was typed in: the
+/// window loses the keyboard and gets it back, another tab notifies, a tab opens behind or wants to the front, the window gets
+/// another size or stands still for a second. A program in the tab writes down what it gets.
+#[test]
+fn ac_term_40_every_key_arrives_whatever_comes_between() {
+    // The last to go: it looks for what is left running.
+    let inst = Instance::builder().build();
+    let mut app = inst.command(zookeepr_testkit::bin("zookeepr-app"));
+    app.env("ZOOKEEPR_TEST_DESKTOP", "free");
+    let app = App(app
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("zookeepr-app"));
+    inst.project();
+    let window = Window::of(&app);
+    let got = inst.path("got.txt");
+    let script = format!(
+        "[Console]::Out.Write('ready'); while ($true) {{ $l = [Console]::ReadLine(); [IO.File]::AppendAllText('{}', $l + [char]10) }}",
+        got.display()
+    );
+    let shell = zookeepr_testkit::instance::pwsh();
+    let new = |more: &[&str]| {
+        let made = inst
+            .cli()
+            .args(["terminal", "new"])
+            .args(more.iter().copied())
+            .run()
+            .assert_ok()
+            .clone();
+        made["id"].as_str().expect("terminal id").to_owned()
+    };
+    let shell = shell.to_string_lossy();
+    let mine = new(&["--focus", "--", &shell, "-NoProfile", "-Command", &script]);
+    let other = new(&[]);
+    let reads = |id: &str| inst.cli().args(["terminal", "read", id]).run().assert_ok().to_string();
+    wait_for("the program", PATIENCE, || reads(&mine).contains("ready").then_some(()));
+    window.focus(true);
+    window.caret_at_rest("the caret of the terminal", |_| true);
+
+    let mut seed = 11_u64;
+    let mut random = |below: u64| {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (seed >> 33) % below
+    };
+    let press = |key: u16| {
+        // SAFETY: a key message without pointers to a window of the app.
+        let posted = unsafe { PostMessageW(window.hwnd, WM_KEYDOWN, usize::from(key), 1) };
+        assert_ne!(posted, 0, "a key");
+    };
+    let mut typed = String::new();
+    let mut frozen: Option<(Frozen, Instant)> = None;
+    let mut running: Vec<Child> = Vec::new();
+    for round in 0..ROUNDS {
+        let line: String = (0..12 + random(20))
+            .map(|_| char::from(b'a' + random(26) as u8))
+            .collect();
+        let line = format!("{round}x{line}");
+        let (what, at) = (random(8), random(line.len() as u64) as usize);
+        for (n, letter) in line.chars().enumerate() {
+            press(letter.to_ascii_uppercase() as u16);
+            if n == at {
+                if matches!(what, 0 | 1 | 5 | 6) {
+                    // These wait for the window.
+                    frozen = None;
+                }
+                match what {
+                    0 => {
+                        window.focus(false);
+                        window.focus(true);
+                    }
+                    1 => {
+                        for active in [0, 1] {
+                            // SAFETY: a message without pointers to a window of the app.
+                            unsafe { SendMessageW(window.hwnd, WM_ACTIVATE, active, 0) };
+                            window.focus(active == 1);
+                        }
+                    }
+                    2 | 3 => {
+                        let mut cli = inst.command(inst.zookeepr());
+                        let focus: &[&str] = if what == 3 { &["--focus"] } else { &[] };
+                        cli.args(["terminal", "new"]).args(focus);
+                        running.push(cli.stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("a tab"));
+                    }
+                    4 => {
+                        let mut cli = inst.command(inst.zookeepr());
+                        cli.args(["notify", "tests passed"]).env("ZOOKEEPR_TERMINAL_ID", &other);
+                        running.push(
+                            cli.stdout(Stdio::null())
+                                .stderr(Stdio::null())
+                                .spawn()
+                                .expect("a notification"),
+                        );
+                    }
+                    5 => {
+                        let (w, h) = (900 + random(500) as i32, 600 + random(300) as i32);
+                        let flags = SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE;
+                        // SAFETY: a window of the app and a size.
+                        unsafe { SetWindowPos(window.hwnd, null_mut(), 0, 0, w, h, flags) };
+                    }
+                    6 => frozen = Some((window.freeze(), Instant::now() + Duration::from_millis(1_300))),
+                    _ => {}
+                }
+            }
+            if frozen.as_ref().is_some_and(|(_, until)| Instant::now() > *until) {
+                frozen = None;
+            }
+            std::thread::sleep(Duration::from_millis(random(25)));
+        }
+        press(VK_RETURN);
+        typed.push_str(&line);
+        typed.push('\n');
+    }
+    drop(frozen);
+    let mut last = (String::new(), Instant::now());
+    loop {
+        let now = std::fs::read_to_string(&got).unwrap_or_default();
+        if now == typed {
+            break;
+        }
+        if now != last.0 {
+            last = (now, Instant::now());
+        }
+        if last.1.elapsed() > PATIENCE {
+            let odd: Vec<_> = typed
+                .lines()
+                .zip(last.0.lines())
+                .filter(|(a, b)| a != b)
+                .take(5)
+                .collect();
+            let lists = inst.cli().args(["terminal", "list"]).run().assert_ok().clone();
+            for t in lists.as_array().into_iter().flatten() {
+                let id = t["id"].as_str().unwrap_or_default();
+                eprintln!("== {id} mine {}\n{}", id == mine, reads(id));
+            }
+            panic!("{} of {} lines, differing: {odd:?}", last.0.lines().count(), ROUNDS);
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    for mut child in running {
+        let _ = child.wait();
+    }
 }

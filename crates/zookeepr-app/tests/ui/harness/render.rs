@@ -357,11 +357,10 @@ impl PlatformHeadlessRenderer for GlyphRecorder {
         }
     }
 
-    fn render_scene(&mut self, scene: &Scene, size: Size<DevicePixels>) -> gpui::Result<()> {
-        match &mut self.inner {
-            Some(inner) => inner.render_scene(scene, size),
-            None => Ok(()),
-        }
+    /// A frame whose pixels nobody reads is not rasterized: what a test sees of pixels comes from
+    /// `render_scene_to_image`. On a software renderer each such frame cost some 15 ms of every core.
+    fn render_scene(&mut self, _scene: &Scene, _size: Size<DevicePixels>) -> gpui::Result<()> {
+        Ok(())
     }
 
     fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {
@@ -466,10 +465,13 @@ pub fn new_context(backend: Backend) -> (HeadlessAppContext, Rc<RefCell<Vec<Stri
 impl Driver {
     /// Opens the fixture's scene at `scale`.
     pub fn open(fixture: &Fixture, scale: f32, size: Option<(f32, f32)>, backend: Backend) -> Driver {
+        let t = std::time::Instant::now();
         let (mut cx, missing) = new_context(backend);
+        eprintln!("PERF context {:?}", t.elapsed());
         let logical = scenes::logical_size(fixture, size, &cx);
         let root_notifies = Rc::new(Cell::new(0));
         let window = scenes::open(fixture, logical, &mut cx, root_notifies.clone());
+        eprintln!("PERF scene {:?}", t.elapsed());
         Driver::from_parts(cx, window, backend, fixture, scale, logical, missing, root_notifies)
     }
 

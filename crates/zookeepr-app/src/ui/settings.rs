@@ -36,7 +36,8 @@ use crate::ui::{
 };
 use crate::vm::a11y::activates;
 use crate::vm::config::keys_path;
-use crate::vm::settings::sheet::{Drafts, Kind, Sheet, Write};
+use crate::vm::settings::sheet::steps::Write;
+use crate::vm::settings::sheet::{Drafts, Kind, Sheet};
 use crate::vm::settings::shortcuts::RECORDING;
 use crate::vm::settings::shown::{SEARCH_ID, SEARCH_PLACEHOLDER, Shown, category_id};
 use crate::vm::settings::{Act, CLOSE_ID, Cell, Look, Page, Pc, Row, Section, ServerAct, Step, TITLE, entered};
@@ -136,7 +137,7 @@ pub enum SettingsEvent {
     /// Show the environment variables of this place.
     Place(String),
     /// Write these environment variables, and tell the page what came of it ([`SettingsView::written`]).
-    Write(Write),
+    Write(Box<Write>),
     /// Do this about a newer zookeepr.
     Update(update::Action),
     /// Do this to the server `id`.

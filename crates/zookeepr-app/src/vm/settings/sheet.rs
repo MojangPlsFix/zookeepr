@@ -1,14 +1,18 @@
 //! A long list of named texts on the settings page, and the fields of the chosen one below it (AC-CONFIG-27, AC-CONFIG-28): what is found and
 //! chosen, what is being typed, and what is to be written for it. Nothing typed is lost: what cannot be written stays a [`Draft`]
-//! until it can, whatever is chosen or shown meanwhile. `ui/settings/sheet.rs` paints it.
+//! until it can, whatever is chosen or shown meanwhile. When the file changes, and how that is taken back: [`steps`]. `ui/settings/sheet.rs` paints it.
 
 use std::collections::BTreeMap;
 
-use zookeepr_proto::variables::{Secret, bad_value, refused};
+use zookeepr_proto::variables::{Secret, bad_value, refused, too_long};
 
-use crate::vm::config::{Program, ProgramEdit};
+use crate::vm::config::Program;
 use crate::vm::filter;
-use crate::vm::variables::{dotenv, is_private};
+use crate::vm::variables::{Spot, dotenv, is_private};
+
+pub mod steps;
+
+use steps::{BACK, Done, For, Step, Write, pasted};
 
 /// `copy.variables_hidden`: in the place of a value that is not for everyone's eyes.
 pub const HIDDEN: &str = "hidden";
@@ -28,6 +32,10 @@ pub const SET_FOR: &str = "Set for {whose}.";
 pub const UNDO: &str = "Undo";
 /// `copy.variables_no_text`.
 pub const NO_TEXT: &str = "There is no text to paste.";
+/// `copy.variables_gone`: of one that somebody took out of the file while something was typed for it.
+pub const GONE: &str = "It is no longer in config.toml. Enter adds it again.";
+/// `copy.variables_odd`: instead of [`KEPT`], for one that a field would change.
+pub const ODD: &str = "It has {what}, which cannot be typed here. Change it in config.toml.";
 
 /// What it is a list of.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -106,23 +114,31 @@ pub struct Line {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Data {
     pub kind: Kind,
-    pub place: String,
+    /// The place of variables; its `windows`: names are the same in capitals and small letters.
+    pub spot: Spot,
     pub lines: Vec<Line>,
-    /// Names are the same in capitals and small letters.
-    pub any_case: bool,
     /// `config.toml` cannot be used, so nothing can be changed.
     pub locked: bool,
 }
 
 impl Data {
+    pub fn place(&self) -> &str {
+        &self.spot.id
+    }
+
     fn same(&self, a: &str, b: &str) -> bool {
-        a == b || self.any_case && a.eq_ignore_ascii_case(b)
+        a == b || self.spot.windows && a.eq_ignore_ascii_case(b)
     }
 
     /// The one of this very place called `name`.
     fn own(&self, name: &str) -> Option<&Line> {
         let mut lines = self.lines.iter();
         lines.find(|line| line.whose.is_none() && self.same(&line.name, name))
+    }
+
+    fn has(&self, name: &str) -> bool {
+        let mut lines = self.lines.iter();
+        lines.any(|line| line.whose.is_none() && line.name == name)
     }
 }
 
@@ -133,91 +149,79 @@ pub enum Field {
 }
 
 /// What was typed and is not in the file.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Draft {
-    pub name: String,
-    pub value: Secret,
+    /// The fields he typed in; the other one follows the file.
+    name: Option<String>,
+    value: Option<Secret>,
+    /// As the file had it last.
+    was: (String, Secret),
     /// Why it cannot be written, and the field that says so.
     pub wrong: Option<(Field, String)>,
 }
 
+impl Draft {
+    pub fn name(&self) -> &str {
+        self.name.as_ref().unwrap_or(&self.was.0)
+    }
+
+    pub fn value(&self) -> &Secret {
+        self.value.as_ref().unwrap_or(&self.was.1)
+    }
+
+    fn is_blank(&self) -> bool {
+        self.name().is_empty() && self.value().reveal().is_empty()
+    }
+}
+
 /// By the place and the name it changes; `None` for a new one.
 pub type Drafts = BTreeMap<(String, Option<String>), Draft>;
-
-/// Names with their new values; `None` takes one away.
-pub type Changes = Vec<(String, Option<Secret>)>;
-
-/// What a write is for.
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum For {
-    /// The fields of the one called so before, or of a new one.
-    Fields(Option<String>, String),
-    /// One that is chosen once it is there: of a wider place before, or taken away.
-    Chosen(String),
-    Other,
-}
-
-/// Changes of `config.toml`, in one write.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Write {
-    pub kind: Kind,
-    pub place: String,
-    pub changes: Changes,
-    of: For,
-    /// What is said once it is done, and what takes it back.
-    told: Option<(String, Changes)>,
-}
-
-impl Write {
-    /// Whether it takes back a removal.
-    pub fn is_undo(&self) -> bool {
-        matches!(self.of, For::Chosen(_))
-    }
-
-    /// It as changes of `[[programs]]`, or what is wrong with a command.
-    pub fn programs(&self) -> Result<Vec<ProgramEdit>, String> {
-        let mut changes = &self.changes[..];
-        let mut edits = Vec::new();
-        if let (For::Fields(Some(old), _), Some((name, Some(line)))) = (&self.of, changes.last()) {
-            let to = Program::typed(name, line.reveal())?;
-            edits.push(ProgramEdit::Change { name: old.clone(), to });
-            changes = &[];
-        }
-        for (name, line) in changes {
-            edits.push(match line {
-                Some(line) => ProgramEdit::Add(Program::typed(name, line.reveal())?),
-                None => ProgramEdit::Remove(name.clone()),
-            });
-        }
-        Ok(edits)
-    }
-}
 
 /// The line below the list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Told {
     pub text: String,
     pub error: bool,
-    undo: Changes,
+    /// The step its `Undo` takes back.
+    pub undo: Option<u64>,
 }
 
-impl Told {
-    pub fn can_undo(&self) -> bool {
-        !self.undo.is_empty()
-    }
+/// How the fields are left.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Leave {
+    /// For something else.
+    Away,
+    Enter,
+    /// Enter in the name of a new one: its value comes next.
+    Name,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Chosen {
     Line(String),
     New,
+    /// Something was typed for it, and the file has it no longer.
+    Gone(String),
 }
+
+impl Chosen {
+    /// The key of its draft.
+    fn key(&self) -> Option<&str> {
+        match self {
+            Chosen::New => None,
+            Chosen::Line(name) | Chosen::Gone(name) => Some(name),
+        }
+    }
+}
+
+/// Which one the fields are about: its place, its key, and whether it is a wider place's.
+pub type Identity = Option<(String, Option<String>, bool)>;
 
 /// A row of the list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Row<'a> {
-    /// The new one, while it is only typed.
-    New(&'a Draft),
+    /// One that is only typed: a new one, or one the file has no longer.
+    Typed(Option<&'a str>, &'a Draft),
     Line(&'a Line, Option<&'a Draft>),
 }
 
@@ -229,46 +233,43 @@ pub struct Fields<'a> {
     pub hidden: bool,
     /// They can be typed in: it is one of this place, and the file can be written.
     pub open: bool,
+    /// What the field of the name and that of the value cannot hold as it is, so that this one is only read.
+    pub odd: [Option<&'static str>; 2],
     pub whose: Option<&'a str>,
     pub wrong: Option<(Field, &'a str)>,
 }
 
-fn numbers(lines: &[usize]) -> String {
-    let all: Vec<String> = lines.iter().map(ToString::to_string).collect();
-    match &all[..] {
-        [one] => format!("line {one}"),
-        [first @ .., last] => format!("lines {} and {last}", first.join(", ")),
-        [] => String::new(),
+impl Fields<'_> {
+    pub fn takes(&self, field: Field) -> bool {
+        self.open && self.odd[field as usize].is_none()
     }
 }
 
-/// `copy.variables_pasted`: what a paste did.
-fn pasted(added: usize, replaced: usize, left: &[usize]) -> String {
-    let mut said = Vec::new();
-    match (added, replaced) {
-        (0, 0) => said.push("Nothing new.".to_owned()),
-        (added, 0) => said.push(format!("{added} added.")),
-        (0, replaced) => said.push(format!("{replaced} replaced.")),
-        (added, replaced) => said.push(format!("{added} added, {replaced} replaced.")),
-    }
-    if !left.is_empty() {
-        // The first ones lead to the rest.
-        let shown = &left[..left.len().min(8)];
-        let more = left.len() - shown.len();
-        let more = if more > 0 {
-            format!(" and {more} more")
+/// The first character of `text` that a field would change (`vm/text_edit.rs`); a value has lines.
+pub fn odd(text: &str, lines: bool) -> Option<&'static str> {
+    text.chars().find_map(|c| match c {
+        '\n' if lines => None,
+        '\n' => Some("a line break"),
+        '\t' => Some("a tab"),
+        '\r' => Some("a carriage return"),
+        '\u{1b}' => Some("an escape character"),
+        '\u{2028}' | '\u{2029}' => Some("a line separator"),
+        c if c.is_control() => Some("a control character"),
+        _ => None,
+    })
+}
+
+/// `text` with what a field cannot hold as it is written: `\t`, `\u{1b}`.
+pub fn spelled_out(text: &str, lines: bool) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if odd(c.encode_utf8(&mut [0; 4]), lines).is_some() {
+            out.extend(c.escape_default());
         } else {
-            String::new()
-        };
-        let list = if more.is_empty() {
-            numbers(shown)
-        } else {
-            let all: Vec<String> = shown.iter().map(ToString::to_string).collect();
-            format!("lines {}", all.join(", "))
-        };
-        said.push(format!("Left out: {list}{more}."));
+            out.push(c);
+        }
     }
-    said.join(" ")
+    out
 }
 
 /// The list and its fields.
@@ -280,17 +281,24 @@ pub struct Sheet {
     found: Vec<usize>,
     chosen: Option<Chosen>,
     drafts: Drafts,
-    told: Option<Told>,
+    /// The drafts here that stand for no line, by their keys: rows above the others.
+    typed: Vec<Option<String>>,
+    /// What was done in each place, for `Undo`.
+    steps: BTreeMap<String, Vec<Step>>,
+    serial: u64,
+    /// What is said that is no step, and whether it is an error.
+    note: Option<(String, bool)>,
+    /// The one that `Remove` was pressed for ([`Sheet::aim`]).
+    aim: Identity,
 }
 
 impl Sheet {
     pub fn new(data: Data, drafts: Drafts) -> Sheet {
         let mut sheet = Sheet {
-            data,
             drafts,
             ..Sheet::default()
         };
-        sheet.find();
+        sheet.set(data);
         sheet.choose(0);
         sheet
     }
@@ -303,26 +311,63 @@ impl Sheet {
         self.drafts
     }
 
-    pub fn told(&self) -> Option<&Told> {
-        self.told.as_ref()
+    /// `copy.variables_steps`, `copy.variables_back`: what was done last, and what `Undo` takes back.
+    pub fn told(&self) -> Option<Told> {
+        let step = self.steps.get(self.data.place()).and_then(|steps| steps.last());
+        let (text, error) = match (&self.note, step) {
+            (Some((note, error)), Some(step)) => (format!("{note} {}", BACK[1].replace("{text}", &step.text)), *error),
+            (Some((note, error)), None) => (note.clone(), *error),
+            (None, Some(step)) => (step.text.clone(), false),
+            (None, None) => return None,
+        };
+        Some(Told {
+            text,
+            error,
+            undo: step.map(|step| step.serial),
+        })
+    }
+
+    /// Which one the fields are about. While it stays the same, so does the variable under the caret.
+    pub fn identity(&self) -> Identity {
+        let chosen = self.chosen.as_ref()?;
+        let wider = self.chosen_line().is_some_and(|line| line.whose.is_some());
+        Some((self.data.place().to_owned(), chosen.key().map(str::to_owned), wider))
     }
 
     /// What there is now; the chosen one stays chosen, or the one that has its place in the list.
     pub fn set(&mut self, data: Data) {
-        let elsewhere = self.data.place != data.place;
-        let at = self.at();
+        let elsewhere = self.data.place() != data.place();
+        let (at, own) = (self.at(), self.own_key().is_some());
         self.data = data;
+        let place = self.data.place();
+        for ((_, name), draft) in self.drafts.iter_mut().filter(|((at, _), _)| at == place) {
+            let line = name.as_ref().and_then(|name| {
+                let mut lines = self.data.lines.iter();
+                lines.find(|line| line.whose.is_none() && line.name == *name)
+            });
+            if let Some(line) = line {
+                draft.was = (line.name.clone(), line.value.clone());
+            }
+        }
         self.find();
         if elsewhere {
-            self.told = None;
+            self.note = None;
             self.chosen = None;
             self.choose(0);
-        } else if self.fields().is_none() {
+            return;
+        }
+        let key = self.chosen.as_ref().and_then(Chosen::key).map(str::to_owned);
+        if let Some(name) = key.filter(|_| own) {
+            let typed = self.typed.contains(&Some(name.clone()));
+            self.chosen = Some(if typed { Chosen::Gone(name) } else { Chosen::Line(name) });
+        }
+        if self.fields().is_none() {
             self.chosen = None;
             self.choose(at.unwrap_or(0).min(self.len().saturating_sub(1)));
         }
     }
 
+    /// What the list shows, after a change of the lines, the drafts or the query.
     fn find(&mut self) {
         let query = self.query.trim();
         let hit = |line: &Line| {
@@ -332,6 +377,13 @@ impl Sheet {
         };
         let lines = self.data.lines.iter().enumerate();
         self.found = lines.filter(|(_, line)| hit(line)).map(|(at, _)| at).collect();
+        self.find_typed();
+    }
+
+    fn find_typed(&mut self) {
+        let here = self.drafts.keys().filter(|(place, _)| place == self.data.place());
+        let alone = here.filter(|(_, name)| name.as_ref().is_none_or(|name| !self.data.has(name)));
+        self.typed = alone.map(|(_, name)| name.clone()).collect();
     }
 
     pub fn query(&self) -> &str {
@@ -341,15 +393,31 @@ impl Sheet {
     pub fn search(&mut self, text: &str) {
         text.clone_into(&mut self.query);
         self.find();
+        if self.fields().is_none() {
+            self.choose(0);
+        }
+    }
+
+    fn key(&self, of: Option<&str>) -> (String, Option<String>) {
+        (self.data.place().to_owned(), of.map(str::to_owned))
     }
 
     fn draft(&self, of: Option<&str>) -> Option<&Draft> {
-        self.drafts.get(&(self.data.place.clone(), of.map(str::to_owned)))
+        self.drafts.get(&self.key(of))
     }
 
-    /// The rows of the list, the new one first.
+    fn put(&mut self, of: Option<&str>, draft: Option<Draft>) {
+        let key = self.key(of);
+        match draft {
+            Some(draft) => drop(self.drafts.insert(key, draft)),
+            None => drop(self.drafts.remove(&key)),
+        }
+        self.find_typed();
+    }
+
+    /// The rows of the list, those that are only typed first.
     pub fn len(&self) -> usize {
-        self.found.len() + usize::from(self.draft(None).is_some())
+        self.found.len() + self.typed.len()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -357,12 +425,11 @@ impl Sheet {
     }
 
     pub fn row(&self, at: usize) -> Option<Row<'_>> {
-        let at = match (self.draft(None), at) {
-            (Some(new), 0) => return Some(Row::New(new)),
-            (Some(_), at) => at - 1,
-            (None, at) => at,
-        };
-        let line = self.data.lines.get(*self.found.get(at)?)?;
+        if let Some(name) = self.typed.get(at) {
+            let name = name.as_deref();
+            return Some(Row::Typed(name, self.draft(name)?));
+        }
+        let line = self.data.lines.get(*self.found.get(at - self.typed.len())?)?;
         let draft = line.whose.is_none().then(|| self.draft(Some(&line.name))).flatten();
         Some(Row::Line(line, draft))
     }
@@ -370,7 +437,7 @@ impl Sheet {
     /// The name the keys find the row by.
     pub fn label(&self, at: usize) -> &str {
         match self.row(at) {
-            Some(Row::New(draft)) => &draft.name,
+            Some(Row::Typed(_, draft)) => draft.name(),
             Some(Row::Line(line, _)) => &line.name,
             None => "",
         }
@@ -389,14 +456,12 @@ impl Sheet {
 
     /// The row that is chosen, where the search shows it.
     pub fn at(&self) -> Option<usize> {
-        match self.chosen.as_ref()? {
-            Chosen::New => self.draft(None).map(|_| 0),
-            Chosen::Line(name) => {
-                let line = self.data.lines.iter().position(|line| line.name == *name)?;
-                let row = self.found.binary_search(&line).ok()?;
-                Some(row + usize::from(self.draft(None).is_some()))
-            }
+        let chosen = self.chosen.as_ref()?;
+        if let Chosen::Line(name) = chosen {
+            let line = self.data.lines.iter().position(|line| line.name == *name)?;
+            return Some(self.found.binary_search(&line).ok()? + self.typed.len());
         }
+        self.typed.iter().position(|name| name.as_deref() == chosen.key())
     }
 
     /// Leaves the fields for row `at`; what is to be written for them.
@@ -407,14 +472,15 @@ impl Sheet {
         if to == self.chosen {
             return None;
         }
-        let write = self.take(false);
+        let write = self.take(Leave::Away);
         self.chosen = to;
         write
     }
 
     fn choose(&mut self, at: usize) {
         self.chosen = match self.row(at) {
-            Some(Row::New(_)) => Some(Chosen::New),
+            Some(Row::Typed(None, _)) => Some(Chosen::New),
+            Some(Row::Typed(Some(name), _)) => Some(Chosen::Gone(name.to_owned())),
             Some(Row::Line(line, _)) => Some(Chosen::Line(line.name.clone())),
             None => self.chosen.take(),
         };
@@ -425,15 +491,11 @@ impl Sheet {
         if self.data.locked {
             return None;
         }
-        let write = if self.is_new() { None } else { self.take(false) };
-        let key = (self.data.place.clone(), None);
-        self.drafts.entry(key).or_insert_with(|| Draft {
-            name: String::new(),
-            value: Secret::default(),
-            wrong: None,
-        });
+        let write = if self.is_new() { None } else { self.take(Leave::Away) };
+        if self.draft(None).is_none() {
+            self.put(None, Some(Draft::default()));
+        }
         self.chosen = Some(Chosen::New);
-        self.told = None;
         write
     }
 
@@ -444,12 +506,10 @@ impl Sheet {
         self.data.lines.iter().find(|line| line.name == *name)
     }
 
-    /// The name the chosen one has in the file.
-    fn chosen_name(&self) -> Option<String> {
-        match &self.chosen {
-            Some(Chosen::Line(name)) => Some(name.clone()),
-            _ => None,
-        }
+    /// The key of the chosen one's draft; none for one of a wider place, where one of the same name may be typed for this place.
+    fn own_key(&self) -> Option<Option<&str>> {
+        let wider = self.chosen_line().is_some_and(|line| line.whose.is_some());
+        self.chosen.as_ref().filter(|_| !wider).map(Chosen::key)
     }
 
     pub fn is_new(&self) -> bool {
@@ -457,75 +517,76 @@ impl Sheet {
     }
 
     pub fn fields(&self) -> Option<Fields<'_>> {
+        let chosen = self.chosen.as_ref()?;
         let line = self.chosen_line();
         let whose = line.and_then(|line| line.whose.as_deref());
-        let draft = match &self.chosen {
-            None => return None,
-            Some(_) if whose.is_some() => None,
-            Some(Chosen::New) => self.draft(None),
-            Some(Chosen::Line(name)) => self.draft(Some(name)),
-        };
-        let (name, value) = match (draft, line) {
-            (Some(draft), _) => (draft.name.as_str(), draft.value.reveal()),
-            (None, Some(line)) => (line.name.as_str(), line.value.reveal()),
+        let draft = whose.is_none().then(|| self.draft(chosen.key())).flatten();
+        let typed = draft.map(|draft| (draft.name.as_deref(), draft.value.as_ref()));
+        let (own_name, own_value) = typed.unwrap_or_default();
+        // What he did not type follows the file.
+        let (name, value) = match (line, draft) {
+            (Some(line), _) => (own_name.unwrap_or(&line.name), own_value.unwrap_or(&line.value)),
+            (None, Some(draft)) => (draft.name(), draft.value()),
             (None, None) => return None,
         };
+        let value = value.reveal();
+        // While a secret is renamed it is one, whatever has been typed of its new name.
+        let old = line
+            .map(|line| line.name.as_str())
+            .or(draft.map(|draft| draft.was.0.as_str()));
+        let private = is_private(name) || old.is_some_and(is_private);
+        let gone = matches!(chosen, Chosen::Gone(_)).then_some((Field::Name, GONE));
         Some(Fields {
             name,
             value,
-            hidden: self.data.kind == Kind::Variables && is_private(name),
+            hidden: self.data.kind == Kind::Variables && private,
             open: whose.is_none() && !self.data.locked,
+            odd: [odd(name, false), odd(value, true)],
             whose,
             wrong: draft
                 .and_then(|draft| draft.wrong.as_ref())
-                .map(|(field, why)| (*field, why.as_str())),
+                .map(|(field, why)| (*field, why.as_str()))
+                .or(gone),
         })
     }
 
     /// Whether the fields hold something that is not in the file.
     pub fn is_typed(&self) -> bool {
-        match &self.chosen {
-            None => false,
-            Some(Chosen::New) => self
-                .draft(None)
-                .is_some_and(|d| !(d.name.is_empty() && d.value.reveal().is_empty())),
-            Some(Chosen::Line(name)) => self.draft(Some(name)).is_some(),
-        }
+        let draft = self.own_key().and_then(|key| self.draft(key));
+        draft.is_some_and(|draft| !(self.is_new() && draft.is_blank()))
     }
 
-    /// `field` of the chosen one holds `text` now.
+    /// `field` of the chosen one holds `text` now, typed by the user.
     pub fn typed(&mut self, field: Field, text: &str) {
-        let Some(fields) = self.fields().filter(|fields| fields.open) else {
+        let Some(fields) = self.fields().filter(|fields| fields.takes(field)) else {
             return;
         };
         let now = match field {
             Field::Name => fields.name,
             Field::Value => fields.value,
         };
-        if now == text {
+        let line = self.chosen_line().map(|line| (line.name.clone(), line.value.clone()));
+        if now == text && line.is_none() {
             return;
         }
-        let (name, value) = match field {
-            Field::Name => (text.to_owned(), Secret::new(fields.value)),
-            Field::Value => (fields.name.to_owned(), Secret::new(text)),
-        };
-        let of = self.chosen_name();
-        let as_before = self
-            .chosen_line()
-            .is_some_and(|line| line.name == name && line.value == value);
-        let key = (self.data.place.clone(), of);
-        if as_before {
-            self.drafts.remove(&key);
-        } else {
-            self.drafts.insert(
-                key,
-                Draft {
-                    name,
-                    value,
-                    wrong: None,
-                },
-            );
+        let key = self.chosen.as_ref().and_then(Chosen::key).map(str::to_owned);
+        let mut draft = self.draft(key.as_deref()).cloned().unwrap_or_default();
+        // The same as it was, when a field is loaded: what is wrong with it stays.
+        if now != text {
+            draft.wrong = None;
         }
+        let known = line.is_some();
+        if let Some(line) = line {
+            draft.was = line;
+        }
+        match field {
+            Field::Name => draft.name = (!known || text != draft.was.0).then(|| text.to_owned()),
+            Field::Value => {
+                draft.value = (!known || text != draft.was.1.reveal()).then(|| Secret::new(text));
+            }
+        }
+        let same = known && draft.name.is_none() && draft.value.is_none();
+        self.put(key.as_deref(), (!same).then_some(draft));
     }
 
     /// Escape: the fields hold what the file does again. False when they did.
@@ -533,13 +594,18 @@ impl Sheet {
         if !self.is_typed() {
             return false;
         }
-        let key = (self.data.place.clone(), self.chosen_name());
-        self.drafts.remove(&key);
-        if key.1.is_none() {
+        self.drop_typed();
+        true
+    }
+
+    /// The draft of the chosen one goes, and with it one that the file does not have.
+    fn drop_typed(&mut self) {
+        let Some(chosen) = self.chosen.clone() else { return };
+        self.put(chosen.key(), None);
+        if !matches!(chosen, Chosen::Line(_)) {
             self.chosen = None;
             self.choose(0);
         }
-        true
     }
 
     /// Why the one that was `of` cannot be called `name` or hold `value`.
@@ -561,7 +627,8 @@ impl Sheet {
             };
             return Some((Field::Name, said));
         }
-        let bad = || bad_value(value).map(|why| (Field::Value, format!("The value {why}.")));
+        let bad = || bad_value(value).or_else(|| too_long(name, value, self.data.spot.windows));
+        let bad = || bad().map(|why| (Field::Value, format!("The value {why}.")));
         self.taken(of, name).or_else(bad)
     }
 
@@ -571,87 +638,83 @@ impl Sheet {
         Some((Field::Name, format!("{} is here already.", other.name)))
     }
 
-    /// The fields are left, or `only_name` is done and the value comes next: what is to be written for them. What is wrong is
-    /// said at its field and stays there. A new one without anything in it is none.
-    pub fn take(&mut self, only_name: bool) -> Option<Write> {
-        let of = self.chosen_name();
-        let key = (self.data.place.clone(), of.clone());
-        let draft = self.drafts.get(&key)?.clone();
+    /// The fields are left: what is to be written for them. What is wrong is said at its field and stays there. A new one
+    /// without anything in it is none.
+    pub fn take(&mut self, how: Leave) -> Option<Write> {
+        self.own_key()?;
+        let chosen = self.chosen.clone()?;
+        let key = chosen.key();
+        let mut draft = self.draft(key)?.clone();
         if self.data.locked {
             return None;
         }
-        if of.is_none() && !self.is_typed() {
-            if !only_name {
-                self.drafts.remove(&key);
-                self.chosen = None;
-                self.choose(0);
+        if chosen == Chosen::New && draft.is_blank() {
+            if how != Leave::Name {
+                self.drop_typed();
             }
             return None;
         }
-        let mut draft = draft;
-        if self.data.kind == Kind::Programs && draft.name != draft.name.trim() {
-            draft.name = draft.name.trim().to_owned();
-            self.drafts.insert(key.clone(), draft.clone());
-        }
-        let wrong = self.wrong(of.as_deref(), &draft.name, draft.value.reveal());
-        let wrong = wrong.filter(|(field, _)| !(only_name && *field == Field::Value));
-        if wrong.is_some() || only_name && of.is_none() {
-            if let Some(draft) = self.drafts.get_mut(&key) {
-                draft.wrong = wrong;
-            }
+        // Somebody took it out of the file: only Enter puts it there again.
+        if matches!(chosen, Chosen::Gone(_)) && how == Leave::Away {
             return None;
         }
-        let renamed = of.as_ref().filter(|old| **old != draft.name);
-        let gone = renamed.map(|old| (old.clone(), None));
-        let changes = gone
-            .into_iter()
-            .chain([(draft.name.clone(), Some(draft.value))])
-            .collect();
-        self.told = None;
-        Some(self.write(changes, For::Fields(of, draft.name), None))
+        let of = match &chosen {
+            Chosen::Line(name) => Some(name.clone()),
+            Chosen::New | Chosen::Gone(_) => None,
+        };
+        if self.data.kind == Kind::Programs && draft.name() != draft.name().trim() {
+            draft.name = Some(draft.name().trim().to_owned());
+        }
+        let wrong = self.wrong(of.as_deref(), draft.name(), draft.value().reveal());
+        draft.wrong = wrong.filter(|(field, _)| !(how == Leave::Name && *field == Field::Value));
+        let stop = draft.wrong.is_some() || how == Leave::Name;
+        self.put(key, Some(draft.clone()));
+        if stop {
+            return None;
+        }
+        self.note = None;
+        let name = draft.name().to_owned();
+        let value = match of {
+            Some(_) => draft.value,
+            None => Some(draft.value().clone()),
+        };
+        Some(self.write(For::Fields {
+            draft: key.map(str::to_owned),
+            of,
+            name,
+            value,
+        }))
     }
 
-    fn write(&self, changes: Changes, of: For, told: Option<(String, Changes)>) -> Write {
+    fn write(&self, of: For) -> Write {
         Write {
             kind: self.data.kind,
-            place: self.data.place.clone(),
-            changes,
+            spot: self.data.spot.clone(),
             of,
-            told,
         }
     }
 
-    /// The names of `changes` as they are now.
-    fn before(&self, changes: &Changes) -> Changes {
-        let now = |name: &str| self.data.own(name).map(|line| line.value.clone());
-        changes.iter().map(|(name, _)| (name.clone(), now(name))).collect()
+    /// The button of [`Sheet::act`] is pressed: it is for the one that is chosen now, whatever that press leaves and changes
+    /// before it ends.
+    pub fn aim(&mut self) {
+        self.aim = self.identity();
     }
 
-    /// `Remove`, or for one of a wider place `Change it here`.
+    /// `Remove`, or for one of a wider place `Change it here`; nothing when another one is chosen than it was pressed for.
     pub fn act(&mut self) -> Option<Write> {
-        if self.data.locked {
+        let aim = self.aim.take();
+        if self.data.locked || aim.is_none() || aim != self.identity() {
             return None;
         }
-        self.told = None;
-        if self.is_new() {
-            self.take_back();
-            self.drafts.remove(&(self.data.place.clone(), None));
-            if self.is_new() {
-                self.chosen = None;
-                self.choose(0);
-            }
+        self.note = None;
+        let Some(line) = self.chosen_line() else {
+            self.drop_typed();
             return None;
-        }
-        let line = self.chosen_line()?;
-        if line.whose.is_some() {
-            let changes = vec![(line.name.clone(), Some(line.value.clone()))];
-            return Some(self.write(changes, For::Chosen(line.name.clone()), None));
-        }
-        let name = line.name.clone();
-        let changes = vec![(name.clone(), None)];
-        let told = (format!("{name} removed."), self.before(&changes));
-        self.drafts.remove(&(self.data.place.clone(), Some(name)));
-        Some(self.write(changes, For::Other, Some(told)))
+        };
+        Some(self.write(match line.whose {
+            Some(_) => For::Own(line.name.clone(), line.value.clone()),
+            None => For::Remove(line.name.clone()),
+        }))
     }
 
     /// The variables written in `text` come here.
@@ -660,86 +723,125 @@ impl Sheet {
             return None;
         }
         let Some(text) = text.filter(|text| !text.trim().is_empty()) else {
-            self.told = Some(Told {
-                text: NO_TEXT.to_owned(),
-                error: true,
-                undo: Vec::new(),
-            });
+            self.note = Some((NO_TEXT.to_owned(), true));
             return None;
         };
-        let read = dotenv::read(text);
-        let mut changes: BTreeMap<String, Secret> = BTreeMap::new();
-        for (name, value) in read.set {
+        let dotenv::Read { set: read, mut left } = dotenv::read(text);
+        let mut set: Vec<(String, Secret)> = Vec::new();
+        for (line, name, value) in read {
+            if too_long(&name, &value, self.data.spot.windows).is_some() {
+                left.push(line);
+                continue;
+            }
             // One that is here keeps the way it is written.
             let known = self.data.own(&name).map(|line| line.name.clone());
-            let twice = changes.keys().find(|known| self.data.same(known, &name)).cloned();
-            changes.insert(known.or(twice).unwrap_or(name), Secret::new(value));
+            let name = known.unwrap_or(name);
+            let value = Secret::new(value);
+            match set.iter().position(|(known, _)| self.data.same(known, &name)) {
+                Some(at) => set[at].1 = value,
+                None => set.push((name, value)),
+            }
         }
-        changes.retain(|name, value| self.data.own(name).is_none_or(|line| line.value != *value));
-        let replaced = changes.keys().filter(|name| self.data.own(name).is_some()).count();
-        let text = pasted(changes.len() - replaced, replaced, &read.left);
-        let changes: Changes = changes.into_iter().map(|(name, value)| (name, Some(value))).collect();
-        if changes.is_empty() {
-            self.told = Some(Told {
-                text,
-                error: !read.left.is_empty(),
-                undo: Vec::new(),
-            });
-            return None;
-        }
-        let undo = self.before(&changes);
-        Some(self.write(changes, For::Other, Some((text, undo))))
+        left.sort_unstable();
+        self.note = None;
+        Some(self.write(For::Paste { set, left }))
     }
 
-    pub fn undo(&mut self) -> Option<Write> {
-        let told = self.told.take().filter(Told::can_undo)?;
-        let of = match &told.undo[..] {
-            [(name, Some(_))] => For::Chosen(name.clone()),
-            _ => For::Other,
-        };
-        (!self.data.locked).then(|| self.write(told.undo, of, None))
+    /// Takes the step `serial` of this place back, the one whose `Undo` was pressed. Where that press left a field and so
+    /// changed the same one once more, that later step has to go first: nothing happens, and the line says so.
+    pub fn undo(&mut self, serial: u64) -> Option<Write> {
+        let steps = self.steps.get(self.data.place())?;
+        let at = steps.iter().position(|step| step.serial == serial)?;
+        let (step, later) = (&steps[at], &steps[at + 1..]);
+        let names = |step: &Step| step.done.now.iter().map(|(name, _)| name.clone()).collect::<Vec<_>>();
+        if later.iter().flat_map(names).any(|name| names(step).contains(&name)) {
+            return None;
+        }
+        (!self.data.locked).then(|| self.write(For::Undo(step.clone())))
     }
 
     /// `write` was made, or why it was not. The list has it by now ([`Sheet::set`]).
-    pub fn written(&mut self, write: Write, result: Result<(), String>) {
-        if let Err(why) = result {
-            let For::Fields(of, name) = &write.of else {
-                self.told = Some(Told {
-                    text: why,
-                    error: true,
-                    undo: Vec::new(),
-                });
+    pub fn written(&mut self, write: &Write, result: Result<Done, String>) {
+        let place = write.spot.id.clone();
+        let here = place == self.data.place();
+        let done = match (result, &write.of) {
+            (Ok(done), _) => done,
+            (Err(why), For::Fields { draft, name, .. }) => {
+                let draft = self.drafts.get_mut(&(place, draft.clone()));
+                if let Some(draft) = draft.filter(|draft| draft.name() == name) {
+                    draft.wrong = Some((Field::Value, why));
+                }
                 return;
-            };
-            let draft = self.drafts.get_mut(&(write.place, of.clone()));
-            if let Some(draft) = draft.filter(|draft| draft.name == *name) {
-                draft.wrong = Some((Field::Value, why));
             }
-            return;
+            (Err(why), _) => {
+                self.note = Some((why, true));
+                return;
+            }
+        };
+        self.note = None;
+        if let For::Undo(step) = &write.of {
+            if let Some(steps) = self.steps.get_mut(&place) {
+                steps.retain(|known| known.serial != step.serial);
+            }
+            let stay = (!done.stay.is_empty()).then(|| BACK[2].replace("{names}", &done.stay.join(", ")));
+            let back = (!done.now.is_empty() || stay.is_none()).then(|| BACK[0].to_owned());
+            let said: Vec<String> = back.into_iter().chain(stay).collect();
+            self.note = Some((said.join(" "), false));
+        } else if !done.now.is_empty() {
+            self.serial += 1;
+            let step = Step {
+                serial: self.serial,
+                text: write.text(&done),
+                each: matches!(write.of, For::Paste { .. }),
+                done,
+            };
+            self.steps.entry(place.clone()).or_default().push(step);
+        } else if let For::Paste { left, .. } = &write.of {
+            self.note = Some((pasted(0, 0, left), !left.is_empty()));
         }
-        let here = write.place == self.data.place;
-        match write.of {
-            For::Fields(of, name) => {
-                let key = (write.place, of);
+        match &write.of {
+            For::Fields {
+                draft: of, name, value, ..
+            } => {
+                let key = (place.clone(), of.clone());
                 // He may have typed on since.
-                let done = |draft: &Draft| write.changes.contains(&(draft.name.clone(), Some(draft.value.clone())));
-                if self.drafts.get(&key).is_some_and(done) {
-                    let chosen = key.1.clone().map_or(Chosen::New, Chosen::Line);
+                let same = |draft: &Draft| {
+                    draft.name() == name && draft.value.as_ref().is_none_or(|v| Some(v) == value.as_ref())
+                };
+                if self.drafts.get(&key).is_some_and(same) {
                     self.drafts.remove(&key);
-                    if here && self.chosen.as_ref() == Some(&chosen) {
-                        self.chosen = Some(Chosen::Line(name));
+                    self.find_typed();
+                    let moves = |identity: &Identity| {
+                        let own =
+                            |(at, known, wider): &(String, Option<String>, bool)| *at == place && known == of && !wider;
+                        identity.as_ref().is_some_and(own)
+                    };
+                    let aimed = moves(&self.aim);
+                    if moves(&self.identity()) {
+                        self.chosen = Some(Chosen::Line(name.clone()));
+                    }
+                    if aimed {
+                        self.aim = Some((place, Some(name.clone()), false));
                     }
                 }
             }
-            For::Chosen(name) if here => self.chosen = Some(Chosen::Line(name)),
-            For::Chosen(_) | For::Other => {}
-        }
-        if here && let Some((text, undo)) = write.told {
-            self.told = Some(Told {
-                text,
-                error: false,
-                undo,
-            });
+            For::Remove(name) => {
+                self.drafts.remove(&(place, Some(name.clone())));
+                self.find_typed();
+                if self.fields().is_none() || matches!(&self.chosen, Some(Chosen::Gone(gone)) if gone == name) {
+                    self.chosen = None;
+                    self.choose(0);
+                }
+            }
+            _ if here => {
+                let to = write
+                    .leads_to()
+                    .filter(|name| self.data.lines.iter().any(|line| line.name == **name));
+                if let Some(name) = to {
+                    self.chosen = Some(Chosen::Line(name.to_owned()));
+                }
+            }
+            _ => {}
         }
     }
 }

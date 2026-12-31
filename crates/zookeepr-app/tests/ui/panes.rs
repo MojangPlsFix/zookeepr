@@ -166,58 +166,72 @@ fn layout(d: &mut Driver) -> Vec<String> {
 
 /// AC-PANEL-64: both panes close and open in at most 200 ms, one frame after the other, and end where they are without motion.
 /// A terminal gets its new size with the first frame of a pane that closes and the last of one that opens.
+/// One pane a test, `action` shutting it and then opening it: each stays within its time.
+fn beside(action: &str) {
+    let size = (1400.0, 800.0);
+    let ways = [action, action];
+    let mut instant = open("s-files", size, false);
+    let ends: Vec<Vec<String>> = ways
+        .iter()
+        .map(|action| {
+            run(&mut instant, action);
+            let end = layout(&mut instant);
+            assert_eq!(instant.frame_requests(), 0, "{action}: at once");
+            end
+        })
+        .collect();
+    drop(instant);
+
+    let mut d = open("s-files", size, true);
+    let shot = d.layout();
+    let widths = (shot.bounds_of("panel").w, shot.bounds_of("files").w);
+    let most = Spec::get().motion_value("panel_slide_ms");
+    assert!(most <= 200.0, "{most}");
+    for (at, (action, end)) in ways.iter().zip(ends).enumerate() {
+        let before = seen(&mut d);
+        run(&mut d, action);
+        let mut frames = way(&mut d);
+        let took = frames.len() as f32 * FRAME.as_secs_f32() * 1000.0;
+        assert!(took > 0.9 * most && took <= most + 2.0 * 16.7, "{action}: {took} ms");
+        let closes = at % 2 == 0;
+        let first = &frames[0];
+        assert_eq!(
+            (first.panel, first.files),
+            (before.panel, before.files),
+            "it begins where it was"
+        );
+        let (as_first, as_last) = (first.grid, frames[frames.len() - 1].grid);
+        for frame in &frames[1..frames.len() - 1] {
+            assert_eq!(frame.grid, if closes { as_last } else { as_first });
+        }
+        frames.insert(0, before);
+        assert_smooth(&frames, widths, 1);
+        let other: Vec<_> = layout(&mut d).into_iter().zip(end).filter(|(a, b)| a != b).collect();
+        assert!(other.is_empty(), "{action}: not as without motion: {other:?}");
+        d.advance(Duration::from_secs(30));
+        d.assert_idle_quiescent(1);
+    }
+}
+
 #[test]
-fn ac_panel_64_what_stands_beside_a_pane_moves_with_its_edge() {
+fn ac_panel_64_what_stands_beside_the_panel_moves_with_its_edge() {
     case(
-        "ac_panel_64_what_stands_beside_a_pane_moves_with_its_edge",
+        "ac_panel_64_what_stands_beside_the_panel_moves_with_its_edge",
         Some("AC-PANEL-64"),
         "s-files",
         "interact",
-        || {
-            let size = (1400.0, 800.0);
-            let ways = [PANEL, PANEL, FILES, FILES];
-            let mut instant = open("s-files", size, false);
-            let ends: Vec<Vec<String>> = ways
-                .iter()
-                .map(|action| {
-                    run(&mut instant, action);
-                    let end = layout(&mut instant);
-                    assert_eq!(instant.frame_requests(), 0, "{action}: at once");
-                    end
-                })
-                .collect();
-            drop(instant);
+        || beside(PANEL),
+    );
+}
 
-            let mut d = open("s-files", size, true);
-            let shot = d.layout();
-            let widths = (shot.bounds_of("panel").w, shot.bounds_of("files").w);
-            let most = Spec::get().motion_value("panel_slide_ms");
-            assert!(most <= 200.0, "{most}");
-            for (at, (action, end)) in ways.iter().zip(ends).enumerate() {
-                let before = seen(&mut d);
-                run(&mut d, action);
-                let mut frames = way(&mut d);
-                let took = frames.len() as f32 * FRAME.as_secs_f32() * 1000.0;
-                assert!(took > 0.9 * most && took <= most + 2.0 * 16.7, "{action}: {took} ms");
-                let closes = at % 2 == 0;
-                let first = &frames[0];
-                assert_eq!(
-                    (first.panel, first.files),
-                    (before.panel, before.files),
-                    "it begins where it was"
-                );
-                let (as_first, as_last) = (first.grid, frames[frames.len() - 1].grid);
-                for frame in &frames[1..frames.len() - 1] {
-                    assert_eq!(frame.grid, if closes { as_last } else { as_first });
-                }
-                frames.insert(0, before);
-                assert_smooth(&frames, widths, 1);
-                let other: Vec<_> = layout(&mut d).into_iter().zip(end).filter(|(a, b)| a != b).collect();
-                assert!(other.is_empty(), "{action}: not as without motion: {other:?}");
-                d.advance(Duration::from_secs(30));
-                d.assert_idle_quiescent(1);
-            }
-        },
+#[test]
+fn ac_panel_64_what_stands_beside_the_files_moves_with_its_edge() {
+    case(
+        "ac_panel_64_what_stands_beside_the_files_moves_with_its_edge",
+        Some("AC-PANEL-64"),
+        "s-files",
+        "interact",
+        || beside(FILES),
     );
 }
 
@@ -418,7 +432,7 @@ fn ac_panel_64_a_pane_that_goes_or_turns_round_leaves_the_keyboard_where_it_is_s
     );
 }
 
-/// AC-PANEL-64: both at once, and the sidebar that goes because the panel takes its room.
+/// AC-PANEL-64: both at once.
 #[test]
 fn ac_panel_64_both_panes_move_together() {
     case(
@@ -440,6 +454,22 @@ fn ac_panel_64_both_panes_move_together() {
                 frames.extend(way(&mut d));
                 assert_smooth(&frames, widths, 2);
             }
+        },
+    );
+}
+
+/// AC-PANEL-64: the sidebar that goes because the panel takes its room.
+#[test]
+fn ac_panel_64_the_sidebar_that_goes_for_the_panel_moves_with_it() {
+    case(
+        "ac_panel_64_the_sidebar_that_goes_for_the_panel_moves_with_it",
+        Some("AC-PANEL-64"),
+        "s-files",
+        "interact",
+        || {
+            let mut d = open("s-files", (1400.0, 800.0), true);
+            let shot = d.layout();
+            let widths = (shot.bounds_of("panel").w, shot.bounds_of("files").w);
             // Without the panel there is room for the sidebar, with it there is none.
             resize_to(&mut d, (800.0, 800.0));
             assert_eq!(way(&mut d).len(), 1, "a window that changes moves nothing");

@@ -46,7 +46,7 @@ use crate::ui::tray::{self, Mailbox, TrayApp};
 use crate::vm::autostart::{self, Location, Os, Step};
 use crate::vm::close::TrayHost;
 use crate::vm::config::{
-    ChangeError, Config, ConfigDiff, ConfigFs, ConfigLoader, ConfigPaths, CoreOs, Edit, Key, Problem, Reload, Section,
+    ChangeError, Config, ConfigDiff, ConfigFs, ConfigLoader, ConfigPaths, CoreOs, Edit, Problem, Reload, Section,
     Stamp, StdFs, Trigger,
 };
 use crate::vm::dev_mark::DevMark;
@@ -54,6 +54,7 @@ use crate::vm::distro_list::DistroList;
 use crate::vm::keymap::Keymap;
 use crate::vm::programs;
 use crate::vm::rail::{Distro, NATIVE_ID, NativeOs, wsl_env_id};
+use crate::vm::settings::sheet::steps::{Done, Write};
 use crate::vm::ui_state::{FaultPoint, Placement, Rect, Source, UiFs, UiState, UiStore, placement};
 use crate::windows_setup::Setup;
 
@@ -477,9 +478,15 @@ impl AppConfig {
         Self::changed(cx, |loader| loader.change(path, edit))
     }
 
-    /// Several keys at once, as [`AppConfig::change`].
-    pub fn change_keys(cx: &mut App, keys: &[(Key<'_>, Option<toml::Value>)]) -> (bool, Result<(), ChangeError>) {
-        Self::changed(cx, |loader| loader.change_keys(keys))
+    /// [`AppConfig::change`] for the lists of the settings page; what it did comes back.
+    pub fn change_sheet(cx: &mut App, write: &Write) -> (bool, Result<Done, ChangeError>) {
+        let mut done = Done::default();
+        let (applied, result) = Self::changed(cx, |loader| {
+            let (written, did) = loader.change_sheet(write)?;
+            done = did;
+            Ok(written)
+        });
+        (applied, result.map(|()| done))
     }
 
     fn changed(
