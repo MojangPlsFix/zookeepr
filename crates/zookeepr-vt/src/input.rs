@@ -7,6 +7,8 @@
 // bindgen names C enum values `<Enum>_<VARIANT>`; they are used as constants here.
 #![allow(non_upper_case_globals)]
 
+mod in_force;
+
 use crate::terminal::check;
 use crate::{Error, Mode, Terminal};
 use ghostty_vt_sys::*;

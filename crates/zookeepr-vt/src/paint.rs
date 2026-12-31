@@ -20,6 +20,7 @@
 use std::ptr;
 
 use crate::graphics::{self, Placed, STAMPS_MAX};
+use crate::input::MouseEncoder;
 use crate::terminal::{Error, Mode, Terminal, check};
 use crate::wraps::Rows;
 use ghostty_vt_sys::*;
@@ -114,6 +115,7 @@ impl Terminal {
 
     fn assemble(&self, history: impl Into<History>, continuation: &[u8]) -> Result<Paint, Error> {
         let (mut bytes, history_lines) = paint(View(self.raw_terminal()), history.into())?;
+        self.put_mouse(&mut bytes)?;
         let win32 = self.mode(Mode::WIN32_INPUT)?;
         bytes.extend_from_slice(if win32 { b"\x1b[?9001h" } else { b"\x1b[?9001l" });
         bytes.extend_from_slice(continuation);
@@ -124,6 +126,29 @@ impl Terminal {
             rows,
             history_lines,
         })
+    }
+
+    /// The formatter writes the modes that are on by their numbers, and of the mouse's the last one written would be in force:
+    /// the one that is comes once more, or one that is off goes off again where none is.
+    fn put_mouse(&self, out: &mut Vec<u8>) -> Result<(), Error> {
+        const EVENTS: [u16; 4] = [9, 1000, 1002, 1003];
+        const FORMATS: [u16; 4] = [1005, 1006, 1015, 1016];
+        let on = |modes: [u16; 4]| {
+            let on = modes.map(|mode| self.mode(Mode::dec(mode)).map(|on| (mode, on)));
+            on.into_iter().collect::<Result<Vec<_>, _>>()
+        };
+        let (events, formats) = (on(EVENTS)?, on(FORMATS)?);
+        if !events.iter().chain(&formats).any(|(_, on)| *on) {
+            return Ok(());
+        }
+        let in_force = MouseEncoder::in_force(self)?;
+        for (modes, last) in [(events, in_force.events), (formats, in_force.format)] {
+            let off = || modes.iter().find(|(_, on)| !on).map(|(mode, _)| (*mode, 'l'));
+            if let Some((mode, set)) = last.map(|mode| (mode, 'h')).or_else(off) {
+                out.extend_from_slice(format!("\x1b[?{mode}{set}").as_bytes());
+            }
+        }
+        Ok(())
     }
 
     /// Whether the alternate screen is active.
