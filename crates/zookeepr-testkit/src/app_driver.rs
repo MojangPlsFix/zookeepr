@@ -390,7 +390,7 @@ impl AppDriver {
     }
 
     /// Clicks `ui_id` through the window's hit testing once a drawn frame shows it (a real pointer: move, press,
-    /// release at its centre).
+    /// release).
     #[track_caller]
     pub fn click_shown(&mut self, ui_id: &str) {
         self.poll_state(&format!("{ui_id} is drawn"), |state| shown(state, ui_id));
@@ -427,7 +427,7 @@ impl AppDriver {
         self.after(&format!("type {text:?}"));
     }
 
-    /// A left click at the centre of the drawn `ui_id`, through the window's hit testing.
+    /// A left click at the middle of what is in sight of the drawn `ui_id`, through the window's hit testing.
     #[track_caller]
     pub fn click(&mut self, ui_id: &str) {
         self.request(json!({"cmd": "click", "ui_id": ui_id}));

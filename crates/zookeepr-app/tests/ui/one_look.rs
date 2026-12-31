@@ -134,19 +134,36 @@ fn ac_modal_44_no_dialog_is_wider_than_the_window() {
     );
 }
 
+/// A case for each scene: every one of them has cores of its own to start with.
+fn alone(name: &str, scene: &'static str, id: &str) {
+    case(name, Some("AC-MODAL-44"), scene, "layout", || {
+        within_the_narrowest_window(&[(scene, id)]);
+    });
+}
+
 #[test]
-fn ac_modal_44_no_edit_window_or_page_is_wider_than_the_window() {
-    case(
-        "ac_modal_44_no_edit_window_or_page_is_wider_than_the_window",
-        Some("AC-MODAL-44"),
-        "c3-main",
-        "layout",
-        || {
-            within_the_narrowest_window(&[
-                ("c3-edit-worktree", "modal"),
-                ("s-edit-tab", "modal"),
-                ("s4-skills", "skills.page"),
-            ])
-        },
+fn ac_modal_44_the_edit_window_of_a_worktree_is_no_wider_than_the_window() {
+    alone(
+        "ac_modal_44_the_edit_window_of_a_worktree_is_no_wider_than_the_window",
+        "c3-edit-worktree",
+        "modal",
+    );
+}
+
+#[test]
+fn ac_modal_44_the_edit_window_of_a_tab_is_no_wider_than_the_window() {
+    alone(
+        "ac_modal_44_the_edit_window_of_a_tab_is_no_wider_than_the_window",
+        "s-edit-tab",
+        "modal",
+    );
+}
+
+#[test]
+fn ac_modal_44_the_agents_page_is_no_wider_than_the_window() {
+    alone(
+        "ac_modal_44_the_agents_page_is_no_wider_than_the_window",
+        "s4-skills",
+        "skills.page",
     );
 }

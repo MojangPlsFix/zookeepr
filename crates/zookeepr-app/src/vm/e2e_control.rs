@@ -53,9 +53,9 @@ pub enum Request {
     Keys { keys: String },
     /// Text typed one character at a time.
     Type { text: String },
-    /// A left click at the centre of the element recorded as `ui_id`.
+    /// A left click at the middle of what is in sight of the element recorded as `ui_id`.
     Click { ui_id: String },
-    /// The pointer moved to the centre of `ui_id`.
+    /// The pointer moved there.
     Hover { ui_id: String },
     /// A root action by id (`tab.new`, `palette.open`).
     Action { action: String },
@@ -279,11 +279,6 @@ impl Backend {
             )),
         }
     }
-}
-
-/// The centre of a logical rect `(x, y, w, h)`.
-pub fn centre(rect: (f32, f32, f32, f32)) -> (f32, f32) {
-    (rect.0 + rect.2 / 2.0, rect.1 + rect.3 / 2.0)
 }
 
 /// Mirror text as lines without trailing blanks, trailing empty lines dropped (what `$.screen` holds).
@@ -744,11 +739,6 @@ mod tests {
             Ok(Backend::GpuHeadless { required: true })
         );
         assert!(Backend::parse(Some("gpu-native-hidden")).is_err());
-    }
-
-    #[test]
-    fn centres() {
-        assert_eq!(centre((10.0, 20.0, 30.0, 40.0)), (25.0, 40.0));
     }
 
     #[test]

@@ -338,7 +338,7 @@ Grammar: `<region>.<part>[.<sub>…][:<key>]`, lower-case ASCII, `.` between par
   - `HeadlessAppContext`: `Window::dispatch_keystroke(Keystroke::parse(..)?)`.
   - `VisualTestContext`: `simulate_keystrokes`.
   - Chords come from `spec.keys` (`keys(spec.keys.palette_open)`), never literals, so `[keys]` rebinding tests reuse the same code.
-- `type_text("log")` → `simulate_input`. `click(id)` / `hover(id)` / `wheel(id, dy)` dispatch `PlatformInput` mouse events at `center_of(id)`.
+- `type_text("log")` → `simulate_input`. `click(id)` / `hover(id)` / `wheel(id, dy)` dispatch `PlatformInput` mouse events at `aim_at(id)`: the middle of what is in sight of it.
 - After each input: `run_until_parked()`, then assert on any of:
   - `Shot.focus`;
   - selection in the app model;
