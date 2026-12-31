@@ -6,10 +6,10 @@ use super::*;
 type Values = BTreeMap<String, String>;
 
 /// Texts for the fields. The first ones are names that can be set.
-const NAMES: [&str; 11] = [
-    "A", "B", "PORT", "MY_TOKEN", "url", "N_1", "PATH", "1x", "", "a b", "TERM",
+const NAMES: [&str; 12] = [
+    "A", "B", "PORT", "MY_TOKEN", "url", "N_1", "port", "PATH", "1x", "", "a b", "TERM",
 ];
-const GOOD: usize = 6;
+const GOOD: usize = 7;
 const VALUES: [&str; 9] = [
     "",
     "1",
@@ -44,8 +44,8 @@ impl Dice {
 /// What he typed for one, by the field.
 type Typed = (Option<String>, Option<String>);
 
-/// One change of his: the names with their values before and after.
-type Change = Vec<(String, Option<String>, Option<String>)>;
+/// One change of his: the names with their values before and after, and whether another one of that name came into force.
+type Change = Vec<(String, Option<String>, Option<String>, bool)>;
 
 /// The last steps, for a message.
 fn last(log: &[String]) -> String {
@@ -54,6 +54,10 @@ fn last(log: &[String]) -> String {
 
 struct Model {
     kind: Kind,
+    /// The places are on Windows: there a name in capitals is the same as in small letters, but for those of all terminals.
+    windows: bool,
+    /// The command of a second program called `A`, while the first one is in force.
+    second: Option<String>,
     /// The file, by place.
     file: Vec<Values>,
     drafts: BTreeMap<(usize, Option<String>), Typed>,
@@ -63,9 +67,28 @@ struct Model {
 }
 
 impl Model {
-    /// The names and values the file must have for `text` typed as the fields of one, or none where that cannot be.
+    fn same(&self, at: usize, a: &str, b: &str) -> bool {
+        a == b || self.windows && at > 0 && a.eq_ignore_ascii_case(b)
+    }
+
+    /// The names in the file that are `name` there. The first one is in force.
+    fn spelled(&self, at: usize, name: &str) -> Vec<String> {
+        let names = self.file[at].keys();
+        names.filter(|known| self.same(at, known, name)).cloned().collect()
+    }
+
+    /// The value of `name`, while the page has a line for it.
+    fn line(&self, at: usize, name: &str) -> Option<&String> {
+        let first = self.spelled(at, name).into_iter().next()?;
+        (first == name).then(|| &self.file[at][name])
+    }
+
+    /// Whether `name` and `value` can be in the file for the one that is `of`.
     fn right(&self, at: usize, of: Option<&str>, name: &str, value: &str) -> bool {
-        let free = Some(name) == of || !self.file[at].contains_key(name);
+        let free = self
+            .spelled(at, name)
+            .iter()
+            .all(|known| of.is_some_and(|of| self.same(at, known, of)));
         free && match self.kind {
             Kind::Variables => NAMES[..GOOD].contains(&name),
             Kind::Programs => !name.is_empty() && !value.is_empty() && value != "a \"b",
@@ -89,7 +112,12 @@ impl Model {
                     Some(value) => drop(self.file[at].insert(name.clone(), value.clone())),
                     None => drop(self.file[at].remove(&name)),
                 }
-                change.push((name, old, value));
+                let second = self.second.take_if(|_| name == "A" && value.is_none());
+                if let Some(second) = &second {
+                    self.file[at].insert(name.clone(), second.clone());
+                }
+                let came = second.is_some();
+                change.push((name, old, second.or(value), came));
             }
         }
         if !change.is_empty() {
@@ -105,7 +133,7 @@ impl Model {
         };
         let line = of
             .as_ref()
-            .and_then(|of| Some((of.clone(), self.file[at].get(of)?.clone())));
+            .and_then(|of| Some((of.clone(), self.line(at, of)?.clone())));
         if of.is_none() && name.as_deref().unwrap_or("").is_empty() && value.as_deref().unwrap_or("").is_empty() {
             self.drafts.remove(&key);
             return;
@@ -126,8 +154,11 @@ impl Model {
             name
         };
         if self.right(at, there.as_deref(), &name, &value) {
-            let gone = there.filter(|there| *there != name).map(|there| (there, None));
-            let set = gone.into_iter().chain([(name, Some(value))]).collect();
+            let gone = there.filter(|there| *there != name);
+            let gone = gone.map(|there| self.spelled(at, &there)).unwrap_or_default();
+            let gone = gone.into_iter().filter(|gone| *gone != name).map(|gone| (gone, None));
+            let mut set: Vec<_> = gone.collect();
+            set.push((name, Some(value)));
             self.drafts.remove(&key);
             self.change(at, set, false);
         }
@@ -137,10 +168,15 @@ impl Model {
         let Some((change, paste)) = self.changes[at].pop() else {
             return;
         };
-        let same = |(name, _, new): &(String, Option<String>, Option<String>)| self.file[at].get(name) == new.as_ref();
+        let same = |(name, _, new, _): &(String, Option<String>, Option<String>, bool)| {
+            self.file[at].get(name) == new.as_ref()
+        };
         let (mine, others): (Change, Change) = change.into_iter().partition(same);
         if paste || others.is_empty() {
-            for (name, old, _) in mine {
+            for (name, old, new, second) in mine {
+                if second {
+                    self.second = new;
+                }
                 match old {
                     Some(old) => drop(self.file[at].insert(name, old)),
                     None => drop(self.file[at].remove(&name)),
@@ -173,7 +209,8 @@ fn values(file: &File) -> Vec<Values> {
         .collect()
 }
 
-fn walk(kind: Kind, seed: u64, steps: usize) {
+/// `by_hand`: the file has two of one name, a shortcut for a program that is not there, and the places are on Windows.
+fn walk(kind: Kind, seed: u64, steps: usize, by_hand: bool) {
     let mut dice = Dice(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
     let text = match kind {
         Kind::Variables => format!(
@@ -182,10 +219,25 @@ fn walk(kind: Kind, seed: u64, steps: usize) {
         ),
         Kind::Programs => "# mine\n[[programs]]\nname = \"A\"\ncommand = [\"a\", \"b c\"]\n\n[[programs]]\nname = \"B\"\ncommand = \"b\"\n\n[keys]\n\"program.A\" = \"Ctrl+Shift+6\"\n".to_owned(),
     };
+    let text = match kind {
+        _ if !by_hand => text,
+        Kind::Variables => text
+            .replace("MY_TOKEN =", "port = \"low\"\nPORT = \"up\"\nMY_TOKEN =")
+            .replace("PORT = \"x\\ty\"\n", "PORT = \"x\\ty\"\nport = \"low\"\n"),
+        Kind::Programs => text.replace(
+            "[keys]\n",
+            "[[programs]]\nname = \"A\" # again\ncommand = \"second\"\n\n[keys]\n\"program.url\" = \"Ctrl+Shift+7\"\n",
+        ),
+    };
+    let mut keys = read(&text).keys;
     let mut file = File::open(&text, kind, 0);
+    file.spots = spots(by_hand);
+    file.sync();
     let start = values(&file);
     let mut model = Model {
         kind,
+        windows: by_hand,
+        second: (by_hand && kind == Kind::Programs).then(|| "second".to_owned()),
         changes: vec![Vec::new(); start.len()],
         file: start,
         drafts: BTreeMap::new(),
@@ -209,7 +261,12 @@ fn walk(kind: Kind, seed: u64, steps: usize) {
         file.stuck = matches!(step, 3..=9) && dice.roll(8) == 0;
         // A write that fails is made again by Enter, with nothing lost and nothing changed.
         let failing = file.stuck;
-        let before = (model.file.clone(), model.drafts.clone(), model.changes.clone());
+        let before = (
+            model.file.clone(),
+            model.drafts.clone(),
+            model.changes.clone(),
+            model.second.clone(),
+        );
         match step {
             0..=2 => {
                 let (field, text) = if dice.roll(2) == 0 {
@@ -226,7 +283,7 @@ fn walk(kind: Kind, seed: u64, steps: usize) {
                 if let Some(key) = own.filter(|_| open) {
                     let line = key
                         .as_ref()
-                        .and_then(|name| Some((name.clone(), model.file[at].get(name)?.clone())));
+                        .and_then(|name| Some((name.clone(), model.line(at, name)?.clone())));
                     let draft = model.drafts.entry((at, key.clone())).or_default();
                     match field {
                         Field::Name => {
@@ -280,7 +337,8 @@ fn walk(kind: Kind, seed: u64, steps: usize) {
                     (Some(key), Some(_)) => {
                         let name = key.clone().unwrap_or_default();
                         model.drafts.remove(&(at, key));
-                        model.change(at, vec![(name, None)], false);
+                        let all = model.spelled(at, &name).into_iter();
+                        model.change(at, all.map(|name| (name, None)).collect(), false);
                     }
                     (None, Some((name, value))) => model.change(at, vec![(name, Some(value))], false),
                     (None, None) => {}
@@ -298,8 +356,16 @@ fn walk(kind: Kind, seed: u64, steps: usize) {
                 for _ in 0..dice.roll(4) {
                     let (name, value) = (dice.one(&NAMES[..GOOD]), dice.one(&["1", "p q", "a\tb"]));
                     text += &format!("export {name}=\"{value}\"\r\n");
-                    pasted.retain(|(known, _): &(String, _)| known != name);
-                    pasted.push((name.to_owned(), Some(value.to_owned())));
+                    // One that is there keeps the way it is written, as does the first of two in the text.
+                    let known = model.spelled(at, name).into_iter().next();
+                    let name = known.unwrap_or_else(|| name.to_owned());
+                    match pasted
+                        .iter_mut()
+                        .find(|(known, _): &&mut (String, _)| model.same(at, known, &name))
+                    {
+                        Some(known) => known.1 = Some(value.to_owned()),
+                        None => pasted.push((name, Some(value.to_owned()))),
+                    }
                 }
                 log.push(format!("paste {text:?}"));
                 file.paste(&text);
@@ -332,6 +398,7 @@ fn walk(kind: Kind, seed: u64, steps: usize) {
                     model.leave(at, key, false);
                 }
                 model.changes = vec![Vec::new(); model.file.len()];
+                keys = read(&file.text).keys;
             }
             15 => {
                 log.push("escape".to_owned());
@@ -349,7 +416,10 @@ fn walk(kind: Kind, seed: u64, steps: usize) {
                 // Somebody else, by hand or with a command; the page may hear of it only later.
                 let place = dice.roll(model.file.len());
                 let name = dice.one(&NAMES[..GOOD]).to_owned();
-                let old = model.file[place].get(&name).cloned();
+                let old = model.line(place, &name).cloned();
+                if old.is_none() && !model.spelled(place, &name).is_empty() {
+                    continue;
+                }
                 let value = match kind {
                     Kind::Variables if dice.roll(3) == 0 => dice.one(&ODD).to_owned(),
                     Kind::Variables => dice.one(&VALUES).to_owned(),
@@ -360,6 +430,7 @@ fn walk(kind: Kind, seed: u64, steps: usize) {
                 others = true;
                 let mut other = File::open(&file.text, kind, place);
                 other.spots.clone_from(&file.spots);
+                other.sync();
                 let secret = value.as_ref().map(Secret::new);
                 let of = match (&old, secret) {
                     (_, None) => For::Remove(name.clone()),
@@ -375,7 +446,14 @@ fn walk(kind: Kind, seed: u64, steps: usize) {
                 file.text = other.text;
                 match value {
                     Some(value) => drop(model.file[place].insert(name, value)),
-                    None => drop(model.file[place].remove(&name)),
+                    None => {
+                        for name in model.spelled(place, &name) {
+                            model.file[place].remove(&name);
+                            if let Some(second) = model.second.take_if(|_| name == "A") {
+                                model.file[place].insert(name, second);
+                            }
+                        }
+                    }
                 }
                 file.sync();
             }
@@ -385,7 +463,7 @@ fn walk(kind: Kind, seed: u64, steps: usize) {
             assert_eq!(values(&file), before.0, "{}", last(&log));
             // What was typed is still there, and `Undo` too; what goes without a write went.
             file.stuck = false;
-            (model.file, model.changes) = (before.0, before.2);
+            (model.file, model.changes, model.second) = (before.0, before.2, before.3);
             for (key, typed) in before.1 {
                 let kept = file
                     .sheet
@@ -436,6 +514,7 @@ fn walk(kind: Kind, seed: u64, steps: usize) {
             assert!(model.changes[at].is_empty());
         }
         assert_eq!(values(&file), model.file, "seed {seed}: {}", last(&log));
+        assert_eq!(read(&file.text).keys, keys, "seed {seed}: {}", last(&log));
     }
 }
 
@@ -448,7 +527,7 @@ fn walks() -> u64 {
 #[test]
 fn a_walk_over_the_variables_changes_what_he_changes() {
     for seed in 1..=walks() {
-        walk(Kind::Variables, seed, 60);
+        walk(Kind::Variables, seed, 60, seed % 2 == 0);
     }
 }
 
@@ -456,6 +535,6 @@ fn a_walk_over_the_variables_changes_what_he_changes() {
 #[test]
 fn a_walk_over_the_programs_changes_what_he_changes() {
     for seed in 1..=walks() {
-        walk(Kind::Programs, seed, 60);
+        walk(Kind::Programs, seed, 60, seed % 2 == 0);
     }
 }

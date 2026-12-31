@@ -271,6 +271,22 @@ The app hits both whenever bold or italic text falls back to another family, for
 
 **Drop when.** A `gpui_platform_linux` release enables detectable autorepeat on X11.
 
+## gpui_platform_linux 0.3.0: a held key says so on X11 (review round 8, 2026-12-31)
+
+| | |
+|---|---|
+| Upstream | The same crate and checksum as above |
+| Copy / diff | The same copy and diff file: `src/linux/x11/client.rs`, a field and four lines |
+| Upstream | No fix. `zed-industries/gpui` main still passes `is_held: false` for every press (checked 2026-12-31) |
+
+**Why.** The X11 client gave every key press as a new one, so what counts a held key once (a removal, a switch, the recording of a shortcut) ran with every repeat: `Delete` held for 1.5 s on the settings page removed 27 variables. Wayland and Windows tell repeats apart.
+
+**Diff.** The client remembers the key that went down last. A second press of it without a release between them, which detectable autorepeat makes sure of, has `is_held: true`. A release of that key and the loss of the focus forget it. Modifiers do not count: they do not repeat, and a held key goes on beside them.
+
+**Effect.** `KeyDownEvent::is_held` means the same on X11 as on Wayland and Windows.
+
+**Drop when.** A `gpui_platform_linux` release sets `is_held` on X11.
+
 ## gpui_platform_linux 0.3.0: no keyring and no `notify-rust` (size, 2026-12-27)
 
 | | |

@@ -765,9 +765,18 @@ diff -r a/gpui_platform_linux-0.3.0/src/linux/wayland.rs b/gpui_platform_linux-0
  use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::Shape;
  
 diff -r a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs b/gpui_platform_linux-0.3.0/src/linux/x11/client.rs
---- a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs	2026-12-30 14:49:56.495234389 +0100
-+++ b/gpui_platform_linux-0.3.0/src/linux/x11/client.rs	2026-12-30 14:49:56.521100468 +0100
-@@ -241,6 +241,7 @@
+--- a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs	2026-12-31 05:25:51.196536925 +0100
++++ b/gpui_platform_linux-0.3.0/src/linux/x11/client.rs	2026-12-31 05:25:51.212612008 +0100
+@@ -227,6 +227,8 @@
+     pub(crate) pre_edit_text: Option<String>,
+     pub(crate) composing: bool,
+     pub(crate) pre_key_char_down: Option<Keystroke>,
++    // zookeepr patch: the key that went down last and is not up yet, whose next press is a repeat.
++    pub(crate) key_down: Option<xproto::Keycode>,
+     pub(crate) cursor_handle: cursor::Handle,
+     pub(crate) cursor_styles: FxHashMap<xproto::Window, CursorStyle>,
+     pub(crate) cursor_cache: FxHashMap<CursorStyle, Option<xproto::Cursor>>,
+@@ -241,6 +243,7 @@
      pub(crate) clipboard: Clipboard,
      pub(crate) clipboard_item: Option<ClipboardItem>,
      pub(crate) xdnd_state: Xdnd,
@@ -775,7 +784,7 @@ diff -r a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs b/gpui_platform_linu
  }
  
  #[derive(Clone)]
-@@ -388,6 +389,12 @@
+@@ -388,6 +391,12 @@
          xcb_connection.prefetch_extension_information(render::X11_EXTENSION_NAME)?;
          xcb_connection.prefetch_extension_information(xinput::X11_EXTENSION_NAME)?;
  
@@ -788,7 +797,7 @@ diff -r a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs b/gpui_platform_linu
          // Announce to X server that XInput up to 2.4 is supported.
          // Version 2.4 is needed for gesture events (GesturePinchBegin/Update/End).
          // The server responds with the highest version it supports; if < 2.4,
-@@ -458,6 +465,23 @@
+@@ -458,6 +467,23 @@
              ),
          )?;
  
@@ -812,7 +821,7 @@ diff -r a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs b/gpui_platform_linu
          let xkb_context = new_xkb_context()?;
          let xkb_device_id = xkbc::x11::get_core_keyboard_device_id(&xcb_connection);
          let xkb_state = {
-@@ -491,6 +515,8 @@
+@@ -491,6 +517,8 @@
          let compositor_gpu = detect_compositor_gpu(&xcb_connection, screen);
  
          let xcb_connection = Rc::new(xcb_connection);
@@ -821,7 +830,15 @@ diff -r a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs b/gpui_platform_linu
  
          let ximc = X11rbClient::init(Rc::clone(&xcb_connection), x_root_index, None).ok();
          let xim_handler = if ximc.is_some() {
-@@ -556,10 +582,11 @@
+@@ -541,6 +569,7 @@
+                 compose_state,
+                 pre_edit_text: None,
+                 pre_key_char_down: None,
++                key_down: None, // zookeepr patch
+                 composing: false,
+ 
+                 cursor_handle,
+@@ -556,10 +585,11 @@
                  clipboard,
                  clipboard_item: None,
                  xdnd_state: Xdnd::default(),
@@ -834,7 +851,7 @@ diff -r a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs b/gpui_platform_linu
          let xcb_connection = connection.0.0.borrow().xcb_connection.clone();
          xcb_flush(&xcb_connection);
          Ok(connection)
-@@ -574,10 +601,34 @@
+@@ -574,10 +604,34 @@
          &self,
          handle: &LoopHandle<'static, ()>,
          background_executor: gpui::BackgroundExecutor,
@@ -869,7 +886,7 @@ diff -r a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs b/gpui_platform_linu
          // Safety: Safe if xcb::Connection always returns a valid fd
          let fd = unsafe { FdWrapper::new(Rc::clone(&xcb_connection)) };
          let token = handle
-@@ -887,6 +938,19 @@
+@@ -887,6 +941,19 @@
  
      fn handle_event(&self, event: Event) -> Option<()> {
          match event {
@@ -889,7 +906,48 @@ diff -r a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs b/gpui_platform_linu
              Event::UnmapNotify(event) => {
                  let mut state = self.0.borrow_mut();
                  if let Some(window_ref) = state.windows.get_mut(&event.window) {
-@@ -1652,6 +1716,11 @@
+@@ -1083,6 +1150,7 @@
+                 // Set last scroll values to `None` so that a large delta isn't created if scrolling is done outside the window (the valuator is global)
+                 reset_all_pointer_device_scroll_positions(&mut state.pointer_device_states);
+                 state.keyboard_focused_window = None;
++                state.key_down = None; // zookeepr patch: its release goes to another window
+                 if let Some(compose_state) = state.compose_state.as_mut() {
+                     compose_state.reset();
+                 }
+@@ -1159,6 +1227,8 @@
+                 state.pre_key_char_down.take();
+                 let key_event_state = xkb_state_for_key_event(&state.xkb, event.state);
+ 
++                // zookeepr patch: with detectable autorepeat a press without a release before it is a repeat.
++                let mut is_held = false;
+                 let keystroke = {
+                     let code = event.detail.into();
+                     let mut keystroke = keystroke_from_xkb(&key_event_state, modifiers, code);
+@@ -1167,6 +1237,7 @@
+                     if keysym.is_modifier_key() {
+                         return Some(());
+                     }
++                    is_held |= state.key_down.replace(event.detail) == Some(event.detail); // zookeepr patch
+ 
+                     if let Some(mut compose_state) = state.compose_state.take() {
+                         compose_state.feed(keysym);
+@@ -1210,13 +1281,14 @@
+                 drop(state);
+                 window.handle_input(PlatformInput::KeyDown(gpui::KeyDownEvent {
+                     keystroke,
+-                    is_held: false,
++                    is_held, // zookeepr patch
+                     prefer_character_input: false,
+                 }));
+             }
+             Event::KeyRelease(event) => {
+                 let window = self.get_window(event.event)?;
+                 let mut state = self.0.borrow_mut();
++                state.key_down.take_if(|down| *down == event.detail); // zookeepr patch
+ 
+                 let modifiers = modifiers_from_state(event.state);
+                 state.modifiers = modifiers;
+@@ -1652,6 +1724,11 @@
          Box::new(state.keyboard_layout.clone())
      }
  
@@ -901,7 +959,7 @@ diff -r a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs b/gpui_platform_linu
      pub(crate) fn displays(&self) -> Vec<Rc<dyn PlatformDisplay>> {
          let state = self.0.borrow();
          let setup = state.xcb_connection.setup();
-@@ -1736,6 +1805,7 @@
+@@ -1736,6 +1813,7 @@
              parent_window,
              supports_xinput_gestures,
              is_bgr,
@@ -909,7 +967,7 @@ diff -r a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs b/gpui_platform_linu
          )?;
          check_reply(
              || "Failed to set XdndAware property",
-@@ -2067,22 +2137,37 @@
+@@ -2067,22 +2145,37 @@
                      let Some(client) = this.get_client() else {
                          return calloop::timer::TimeoutAction::Drop;
                      };

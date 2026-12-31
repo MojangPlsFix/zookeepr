@@ -26,6 +26,7 @@ use gpui::{
 use crate::icons::Icon;
 use crate::ui::files::ahead_behind;
 use crate::ui::motion::{OverlaySlide, Slides};
+use crate::ui::press;
 use crate::ui::scrollbar::scrollbar;
 use crate::ui::theme::Hairlines as _;
 use crate::ui::{
@@ -421,7 +422,12 @@ fn row(item: &PaletteItem, ranked: &Ranked, selected: bool, cx: &mut Context<Pal
             d.aria_keyshortcuts(SharedString::from(chord.to_string()))
         })
         .aria_selected(selected)
-        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| this.click_row(&clicked, window, cx)));
+        .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+            // Its next step has other rows there.
+            if press::means(&clicked, event.click_count(), cx) {
+                this.click_row(&clicked, window, cx);
+            }
+        }));
     ui_id(el, id)
 }
 
