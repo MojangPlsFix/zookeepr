@@ -4099,7 +4099,8 @@ row of the tree pressed last, which nothing shows, or the terminal behind a file
     - **One door.** The root knows whether he does something just now or something else runs (`RootView::by_itself`), and what moves the front or the keyboard asks there (`may_come`, `may_ask`, `focus_shown`), so that no caller chooses. `front-door` in `ci/test-policy.py`
       keeps others from going around it. What waited for an answer and is his all the same, an Enter in a step or `Quit`, says so (`as_his`).
     - The settings stay when the current worktree goes away; behind them the next one is current.
-    - A jump of the search that waits for its environment ends when he goes elsewhere, is at something else when the place is there, or the core is given up.
+    - A jump to a tab, from the search, the lists, a notification or the tray, that waits for its environment ends when he goes elsewhere, is at something else when the place is there, or the environment does not come. A server that is away is connected for it, as by
+      `Connect`; the questions of its `ssh` belong to the wait, and its first failure ends it, which the banner tells.
     - What he asks to be done where it is, such as closing another tab, does not give up what he wrote since he asked for something that comes to the front.
     - A worktree is not deleted while an agent works in its folder whose tab was moved elsewhere. The refusal names the tab and where it is. The app offers no way to force it, for he does not see that agent there.
   - **A tab that begins belongs to its worktree.** It took the keys of any other one he went to, so that a command ran in the wrong folder. It comes to the front only where he waits in it. The keys typed into it still reach it when he has gone on: it is

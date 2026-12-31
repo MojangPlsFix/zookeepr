@@ -3,7 +3,6 @@
 //! config reload, applying each environment's updates, and refreshing the phase
 //! banner and the rail.
 
-use crate::vm::conn_state::Phase;
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -393,11 +392,6 @@ impl RootView {
         let Some(s) = self.session.as_mut() else { return };
         let conn = &s.envs[s.selected];
         let frozen = conn.state.frozen();
-        // It will not come: nobody waits for it any more.
-        if matches!(conn.state.phase(), Phase::Refused { .. } | Phase::Disconnected { .. }) && conn.state.given_up(now)
-        {
-            self.lists.jump.given_up(&conn.spec.id);
-        }
         self.projects.update(cx, |view, cx| view.set_frozen(frozen, cx));
         s.mirrors.set_open(s.selected, conn.state.accepts_input(), cx);
         s.fallback = conn.state.banner_changes_at(now).map(|at| {

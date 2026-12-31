@@ -160,6 +160,7 @@ impl RootView {
     /// unless the close itself opens something else.
     pub(super) fn follow_cover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.follow_since(window, cx);
+        self.follow_jump(cx);
         self.follow_given_up(window, cx);
         self.settle_app_asks(cx);
         self.follow_set_up(window, cx);

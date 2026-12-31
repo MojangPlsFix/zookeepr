@@ -15,9 +15,11 @@ use crate::ui::projects::ProjectsView;
 use crate::ui::{panel_filter, panel_search};
 use crate::vm::agents::{EnvLists, Session, sessions, unread};
 use crate::vm::attention::mark_target;
+use crate::vm::conn_state::Phase;
 use crate::vm::rail::{EnvState, env_label};
 use crate::vm::sections::{self, Caps};
 use crate::vm::session::{Jump, Target, listed};
+use crate::vm::trust::is_server;
 
 /// `agent.next_blocked` (`Ctrl+Shift+J`, M3.U7, AC-KEY-18): the next agent that needs the user.
 pub(super) const AGENT_NEXT_BLOCKED: &str = "agent.next_blocked";
@@ -329,7 +331,12 @@ impl RootView {
             EnvState::Stopped | EnvState::Away => {
                 self.note_asked(Wants::Front, window, cx);
                 self.ask_to_start(&target.env, window, cx);
-                self.lists.jump.ask(target);
+                if is_server(&target.env) {
+                    // It is being connected already.
+                    self.lists.jump.wait(target);
+                } else {
+                    self.lists.jump.ask(target);
+                }
             }
             EnvState::Starting => {
                 self.note_asked(Wants::Front, window, cx);
@@ -357,6 +364,25 @@ impl RootView {
                 self.notice = Some(Notice::new(NoticeKind::Info, NOT_GONE_TO.to_owned()));
                 cx.notify();
             }
+        }
+    }
+
+    /// After every change of the root: a jump whose environment will not come is over, and what says why stands there.
+    pub(super) fn follow_jump(&mut self, cx: &mut Context<Self>) {
+        let now = self.now_ms(cx);
+        let Some(conn) = self.session.as_ref().map(|s| s.env()) else {
+            return;
+        };
+        let id = &conn.spec.id;
+        let over = if is_server(id) {
+            // While `ssh` asks, or before it runs, it may come yet.
+            let ended = matches!(conn.rail_state(), EnvState::Stopped | EnvState::Away) && !self.signing_in(id);
+            ended || matches!(conn.state.phase(), Phase::Refused { .. })
+        } else {
+            matches!(conn.state.phase(), Phase::Refused { .. } | Phase::Disconnected { .. }) && conn.state.given_up(now)
+        };
+        if over {
+            self.lists.jump.given_up(id);
         }
     }
 

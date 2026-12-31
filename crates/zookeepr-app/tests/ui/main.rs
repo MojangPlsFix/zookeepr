@@ -12,6 +12,7 @@ mod answers;
 mod app_asks;
 mod ask;
 mod asked_from;
+mod away;
 #[cfg(unix)]
 mod begins;
 mod close;
