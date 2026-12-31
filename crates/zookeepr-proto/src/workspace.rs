@@ -45,6 +45,33 @@ pub const FS_COMPLETE: &str = "fs.complete";
 /// [`crate::terminal::TerminalUpdate`]); an older one would leave them out in silence.
 pub const OWN_STYLES: &str = "own_styles";
 
+/// The event `taken_off`: a command, and no app, took a project, a worktree or a group off the list. Sent before the records
+/// go, so that who did it can still be named.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TakenOff {
+    /// What `project.undo_remove` puts back.
+    pub id: String,
+    pub what: Taken,
+    pub name: String,
+    /// How many tabs were closed with it.
+    #[serde(default)]
+    pub tabs: u32,
+    /// The terminal the command ran in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<TerminalId>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Taken {
+    Project,
+    Worktree,
+    Group,
+    /// Of a newer core.
+    #[serde(other)]
+    Unknown,
+}
+
 /// `project.undo_remove` params: the id the project or the worktree had.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectUndoRemove {

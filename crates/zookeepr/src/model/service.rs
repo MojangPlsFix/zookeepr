@@ -311,9 +311,9 @@ impl<I: FnMut() -> u32> Service<I> {
         self.apply(Durability::Sync, |ws, _| ws.undo_remove(id, now_ms))
     }
 
-    /// [`Workspace::keep_comments`]: kept while the core runs, as the removal.
-    pub fn keep_comments(&mut self, comments: Vec<Comments>) {
-        self.ws.keep_comments(comments);
+    /// [`Workspace::settle_removal`]: kept while the core runs, as the removal.
+    pub fn settle_removal(&mut self, now_ms: u64, comments: Vec<Comments>) {
+        self.ws.settle_removal(now_ms, comments);
     }
 
     /// [`Workspace::settle_undone`].
@@ -393,7 +393,7 @@ impl<I: FnMut() -> u32> Service<I> {
     /// Drops the note of the closed tab `id` that was opened again.
     pub fn forget_closed(&mut self, id: &TermId) -> Result<Outcome<()>, ErrorBody> {
         self.apply(Durability::Sync, |ws, _| {
-            ws.closed.retain(|note| note.terminal.id != *id);
+            ws.forget_note(id);
             Ok(((), Vec::new()))
         })
     }

@@ -3,6 +3,9 @@ use serde_json::json;
 
 use super::*;
 
+#[path = "skills_focus_tests.rs"]
+mod focus;
+
 fn env(id: &str, label: &str, state: EnvState) -> EnvInfo {
     EnvInfo {
         id: id.into(),
@@ -104,13 +107,13 @@ fn a_stopped_environment_has_its_line_and_is_not_read() {
     let line = Body::Stopped("Start Arch to set up its agents".into());
     assert_eq!(body(&page, "wsl:Arch"), &line);
     assert_eq!(body(&page, "native"), &Body::Loading);
-    assert_eq!(ids(&page), ["skills.notice:wsl:Arch"]);
+    assert_eq!(ids(&page), ["skills.close", "skills.notice:wsl:Arch"]);
     let mut starting = rail();
     starting[2].state = EnvState::Starting;
     let page = Page::open(&starting);
     assert_eq!(body(&page, "wsl:Arch"), &Body::Starting("Starting Arch…".into()));
     assert_eq!(page.connected(), ["native", "wsl:Ubuntu"]);
-    assert!(page.stops().is_empty());
+    assert_eq!(page.stops(), [Stop::Close]);
 }
 
 #[test]
@@ -180,6 +183,7 @@ fn a_section_says_what_limits_it() {
 fn stops_follow_the_sections_and_end_with_install_all() {
     let mut page = fixture_page();
     let walk = [
+        "skills.close",
         "skills.row.action:native:claude",
         "skills.row.action:native:codex",
         "skills.row.action:wsl:Ubuntu:claude",
@@ -195,9 +199,9 @@ fn stops_follow_the_sections_and_end_with_install_all() {
     }
     assert_eq!(focused(&page).as_deref(), Some(walk[0]));
     page.step(false);
-    assert_eq!(focused(&page).as_deref(), Some(walk[5]));
+    assert_eq!(focused(&page).as_deref(), Some(walk[6]));
     page.step(false);
-    assert_eq!(focused(&page).as_deref(), Some(walk[4]));
+    assert_eq!(focused(&page).as_deref(), Some(walk[5]));
 }
 
 /// A "Set up all" that is over: it set up Codex, and skipped a distro in another state than connected.
@@ -281,54 +285,12 @@ fn install_all_is_there_while_something_is_incomplete_and_runs_once() {
     assert_eq!((page.running(), page.summary()), (false, Some("Set up CODEX.")));
     assert!(!page.offers_all());
     assert_eq!(page.activate(&Stop::InstallAll), None);
-    assert_eq!(ids(&page).len(), 5);
+    assert_eq!(ids(&page).len(), 6);
     // An outdated one brings it back; the user's own file does not.
     answered(&mut page, "native", &status(&[("claude", Modified, REMOVE)]));
     assert!(!page.offers_all());
     answered(&mut page, "native", &status(&[("claude", UpdateAvailable, UPDATE)]));
     assert!(page.offers_all());
-}
-
-#[test]
-fn focus_starts_on_the_first_stop_whichever_answer_comes_first() {
-    let mut page = Page::open(&rail());
-    // Only the stopped line exists at first.
-    assert_eq!(focused(&page).as_deref(), Some("skills.notice:wsl:Arch"));
-    let both = status(&[("claude", Installed, REMOVE), ("codex", Installed, REMOVE)]);
-    answered(&mut page, "wsl:Ubuntu", &both);
-    assert_eq!(focused(&page).as_deref(), Some("skills.row.action:wsl:Ubuntu:claude"));
-    answered(&mut page, "native", &both);
-    assert_eq!(focused(&page).as_deref(), Some("skills.row.action:native:claude"));
-    // Once the user moved, answers keep the focus where it is.
-    page.step(true);
-    answered(
-        &mut page,
-        "native",
-        &status(&[("claude", Installed, REMOVE), ("codex", Modified, None)]),
-    );
-    assert_eq!(focused(&page).as_deref(), Some("skills.row:native:codex"));
-}
-
-#[test]
-fn stepping_an_empty_page_stays_put() {
-    let mut page = Page::open(&[env("native", "Windows", EnvState::Connected)]);
-    assert_eq!(page.focused(), None);
-    page.step(true);
-    page.step(false);
-    assert_eq!(page.focused(), None);
-    assert_eq!(page.activate_focused(), None);
-}
-
-#[test]
-fn focus_on_a_stop() {
-    let mut page = fixture_page();
-    assert!(page.focus_on(&row("wsl:Ubuntu", "codex")));
-    assert_eq!(page.focused(), Some(row("wsl:Ubuntu", "codex")));
-    // The stop of a row with an action is the action; without one it is the row.
-    assert!(!page.focus_on(&action("wsl:Ubuntu", "codex")));
-    assert!(!page.focus_on(&row("native", "codex")));
-    assert!(!page.focus_on(&Stop::Notice { env: "native".into() }));
-    assert_eq!(page.focused(), Some(row("wsl:Ubuntu", "codex")));
 }
 
 #[test]
@@ -389,26 +351,6 @@ fn the_stopped_line_asks_for_the_start_and_nothing_else() {
     // Enter on the focused notice.
     assert!(page.focus_on(&notice));
     assert_eq!(page.activate_focused(), Some(Command::Start("wsl:Arch".into())));
-}
-
-#[test]
-fn an_answer_keeps_the_focus_on_its_stop() {
-    let mut page = fixture_page();
-    // Focus Ubuntu's last row, then the one before it changes: the focus stays.
-    assert!(page.focus_on(&row("wsl:Ubuntu", "codex")));
-    let updated = status(&[("claude", Installed, REMOVE), ("codex", Modified, None)]);
-    answered(&mut page, "wsl:Ubuntu", &updated);
-    assert_eq!(page.focused(), Some(row("wsl:Ubuntu", "codex")));
-    // A row whose stop changes kind (its action goes away): the focus stays on the same position.
-    assert!(page.focus_on(&action("native", "codex")));
-    answered(&mut page, "native", &updated);
-    assert_eq!(page.focused(), Some(row("native", "codex")));
-    // The focused stop vanishes at the end of the list: the last stop is focused.
-    assert!(page.focus_on(&Stop::Notice { env: "wsl:Arch".into() }));
-    let mut shorter = rail();
-    shorter.pop();
-    page.sync(&shorter);
-    assert_eq!(page.focused(), Some(row("wsl:Ubuntu", "codex")));
 }
 
 #[test]
@@ -534,10 +476,11 @@ fn an_update_is_a_stop_after_the_rows_own_and_update_all_covers_every_one() {
     let mut page = fixture_page();
     page.set_versions("native", &both());
     // Its answer moves nothing under the user's fingers.
-    assert_eq!(focused(&page).as_deref(), Some("skills.row.action:native:claude"));
+    assert_eq!(page.focused(), Some(Stop::Close));
     page.set_versions("wsl:Ubuntu", &both());
     page.set_versions("wsl:Arch", &both());
     let want = [
+        "skills.close",
         "skills.row.action:native:claude",
         "skills.row.update:native:claude",
         "skills.row.action:native:codex",
@@ -580,10 +523,10 @@ fn a_rows_other_action_waits_for_its_update() {
     assert!(page.offers_updates() && page.updates_run());
     assert_eq!(page.activate(&Stop::UpdateAll), None);
 
-    // It ended: the focus stays in the row, on its other action.
+    // It ended: the focus stays in the row, but not on its `Remove`.
     assert!(page.focus_on(&update("native", "claude")));
     page.set_versions("native", &versions(&[("claude", "current")]));
-    assert_eq!(page.focused(), Some(claude.clone()));
+    assert_eq!(page.focused(), Some(row("native", "claude")));
     assert!(!page.offers_updates() && !page.updates_run());
     assert!(page.activate(&claude).is_some());
     // And the update waits for the setup.
@@ -664,7 +607,7 @@ fn a_managed_harness_offers_its_command() {
         env: "native".into(),
         key: "claude".into(),
     };
-    assert_eq!(ids(&page)[1], "skills.row.copy:native:claude");
+    assert_eq!(ids(&page)[2], "skills.row.copy:native:claude");
     assert_eq!(page.activate(&copy), Some(Command::Copy("brew upgrade claude".into())));
     assert!(!page.offers_updates());
     // An environment that went away takes its versions with it.

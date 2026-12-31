@@ -388,12 +388,12 @@ impl SkillsView {
     ) -> gpui::AnyElement {
         let (env, key) = (&section.env, &row.key);
         let shown = section.shown(key).unwrap_or_default();
-        // A row without an action is itself the stop.
+        // A row without an action is itself the stop, and one whose new action is not to be chosen yet.
         let stop = Stop::Row {
             env: env.to_owned(),
             key: row.key.clone(),
         };
-        let cursor = row.action.is_none() && self.focused(&stop);
+        let cursor = self.focused(&stop);
         let setup = row.error.as_ref().or(row.note.as_ref()).map(|note| {
             let what = if row.error.is_some() { "error" } else { "note" };
             let alert = row.error.is_some() || row.state == SetupState::Failed;
@@ -660,6 +660,7 @@ impl Render for SkillsView {
                 .absolute()
                 .top(px(14.0))
                 .right(px(12.0))
+                .when(self.focused(&Stop::Close), |d| d.child(theme::focus_ring(window)))
                 .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(SkillsEvent::Close))),
             "skills.close",
         );

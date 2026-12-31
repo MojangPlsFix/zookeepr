@@ -78,6 +78,46 @@ fn a_removed_project_comes_back() {
     assert!(!app.driver.layout().has_id("palette.row:project.undo_remove"));
 }
 
+/// AC-PROJ-42: what a command took off the list has the `Undo` of his own removals, says who it was, stays, and leaves the
+/// keyboard where he writes.
+#[test]
+fn what_a_command_removed_comes_back() {
+    let mut home = Home::new();
+    let mut app = App::open(&home);
+    app.connected(&mut home);
+    app.new_tab_and_run("echo one", "one");
+    let rows = row_keys(&mut app.driver);
+    let tab = app.read(|r, _| r.active_tab().map(str::to_owned)).expect("a tab");
+    home.cli(&["terminal", "rename", &tab, "Tidy up"], &[]);
+    app.wait("its name", |a| {
+        a.read(|r, _| r.terminals().iter().any(|t| t.title == "Tidy up"))
+    });
+    let listed = home.cli(&["project", "list"], &[]);
+    let (project, name) = (&listed[0]["id"], &listed[0]["name"]);
+    let project = project.as_str().expect("an id");
+    // He writes meanwhile.
+    app.driver.keys("ctrl-shift-s").type_text("w");
+    let focus = app.driver.layout().focus().map(str::to_owned);
+    home.cli(&["project", "remove", project], &[("ZOOKEEPR_TERMINAL_ID", &tab)]);
+    let undo = "term.notice.action:Undo";
+    app.wait("the notice", |a| a.driver.layout().has_id(undo));
+    let told = app.read(|r, _| r.notice().map(|n| n.text.clone()));
+    let name = name.as_str().expect("a name");
+    let want = format!("The terminal “Tidy up” removed the project “{name}” from the list. Its tab was closed.");
+    assert_eq!(told, Some(want));
+    app.wait("the project to go", |a| row_keys(&mut a.driver).is_empty());
+    app.driver.advance(Duration::from_secs(60));
+    assert!(app.driver.layout().has_id(undo), "until he dismisses it");
+    assert!(focus.is_some_and(|focus| focus != undo));
+    app.driver.click(undo);
+    let tabs = |a: &mut App| a.read(|r, cx| r.tab_ids(cx)).len();
+    app.wait("both to come back", |a| {
+        row_keys(&mut a.driver).len() == rows.len() && tabs(a) == 1
+    });
+    assert!(!app.driver.layout().has_id("term.notice"));
+    assert!(!app.read(|r, cx| r.handles("project.undo_remove", cx)), "done once");
+}
+
 /// `Undo` pressed while the connection is away is not used up: with the core back the palette can still do it.
 #[test]
 fn undo_without_a_connection_can_be_done_later() {

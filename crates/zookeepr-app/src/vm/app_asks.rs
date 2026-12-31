@@ -7,6 +7,7 @@
 use zookeepr_proto::app_ask::{EnvRow, EnvRowKind, EnvRowState};
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::model::{Choice, EnvId, Icon, is_none_word, parse_color, parse_icon};
+use zookeepr_proto::workspace::{Taken, TakenOff};
 
 use super::conn_state::Phase;
 use super::env_look::{self, EnvEdit};
@@ -293,6 +294,22 @@ pub fn moved(who: &str, name: &str, address: &str) -> String {
 fn quoted(raw: &str) -> String {
     let raw = raw.replace(['“', '”', '„', '‟', '"', '″', '＂', '〝', '〞', '〟', '❝', '❞'], "");
     short_name(&raw, TITLE_MAX)
+}
+
+/// `copy.agent_taken_off` and `copy.agent_tabs_closed`: what a command took off the list, and the tabs that went with it.
+pub fn taken_off(who: &str, taken: &TakenOff) -> String {
+    let what = match taken.what {
+        Taken::Project => "the project ",
+        Taken::Worktree => "the worktree ",
+        Taken::Group => "the group ",
+        Taken::Unknown => "",
+    };
+    let tabs = match taken.tabs {
+        0 => String::new(),
+        1 => " Its tab was closed.".to_owned(),
+        tabs => format!(" Its {tabs} tabs were closed."),
+    };
+    format!("{who} removed {what}“{}” from the list.{tabs}", quoted(&taken.name))
 }
 
 /// `copy.agent_programs`: the user reads what an agent did to his own programs, with the command.

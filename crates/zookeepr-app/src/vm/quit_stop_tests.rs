@@ -159,7 +159,7 @@ fn the_question_names_what_is_lost() {
             tab("shell", json!("claude"), 0, "working"),
             shell()
         ]),
-        "1 agent and 2 programs (npm, cargo watch) end and do not come back by themselves. Everything else comes back."
+        "1 agent (title) and 2 programs (npm, cargo watch) end and do not come back by themselves. Everything else comes back."
     );
     let three = ["a", "b", "c"].map(runs);
     assert!(body(&three).starts_with("3 programs (a, b, c) end "));
@@ -188,7 +188,7 @@ fn the_question_names_what_is_lost() {
 /// An older core, `[resume] enabled = false`, and a session the core was not told of bring no agent back.
 #[test]
 fn it_promises_only_what_comes_back() {
-    let gone = "1 agent ends and does not come back by itself.";
+    let gone = "1 agent (title) ends and does not come back by itself.";
     assert_eq!(dialog(&stake(&[agent("working"), shell()], false)).body, gone);
     assert_eq!(body(&[tab("shell", json!("claude"), 0, "idle")]), gone);
     // One that never told its session comes back as a new one, working or not.
@@ -205,6 +205,20 @@ fn it_promises_only_what_comes_back() {
     let npm = "1 program (npm) ends and does not come back by itself.";
     assert_eq!(said(&[env(&idle, true), env(&front, true), env(&prompt, false)]), npm);
     assert!(said(&[env(&idle, true), env(&front, true)]).ends_with(" Everything else comes back."));
+}
+
+/// Several agents that do not come back are named by their tabs, as programs are; one without a title is only counted.
+#[test]
+fn agents_that_do_not_come_back_are_named() {
+    let titled = |title: &str| TerminalInfo {
+        title: title.into(),
+        ..tab("shell", json!("codex"), 0, "idle")
+    };
+    let said = |titles: &[&str]| body(&titles.iter().map(|title| titled(title)).collect::<Vec<_>>());
+    assert!(said(&["fix login", "docs"]).starts_with("2 agents (fix login, docs) end "));
+    assert!(said(&["a", "b", "c", "d", "e"]).starts_with("5 agents (a, b, c and 2 more) end "));
+    assert!(said(&["", "docs"]).starts_with("2 agents (docs and 1 more) end "));
+    assert!(said(&["\u{202e}"]).starts_with("1 agent ends "));
 }
 
 /// What a shell runs in its background ends with it; the shell itself comes back.

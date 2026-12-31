@@ -1,6 +1,7 @@
 //! `terminal.closed` and `terminal.reopen`: a closed tab comes back as a lost terminal does at a start, its session
 //! resumed or a shell in its folder ([`crate::model::closed`]).
 
+use std::collections::HashSet;
 use std::path::Path;
 
 use zookeepr_proto::closed::{ClosedRec, ClosedTab, TerminalReopen};
@@ -16,34 +17,36 @@ use crate::resume::plan::{self, Decision, Respawn, World};
 use crate::term::Records;
 
 impl Resumer {
-    /// The notes `workspace.json` holds.
-    fn notes(shared: &Shared) -> Result<Vec<ClosedRec>, ErrorBody> {
+    /// The notes of the closed tabs, and the worktrees in the list.
+    fn notes(&self, shared: &Shared) -> Result<(Vec<ClosedRec>, HashSet<EnvPath>), ErrorBody> {
+        let limits = shared.projects.closed_limits();
         let guard = shared.projects.lock();
-        let model = guard.as_ref().ok_or_else(|| shared.no_model())?;
-        Ok(model.workspace().closed.clone())
+        let model = guard.as_ref().ok_or_else(|| shared.no_model())?.workspace();
+        Ok((model.closed_notes(self.clock.wall_ms(), limits), model.listed()))
     }
 
-    /// The closed tabs that can be opened again, the last closed first.
+    /// The closed tabs, the last closed first.
     pub(crate) fn closed(&self, shared: &Shared) -> Result<Vec<ClosedTab>, ErrorBody> {
-        let notes = Self::notes(shared)?;
+        let (notes, listed) = self.notes(shared)?;
         let world = Real::of(shared);
         let is_dir = |path: &str| world.is_dir(path);
-        let limits = shared.projects.closed_limits();
-        Ok(closed::rows(&notes, self.clock.wall_ms(), limits, &is_dir))
+        Ok(closed::rows(&notes, &is_dir, &listed))
     }
 
     /// Opens a closed tab again under a new id. `terminal_not_found` when there is none to open (its worktree is
-    /// gone), `conflict` while another tab has its conversation open, `busy` while its harness is being updated. Refused,
+    /// gone), `worktree_not_found` while that is not in the list, `conflict` while another tab has its conversation open, `busy` while its harness is being updated. Refused,
     /// the note stays; a launch that fails is retried as a resume is.
     pub(crate) fn reopen(&self, shared: &Shared, params: &TerminalReopen) -> Result<TerminalInfo, ErrorBody> {
         // One at a time: two requests never open one note twice.
         let _round = lock(&self.launching);
-        let notes = Self::notes(shared)?;
+        let (notes, listed) = self.notes(shared)?;
         let is_dir = |path: &str| Path::new(path).is_dir();
-        let limits = shared.projects.closed_limits();
-        let chosen = closed::choose(&notes, params.id.as_ref(), self.clock.wall_ms(), limits, &is_dir);
+        let chosen = closed::choose(&notes, params.id.as_ref(), &is_dir, &listed).ok_or_else(none_to_open)?;
+        if !listed.contains(&chosen.terminal.worktree) {
+            return Err(off_list(&chosen.terminal.worktree));
+        }
         let size = params.cols.zip(params.rows);
-        self.open(shared, chosen.ok_or_else(none_to_open)?, size)?
+        self.open(shared, chosen, size)?
     }
 
     /// Opens the tabs `notes` of a removal that was undone, one after another, however many closed ones are kept. Returns
@@ -104,6 +107,11 @@ impl Resumer {
 fn none_to_open() -> ErrorBody {
     ErrorBody::new(ErrorCode::TerminalNotFound, "there is no closed tab to open again")
         .with_hint("zookeepr terminal closed")
+}
+
+fn off_list(worktree: &EnvPath) -> ErrorBody {
+    let why = format!("{worktree} is not in the list any more");
+    ErrorBody::new(ErrorCode::WorktreeNotFound, why).with_hint(format!("zookeepr project add {worktree}"))
 }
 
 fn open_already() -> ErrorBody {

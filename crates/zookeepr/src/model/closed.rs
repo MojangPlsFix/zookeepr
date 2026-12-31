@@ -1,8 +1,10 @@
 //! The notes of closed tabs (`workspace.json` `closed`, the last closed last): what is kept of a tab that is closed,
 //! how many and how long, and which of them can still be opened. Pure.
 
+use std::collections::HashSet;
 use zookeepr_proto::closed::{ClosedLimits, ClosedRec, ClosedTab};
-use zookeepr_proto::model::{AgentStatus, TermId, TermKind, TermState, TerminalRec};
+
+use zookeepr_proto::model::{AgentStatus, EnvPath, TermId, TermKind, TermState, TerminalRec};
 
 use crate::agent::harness::{Harness, name_of};
 use crate::agent::launch::start_flags;
@@ -112,7 +114,7 @@ pub(crate) fn last_part(path: &str) -> &str {
 }
 
 /// `note` as `terminal.closed` tells it; `None` when it cannot be opened.
-fn row(note: &ClosedRec, is_dir: &dyn Fn(&str) -> bool) -> Option<ClosedTab> {
+fn row(note: &ClosedRec, is_dir: &dyn Fn(&str) -> bool, listed: &HashSet<EnvPath>) -> Option<ClosedTab> {
     let cwd = folder(note, is_dir)?.to_owned();
     let rec = &note.terminal;
     let harness = harness(rec);
@@ -123,33 +125,30 @@ fn row(note: &ClosedRec, is_dir: &dyn Fn(&str) -> bool) -> Option<ClosedTab> {
         harness: harness.map(str::to_owned),
         cwd,
         closed_ms: note.closed_ms,
+        off_list: !listed.contains(&rec.worktree),
         style: rec.style.clone(),
     })
 }
 
-/// The closed tabs that can be opened again, the last closed first.
-pub fn rows(closed: &[ClosedRec], now_ms: u64, limits: ClosedLimits, is_dir: &dyn Fn(&str) -> bool) -> Vec<ClosedTab> {
-    let mut kept = closed.to_vec();
-    prune(&mut kept, now_ms, limits);
-    kept.iter().rev().filter_map(|note| row(note, is_dir)).collect()
+/// The closed tabs `notes`, the last closed first, but for those without a folder; `listed`: the worktrees in the list.
+pub fn rows(notes: &[ClosedRec], is_dir: &dyn Fn(&str) -> bool, listed: &HashSet<EnvPath>) -> Vec<ClosedTab> {
+    let rows = notes.iter().rev();
+    rows.filter_map(|note| row(note, is_dir, listed)).collect()
 }
 
-/// The note `terminal.reopen` opens: the one of tab `id`, else the last closed one whose worktree is there.
+/// The note `terminal.reopen` opens: the one of tab `id`, else the last closed one whose worktree is there and in the list.
 pub fn choose<'a>(
-    closed: &'a [ClosedRec],
+    notes: &'a [ClosedRec],
     id: Option<&TermId>,
-    now_ms: u64,
-    limits: ClosedLimits,
     is_dir: &dyn Fn(&str) -> bool,
+    listed: &HashSet<EnvPath>,
 ) -> Option<&'a ClosedRec> {
-    let shown = rows(closed, now_ms, limits, is_dir);
-    let id = match id {
-        Some(id) => shown.iter().find(|row| row.id == *id),
-        None => shown.first(),
-    }?
-    .id
-    .clone();
-    closed.iter().rev().find(|note| note.terminal.id == id)
+    let mut last_first = notes.iter().rev();
+    last_first.find(|note| {
+        let rec = &note.terminal;
+        let meant = id.map_or_else(|| listed.contains(&rec.worktree), |id| rec.id == *id);
+        meant && folder(note, is_dir).is_some()
+    })
 }
 
 #[cfg(test)]

@@ -207,7 +207,7 @@ fn ac_panel_55_a_managed_install_shows_its_command_to_copy() {
             assert_eq!(parts(&shot), [true, false, true]);
             assert!(!shot.has_id("skills.update_all"));
             assert!(says(&mut t, "Installed with npm for all users.") && says(&mut t, command));
-            t.driver.keys("down enter");
+            t.driver.keys("down down enter");
             assert_eq!(t.focused_id(), Some(format!("skills.row.copy:{CLAUDE}")));
             let copied = t.driver.cx.update(|cx| cx.read_from_clipboard().and_then(|c| c.text()));
             assert_eq!(copied.as_deref(), Some(command));
@@ -261,7 +261,7 @@ fn ac_panel_56_the_setup_and_the_update_stay_apart_in_the_smallest_window() {
                 assert!(right(one) < all.x && one.y == all.y && right(all) <= right(page));
                 // Every stop is reached, and seen when it is.
                 let stops: Vec<String> = t.page().expect("the page").stops().iter().map(|s| s.id()).collect();
-                assert_eq!(stops.len(), 8, "{stops:?}");
+                assert_eq!(stops.len(), 9, "{stops:?}");
                 for stop in &stops {
                     assert_eq!(t.focused_id().as_ref(), Some(stop));
                     let shot = t.driver.capture();

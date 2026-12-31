@@ -47,4 +47,4 @@ keys = "enter"
 [expect]
 focus = "skills.row.action:native:claude"
 overlay = "none"
-focus_ids = ["skills.row.action:native:claude", "skills.row.action:native:codex", "skills.row.action:wsl:Ubuntu:claude", "skills.row.action:wsl:Ubuntu:codex", "skills.notice:wsl:Arch", "skills.install_all"]
+focus_ids = ["skills.close", "skills.row.action:native:claude", "skills.row.action:native:codex", "skills.row.action:wsl:Ubuntu:claude", "skills.row.action:wsl:Ubuntu:codex", "skills.notice:wsl:Arch", "skills.install_all"]

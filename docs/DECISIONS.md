@@ -4385,3 +4385,14 @@ machine), and trusted the folder by the Enter of a message that went into that f
 - With more projects than fit, one added, found or gone to by a shortcut stayed out of sight, and nothing named where one was. **Whatever comes to the front from elsewhere has its row in sight now** (AC-TREE-33), also when it was current already and only scrolled away.
 - **One place does it**, `ui/projects/follow.rs`: every way to a worktree makes it current there. What the front door keeps back never gets there, and a changed list of projects (`restore`) moves nothing.
 - **Nothing unfolds**: no click on a row unfolds one by itself, and he folded it. The row of the folded project or group stands for what is in it.
+
+## What a command takes off the list can be undone (review, 2026-12-31)
+
+An agent's `project remove` closed seven tabs of idle agents. The window said nothing, and nothing brought them back, though the core had kept all it needs.
+
+- **The same `Undo` as for the user's own removal**, also for `group remove`. The notice says which terminal did it and how many tabs went; like every notice about what an agent changed it stays until he dismisses it, and it takes no focus. `Undo last removal` does it too.
+- **The core tells the apps** (`taken_off`) before the records go, so that a terminal that removed its own project can still be named. What an app removes is told to nobody: its user has his own notice.
+- **`terminal closed` lists the tabs that went**, marked `off_list`. They open again once the project is back, by `Undo` or added again; before that `terminal reopen` says so. `Ctrl+Shift+R` passes them by and `Reopen closed tab…` does not list them: a tab outside the list would be nowhere. This is kept while the core runs, as the removal is.
+- **`worktree remove` stays without an undo**: it deletes the folder, as `Delete worktree` does. So does what is refused without `--force`: an agent that works or waits, not one that is idle.
+- **The Agents page starts on its close button.** It started on the first `Remove`, and Enter took a setup away. After a setup or an update the keyboard stands on the row, not on the `Remove` that has come there.
+- **The Quit question names the agents that do not come back**, by their tabs' titles, as it names programs.

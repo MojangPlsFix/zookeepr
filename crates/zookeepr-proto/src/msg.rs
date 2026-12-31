@@ -165,6 +165,9 @@ pub enum EventBody {
     /// The kept errors changed; app-only. The app reads them with `errors.list`.
     #[serde(rename = "errors")]
     Errors(ErrorsChanged),
+    /// A command took something off the list; app-only.
+    #[serde(rename = "taken_off")]
+    TakenOff(crate::workspace::TakenOff),
     #[serde(rename = "notes")]
     Notes { worktree: WorktreeId },
     /// An event this build does not know (additive within a `proto`); receivers ignore it. Never sent.

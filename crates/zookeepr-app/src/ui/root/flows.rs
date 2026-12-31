@@ -5,6 +5,7 @@
 
 use gpui::{AnyElement, Context, IntoElement as _, ParentElement as _, Styled as _, Window, div};
 use zookeepr_proto::model::Worktree;
+use zookeepr_proto::workspace::TakenOff;
 
 use super::bar::{bar, bar_action, bar_text, sign};
 use super::status::{tab_close_status, tab_harness};
@@ -13,6 +14,7 @@ use crate::conn::env::Update;
 use crate::vm::conn_state::not_connected;
 
 use crate::ui::{test_ids::ui_id, theme};
+use crate::vm::app_asks;
 use crate::vm::close::{Action, Dialog, Subject, running_program};
 use crate::vm::notice::{self, Notice, NoticeKind, OffList};
 use crate::vm::projects::tab_worktree;
@@ -22,8 +24,11 @@ use crate::vm::remove::{
 };
 use crate::vm::tray::menu::MORE;
 use crate::vm::tree::RowKey;
+use crate::vm::trust::is_server;
 
 /// "Open in Explorer" on the worktree that is meant.
+/// So many notices with an `Undo` for what a command took off the list wait at most.
+const UNDOS: usize = 10;
 pub(super) const WORKTREE_REVEAL: &str = "worktree.reveal";
 /// Its path, as its own environment writes it, and its branch to the clipboard (AC-TREE-29).
 const WORKTREE_COPY_PATH: &str = "worktree.copy_path";
@@ -292,6 +297,7 @@ impl RootView {
                 self.removed = Some(removed.clone());
                 self.tell_of(env, notice::off_list(removed), cx);
             }
+            Update::TakenOff { taken, by } => self.taken_off(env, taken, by.as_deref()),
             Update::UndoFailed { name, message } => self.tell_of(env, notice::undo_failed(&name, &message), cx),
             Update::RemovalChecked(removal) => self.removal_checked(env, removal, window, cx),
             Update::WorktreeShown(id) => {
@@ -306,6 +312,38 @@ impl RootView {
             _ => {}
         }
         cx.notify();
+    }
+
+    /// A command, in the terminal called `by`, took something off the list of environment `env`. The notice stays until he
+    /// dismisses it, with the `Undo` of his own removals; it takes no focus.
+    fn taken_off(&mut self, env: usize, taken: TakenOff, by: Option<&str>) {
+        let Some(s) = self.session.as_ref() else { return };
+        let (here, spec) = (s.selected == env, &s.envs[env].spec);
+        let text = app_asks::taken_off(&app_asks::who(by), &taken);
+        let removed = OffList {
+            env: spec.id.clone(),
+            id: taken.id,
+            name: taken.name,
+        };
+        let notice = Notice {
+            undo: Some(removed.clone()),
+            ..Notice::new(NoticeKind::Info, text)
+        };
+        let notice = if here {
+            notice
+        } else {
+            notice.from_elsewhere(&spec.name)
+        };
+        let of = is_server(&spec.id).then(|| spec.id.clone());
+        self.removed = Some(removed);
+        self.agent_notices.push((notice, of));
+        // The core puts back no more than the last ten, so an older one has nothing to offer.
+        let undos = self.agent_notices.iter().filter(|(notice, _)| notice.undo.is_some());
+        if undos.count() > UNDOS
+            && let Some(oldest) = self.agent_notices.iter().position(|(notice, _)| notice.undo.is_some())
+        {
+            self.agent_notices.remove(oldest);
+        }
     }
 
     /// `worktree` of environment `env`, which the user made (`created`) or listed again, is there: it opens where he is, one
@@ -491,6 +529,8 @@ impl RootView {
             self.notice = Some(notice::undo_failed(&removed.name, &lost));
         } else {
             self.removed.take_if(|last| last == removed);
+            self.agent_notices
+                .retain(|(notice, _)| notice.undo.as_ref() != Some(removed));
         }
         cx.notify();
     }

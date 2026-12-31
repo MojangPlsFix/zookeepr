@@ -502,6 +502,11 @@ impl EnvConn {
                     Vec::new()
                 }
             }
+            EventBody::TakenOff(taken) => {
+                let by = self.terminals.iter().find(|t| Some(&t.id) == taken.by.as_ref());
+                let by = by.map(|t| t.title.clone());
+                vec![Update::TakenOff { taken, by }]
+            }
             EventBody::Notes { worktree } => vec![Update::Comments(worktree.as_str().to_owned())],
             EventBody::UsageChanged { readings, .. } if self.set_usage(readings.clone()) => vec![Update::Usage],
             _ => Vec::new(),

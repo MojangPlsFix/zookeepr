@@ -2,6 +2,7 @@
 
 use serde_json::Value;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
+use zookeepr_proto::handshake::{Caller, Role};
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::{ProjectEvent, ProjectView};
 use zookeepr_proto::msg::{EventBody, Response};
@@ -85,8 +86,9 @@ fn undo_remove(shared: &Shared, id: &str) -> Result<Value, ErrorBody> {
 }
 
 /// Performs a `project.*` request on the workspace model; its events are published before the reply, so a
-/// subscriber sees the change no later than the caller.
-pub(super) fn project(request: u64, op: ProjectOp, shared: &Shared) -> Response {
+/// subscriber sees the change no later than the caller. What takes something off the list for a `role` other than the app's is
+/// told to the apps, whose user did not do it.
+pub(super) fn project(request: u64, op: ProjectOp, role: Option<Role>, shared: &Shared) -> Response {
     // Git runs with no model lock held (M2.G2, G3); a WSL UNC path is refused on every daemon (R6).
     if let ProjectOp::Add(params) = &op {
         if let Some(refused) = resolve::refuse_wsl_unc(&params.path) {
@@ -121,6 +123,8 @@ pub(super) fn project(request: u64, op: ProjectOp, shared: &Shared) -> Response 
     let mut ended: Option<(String, Vec<TerminalId>)> = None;
     // A hidden worktree's terminals end once the change is durable.
     let mut hidden_closed: Vec<TerminalId> = Vec::new();
+    let mut taken_by: Option<Caller> = None;
+    let now = shared.clock.wall_ms();
     let mut guard = shared.projects.lock();
     let Some(model) = guard.as_mut() else {
         return result::<Value>(request, Err(shared.no_model()));
@@ -135,13 +139,14 @@ pub(super) fn project(request: u64, op: ProjectOp, shared: &Shared) -> Response 
             drop(guard);
             return added(request, &params, done, shared);
         }
-        ProjectOp::Remove(params) => model
+        ProjectOp::Remove(params, caller) => model
             .workspace()
             .resolve(&params.id)
             .map(|at| model.workspace().projects[at].root.as_str().to_owned())
             .and_then(|root| Ok((root, model.remove_project(&params.id, params.force)?)))
             .map(|(root, done)| {
-                model.keep_comments(comments(shared, &done.events));
+                model.settle_removal(now, comments(shared, &done.events));
+                taken_by = Some(caller);
                 ended = Some((root, done.value.clone()));
                 let removed = ProjectRemoved {
                     removed: true,
@@ -153,7 +158,6 @@ pub(super) fn project(request: u64, op: ProjectOp, shared: &Shared) -> Response 
             .update_project_order(&params.id, params.order)
             .map(|done| (Ok(Value::Object(serde_json::Map::new())), done.events)),
         ProjectOp::WorktreeList(params) => {
-            let now = shared.clock.wall_ms();
             let terminals = &model.workspace().terminals;
             return result(
                 request,
@@ -178,7 +182,6 @@ pub(super) fn project(request: u64, op: ProjectOp, shared: &Shared) -> Response 
             )
             .map(|done| (serde_json::to_value(done.value), done.events)),
         ProjectOp::WorktreeCurrent(caller) => {
-            let now = shared.clock.wall_ms();
             return result(
                 request,
                 model
@@ -212,6 +215,11 @@ pub(super) fn project(request: u64, op: ProjectOp, shared: &Shared) -> Response 
                 }
                 let done = model.set_worktree_hidden(w.id.as_str(), params.hidden)?;
                 hidden_closed = done.value;
+                // One that was hidden already is no new removal.
+                if params.hidden && !done.events.is_empty() {
+                    model.settle_removal(now, Vec::new());
+                    taken_by = Some(caller.clone());
+                }
                 let record = model.worktrees(None)?.into_iter().find(|r| r.id == w.id);
                 Ok((serde_json::to_value(record), done.events))
             })
@@ -249,7 +257,10 @@ pub(super) fn project(request: u64, op: ProjectOp, shared: &Shared) -> Response 
             .workspace()
             .project_or_caller(&params.project, &caller)
             .and_then(|project| model.remove_group(&project, &params.group))
-            .map(|done| (Ok(serde_json::json!({"removed": true})), done.events)),
+            .map(|done| {
+                taken_by = Some(caller);
+                (Ok(serde_json::json!({"removed": true})), done.events)
+            }),
         // Answered above.
         ProjectOp::UndoRemove(_) | ProjectOp::ClonePlan(_) | ProjectOp::CloneCancel(_) => {
             return result(request, Ok(Value::Null));
@@ -261,6 +272,10 @@ pub(super) fn project(request: u64, op: ProjectOp, shared: &Shared) -> Response 
         }
     };
     if let Ok((_, events)) = &outcome {
+        let by = taken_by.filter(|_| role != Some(Role::App));
+        if let Some(taken) = by.and_then(|by| model.workspace().taken_off(by.terminal)) {
+            shared.hub.to_apps_but(None, &EventBody::TakenOff(taken));
+        }
         shared.projects.publish(events);
     }
     drop(guard);

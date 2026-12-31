@@ -1,6 +1,9 @@
 //! What was taken off the list comes back as it was.
 
+use zookeepr_proto::workspace::Taken;
+
 use super::*;
+use crate::model::Choices;
 
 /// AC-PROJ-42: a removed project is back where it stood with all the user gave it, its tabs noted in their order; once.
 #[test]
@@ -111,4 +114,59 @@ fn a_project_that_comes_back_has_a_name_of_its_own() {
     let told =
         |event: &ProjectEvent| matches!(event, ProjectEvent::Upsert { project } if project.project.name == "zoo-2");
     assert!(events.iter().any(told));
+}
+
+/// AC-PROJ-42: what is told of a removal, and its tabs among the closed ones until they are open again.
+#[test]
+fn a_removal_is_told_with_its_tabs() {
+    let mut ws = posix();
+    add(&mut ws, "/stays");
+    let repo = GitRoot {
+        root: "/r".to_owned(),
+        default_branch: None,
+    };
+    ws.add_git(&repo, None, counter(), no_links).unwrap();
+    ws.sync_worktrees("r", &[listed("/r", "main"), listed("/w/login", "login")])
+        .unwrap();
+    for (id, worktree) in [(1, "/stays"), (2, "/w/login"), (3, "/r")] {
+        ws.add_terminal(term(id, worktree)).unwrap();
+    }
+    let limits = ClosedLimits { tabs: 1, days: 7 };
+    ws.close_terminal(&TermId::from_u32(1), 100, limits).unwrap();
+    let told = |ws: &Workspace| {
+        let taken = ws.taken_off(Some(TermId::from_u32(2))).expect("a removal");
+        (taken.what, taken.name, taken.tabs, taken.by)
+    };
+    let by = Some(TermId::from_u32(2));
+
+    ws.create_group("r", "Later", Choices::default(), |_| true).unwrap();
+    ws.remove_group("r", "Later").unwrap();
+    assert_eq!(told(&ws), (Taken::Group, "Later".to_owned(), 0, by.clone()));
+    let worktree = worktree_id(&EnvId::Native, &EnvPath("/w/login".into()));
+    ws.set_worktree_hidden(worktree.as_str(), true).unwrap();
+    ws.settle_removal(200, Vec::new());
+    assert_eq!(told(&ws), (Taken::Worktree, "login".to_owned(), 1, by.clone()));
+    assert!(!ws.listed().contains(&EnvPath("/w/login".into())));
+    ws.projects[1].alias = Some("Shop / new".to_owned());
+    ws.remove("r", false).unwrap();
+    ws.settle_removal(300, Vec::new());
+    assert_eq!(told(&ws), (Taken::Project, "Shop / new".to_owned(), 1, by));
+    assert_eq!(ws.listed().len(), 1);
+
+    // Beside the closed ones, of which one is kept, in the order they went.
+    let notes = |ws: &Workspace| {
+        let notes = ws.closed_notes(400, limits);
+        notes
+            .iter()
+            .map(|note| (note.terminal.id.clone(), note.closed_ms))
+            .collect::<Vec<_>>()
+    };
+    let [one, two, three] = [1, 2, 3].map(TermId::from_u32);
+    assert_eq!(
+        notes(&ws),
+        [(one.clone(), 100), (two.clone(), 200), (three.clone(), 300)]
+    );
+    ws.forget_note(&two);
+    ws.forget_note(&one);
+    assert_eq!(notes(&ws), [(three, 300)]);
 }

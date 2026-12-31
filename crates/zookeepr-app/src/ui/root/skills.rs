@@ -128,6 +128,7 @@ impl RootView {
     fn skills_command(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
         match command {
             Command::Send { env, key, action } => self.send_page(&env, action.call(&key), cx),
+            Command::Close => self.close_skills(window, cx),
             Command::Start(env) => self.start_asked(&env, window, cx),
             Command::InstallAll => self.run_setup(Plan::All, cx),
             Command::Copy(command) => self.copy_text(command, cx),

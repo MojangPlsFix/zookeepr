@@ -97,6 +97,14 @@ fn events_shapes() {
         }),
         json!({"ev":"core.stopped","seq":5,"removed":true})
     );
+    let taken = json!({"id":"p_1","what":"project","name":"shop","tabs":7,"by":"t_1"});
+    assert_eq!(
+        to_json(&Event {
+            seq: 6,
+            body: EventBody::TakenOff(serde_json::from_value(taken).expect("the event"))
+        }),
+        json!({"ev":"taken_off","seq":6,"id":"p_1","what":"project","name":"shop","tabs":7,"by":"t_1"})
+    );
     let notify = EventBody::Notify(Notify {
         terminal: None,
         title: None,

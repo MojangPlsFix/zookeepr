@@ -121,13 +121,18 @@ fn a_tab_comes_back_where_it_was_and_not_without_its_worktree() {
 
     let closed = [note_of(1, TermKind::Shell, "/w"), note_of(2, agent(), "/gone")];
     let is_dir = |dir: &str| dir.starts_with("/w");
-    let shown = rows(&closed, 100, LIMITS, &is_dir);
-    assert_eq!(shown.len(), 1);
+    let listed = HashSet::from([EnvPath("/w".into()), EnvPath("/gone".into())]);
+    let shown = rows(&closed, &is_dir, &listed);
+    assert_eq!((shown.len(), shown[0].off_list), (1, false));
     assert_eq!((shown[0].title.as_str(), shown[0].harness.as_deref()), ("sub", None));
     // The last closed one that can be opened, not the last closed.
-    let last = choose(&closed, None, 100, LIMITS, &is_dir).unwrap();
+    let last = choose(&closed, None, &is_dir, &listed).unwrap();
     assert_eq!(last.terminal.id, TermId::from_u32(1));
-    assert_eq!(choose(&closed, Some(&TermId::from_u32(2)), 100, LIMITS, &is_dir), None);
-    // A note that is too old is not opened even before the next close drops it.
-    assert_eq!(choose(&closed, None, 100 + 8 * DAY_MS, LIMITS, &is_dir), None);
+    let two = TermId::from_u32(2);
+    assert_eq!(choose(&closed, Some(&two), &is_dir, &listed), None);
+    // Off the list it is told, and opened by its name alone: there it hears why not.
+    let off = HashSet::from([EnvPath("/gone".into())]);
+    assert!(rows(&closed, &is_dir, &off)[0].off_list);
+    assert_eq!(choose(&closed, None, &is_dir, &off), None);
+    assert!(choose(&closed, Some(&TermId::from_u32(1)), &is_dir, &off).is_some());
 }

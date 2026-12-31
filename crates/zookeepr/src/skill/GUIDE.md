@@ -59,7 +59,7 @@ More commands:
     zookeepr terminal move t_… [PLACE] [--worktree W]     0 is the first tab
     zookeepr terminal pin t_…  |  terminal unpin t_…     on top of the app's panel; the user's choice, so only when he asks
     zookeepr terminal close t_… [--force]        ends what runs in it and removes the tab
-    zookeepr terminal closed             closed tabs that can be opened again, the last first (the last 20, 7 days)
+    zookeepr terminal closed             closed tabs, the last first (the last 20, 7 days); `off_list`: once its project is back
     zookeepr terminal reopen [t_…] [--focus]     open one: an agent with its conversation, a shell in its folder
     zookeepr worktree create NAME [--branch B | --existing B] [--from REF]
     zookeepr worktree rename W [NAME] [--icon I] [--color C]  |  worktree move W --group G | --order PLACE
