@@ -92,9 +92,7 @@ pub fn live_shell(app: &mut AppDriver) -> String {
 pub fn echo_product(app: &mut AppDriver, x: u32, y: u32) {
     app.type_text(&format!("echo zk$(({x}*{y}))\n"));
     let want = format!("zk{}", x * y);
-    until(app, &format!("{want} on the visible tab"), |state| {
-        screen_has(state, &want).then_some(())
-    });
+    app.until_shell(&format!("{want} on the visible tab"), |state| screen_has(state, &want));
 }
 
 /// Whether the visible tab's screen contains `text`.
