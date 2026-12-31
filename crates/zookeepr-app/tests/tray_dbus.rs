@@ -212,7 +212,7 @@ impl Host<'_> {
 }
 
 /// AC-TRAY-04 (platform side), AC-CORE-44: a session bus without a StatusNotifierWatcher has no tray host;
-/// nothing is registered. AC-TRAY-31: one that comes after the app, as a panel at login can, gets the item.
+/// nothing is registered. One that comes after the app, as a panel at login can, gets the item.
 #[test]
 fn an_sni_host_that_comes_later_gets_the_item() {
     let bus = match Bus::start() {
