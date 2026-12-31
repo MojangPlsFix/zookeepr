@@ -336,7 +336,7 @@ Typed into its composer (pasted, then Enter), in OpenCode all of it is text (che
 |---|---|---|
 | Claude Code | `!touch x` | nothing |
 | Codex | `!touch x` | control characters, which it drops (U+0001, U+0085); behind a blank it is text |
-| omp | `!touch x`, `!!…`; `$ …` and `$$ …` as Python, not `$x` | any blank, also U+00A0, U+3000, U+FEFF, U+2028 |
+| omp | `!touch x`, `!!…`; `$ …` and `$$ …` as Python, not `$x` nor a `$ …` that looks copied from a shell (`$ cargo test`, `$ a \| b`) | any blank, also U+00A0, U+3000, U+FEFF, U+2028 |
 | Pi, Copilot | `!touch x` | the same blanks |
 
 ### 3. Agent launch

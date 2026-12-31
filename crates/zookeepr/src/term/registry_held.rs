@@ -222,9 +222,14 @@ impl Terminals {
             rec.kind == TermKind::Shell && session.foreground(Path::new(PROC), &Processes::default()).is_none();
         let reads = super::send::reads(&lock(&info));
         let worked = took_a_turn(&rec.status);
-        session
-            .signals()
-            .restore(&session.vt(), reads, rec.input_left, worked, shell_waits);
+        session.signals().restore(
+            &session.vt(),
+            reads,
+            rec.input_left,
+            worked,
+            shell_waits,
+            self.host.wall_ms(),
+        );
         // How an earlier one ended is not known any more.
         let running = session.signals().lock().commands.running();
         lock(&info).command = running.then_some(CommandState::Running);

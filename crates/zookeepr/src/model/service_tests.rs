@@ -600,6 +600,29 @@ fn every_mark_of_a_terminal_stands_alone() {
     assert_eq!(held, [1, 1, 1, 0], "the line itself stands in tabs.json");
 }
 
+/// What a core knew of an agent is of no use once another core, which does not read it, ran on: the agent there may be a new
+/// one.
+#[test]
+fn what_was_known_of_an_agent_goes_with_its_status() {
+    use crate::model::marks_file::Marks;
+    use zookeepr_proto::model::InputLeft;
+    let mut ws = Workspace::new(EnvId::Native, false);
+    ws.terminals = vec![rec(1, TermState::Running)];
+    let left = InputLeft {
+        worked: true,
+        ..InputLeft::default()
+    };
+    ws.terminals[0].input_left = Some(left);
+    let marks = Marks::of(&ws);
+    for (later, worked) in [(0, true), (1, false)] {
+        let mut next = ws.clone();
+        next.terminals[0].input_left = Some(InputLeft::default());
+        next.terminals[0].status.seq += later;
+        marks.clone().give(&mut next);
+        assert_eq!(next.terminals[0].input_left.unwrap().worked, worked, "{later}");
+    }
+}
+
 /// The next core reads whether the user had a line in each terminal, or that nobody said so.
 #[test]
 fn what_is_known_of_the_users_lines_survives_the_next_start() {
@@ -629,6 +652,7 @@ fn what_is_known_of_the_users_lines_survives_the_next_start() {
             worked,
             composer,
             typed_for,
+            pending: worked,
         })
     };
     for left in [

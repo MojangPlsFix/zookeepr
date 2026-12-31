@@ -200,3 +200,47 @@ fn available_lists_found_harnesses_in_chooser_order() {
     assert_eq!(available(|h| h != every[1]), keys(&[&every[..1], &every[2..]].concat()));
     assert!(available(|_| false).is_empty());
 }
+
+/// What an agent runs without a question, as tried with the programs; what omp takes for a copied shell line is text.
+#[test]
+fn what_an_agent_runs_is_no_message() {
+    let all = [
+        Harness::Claude,
+        Harness::Codex,
+        Harness::Copilot,
+        Harness::Pi,
+        Harness::Omp,
+        Harness::OpenCode,
+    ];
+    let run = |text: &str| all.map(|harness| harness.runs(text));
+    assert_eq!(run("!ls"), [true, true, true, true, true, false]);
+    for blank in ["\n", " ", "\t", "\u{a0}", "\u{3000}", "\u{feff}"] {
+        let runs = run(&format!("{blank}!ls"));
+        assert_eq!(runs, [false, false, true, true, true, false], "{blank:?}");
+    }
+    assert_eq!(run("\u{1}!ls"), [false, true, true, true, true, false]);
+    assert_eq!(run("look !here"), [false; 6]);
+    for python in [
+        "$ print(1)",
+        " $\tx = 1",
+        "$$ print(1)",
+        "$$ cargo test",
+        "$ pythonic",
+        "$ echo a>b",
+    ] {
+        assert_eq!(run(python), [false, false, false, false, true, false], "{python:?}");
+    }
+    for text in [
+        "$HOME is empty",
+        "$",
+        "$ cargo test\nerror: no such command",
+        "$ ./run.sh",
+        "$ ~/x",
+        "$ python3 x.py",
+        "$ echo a | wc",
+        "$ x 2>&1",
+        "costs 5 $ each",
+    ] {
+        assert_eq!(run(text), [false; 6], "{text:?}");
+    }
+}

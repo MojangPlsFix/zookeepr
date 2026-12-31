@@ -70,9 +70,11 @@ pub(super) const SPEC: Spec = Spec {
     shared_daemon: true,
     operand_commands: &[],
     prompt_signs: &['!'],
-    shell_signs: &["!"],
-    // It drops these where it reads a paste; behind a blank `!` is text.
-    shell_skips: |c| c.is_control() && !matches!(c, '\t' | '\n' | '\r'),
+    // It drops control characters where it reads a paste; behind a blank `!` is text.
+    runs: |text| {
+        let dropped = |c: char| c.is_control() && !matches!(c, '\t' | '\n' | '\r');
+        text.trim_start_matches(dropped).starts_with('!')
+    },
     updates: Some(Updates {
         source: published,
         settings: None,

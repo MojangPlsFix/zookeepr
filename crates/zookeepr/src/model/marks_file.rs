@@ -2,7 +2,7 @@
 //! and the harness folders a tab was started with ([`TerminalRec::folders`]; [`super::beside`]).
 
 use serde::{Deserialize, Serialize};
-use zookeepr_proto::model::{EnvPath, Style, TermId, TerminalRec, WorktreeMeta};
+use zookeepr_proto::model::{EnvPath, InputLeft, Style, TermId, TerminalRec, WorktreeMeta};
 use zookeepr_proto::statefile::StateFile;
 use zookeepr_proto::variables::Named;
 
@@ -39,19 +39,32 @@ struct OfTerminal {
     pinned: bool,
     #[serde(default, skip_serializing_if = "Named::is_empty")]
     folders: Named,
-    /// What the core that handed the terminal over knew of its agent ([`InputLeft`], but for the line, which `tabs.json` has).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    worked: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    composer: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    typed_for: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    agent: Option<Agent>,
 }
 
-/// What this file holds of the input a core left: `worked`, `composer` and `typed_for`.
-fn agent(rec: &TerminalRec) -> [bool; 3] {
-    let left = rec.input_left.unwrap_or_default();
-    [left.worked, left.composer, left.typed_for]
+/// What the core that handed a terminal over knew of its agent: [`InputLeft`], but for the line, which `tabs.json` has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Agent {
+    worked: bool,
+    composer: bool,
+    typed_for: bool,
+    pending: bool,
+    /// [`AgentStatus::seq`](zookeepr_proto::model::AgentStatus::seq) then: a core that does not know this file may have run
+    /// since, and another agent in the same tab.
+    seq: u64,
+}
+
+fn agent(rec: &TerminalRec) -> Option<Agent> {
+    let left = rec.input_left?;
+    let known = left.worked || left.composer || left.typed_for || left.pending;
+    known.then_some(Agent {
+        worked: left.worked,
+        composer: left.composer,
+        typed_for: left.typed_for,
+        pending: left.pending,
+        seq: rec.status.seq,
+    })
 }
 
 fn worktrees(ws: &Workspace) -> impl Iterator<Item = (&EnvPath, &Style)> {
@@ -60,7 +73,7 @@ fn worktrees(ws: &Workspace) -> impl Iterator<Item = (&EnvPath, &Style)> {
         .filter(|(_, style)| **style != Style::default())
 }
 
-fn terminals(ws: &Workspace) -> impl Iterator<Item = (&TermId, &Style, bool, Option<&Named>, [bool; 3])> {
+fn terminals(ws: &Workspace) -> impl Iterator<Item = (&TermId, &Style, bool, Option<&Named>, Option<Agent>)> {
     let all = ws.terminals.iter().chain(ws.closed.iter().map(|note| &note.terminal));
     all.map(|rec: &TerminalRec| {
         (
@@ -72,7 +85,7 @@ fn terminals(ws: &Workspace) -> impl Iterator<Item = (&TermId, &Style, bool, Opt
         )
     })
     .filter(|(_, style, pinned, folders, left)| {
-        *pinned || **style != Style::default() || folders.is_some() || left.contains(&true)
+        *pinned || **style != Style::default() || folders.is_some() || left.is_some()
     })
 }
 
@@ -93,17 +106,13 @@ impl Marks {
                 })
                 .collect(),
             terminals: terminals(ws)
-                .map(
-                    |(id, style, pinned, folders, [worked, composer, typed_for])| OfTerminal {
-                        id: id.clone(),
-                        style: style.clone(),
-                        pinned,
-                        folders: folders.cloned().unwrap_or_default(),
-                        worked,
-                        composer,
-                        typed_for,
-                    },
-                )
+                .map(|(id, style, pinned, folders, agent)| OfTerminal {
+                    id: id.clone(),
+                    style: style.clone(),
+                    pinned,
+                    folders: folders.cloned().unwrap_or_default(),
+                    agent,
+                })
                 .collect(),
         }
     }
@@ -133,10 +142,15 @@ impl Marks {
                 rec.style.clone_from(&held.style);
                 rec.pinned = held.pinned;
                 rec.folders = Some(held.folders.clone());
-                if let Some(left) = &mut rec.input_left {
-                    left.worked = held.worked;
-                    left.composer = held.composer;
-                    left.typed_for = held.typed_for;
+                let agent = held.agent.filter(|agent| agent.seq == rec.status.seq);
+                if let (Some(left), Some(agent)) = (&mut rec.input_left, agent) {
+                    *left = InputLeft {
+                        unfinished: left.unfinished,
+                        worked: agent.worked,
+                        composer: agent.composer,
+                        typed_for: agent.typed_for,
+                        pending: agent.pending,
+                    };
                 }
             }
         }

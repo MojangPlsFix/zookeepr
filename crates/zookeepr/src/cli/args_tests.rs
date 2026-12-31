@@ -571,3 +571,45 @@ fn help_lists_every_public_noun_and_nothing_internal() {
     }
     assert!(!help.contains("report-claude"));
 }
+
+/// A message that tells its reader to run a command names one there is.
+#[test]
+fn every_command_that_a_message_names_exists() {
+    fn sources(folder: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                sources(&path, found);
+            } else if path.extension().is_some_and(|end| end == "rs" || end == "md") {
+                found.push(path);
+            }
+        }
+    }
+    let mut files = Vec::new();
+    sources(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+        &mut files,
+    );
+    let root = Cli::command();
+    let mut named = 0;
+    for file in files {
+        let text = std::fs::read_to_string(&file).unwrap();
+        // Comments speak of the programs' own commands too, which nobody types.
+        let told = text.lines().filter(|line| !line.trim_start().starts_with("//"));
+        let text = told.collect::<Vec<_>>().join("\n");
+        for quoted in text.split('`').skip(1).step_by(2) {
+            let mut words = quoted.strip_prefix("zookeepr ").unwrap_or(quoted).split(' ');
+            let (Some(group), Some(verb)) = (words.next(), words.next()) else {
+                continue;
+            };
+            let group = root.find_subcommand(group).filter(|group| group.has_subcommands());
+            let is_word = !verb.is_empty() && verb.chars().all(|c| c.is_ascii_lowercase() || c == '-');
+            let Some(group) = group.filter(|_| is_word && !verb.starts_with('-')) else {
+                continue;
+            };
+            assert!(group.find_subcommand(verb).is_some(), "{}: `{quoted}`", file.display());
+            named += 1;
+        }
+    }
+    assert!(named > 20, "{named}");
+}

@@ -669,6 +669,8 @@ pub struct InputLeft {
     pub composer: bool,
     /// The text in its composer is a command's.
     pub typed_for: bool,
+    /// A command's message was not taken yet: the next one would join it.
+    pub pending: bool,
 }
 
 /// A terminal tab record, owned by the worktree whose path is `worktree`.
