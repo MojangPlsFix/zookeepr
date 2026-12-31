@@ -17,6 +17,7 @@ use gpui::{
 
 use crate::icons::Icon;
 use crate::ui::motion::{OverlaySlide, Slides};
+use crate::ui::press;
 use crate::ui::rail::env_icon;
 use crate::ui::theme::Hairlines as _;
 use crate::ui::{
@@ -588,7 +589,9 @@ impl Render for EditModal {
             .bg(theme::SCRIM.alpha(theme::SCRIM_OPACITY))
             // Modal: nothing under the scrim sees the pointer, so a click there only closes the modal.
             .occlude()
-            .on_click(cx.listener(|this, _, window, cx| this.after(Outcome::Close, window, cx)));
+            .on_click(press::beside(cx, |this, window, cx| {
+                this.after(Outcome::Close, window, cx)
+            }));
         // `TOP` from the top while the window has room; in a short window that gap gives way first and then the rows
         // scroll, so the buttons stay inside the window, `PADDING` clear of its edges.
         div()

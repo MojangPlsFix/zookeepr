@@ -1267,6 +1267,7 @@ Supporting decisions referenced but owned by other acceptance files: D8, D10, D1
 | `crates/zookeepr-vt/tests/parse.rs` | AC-VT-30 | M1.T1 |
 | `crates/zookeepr-vt/tests/hooks.rs` (+ `fixtures/osc7501_*.bin`) | AC-VT-03, 15, 16, 19 | M0.S1 fixtures; M1.T1 |
 | `crates/zookeepr-vt/tests/paint.rs` | AC-VT-04, 20 | M0.S1; M1.T9 |
+| `crates/zookeepr-vt/tests/paint_modes.rs` | AC-VT-04, 20 | M1.T9 |
 | `crates/zookeepr-vt/tests/options.rs` | AC-VT-23, 24, 26 | M1.T1 |
 | `crates/zookeepr-vt/tests/input.rs` | AC-VT-25 | M1.T3 |
 | `crates/zookeepr-vt/tests/parse.rs` (`throughput_100mb_mixed_ansi`) | AC-VT-06 | M0.S1; M1.X2 |

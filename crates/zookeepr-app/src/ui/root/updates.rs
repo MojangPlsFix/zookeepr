@@ -447,6 +447,12 @@ impl RootView {
         }
     }
 
+    /// Whether a step of an update runs, on a thread of its own.
+    #[cfg(feature = "ui-test")]
+    pub fn update_runs(&self) -> bool {
+        self.updates.as_ref().is_some_and(|updates| updates.vm.busy())
+    }
+
     fn update_now(&mut self, cx: &mut Context<Self>) {
         let version = self.updates.as_mut().and_then(|updates| updates.vm.start());
         self.fetch_update(version, cx);

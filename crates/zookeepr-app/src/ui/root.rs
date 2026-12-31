@@ -548,7 +548,8 @@ pub struct RootView {
     /// What comes to the front, and whether by him.
     front: front::Front,
     /// What agents did to the servers, the oldest first, until the user dismisses each: shown when `notice` is empty.
-    agent_notices: Vec<crate::vm::notice::Notice>,
+    /// Each with the server it tells of: it goes with it.
+    agent_notices: Vec<(crate::vm::notice::Notice, Option<String>)>,
     /// The notice that goes by itself, and the timer that ends it, while it shows.
     passing: Option<(crate::vm::notice::Notice, Task<()>)>,
     /// The window fills the screen, as of its last change.

@@ -409,7 +409,9 @@ impl RootView {
 
     /// The notice for tests and the e2e control channel.
     pub fn notice(&self) -> Option<&Notice> {
-        self.notice.as_ref().or(self.agent_notices.first())
+        self.notice
+            .as_ref()
+            .or(self.agent_notices.first().map(|(notice, _)| notice))
     }
 
     /// How many more notices wait behind the one that shows.
@@ -486,7 +488,7 @@ impl RootView {
         let notice = match self.notice.take() {
             Some(notice) => notice,
             None if self.agent_notices.is_empty() => return,
-            None => self.agent_notices.remove(0),
+            None => self.agent_notices.remove(0).0,
         };
         if let Some(removed) = notice.undo.as_ref().filter(|_| label == notice::UNDO) {
             self.undo_removal(removed, cx);

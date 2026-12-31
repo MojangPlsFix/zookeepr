@@ -561,7 +561,7 @@ impl RootView {
                 cx.listener(Self::resize_press),
             ));
         }
-        row = row.children(Leaving::drawn(&mut self.leaving, cx));
+        row = row.children(Leaving::drawn(&mut self.leaving, window, cx));
         if let Some(palette) = &self.palette {
             row = row.child(palette.clone());
         }
@@ -639,7 +639,7 @@ impl RootView {
         row = row.children(self.update_card().cloned());
         // Everything that can be over the terminal while the pointer still reaches it: a link there tells its address. What
         // follows covers the window and takes the pointer.
-        let leaving = Leaving::drawn(&mut self.leaving, cx);
+        let leaving = Leaving::drawn(&mut self.leaving, window, cx);
         let floated = frozen
             || s.taken().is_some()
             || !leaving.is_empty()

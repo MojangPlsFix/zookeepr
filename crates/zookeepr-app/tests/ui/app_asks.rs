@@ -482,9 +482,14 @@ fn an_agent_needs_no_window() {
     assert_eq!(agent.ok("env remove Box --force")["removed"], "ssh:build");
     assert_eq!(agent.rail(), ["native", "wsl:Ubuntu"]);
     assert!(!agent.file.text().contains("servers"), "{}", agent.file.text());
+    // That it was added went with it.
+    assert_eq!(
+        agent.notice().as_deref(),
+        Some("The terminal “planner” removed the server “Box”.")
+    );
     // The same once more is news too.
     agent.ok(line);
-    assert_eq!(agent.app.read(|r, _| r.notices_behind()), 2);
+    assert_eq!(agent.app.read(|r, _| r.notices_behind()), 1);
 }
 
 /// AC-CLI-49: where a logout ends the user's programs, leaving the server ends them.

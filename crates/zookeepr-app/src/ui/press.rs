@@ -12,8 +12,8 @@ use std::task::{Poll, Waker};
 use std::time::Duration;
 
 use gpui::{
-    App, AsyncApp, DispatchPhase, Global, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, Point, SharedString, Styled as _, Task, canvas,
+    App, AsyncApp, ClickEvent, Context, DispatchPhase, Global, IntoElement, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, Styled as _, Task, Window, canvas,
 };
 
 use crate::vm::press::{LIMIT_MS, may_click};
@@ -65,6 +65,19 @@ pub fn end(cx: &mut App) {
 /// Whether a press is the second one of a double click. The third begins anew.
 pub fn is_second(clicks: usize) -> bool {
     clicks > 0 && clicks.is_multiple_of(2)
+}
+
+/// A click beside a box, which closes it as `close` does: not the second one of a double click, whose first one opened the
+/// box where the pointer now is beside it.
+pub fn beside<V: 'static>(
+    cx: &Context<V>,
+    close: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    cx.listener(move |this, event: &ClickEvent, window, cx| {
+        if !is_second(event.click_count()) {
+            close(this, window, cx);
+        }
+    })
 }
 
 /// Whether the press number `clicks` at one place may choose the row `id`, which is there now: not as the second press when the

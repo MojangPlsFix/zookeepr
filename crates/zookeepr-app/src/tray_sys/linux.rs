@@ -394,6 +394,7 @@ async fn host(conn: &Connection) -> TrayHost {
 }
 
 async fn register(conn: &Connection, name: &str) -> zbus::Result<()> {
+    conn.request_name(name).await?;
     conn.call_method(
         Some(WATCHER),
         WATCHER_PATH,
@@ -405,11 +406,10 @@ async fn register(conn: &Connection, name: &str) -> zbus::Result<()> {
     .map(|_| ())
 }
 
-/// Connects to the session bus (`address`, else `DBUS_SESSION_BUS_ADDRESS`) and, when a tray host exists,
-/// registers the item with the 16 px icon and title of `mark`. `Ok(None)`: no host, nothing registered.
-/// Afterwards the host's comings and goings arrive as [`TrayEvent::Host`] (the item re-registers with a new
-/// watcher).
-pub fn start(address: Option<&str>, mark: DevMark, sink: Sink) -> Result<Option<Tray>, String> {
+/// Connects to the session bus (`address`, else `DBUS_SESSION_BUS_ADDRESS`) and registers the item with the 16 px icon
+/// and title of `mark` with the tray host, now or once there is one: at login the app can be there before the panel. The
+/// host's comings and goings arrive as [`TrayEvent::Host`]; the second value is whether there is one now.
+pub fn start(address: Option<&str>, mark: DevMark, sink: Sink) -> Result<(Tray, TrayHost), String> {
     let icons = [raster(mark, false, ICON_SIZE)?, raster(mark, true, ICON_SIZE)?];
     let builder = match address {
         Some(address) => connection::Builder::address(address),
@@ -430,7 +430,7 @@ pub fn start(address: Option<&str>, mark: DevMark, sink: Sink) -> Result<Option<
         shown: shown.clone(),
         sink: sink.clone(),
     };
-    let conn = zbus::block_on(async {
+    let (conn, host) = zbus::block_on(async {
         let conn = builder
             .method_timeout(ANSWER)
             .serve_at(ITEM_PATH, item)
@@ -438,23 +438,16 @@ pub fn start(address: Option<&str>, mark: DevMark, sink: Sink) -> Result<Option<
             .build()
             .await
             .map_err(|e| format!("session bus: {e}"))?;
-        if host(&conn).await == TrayHost::Absent {
-            return Ok(None);
-        }
-        conn.request_name(name.as_str())
+        let host = watch_host(&conn, name.clone(), sink)
             .await
-            .map_err(|e| format!("{name}: {e}"))?;
-        register(&conn, &name).await.map_err(|e| format!("{WATCHER}: {e}"))?;
-        watch_host(&conn, name.clone(), sink)
-            .await
-            .map_err(|e| format!("watching {WATCHER}: {e}"))?;
-        Ok::<_, String>(Some(conn))
+            .map_err(|e| format!("{WATCHER}: {e}"))?;
+        Ok::<_, String>((conn, host))
     })?;
-    Ok(conn.map(|conn| Tray { conn, name, shown }))
+    Ok((Tray { conn, name, shown }, host))
 }
 
-/// Follows the watcher's owner and host registrations on two parked threads.
-async fn watch_host(conn: &Connection, name: String, sink: Sink) -> zbus::Result<()> {
+/// Registers with the host that is there, and follows the watcher's owner and host registrations on two parked threads.
+async fn watch_host(conn: &Connection, name: String, sink: Sink) -> zbus::Result<TrayHost> {
     let owner = MatchRule::builder()
         .msg_type(MessageType::Signal)
         .sender("org.freedesktop.DBus")
@@ -469,7 +462,12 @@ async fn watch_host(conn: &Connection, name: String, sink: Sink) -> zbus::Result
     let mut owners = MessageStream::for_match_rule(owner, conn, NonZeroUsize::new(8)).await?;
     let mut hosts = MessageStream::for_match_rule(hosts, conn, NonZeroUsize::new(8)).await?;
     let conn = conn.clone();
-    let last = Mutex::new(TrayHost::Present);
+    // Asked while the streams listen already: one that comes meanwhile is in them.
+    let now = host(&conn).await;
+    if now == TrayHost::Present {
+        register(&conn, &name).await?;
+    }
+    let last = Mutex::new(now);
     let report = Arc::new(move |host: TrayHost| {
         let mut last = last.lock().unwrap_or_else(PoisonError::into_inner);
         if *last != host {
@@ -513,5 +511,5 @@ async fn watch_host(conn: &Connection, name: String, sink: Sink) -> zbus::Result
             });
         })
         .map_err(|e| zbus::Error::Failure(e.to_string()))?;
-    Ok(())
+    Ok(now)
 }

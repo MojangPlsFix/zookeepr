@@ -6,10 +6,18 @@
 //! gives a button of the chrome no focus (`ui::tabs::keep_focus`), so what it opened returns the keys to where they were;
 //! only a button reached with the keyboard gets them back.
 
-use gpui::{Context, FocusHandle, Focusable as _, KeyDownEvent, MouseDownEvent, Window};
+use gpui::{Context, FocusHandle, Focusable as _, KeyDownEvent, Keystroke, MouseDownEvent, Window};
 
 use super::RootView;
 use crate::ui::text_input::KEY_CONTEXT;
+
+/// Whether `held` is the key of `pressed` that goes on. The name of a key is what it types, so that of a chord with Shift
+/// (`ctrl-!` on X11) is another one once Shift is let go.
+fn repeats(held: &Keystroke, pressed: &Keystroke) -> bool {
+    let types = |stroke: &Keystroke| stroke.key.chars().count() == 1;
+    let chord = pressed.modifiers.control || pressed.modifiers.alt || pressed.modifiers.platform;
+    held.key == pressed.key || chord && types(held) && types(pressed)
+}
 
 impl RootView {
     /// The focused chrome stop (a rail button, the tree, a tab, …); `None` while the terminal or nothing has focus.
@@ -77,19 +85,28 @@ impl RootView {
 
     /// Whether a held key repeats in a field or a terminal into which its own press moved the keyboard: what comes until the next
     /// press is not for that. Keys that go from one thing to the next go on, and so does one whose press was not heard here, as
-    /// those are that an input method takes.
+    /// those are that an input method takes. Over the window a held Enter or Space is one press: it does not answer what it
+    /// opened.
     pub(super) fn strays(&mut self, event: &KeyDownEvent, window: &Window, cx: &gpui::App) -> bool {
-        let key = &event.keystroke.key;
+        let stroke = &event.keystroke;
+        let key = &stroke.key;
         if !event.is_held {
-            self.front.pressed = Some((key.clone(), window.focused(cx)));
+            self.front.pressed = Some((stroke.clone(), window.focused(cx)));
             return false;
+        }
+        let writes = || window.context_stack().iter().any(|at| at.contains(KEY_CONTEXT));
+        if key == "enter" || key == "space" && !writes() {
+            let over = self.overlay_focus(cx);
+            if over.is_some_and(|over| over.contains_focused(window, cx)) {
+                return true;
+            }
         }
         let walks = matches!(
             key.as_str(),
             "tab" | "up" | "down" | "left" | "right" | "home" | "end" | "pageup" | "pagedown"
         );
         let pressed = self.front.pressed.as_ref();
-        let moved = pressed.is_some_and(|(pressed, at)| pressed == key && *at != window.focused(cx));
+        let moved = pressed.is_some_and(|(pressed, at)| repeats(stroke, pressed) && *at != window.focused(cx));
         !walks && moved && self.takes_text(window, cx)
     }
 
