@@ -92,8 +92,9 @@ More commands:
                                           the server too. A distro comes back only by the user
     zookeepr config list [SECTION]       the app's settings: value, default, `allowed`; the shortcuts with `config list keys`
     zookeepr config get KEY  |  config set KEY VALUE  |  config reset KEY      KEY as in config.toml: terminal.font_size
-    zookeepr program list                the user's own programs in the `+` menu, by name
+    zookeepr program list                the user's own programs in the `+` menu: names and looks
     zookeepr program add NAME -- CMD…  |  program edit NAME [--name NEW] [-- CMD…]  |  program remove NAME
+                                          [--icon I] [--color C] before the `--`, as for a project: the look in the menu and of its tabs
                                           CMD is taken word for word, no shell; for a pipe: -- sh -c "a | b". Nothing starts
     zookeepr update check                asks for zookeepr's newest release now; `reason` says why there was no answer
     zookeepr notify "build finished" [--title T] a notification tagged with your terminal

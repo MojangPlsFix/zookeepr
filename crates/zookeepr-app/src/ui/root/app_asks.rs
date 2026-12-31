@@ -135,16 +135,25 @@ impl RootView {
         match asked.op {
             AppOp::EnvList => value(&rows).map(Done::Now),
             AppOp::ProgramList => value(&programs::rows(cx)).map(Done::Now),
-            AppOp::ProgramAdd { name, command } => {
-                let row = self.add_program_for_agent(&name, command, &who, cx)?;
+            AppOp::ProgramAdd {
+                name,
+                command,
+                icon,
+                color,
+            } => {
+                let look = app_asks::edit(None, icon, color, None, self.is_native(from))?;
+                let row = self.add_program_for_agent(&name, command, &look, &who, cx)?;
                 value(&row).map(Done::Now)
             }
             AppOp::ProgramEdit {
                 name,
                 new_name,
                 command,
+                icon,
+                color,
             } => {
-                let row = self.edit_program_for_agent(&name, (new_name, command), &who, cx)?;
+                let look = app_asks::edit(None, icon, color, None, self.is_native(from))?;
+                let row = self.edit_program_for_agent(&name, (new_name, command), &look, &who, cx)?;
                 value(&row).map(Done::Now)
             }
             AppOp::ProgramRemove { name } => {
@@ -152,8 +161,14 @@ impl RootView {
                 value(&gone).map(Done::Now)
             }
             AppOp::Program { name } => {
-                let command = programs::named(&name, cx)?.command;
-                value(&Program { command }).map(Done::Now)
+                let program = programs::named(&name, cx)?;
+                let look = self
+                    .session
+                    .as_ref()
+                    .map(|s| programs::look_in(&program, &s.envs[from]));
+                let (icon, color) = look.unwrap_or_default();
+                let command = program.command;
+                value(&Program { command, icon, color }).map(Done::Now)
             }
             AppOp::EnvAdd { address, .. } if wsl_id::distro_of(&address).is_some() => {
                 let row = find(&address)?;
@@ -227,8 +242,7 @@ impl RootView {
                 address,
             } => {
                 let row = find(&env)?;
-                let here = self.session.as_ref().is_some_and(|s| s.envs[from].spec.id == NATIVE_ID);
-                let change = app_asks::edit(name, icon, color, address, here)?;
+                let change = app_asks::edit(name, icon, color, address, self.is_native(from))?;
                 let moves = change.address.is_some() && row.address.is_some();
                 if moves {
                     let env = self.free(&row)?;
@@ -299,6 +313,11 @@ impl RootView {
                 Ok(Done::Now(json!({})))
             }
         }
+    }
+
+    /// Whether environment `env` is this computer itself, whose pictures the app can read.
+    fn is_native(&self, env: usize) -> bool {
+        self.session.as_ref().is_some_and(|s| s.envs[env].spec.id == NATIVE_ID)
     }
 
     /// Who the user reads that did it.

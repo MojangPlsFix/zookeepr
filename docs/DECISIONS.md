@@ -4318,3 +4318,15 @@ machine), and trusted the folder by the Enter of a message that went into that f
 ## The time the UI suite may take (user, 2026-12-31)
 
 - **`suite_budget_s` is 120, it was 60**: 1,300 tests instead of 1,000 take about 70 s on a desktop and 100 s on GitHub's four cores. The limit of a single test stays.
+## An own program has a look (user and agent, 2026-12-31)
+
+(The user chose the picture of a window with name, command, icon and colour. What follows is the agent's.)
+
+- **`icon` and `color` stand beside the command** in the entry of `[[programs]]`, with the values, checks and words of an environment's look. This amends "Own programs in the new-tab menu": an entry had a name and a command only.
+- **A tab keeps the look it was started with**, and does not follow the entry. A project's look stands with the project and a tab's with the tab: the core of its environment writes it down, so it is there after a restart, on another computer that shows
+  the same server, and after the entry is gone. A tab that followed would lose the look the user gave it by hand, or need to know which of the two is his. Who changes the entry sees it in the menu at once and on the next tab.
+- **After a restart of the computer the tab is a shell with that look**, as a tab the user dressed himself is one with his.
+- **The palette shows a sign only where there is a look.** The built-in actions there have none.
+- **A picture is a file of this computer.** A distro reads it over its mounted drives; a server cannot, so its tab has the sign of a shell in the colour.
+- **A look never stops a program**: a picture that was deleted is left out when the tab opens.
+- **The user reads that an agent changed the look**, not from what to what: he sees it in the menu.

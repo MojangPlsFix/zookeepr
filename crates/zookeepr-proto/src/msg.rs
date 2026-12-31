@@ -521,6 +521,12 @@ pub struct TerminalNew {
     pub argv: Vec<String>,
     #[serde(default)]
     pub focus: bool,
+    /// The tab's icon and colour, as `terminal.update` takes them. One that cannot be is left out, and so are both by an older
+    /// core: the program starts all the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
     /// The grid the program starts at, in cells: the app's terminal area now, so a shell or TUI never starts at a
     /// default size and is resized at once. Absent (the CLI): the app's last grid, else 80×24.
     #[serde(default, skip_serializing_if = "Option::is_none")]

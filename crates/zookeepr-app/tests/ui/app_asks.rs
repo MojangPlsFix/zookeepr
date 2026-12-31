@@ -750,12 +750,19 @@ fn an_agent_looks_for_a_new_version() {
 #[test]
 fn an_agent_starts_the_users_own_program() {
     let program = if cfg!(windows) { "cmd /c more" } else { "cat -u" };
-    let mut agent = Agent::start(&format!("[[programs]]\nname = \"reader\"\ncommand = \"{program}\"\n"));
+    let look = "icon = \"md-book\"\ncolor = \"teal\"\n";
+    let mut agent = Agent::start(&format!(
+        "[[programs]]\nname = \"reader\"\ncommand = \"{program}\"\n{look}"
+    ));
     let made = agent.ok("terminal new --program reader");
     assert_eq!(
         (&made["kind"], &made["running"]),
         (&json!("command"), &json!(true)),
         "{made}"
+    );
+    assert_eq!(
+        (&made["icon"]["nf"], &made["color"]),
+        (&json!("md-book"), &json!("teal"))
     );
     let (code, said) = agent.refused("terminal new --program lazygit");
     assert!(code == "bad_request" && said.contains("there are: reader"), "{said}");
