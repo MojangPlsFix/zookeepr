@@ -142,3 +142,45 @@ fn a_first_question_behind_a_message_is_told() {
     assert!(!signals.lock().is_first());
     assert_eq!(signals.lock().fate(&vt, true), Some(Fate::Taken));
 }
+
+/// A message whose text stays in the composer keeps the next one back only until its sender has heard of it. Then whoever comes
+/// hears what stands there, and an Enter that was pressed for it frees the way.
+#[test]
+fn a_text_that_stands_blocks_nobody_for_long() {
+    let (signals, mut vt) = (Signals::default(), screen("> "));
+    signals.lock().reads(AGENT);
+    signals.lock().works();
+    signals.lock().message = Some(Message::Typed);
+    signals.lock().typed_for = true;
+    signals.lock().enters(&vt, "read @it", T0);
+    let refused = |vt: &Terminal, now| signals.lock().refuses(vt, now, true, Some(Sender::Message));
+    assert_eq!(refused(&vt, T0), Some(control::pending_refusal()), "not seen yet");
+    draws(&signals, &mut vt, "read @it", T0);
+    assert_eq!(refused(&vt, T0), Some(control::pending_refusal()));
+    assert!(signals.lock().line_due(&vt).is_some());
+    assert!(signals.lock().stands_alone(&vt), "it gets a second Enter");
+    signals.lock().was_told();
+    assert_eq!(refused(&vt, T0), Some(control::standing_refusal("read @it")));
+    assert_eq!(signals.lock().line_due(&vt), None);
+    draws(&signals, &mut vt, "\r\x1b[K> ", T0);
+    assert_eq!(refused(&vt, T0), None);
+    // Text that he typed behind it is his, and no Enter is pressed for him.
+    let (signals, mut vt) = (Signals::default(), screen("> "));
+    signals.lock().reads(AGENT);
+    signals.lock().works();
+    signals.lock().message = Some(Message::Typed);
+    signals.lock().enters(&vt, "read", T0);
+    draws(&signals, &mut vt, "read", T0);
+    types(&signals, AGENT, &vt, b"x", T0);
+    draws(&signals, &mut vt, "x", T0);
+    assert!(!signals.lock().stands_alone(&vt));
+}
+
+/// The next sender hears how the text that stands begins; one that is told whole has no `…` behind it.
+#[test]
+fn what_stands_is_told_by_its_beginning() {
+    let told = |text: &str| control::standing_refusal(text).message;
+    assert!(told("read\n @it").ends_with(": \"read @it\""), "{}", told("read\n @it"));
+    assert!(told(&"ab".repeat(40)).ends_with(&format!(": \"{}…\"", "ab".repeat(30))));
+    assert!(told("").ends_with("as one"));
+}

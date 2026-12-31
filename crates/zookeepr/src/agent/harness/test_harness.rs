@@ -42,8 +42,7 @@ pub(super) const SPEC: Spec = Spec {
     shared_daemon: false,
     operand_commands: &[],
     prompt_signs: &[],
-    shell_signs: &[],
-    shell_skips: |_| false,
+    runs: |_| false,
     updates: Some(Updates {
         source: |_| Published {
             url: "https://zk-test-harness.invalid/latest",

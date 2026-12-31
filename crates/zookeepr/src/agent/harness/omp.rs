@@ -113,9 +113,7 @@ pub(super) const SPEC: Spec = Spec {
     shared_daemon: false,
     operand_commands: &[],
     prompt_signs: &[],
-    // `$` runs Python.
-    shell_signs: &["!", "$ ", "$$ "],
-    shell_skips: super::any_blank,
+    runs,
     updates: Some(Updates {
         source: published,
         settings: None,
@@ -187,6 +185,32 @@ fn published(setup: &Setup<'_>) -> Published {
 
 fn hook_dir(roots: &Roots) -> Option<&Path> {
     roots.omp.as_deref()
+}
+
+/// `!…` runs in a shell, `$ …` and `$$ …` as Python; not a `$ …` that looks like a line copied from a shell, by the list in
+/// its `input-controller.ts` (19.9.0).
+fn runs(text: &str) -> bool {
+    let Some(code) = super::trimmed(text).strip_prefix('$') else {
+        return super::runs_bang(text);
+    };
+    let hidden = code.strip_prefix('$');
+    let code = hidden.unwrap_or(code);
+    code.starts_with([' ', '\t', '\n', '\r']) && (hidden.is_some() || !is_shell_line(code.trim()))
+}
+
+fn is_shell_line(code: &str) -> bool {
+    const PROGRAMS: [&str; 13] = [
+        "cd", "sudo", "git", "bun", "npm", "pnpm", "yarn", "node", "cargo", "go", "make", "docker", "kubectl",
+    ];
+    let line = code.lines().next().unwrap_or_default();
+    let program = line.split_whitespace().next().unwrap_or_default();
+    let python = program.strip_prefix("python");
+    ["/", "./", "../", "~/"].iter().any(|path| line.starts_with(path))
+        || PROGRAMS.contains(&program)
+        || python.is_some_and(|version| version.chars().all(|c| c.is_ascii_digit()))
+        || line
+            .split_whitespace()
+            .any(|word| matches!(word, "&&" | "||" | "|" | "2>&1" | "<" | ">" | "<<" | ">>" | "<>" | "><"))
 }
 
 #[cfg(test)]

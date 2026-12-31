@@ -138,7 +138,7 @@ pub fn unanswered(method: &str, err: ErrorBody) -> ErrorBody {
         return err;
     }
     ErrorBody::new(err.code, format!("{}: what you sent may have gone in", err.message))
-        .with_hint("do not send it again before you looked at the terminal (`terminal output`)")
+        .with_hint("do not send it again before you looked at the terminal (`terminal read`)")
 }
 
 /// What the connection's reader thread passes on: a stream-0 message, or why the connection ended.

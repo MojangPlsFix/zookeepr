@@ -56,15 +56,6 @@ impl Runs {
             .get_or_insert_with(|| vt.typed_line(READ).ok().flatten().and_then(|line| told(&line)));
     }
 
-    pub fn began(&self) -> u64 {
-        self.since
-    }
-
-    /// The command, when it is known.
-    pub fn command(&self) -> Option<&str> {
-        self.command.as_ref()?.as_deref()
-    }
-
     /// It ended with `code` at `now`: what is to tell of it.
     pub fn ended(self, code: Option<i32>, now: u64) -> Option<Ran> {
         let ms = now.saturating_sub(self.since);

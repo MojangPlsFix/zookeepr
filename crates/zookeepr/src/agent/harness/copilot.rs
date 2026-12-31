@@ -94,8 +94,7 @@ pub(super) const SPEC: Spec = Spec {
     shared_daemon: false,
     operand_commands: &[],
     prompt_signs: &['!'],
-    shell_signs: &["!"],
-    shell_skips: super::any_blank,
+    runs: super::runs_bang,
     updates: Some(Updates {
         source: published,
         settings: None,

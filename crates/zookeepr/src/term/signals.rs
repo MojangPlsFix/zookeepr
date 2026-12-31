@@ -6,6 +6,7 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use zookeepr_proto::model::InputLeft;
 use zookeepr_proto::terminal::CommandState;
@@ -16,13 +17,12 @@ use super::line::{Line, Typed};
 use super::look::{self, Around, Composer, Look, Place};
 use super::ran::{Ran, Runs};
 use super::session::Mark;
-use super::waiting::{Commands, Finder};
-use crate::agent::harness;
+use super::waiting::{self, Commands, Finder};
 use crate::pty::Exit;
 
 #[path = "signals_message.rs"]
 mod message;
-pub use message::{Fate, Message, SEEN_MS, TAKEN_MS};
+pub use message::{AGAIN_MS, Fate, Message, SEEN_MS, TAKEN_MS};
 
 /// How long no key (and, where no agent reads, no output either) must have come until an input that the screen shows
 /// empty is believed.
@@ -35,10 +35,6 @@ const START_MS: u64 = 5_000;
 /// trust the folder 50 ms later, on a loaded machine up to 3 s later. No time is long enough for all, so this only makes it
 /// rare that a message has to be stopped on its way ([`State::may`]); a second is what one that spawns an agent hardly minds.
 pub const STOOD_MS: u64 = 1_000;
-/// How long a shell takes at most until the agent it was told to start is in front.
-const COMES_MS: u64 = 10_000;
-/// How soon that is looked for again.
-const AGAIN_MS: u64 = 200;
 /// How soon after Enter an agent's turn has to begin to be taken for its answer to it.
 const TURN_MS: u64 = 5_000;
 
@@ -89,11 +85,14 @@ pub struct State {
     /// message may go there.
     past_questions: bool,
     /// A message to it was followed for as long as one is.
-    pub followed: bool,
-    /// When the message followed last was typed.
+    followed: bool,
+    /// The same of the message followed last, and when that was typed.
+    told: bool,
     typed_ms: u64,
-    /// The process in front of the shell, where no report names an agent.
-    front: Option<u32>,
+    /// The process in front that has an agent's name though no report does, and since when that is known.
+    front: Option<(u32, u64)>,
+    /// When a command entered something last.
+    entered: Option<Instant>,
     /// The prompt that stands marked where its input starts (`OSC 133;B`), so the screen shows what is in the line. A
     /// screen rebuilt from history does not.
     input_marked: bool,
@@ -136,13 +135,6 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Whether the command `line` names the program of an agent.
-fn names_agent(line: &str) -> bool {
-    let words = line.split(|c: char| c.is_whitespace() || ";&|()\"'".contains(c));
-    let mut programs = words.filter_map(|word| word.rsplit(['/', '\\']).next());
-    programs.any(|name| harness::supported().any(|harness| harness.is_program(name)))
-}
-
 impl State {
     /// Who reads there now.
     pub fn reads(&mut self, reads: Reads) {
@@ -150,29 +142,36 @@ impl State {
         self.reads = reads;
     }
 
-    /// Process `front` is an agent that no report has named. Another one than before has to start first.
-    pub fn in_front(&mut self, front: u32) {
-        if self.front.replace(front) != Some(front) {
-            self.another();
-        }
+    /// How long ago a command entered something in a program that is not known to be done with it.
+    pub fn entered_since(&self) -> Option<Duration> {
+        let runs = matches!(self.reads, Reads::Program) && waiting::idle(&self.commands).is_none();
+        self.entered.filter(|_| runs).map(|at| at.elapsed())
     }
 
-    /// Until when the shell may be about to start an agent, by the line it got last, while it is still in front itself: what is
-    /// typed then is read by that agent, and may answer its first question.
-    pub fn agent_until(&self, now: u64) -> Option<u64> {
-        let entered = self.commands.entering(now).is_some() || !self.commands.at_prompt();
-        let typed = (self.sent.as_str(), self.typed_ms);
-        let said = self
-            .runs
-            .as_ref()
-            .and_then(|runs| Some((runs.command()?, runs.began())));
-        let until = [Some(typed), said]
-            .into_iter()
-            .flatten()
-            .filter(|(line, _)| names_agent(line))
-            .map(|(_, at)| at.saturating_add(COMES_MS))
-            .max();
-        until.filter(|until| entered && now < *until)
+    pub fn who(&self) -> Reads {
+        self.reads
+    }
+
+    /// Process `front` has the name of an agent with that `composer`, but no report says that it is one. It reads as one where it
+    /// shows its composer or its first question; before that it has a moment to, since what is typed then may answer the question.
+    /// Another process than before has to start first.
+    pub fn in_front(&mut self, vt: &Terminal, front: u32, composer: Option<Composer>, now: u64) {
+        let since = match self.front {
+            Some((process, since)) if process == front => since,
+            _ => {
+                self.another();
+                now
+            }
+        };
+        self.front = Some((front, since));
+        let shows = Self::composer(composer, vt) != Look::Unknown && vt.mode(BRACKETED_PASTE).unwrap_or(false);
+        let agent = self.started || shows || look::asks(vt) || now < since.saturating_add(START_MS);
+        self.reads(if agent { Reads::Agent(composer) } else { Reads::Program });
+    }
+
+    /// No process in front has to be judged by its name.
+    pub fn named(&mut self) {
+        self.front = None;
     }
 
     /// An agent that begins there may be another one than the last.
@@ -272,8 +271,10 @@ impl State {
             unfinished: self.line.begun() && self.line_in_the_way(vt, Sender::User, now),
             worked: agent && self.past_questions,
             composer: agent && self.known,
-            // One that was not taken yet is in the way of the next.
-            typed_for: agent && self.typed_for && self.pending_until(vt).is_none(),
+            typed_for: agent && self.typed_for,
+            // A question may cover it.
+            pending: matches!(self.message, Some(Message::Shown | Message::Left))
+                || self.fate(vt, false) == Some(Fate::Unseen),
         }
     }
 
@@ -333,16 +334,13 @@ impl State {
 
     /// When a line that stands in the way may be found gone, or an agent started, without another key or output. It may be
     /// past: then what was asked a moment ago is to be asked again.
-    pub fn line_due(&mut self, vt: &Terminal, now: u64) -> Option<u64> {
-        if matches!(self.reads, Reads::Program) && self.agent_until(now).is_some() {
-            // Nothing says when its process is there.
-            return Some(now.saturating_add(AGAIN_MS));
-        }
+    pub fn line_due(&mut self, vt: &Terminal) -> Option<u64> {
         if !self.started && matches!(self.reads, Reads::Agent(Some(_))) {
-            return self.started_at(vt);
+            let judged = self.front.map(|(_, since)| since.saturating_add(START_MS));
+            return self.started_at(vt).or(judged);
         }
         if let Some(until) = self.pending_until(vt) {
-            return (until != u64::MAX).then_some(until);
+            return Some(until);
         }
         self.line.begun().then(|| self.over_at(vt)).flatten()
     }
@@ -357,6 +355,8 @@ impl State {
     /// The program at the screen `vt` gets `text` with Enter at `now`.
     pub fn enters(&mut self, vt: &Terminal, text: &str, now: u64) {
         self.typed_ms = now;
+        self.told = false;
+        self.entered = Some(Instant::now());
         text.clone_into(&mut self.sent);
         // Programs that draw their whole screen, and agents, show what was sent anywhere.
         self.anchored = matches!(self.reads, Reads::Program) && vt.anchor_input().unwrap_or(false);
@@ -449,6 +449,7 @@ impl Signals {
         left: Option<InputLeft>,
         worked: bool,
         shell_waits: bool,
+        now: u64,
     ) {
         let empty = vt.prompt_input_empty().ok().flatten();
         let at_prompt = empty.is_some();
@@ -463,6 +464,10 @@ impl Signals {
             Some(left) => {
                 state.known |= agent && left.composer;
                 state.typed_for = left.typed_for;
+                if agent && left.pending {
+                    state.message = Some(Message::Left);
+                    state.typed_ms = now;
+                }
                 left.unfinished
             }
             None if agent => look != Look::Empty,

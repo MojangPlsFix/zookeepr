@@ -11,6 +11,8 @@ use crate::term::signals::Signals;
 
 const TICK: u64 = 50;
 const T0: u64 = 1_000_000;
+/// How many orders are tried; `MODEL_SEEDS=0..200000` tries others.
+const SEEDS: u64 = 100;
 const PASTE: &str = "\x1b[200~";
 
 fn composer(around: &Around) -> Look {
@@ -53,6 +55,9 @@ struct Agent {
     answered_at: u64,
     slow_until: u64,
     asking: bool,
+    /// It tells that it asks (Codex, Claude), or not (Copilot).
+    reports: bool,
+    drew: bool,
     turns: Vec<String>,
     answered_by_a_message: bool,
 }
@@ -62,11 +67,16 @@ impl Agent {
         let screen = if self.asking {
             "Trust this folder?\r\n\u{276f} 1. Yes\r\n  2. No\r\n".to_owned()
         } else {
-            format!("{}\r\n> {}", self.turns.join("\r\n"), self.draft)
+            format!("{}\r\n> {}", self.turns.last().map_or("", String::as_str), self.draft)
         };
         let bytes = format!("\x1b[?2004h\x1b[2J\x1b[H{screen}");
         self.vt.write(bytes.as_bytes());
         self.signals.output(&self.vt, bytes.as_bytes(), now);
+        self.drew = true;
+    }
+
+    fn blocked(&self) -> bool {
+        self.asking && self.reports
     }
 
     fn step(&mut self, now: u64, random: &mut Random) {
@@ -92,6 +102,8 @@ impl Agent {
             self.asking = now < self.answered_at;
             if !self.asking {
                 self.asks_at = None;
+            } else if !before.0 && self.reports {
+                self.signals.turn_began(now);
             }
         }
         if before != (self.asking, self.draft.clone()) || now < self.composer_at + TICK {
@@ -111,6 +123,7 @@ enum Sending {
     },
     Waits {
         since: u64,
+        again: bool,
     },
     /// `Err(true)`: refused, and nothing was typed.
     Heard(Result<bool, bool>),
@@ -124,12 +137,14 @@ struct Message {
 
 impl Message {
     fn step(&mut self, agent: &mut Agent, now: u64) {
+        let blocked = agent.blocked();
         let mut state = agent.signals.lock();
         let vt = &agent.vt;
         self.state = match self.state {
-            Sending::Tries { until } if now >= self.starts && now.is_multiple_of(8 * TICK) => {
+            Sending::Tries { until } if now >= self.starts => {
                 state.reads(AGENT);
                 match state.refuses(vt, now, true, Some(Sender::Message)) {
+                    _ if blocked => Sending::Heard(Err(true)),
                     Some(refused) if refused == control::question_refusal() || now >= until => {
                         Sending::Heard(Err(true))
                     }
@@ -145,10 +160,15 @@ impl Message {
             }
             // The second part comes a moment behind the first.
             Sending::Types { part, since } if now >= since => {
-                match state.may(vt, part > 0, Duration::from_millis(now - since)) {
+                let may = if blocked {
+                    May::Stop
+                } else {
+                    state.may(vt, part > 0, Duration::from_millis(now - since))
+                };
+                match may {
                     May::Later => return,
                     May::Stop => {
-                        state.message = None;
+                        state.stopped(part > 0);
                         Sending::Heard(Err(part == 0))
                     }
                     May::Go if part == 0 => {
@@ -160,18 +180,27 @@ impl Message {
                     }
                     May::Go => {
                         agent.keys.push_back("\r".to_owned());
-                        Sending::Waits { since: now }
+                        Sending::Waits {
+                            since: now,
+                            again: false,
+                        }
                     }
                 }
             }
-            Sending::Waits { since } => {
+            Sending::Waits { since, again: false } if now - since >= AGAIN_MS => {
+                if !blocked && state.stands_alone(vt) {
+                    agent.keys.push_back("\r".to_owned());
+                }
+                Sending::Waits { since, again: true }
+            }
+            Sending::Waits { since, .. } => {
                 let first = state.is_first();
-                let told = match state.fate(vt, false) {
+                let told = match state.fate(vt, blocked) {
                     Some(fate) => fate.verdict(first, now - since),
                     None => Some(Ok(false)),
                 };
                 let Some(told) = told else { return };
-                state.followed = true;
+                state.was_told();
                 Sending::Heard(told.map_err(|_| false))
             }
             _ => return,
@@ -191,7 +220,7 @@ fn run(seed: u64) {
     let composer_at = T0 + random.below(4_000);
     let asks_at = random.one_in(2).then(|| composer_at + random.below(4_000));
     let mut agent = Agent {
-        vt: Terminal::new(60, 12, Hooks::new()).unwrap(),
+        vt: Terminal::new(32, 5, Hooks::new()).unwrap(),
         signals: Signals::default(),
         keys: VecDeque::new(),
         draft: String::new(),
@@ -200,6 +229,8 @@ fn run(seed: u64) {
         answered_at: asks_at.unwrap_or(0) + 3_000 + random.below(9_000),
         slow_until: composer_at + random.below(9_000),
         asking: false,
+        reports: random.one_in(2),
+        drew: false,
         turns: Vec::new(),
         answered_by_a_message: false,
     };
@@ -222,11 +253,14 @@ fn run(seed: u64) {
             messages.iter_mut().for_each(Message::cut);
             let left = agent.signals.lock().left(&agent.vt, now);
             agent.signals = Signals::default();
-            agent.signals.restore(&agent.vt, AGENT, Some(left), false, false);
+            agent.signals.restore(&agent.vt, AGENT, Some(left), false, false, now);
         }
         agent.step(now, &mut random);
-        for message in &mut messages {
-            message.step(&mut agent, now);
+        // Nothing else changes what they see but the time.
+        if std::mem::take(&mut agent.drew) || now.is_multiple_of(5 * TICK) {
+            for message in &mut messages {
+                message.step(&mut agent, now);
+            }
         }
         let heard = messages
             .iter()
@@ -256,5 +290,13 @@ fn run(seed: u64) {
 
 #[test]
 fn no_message_is_lost_without_a_word_joined_or_answers_a_question() {
-    (0..40).for_each(run);
+    let part = |n: usize| {
+        let seeds = std::env::var("MODEL_SEEDS").ok()?;
+        seeds.split("..").nth(n)?.parse().ok()
+    };
+    let seeds: std::ops::Range<u64> = part(0).unwrap_or(0)..part(1).unwrap_or(SEEDS);
+    let bad: Vec<_> = seeds
+        .filter(|seed| std::panic::catch_unwind(|| run(*seed)).is_err())
+        .collect();
+    assert!(bad.is_empty(), "{} {bad:?}", bad.len());
 }

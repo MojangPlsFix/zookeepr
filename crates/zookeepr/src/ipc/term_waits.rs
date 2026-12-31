@@ -14,7 +14,7 @@ use zookeepr_proto::terminal::{SEND_HOLD_S, TerminalWait, TerminalWaited, Waited
 use super::hub::{ClientId, Waiter};
 use super::server::Shared;
 use crate::term::control;
-use crate::term::signals::{SEEN_MS, TAKEN_MS};
+use crate::term::signals::{AGAIN_MS, SEEN_MS, TAKEN_MS};
 use crate::term::waiting::Over;
 
 /// Logged (debug) once a message waits for the user's line: tests wait for it before they type on.
@@ -89,10 +89,9 @@ pub fn deliver<T>(
     let mut named = is_held(&first).then(name).transpose()?;
     tracing::debug!(terminal = %id, "{HELD}");
     until(shared, client, id, SEND_HOLD_S, |timed_out| {
-        if !shared.terminals.begun_line(id) {
-            // Let the program take the Enter that just freed the line before the text follows it.
-            thread::sleep(control::ENTER_DELAY);
-        }
+        // The program takes the Enter that just freed the line before the text follows it, and one that writes without end
+        // wakes this no more often.
+        thread::sleep(control::ENTER_DELAY);
         let result = attempt();
         if is_held(&result) && named.is_none() {
             named = name().ok();
@@ -115,7 +114,8 @@ pub fn taken(shared: &Shared, client: ClientId, id: &TerminalId, mut sent: Value
     let signals = shared.terminals.signals(id)?;
     let _watching = signals.watch();
     let clock = &shared.clock;
-    let (since, wall) = (clock.mono_ms(), clock.wall_ms());
+    let since = clock.mono_ms();
+    let mut again = false;
     let told = until(shared, client, id, SEEN_MS / 1000, |timed_out| {
         let waited = if timed_out {
             SEEN_MS
@@ -125,9 +125,12 @@ pub fn taken(shared: &Shared, client: ClientId, id: &TerminalId, mut sent: Value
         let Some((fate, first)) = shared.terminals.fate(id) else {
             return Ok(Ok(false));
         };
-        let soon = wall.saturating_add(TAKEN_MS);
+        if waited >= AGAIN_MS && !std::mem::replace(&mut again, waited >= AGAIN_MS) {
+            shared.terminals.enter_again(id);
+        }
+        let next = [AGAIN_MS, TAKEN_MS].into_iter().find(|at| *at > waited);
         fate.verdict(first, waited)
-            .ok_or((soon > clock.wall_ms()).then_some(soon))
+            .ok_or(next.map(|at| clock.wall_ms().saturating_add(at - waited)))
     })?;
     shared.terminals.followed(id);
     if told? {

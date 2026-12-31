@@ -53,6 +53,8 @@ pub fn starting_refusal() -> ErrorBody {
         .with_hint("nothing was sent: try again when it shows its input")
 }
 
+/// How many characters of a text that stands in an input are told.
+const TOLD: usize = 60;
 const STOPPED_HINT: &str = "do not send it again before you looked at the agent's screen (`agent output`): its text may \
                             stand in the agent's input; or tell the user";
 
@@ -91,9 +93,27 @@ pub fn pending_refusal() -> ErrorBody {
         ErrorCode::Busy,
         "the agent has not taken the message before this one yet, and would read both as one",
     )
-    .with_hint(
-        "nothing was sent: try again later; when its text still stands in the agent's input (`agent output`), tell the user",
+    .with_hint("nothing was sent: try again later")
+}
+
+/// The message before this one, `text` where that is known, stays in the agent's input: nobody but its sender or the user can
+/// say whether it is to go.
+pub fn standing_refusal(text: &str) -> ErrorBody {
+    let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut start: String = words.chars().take(TOLD).collect();
+    if start.len() < words.len() {
+        start.push('…');
+    }
+    let what = if start.is_empty() {
+        start
+    } else {
+        format!(": {start:?}")
+    };
+    ErrorBody::new(
+        ErrorCode::Busy,
+        format!("a message before this one still stands in the agent's input, which would read both as one{what}"),
     )
+    .with_hint("nothing was sent: `terminal send-key <terminal> enter` sends off what stands there, then send yours")
 }
 
 /// The first character of a message runs it in a shell.
@@ -102,7 +122,7 @@ pub fn runs_refusal() -> ErrorBody {
         ErrorCode::PromptUnencodable,
         "the agent would run this in a shell without asking anyone, not read it as a message",
     )
-    .with_hint("nothing was sent: begin it with another character than !, or pass --force to have it run")
+    .with_hint("nothing was sent: put a word in front of it, or pass --force to have it run")
 }
 
 /// A message that was typed into an agent's input and still stands there.
@@ -111,7 +131,9 @@ pub fn not_taken() -> ErrorBody {
         ErrorCode::NotTaken,
         "the agent did not take the message: it stands in its input",
     )
-    .with_hint("do not send it again: tell the user, or look at the agent's screen (`agent output`)")
+    .with_hint(
+        "do not send it again: look at the agent's screen (`agent output`); `terminal send-key <terminal> enter` sends it off",
+    )
 }
 
 /// The app's message would be glued to the line the user is typing.

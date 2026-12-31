@@ -283,11 +283,9 @@ pub struct Spec {
     /// The first characters that make its prompt something else than text: Pi attaches `@…` as a file even after `--`, Codex
     /// and Copilot run `!…` in a shell without a question. In the others both are text (tried, `docs/research/agents.md` §2f).
     pub prompt_signs: &'static [char],
-    /// What makes a message typed into its composer a command that it runs without a question, by its beginning; a space
-    /// stands for any blank (tried, `docs/research/agents.md` §2f).
-    pub shell_signs: &'static [&'static str],
-    /// What it skips in front of one.
-    pub shell_skips: fn(char) -> bool,
+    /// Whether it runs a message typed into its composer without a question instead of reading it (tried,
+    /// `docs/research/agents.md` §2f).
+    pub runs: fn(&str) -> bool,
     /// Its version check and updater; `None`: neither is offered. The installed version is the first `x.y.z` its
     /// `--version` prints.
     pub updates: Option<Updates>,
@@ -377,14 +375,7 @@ impl Harness {
 
     /// Whether it would run the message `text` instead of reading it.
     pub fn runs(self, text: &str) -> bool {
-        let spec = self.spec();
-        let text = text.trim_start_matches(spec.shell_skips);
-        spec.shell_signs.iter().any(|sign| match sign.strip_suffix(' ') {
-            Some(sign) => text
-                .strip_prefix(sign)
-                .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_whitespace() || c.is_ascii_control())),
-            None => text.starts_with(sign),
-        })
+        (self.spec().runs)(text)
     }
 
     /// Whether the process name `name` is this harness's own program (`claude`, `codex.exe`).
@@ -581,9 +572,14 @@ pub fn available(found: impl Fn(Harness) -> bool) -> Vec<String> {
     supported().filter(|h| found(*h)).map(|h| h.key().to_owned()).collect()
 }
 
-/// For [`Spec::shell_skips`]: every blank and control character, as the programs in JavaScript trim them (`\u{feff}` too).
-pub(super) fn any_blank(c: char) -> bool {
-    c.is_whitespace() || c.is_control() || c == '\u{feff}'
+/// `text` without the blanks and control characters in front, as the programs in JavaScript trim it (`\u{feff}` too).
+fn trimmed(text: &str) -> &str {
+    text.trim_start_matches(|c: char| c.is_whitespace() || c.is_control() || c == '\u{feff}')
+}
+
+/// For [`Spec::runs`]: `!…` behind any blank is a command for a shell.
+fn runs_bang(text: &str) -> bool {
+    trimmed(text).starts_with('!')
 }
 
 #[cfg(test)]

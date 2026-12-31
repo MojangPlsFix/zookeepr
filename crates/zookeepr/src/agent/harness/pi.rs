@@ -88,8 +88,7 @@ pub(super) const SPEC: Spec = Spec {
     operand_commands: &[],
     // Pi attaches `@<file>` even after `--`.
     prompt_signs: &['@'],
-    shell_signs: &["!"],
-    shell_skips: super::any_blank,
+    runs: super::runs_bang,
     // `pi update` updates Pi alone (not its extensions) and asks this address for the version, however it was
     // installed (`utils/version-check.ts`).
     updates: Some(Updates {

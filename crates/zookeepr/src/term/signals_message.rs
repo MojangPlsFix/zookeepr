@@ -15,6 +15,8 @@ const SEEN: usize = 24;
 const END: usize = 8;
 /// How long an agent has to take a message that was typed into its input.
 pub const TAKEN_MS: u64 = 3_000;
+/// How long one that shows it in its input and does nothing has until it gets a second Enter.
+pub const AGAIN_MS: u64 = 1_500;
 /// How long it has to show anything of it, and one that has just started to begin its first turn or to ask something: on a
 /// loaded machine that takes long.
 pub const SEEN_MS: u64 = 8_000;
@@ -35,6 +37,8 @@ pub enum Message {
     Shown,
     /// The composer is empty again, or the agent began a turn.
     Taken,
+    /// Typed under an earlier core, whose word is all that is known of it.
+    Left,
 }
 
 /// What can be said of a [`Message`] by the screen of its agent.
@@ -106,6 +110,20 @@ impl State {
         }
     }
 
+    /// A message ends before its next part, with `typed` before its Enter. That its agent reported the question counted as its
+    /// turn, but its text comes back with the composer.
+    pub fn stopped(&mut self, typed: bool) {
+        self.message = typed.then_some(Message::Shown);
+        self.typed_for = typed;
+        self.told = true;
+    }
+
+    /// The sender of the message followed last heard what became of it.
+    pub fn was_told(&mut self) {
+        self.followed = true;
+        self.told = true;
+    }
+
     /// Whether the text at the cursor is the end of what was sent.
     fn ends_at_cursor(&self, vt: &Terminal) -> bool {
         let sent = squeezed(&self.sent);
@@ -119,14 +137,17 @@ impl State {
         !end.is_empty() && shown.is_some_and(|shown| squeezed(&shown).ends_with(end))
     }
 
-    /// Until when the message followed last keeps the next one back: an agent that reads slowly would get both at once and
-    /// take them for one. `u64::MAX`: until its text has left the composer; `None`: it does not, or not any more.
+    /// Until when the message followed last keeps the next one back at most, while its own sender has not heard what became of
+    /// it: an agent that reads slowly would get both at once and take them for one.
     pub(super) fn pending_until(&mut self, vt: &Terminal) -> Option<u64> {
-        match self.fate(vt, false)? {
-            Fate::Stands => Some(u64::MAX),
-            Fate::Unseen => Some(self.typed_ms.saturating_add(UNSEEN_MS)),
-            Fate::Taken | Fate::Gone | Fate::Elsewhere | Fate::Asked => None,
-        }
+        let open = !self.told && matches!(self.fate(vt, false)?, Fate::Stands | Fate::Unseen);
+        open.then(|| self.typed_ms.saturating_add(UNSEEN_MS))
+    }
+
+    /// Whether the text of the last message, and nothing of the user's, stands in the composer though its Enter went: that may
+    /// have picked a completion, or was read as a part of the text.
+    pub fn stands_alone(&mut self, vt: &Terminal) -> bool {
+        !self.line.begun() && self.fate(vt, false) == Some(Fate::Stands) && self.ends_at_cursor(vt)
     }
 
     /// Why a message may not go in at `now`, as `vt` shows it. `guarded`: an agent reads it, which may ask something at first.
@@ -146,8 +167,13 @@ impl State {
                 control::held_refusal()
             });
         }
-        let pending = sender == Sender::Message && self.pending_until(vt).is_some_and(|until| now < until);
-        pending.then(control::pending_refusal)
+        if sender != Sender::Message {
+            return None;
+        }
+        if self.pending_until(vt).is_some_and(|until| now < until) {
+            return Some(control::pending_refusal());
+        }
+        (self.fate(vt, false) == Some(Fate::Stands)).then(|| control::standing_refusal(&self.sent))
     }
 
     /// What to follow of a message that is typed now: only one into an empty composer can be told from what was there.
@@ -168,7 +194,8 @@ impl State {
         }
         Some(match message {
             Message::Taken => Fate::Taken,
-            Message::Shown if self.look(vt) == Look::Text => Fate::Stands,
+            Message::Shown | Message::Left if self.look(vt) == Look::Text => Fate::Stands,
+            Message::Left => Fate::Unseen,
             Message::Shown => Fate::Gone,
             Message::Typed => {
                 let start: String = squeezed(&self.sent).chars().take(SEEN).collect();

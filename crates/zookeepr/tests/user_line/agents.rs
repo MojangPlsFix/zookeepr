@@ -296,6 +296,9 @@ fn an_agent_that_only_its_program_names_is_guarded_too() {
     let typed = new_terminal(&inst);
     at_prompt(&inst, &typed);
     ok(&inst, &["terminal", "send", &typed, "codex"]);
+    // Its process may not be there yet.
+    let early = inst.cli().args(["terminal", "send", &typed, "MSG"]).run();
+    early.assert_err("busy");
     let own = ok(&inst, &["terminal", "new", "--", "codex"]);
     let own = own["id"].as_str().unwrap().to_owned();
     for t in [typed, own] {
@@ -318,6 +321,33 @@ fn an_agent_that_only_its_program_names_is_guarded_too() {
         assert_eq!(sent["ok"], true, "{sent}: {}", screen(&inst, &t));
         shows(&inst, &t, "GOT");
     }
+}
+
+/// A program that only has the name of an agent, and never shows a composer or a question of one, gets what is sent to it.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_program_with_an_agents_name_gets_its_text() {
+    let inst = Instance::builder()
+        .virtual_clock()
+        .bootstrap_env("ZOOKEEPR_LOG", "info,zookeepr::ipc::term_waits=debug")
+        .fake_harnesses(&["codex"])
+        .build();
+    inst.fake().plan("[default]\nscript = \"asks.zkfake\"\n");
+    let script = "print HOWMANY\nwait input 5\nprint FIVE\nwait input !x\nprint TOLD\nwait ctl\n";
+    inst.fake().script("asks.zkfake", script);
+    inst.start_daemon_direct();
+    inst.project();
+    let t = ok(&inst, &["terminal", "new", "--", "codex"]);
+    let t = t["id"].as_str().unwrap();
+    shows(&inst, t, "HOWMANY");
+    // It could be the agent, about to ask something.
+    let first = waiting(&inst, &["terminal", "send", t, "5"], HELD);
+    advance(&inst, 5_000);
+    let first = first.join().unwrap();
+    assert_eq!(first["ok"], true, "{first}");
+    shows(&inst, t, "FIVE");
+    ok(&inst, &["terminal", "send", t, "!x"]);
+    shows(&inst, t, "TOLD");
 }
 
 /// What an agent would run in a shell without a question is no message of another's; `--force` has it run.
