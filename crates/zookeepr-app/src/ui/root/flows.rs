@@ -13,12 +13,12 @@ use crate::conn::env::Update;
 use crate::vm::conn_state::not_connected;
 
 use crate::ui::{test_ids::ui_id, theme};
-use crate::vm::close::{Action, Dialog, running_program};
+use crate::vm::close::{Action, Dialog, Subject, running_program};
 use crate::vm::notice::{self, Notice, NoticeKind, OffList};
 use crate::vm::projects::tab_worktree;
 use crate::vm::remove::{
-    self, DISMISS, HideWorktree, HostOs, Refusal, RemoveWorktree, RunningTab, WorktreeFacts, delete_step, hide_step,
-    on_hide_error, on_remove_error, on_removed,
+    self, DISMISS, HideWorktree, HostOs, Refusal, RemoveProject, RemoveWorktree, RunningTab, WorktreeFacts,
+    delete_step, hide_step, on_hide_error, on_remove_error, on_removed, project_step,
 };
 use crate::vm::tray::menu::MORE;
 use crate::vm::tree::RowKey;
@@ -151,21 +151,23 @@ impl RootView {
     fn stop_step(
         &self,
         env: usize,
-        id: &str,
+        of: Subject<'_>,
         step: impl FnOnce(&[RunningTab<'_>]) -> Option<Dialog>,
     ) -> Result<Option<Dialog>, ()> {
         let conn = self.session.as_ref().map(|s| &s.envs[env]).ok_or(())?;
-        let path = conn
-            .worktrees()
-            .iter()
-            .find(|w| w.id.as_str() == id)
-            .ok_or(())?
-            .path
-            .clone();
+        if conn.lacks(of) {
+            return Err(());
+        }
+        let worktrees = conn.worktrees().iter().filter(|w| match of {
+            Subject::Worktree(id) => w.id.as_str() == id,
+            Subject::Project(id) => w.project.as_str() == id,
+            _ => false,
+        });
+        let paths: Vec<&str> = worktrees.map(|w| w.path.as_str()).collect();
         let tabs: Vec<RunningTab<'_>> = conn
             .terminals
             .iter()
-            .filter(|t| t.running && tab_worktree(&t.worktree, &t.cwd) == path.as_str())
+            .filter(|t| t.running && paths.contains(&tab_worktree(&t.worktree, &t.cwd)))
             .map(|t| RunningTab {
                 harness: tab_harness(t),
                 status: tab_close_status(t),
@@ -190,6 +192,7 @@ impl RootView {
             // Unconfirmed, the programs and agents in its tabs are read first (`Update::RemovalChecked`).
             Action::RemoveWorktree(RemoveWorktree { checked: false, .. })
             | Action::HideWorktree(HideWorktree { checked: false, .. })
+            | Action::RemoveProject(RemoveProject { checked: false, .. })
                 if conn.check_removal(&action) =>
             {
                 return;
@@ -198,8 +201,8 @@ impl RootView {
                 remove::removing(&request.name)
             }
             Action::RemoveWorktree(request) => remove::delete_failed(&request.name, &not_connected(&conn.spec.name)),
-            Action::RemoveProject { id, name } if conn.remove_project(&id, &name) => return,
-            Action::RemoveProject { name, .. } => remove::remove_failed(&name, &not_connected(&conn.spec.name)),
+            Action::RemoveProject(p) if p.checked && conn.remove_project(&p.id, &p.name, p.force) => return,
+            Action::RemoveProject(p) => remove::remove_failed(&p.name, &not_connected(&conn.spec.name)),
             Action::HideWorktree(request)
                 if request.checked && conn.hide_worktree(&request.id, &request.name, true, request.force) =>
             {
@@ -347,15 +350,15 @@ impl RootView {
         }
     }
 
-    /// The terminals were read again before "Remove from list" or "Delete worktree" (`removal`): a busy agent or a
-    /// program running in one of the worktree's tabs asks first, else the removal is sent now.
+    /// The terminals were read again before "Remove from list", "Delete worktree" or "Remove project" (`removal`): a busy
+    /// agent or a program running in one of the tabs asks first, else the removal is sent now.
     fn removal_checked(&mut self, env: usize, removal: Action, window: Option<&mut Window>, cx: &mut Context<Self>) {
         let Some(id) = self.session.as_ref().map(|s| s.envs[env].spec.id.clone()) else {
             return;
         };
         let (step, checked, (name, failed)) = match removal {
             Action::HideWorktree(request) => (
-                self.stop_step(env, &request.id, |tabs| hide_step(&request, tabs)),
+                self.stop_step(env, Subject::Worktree(&request.id), |tabs| hide_step(&request, tabs)),
                 Action::HideWorktree(HideWorktree {
                     checked: true,
                     ..request.clone()
@@ -363,12 +366,20 @@ impl RootView {
                 (request.name, remove::remove_failed as fn(&str, &str) -> Notice),
             ),
             Action::RemoveWorktree(request) => (
-                self.stop_step(env, &request.id, |tabs| delete_step(&request, tabs)),
+                self.stop_step(env, Subject::Worktree(&request.id), |tabs| delete_step(&request, tabs)),
                 Action::RemoveWorktree(RemoveWorktree {
                     checked: true,
                     ..request.clone()
                 }),
                 (request.name, remove::delete_failed as fn(&str, &str) -> Notice),
+            ),
+            Action::RemoveProject(request) => (
+                self.stop_step(env, Subject::Project(&request.id), |tabs| project_step(&request, tabs)),
+                Action::RemoveProject(RemoveProject {
+                    checked: true,
+                    ..request.clone()
+                }),
+                (request.name, remove::remove_failed as fn(&str, &str) -> Notice),
             ),
             _ => return,
         };

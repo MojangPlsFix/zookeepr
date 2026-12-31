@@ -3213,6 +3213,15 @@ From the review. Where a value of an option that takes access away (claude `--di
 many, the agent typed by hand is not started by itself: the shell comes back and says so. Also: a stop the user asked for
 within ten seconds of a resume does not count as that resume being lost.
 
+## What ends asks, whatever its tab was opened for (agent, 2026-12-31)
+
+Closing the tab of btop or a dev server from `[[programs]]` ended it without a word, and `Close other tabs` all of them, while Quit asked (review).
+
+- **One rule says what is lost with a terminal** (`TerminalInfo::lost_program`): the program in front of a shell, or the one the tab was opened for while it runs. Close, close others, removing a worktree or project and Quit go by it. A tab opened for tmux or
+  screen loses nothing: its sessions go on.
+- **The question names the program**, not the title it gives its tab; the core tells it (`program`). Of an older core it is the title. A shell opened that way (`terminal new -- fish`) counts as a program: its tab does not come back.
+- **Removing a project asks a second time** where something runs in it, as removing a worktree does.
+
 ## A paint carries what is in force (agent, 2026-12-31)
 
 btop as an added program heard nothing of the mouse (user). A paint wrote the modes by their numbers, and of the mouse's modes the last one set counts.

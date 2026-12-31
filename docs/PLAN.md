@@ -513,7 +513,7 @@ The app creates a fresh mirror VT per paint, registers **no** `WRITE_PTY` callba
 | `worktree.branches` | `{project}` → `{base, branches:[{name, remote, worktree?, upstream?, ahead, behind, committed_ms?}]}`: local then `origin` branches, newest first; `base` is the default base a new branch starts at (no fetch) | app new-worktree step (D33a) |
 | `group.create` / `group.rename` / `group.remove` | see CLI; `create` and `rename` accept icon and color; `rename` accepts optional name | CLI, app |
 | `git.refresh` | `{project?, worktree?}` → ok (status events follow) | app focus / triggers (D36) |
-| `terminal.new` / `terminal.list` / `terminal.send` / `terminal.read` / `terminal.close` | see CLI; a list alone carries `foreground`, `jobs` (what a shell runs in its background; feature `terminal.jobs`) and `resumable` | CLI, app |
+| `terminal.new` / `terminal.list` / `terminal.send` / `terminal.read` / `terminal.close` | see CLI; a list alone carries `foreground`, `jobs` (what a shell runs in its background; feature `terminal.jobs`) and `resumable`; the record of a command's tab names its `program` | CLI, app |
 | `terminal.detached` | `{}` → `{programs}`: what outlives its terminal and ends with the PTY holders (feature `terminal.jobs`) | app |
 | `terminal.attach` | `{id, cols, rows, owner}` → `{stream}` | app |
 | `terminal.update` | `{id, title?, order?, seen?}` → `{}` | app (rename, reorder, seen), `terminal rename`, `terminal move` |

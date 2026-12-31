@@ -139,7 +139,7 @@ impl RootView {
     pub(super) fn perform(&mut self, action: Action, env: &str, window: Option<&mut Window>, cx: &mut Context<Self>) {
         if matches!(
             action,
-            Action::RemoveWorktree(_) | Action::RemoveProject { .. } | Action::HideWorktree(_)
+            Action::RemoveWorktree(_) | Action::RemoveProject(_) | Action::HideWorktree(_)
         ) {
             self.send_removal(action, env, cx);
             return;
@@ -185,7 +185,7 @@ impl RootView {
                 }
             }
             Action::RemoveWorktree(_)
-            | Action::RemoveProject { .. }
+            | Action::RemoveProject(_)
             | Action::HideWorktree(_)
             | Action::CloseOthers(_)
             | Action::RemoveServer { .. }

@@ -143,7 +143,8 @@ impl Stake {
                     None if agent && in_a_turn(t) => stake.interrupted += 1,
                     None => {
                         rest = true;
-                        returns &= env.resumes;
+                        // A tab opened for a client of tmux or screen does not come back; its sessions go on.
+                        returns &= env.resumes && (agent || t.kind == TerminalKind::Shell);
                     }
                 }
                 // Whatever is in front.

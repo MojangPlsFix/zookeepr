@@ -515,6 +515,11 @@ fn a_shell_runs_what_is_in_front_or_in_its_background() {
         let tab = shell(serde_json::json!({"foreground": client, "jobs": ["sleep"]}));
         assert_eq!(running_program(&tab, Harness::Shell), Some("sleep"), "{client}");
     }
+    // What the tab was opened for, as long as it runs.
+    let own = |running: bool| shell(serde_json::json!({"kind": "command", "program": "btop", "running": running}));
+    assert_eq!(running_program(&own(true), Harness::Shell), Some("btop"));
+    assert_eq!(running_program(&own(false), Harness::Shell), None);
+    assert_eq!(running_program(&own(true), Harness::Claude), None);
     let nameless = shell(serde_json::json!({"foreground": ""}));
     assert_eq!(running_program(&nameless, Harness::Shell), None);
 }

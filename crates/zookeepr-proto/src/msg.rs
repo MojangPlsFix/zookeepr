@@ -576,6 +576,10 @@ pub struct TerminalInfo {
     /// `terminal.list` asks; absent while the shell itself is in front and in events.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub foreground: Option<String>,
+    /// What runs in a terminal that is no shell: the name the user gave it, else its program's. Its title is what the program
+    /// makes of it. Empty for a client of tmux or screen; absent for shells, agents and from a daemon that predates the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program: Option<String>,
     /// What a shell runs beside the program in front: the name of each job in its background, read with
     /// [`TerminalInfo::foreground`]. Only a daemon that names [`TERMINAL_JOBS`] tells.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -620,13 +624,15 @@ pub struct TerminalInfo {
 
 /// The process names of clients of tmux and screen. Their server and what runs in it live outside the terminal.
 pub const MULTIPLEXER_CLIENTS: [&str; 2] = ["tmux: client", "screen"];
+/// The programs that start as such a client.
+pub const MULTIPLEXERS: [&str; 2] = ["tmux", "screen"];
 
 /// What ends for good when a terminal's core stops ([`TerminalInfo::lost`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lost<'a> {
     /// An agent, by its harness.
     Agent(&'a str),
-    /// A program, by its name; a command tab's by the tab's title.
+    /// A program, by its name.
     Program(&'a str),
 }
 
@@ -647,12 +653,24 @@ impl TerminalInfo {
         if !self.running || (resumes && (self.sessions > 0 || self.resumable)) {
             return None;
         }
-        let front = self.lost_in_front();
         match self.agent() {
             Some(harness) => Some(Lost::Agent(harness)),
-            None if self.kind == TerminalKind::Shell => front.map(Lost::Program),
-            None => Some(Lost::Program(front.unwrap_or(&self.title))),
+            None => self.lost_program().map(Lost::Program),
         }
+    }
+
+    /// The program that ends with a running terminal of no agent: the one in front of a shell, or what the terminal was
+    /// started for. Whatever ends a terminal asks by this.
+    pub fn lost_program(&self) -> Option<&str> {
+        let front = self.lost_in_front();
+        if self.kind == TerminalKind::Shell {
+            return front;
+        }
+        front.or(match self.program.as_deref() {
+            Some("") => None,
+            Some(name) => Some(name),
+            None => Some(&self.title),
+        })
     }
 
     /// The program in front that is lost with the terminal: not a client of tmux or screen, whose sessions go on or are told

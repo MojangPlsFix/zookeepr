@@ -62,8 +62,8 @@ pub enum Action {
     StayOpen,
     /// `worktree.remove` (M2.U3, `vm/remove.rs`).
     RemoveWorktree(crate::vm::remove::RemoveWorktree),
-    /// `project.remove {id}`: the project leaves the list; nothing on disk changes.
-    RemoveProject { id: String, name: String },
+    /// `project.remove`: the project leaves the list; nothing on disk changes.
+    RemoveProject(crate::vm::remove::RemoveProject),
     /// `worktree.hide`: "Remove from list" (user 2026-12-15).
     HideWorktree(crate::vm::remove::HideWorktree),
     /// A multi-line paste into a program without bracketed paste, sent once confirmed (`vm/paste.rs`).
@@ -171,7 +171,7 @@ impl Dialog {
             Action::CloseOthers(all) => Subject::Tab(&all.kept),
             Action::RemoveWorktree(r) => Subject::Worktree(&r.id),
             Action::HideWorktree(h) => Subject::Worktree(&h.id),
-            Action::RemoveProject { id, .. } => Subject::Project(id),
+            Action::RemoveProject(p) => Subject::Project(&p.id),
             Action::Quit
             | Action::RestartHere
             | Action::Leave
@@ -227,11 +227,11 @@ pub struct TabFacts<'a> {
     pub worktree: &'a str,
 }
 
-/// The program that ends with terminal `t`, which shows `harness`: the one in front of a shell, else one in its background,
-/// also behind an agent.
+/// The program that ends with terminal `t`, which shows `harness`: the one in front of a shell or that the tab was opened for,
+/// else one in its background, also behind an agent. One that has ended ends nothing more.
 pub fn running_program(t: &TerminalInfo, harness: Harness) -> Option<&str> {
-    let front = t.lost_in_front().filter(|_| harness == Harness::Shell);
-    let mut programs = front.into_iter().chain(t.jobs.iter().map(String::as_str));
+    let own = t.lost_program().filter(|_| harness == Harness::Shell && t.running);
+    let mut programs = own.into_iter().chain(t.jobs.iter().map(String::as_str));
     programs.find(|name| !name.is_empty())
 }
 

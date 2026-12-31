@@ -1,7 +1,7 @@
 //! The wire records of the registry's terminals: live (`record`), from an earlier run (`dormant`), and their `upsert` event.
 
 use zookeepr_proto::model::{Choice, HARNESS_UNSUPPORTED, parse_color, parse_icon};
-use zookeepr_proto::msg::Lost;
+use zookeepr_proto::msg::{Lost, MULTIPLEXERS};
 use zookeepr_proto::terminal::Detached;
 
 use super::*;
@@ -116,6 +116,17 @@ fn told(agent: Option<&str>, state: Option<TermState>) -> Option<TermState> {
     })
 }
 
+/// [`TerminalInfo::program`] of `info`.
+fn own_program(info: &Info) -> Option<String> {
+    if info.kind != TerminalKind::Command || info.harness.is_some() {
+        return None;
+    }
+    if MULTIPLEXERS.contains(&info.program.as_str()) {
+        return Some(String::new());
+    }
+    Some(info.user_title.as_ref().unwrap_or(&info.program).clone())
+}
+
 pub(super) fn record(id: &TerminalId, info: &Info, facts: &Facts) -> TerminalInfo {
     let title = info
         .user_title
@@ -139,6 +150,7 @@ pub(super) fn record(id: &TerminalId, info: &Info, facts: &Facts) -> TerminalInf
             .filter(|_| info.state != Some(TermState::Pending)),
         persistence: facts.persistence.get(),
         foreground: None,
+        program: own_program(info),
         jobs: Vec::new(),
         resumable: false,
         status: status_view(&info.status),
@@ -191,6 +203,7 @@ pub(super) fn dormant(rec: &TerminalRec, facts: &Facts) -> TerminalInfo {
         },
         persistence: facts.persistence.get(),
         foreground: None,
+        program: None,
         jobs: Vec::new(),
         resumable: false,
         status: status_view(&rec.status),

@@ -202,7 +202,7 @@ fn no_question_of_the_users_stays_without_an_answer() {
 #[test]
 fn project_remove_refusal_is_reported() {
     let (mut c, rx, link) = live();
-    assert!(c.remove_project("p_00000001", "zookeepr"));
+    assert!(c.remove_project("p_00000001", "zookeepr", false));
     let req = last_request(&rx);
     assert_eq!(
         (req.m.as_str(), req.p.clone()),
@@ -223,7 +223,7 @@ fn project_remove_refusal_is_reported() {
             message: "busy".into()
         }]
     );
-    assert!(c.remove_project("p_00000001", "zookeepr"));
+    assert!(c.remove_project("p_00000001", "zookeepr", false));
     let req = last_request(&rx);
     assert_eq!(
         c.on_item(link, ok(req.id, json!({"removed": true, "terminals_closed": []})), 3),
@@ -263,7 +263,7 @@ fn what_is_off_the_list_can_be_brought_back() {
     let req = last_request(&rx);
     let told = c.on_item(link, hidden(req.id), 3);
     assert_eq!(told, [Update::Projects, off("w_00000001", "login")]);
-    assert!(c.remove_project("p_00000001", "shop"));
+    assert!(c.remove_project("p_00000001", "shop", true));
     let req = last_request(&rx);
     let told = c.on_item(link, ok(req.id, json!({"removed": true, "terminals_closed": []})), 4);
     assert_eq!(told, [off("p_00000001", "shop")]);

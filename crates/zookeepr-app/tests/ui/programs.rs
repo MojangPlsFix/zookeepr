@@ -45,6 +45,75 @@ fn with_own_programs() -> (App, MemConfig, Home) {
     (app, file, home)
 }
 
+fn question(app: &mut App) -> String {
+    app.wait("the question", |a| a.read(|r, cx| r.dialog(cx).is_some()));
+    app.read(|r, cx| r.dialog(cx).expect("the question").body.clone())
+}
+
+/// AC-TABS-13, AC-TABS-39, AC-PROJ-10: a program of a tab of its own is asked about by every way that ends it, as one that
+/// runs in a shell is, and not by the title it gave its tab.
+#[test]
+fn an_own_program_is_asked_about_before_it_ends() {
+    let (mut app, _file, home) = with_own_programs();
+    app.driver.keys("ctrl-shift-6");
+    runs(&mut app, 1);
+    let own = tabs(&mut app).remove(0);
+    // As its tab says until the program gives it a title.
+    let name = if cfg!(windows) { "cmd" } else { "sh" };
+    let asks = format!("{name} is still running in work. Closing the tab stops it.");
+    let ways: [&dyn Fn(&mut App); 3] = [
+        &|a| {
+            a.driver.keys("ctrl-shift-w");
+        },
+        &|a| {
+            a.driver.click(&format!("tabs.tab.close:{own}"));
+        },
+        &|a| {
+            a.driver.middle_click(&format!("tabs.tab:{own}"));
+        },
+    ];
+    for way in ways {
+        way(&mut app);
+        assert_eq!(question(&mut app), asks);
+        app.driver.keys("escape");
+        assert_eq!(tabs(&mut app).len(), 1);
+    }
+
+    // The one of a command, beside another tab, and of a project that goes.
+    let cwd = app.read(|r, _| r.terminals()[0].worktree.clone());
+    let more = ["terminal", "new", "--cwd", &cwd, "--"];
+    let command: &[&str] = if cfg!(windows) {
+        &["cmd.exe", "/d", "/k", "echo up"]
+    } else {
+        &["sh", "-c", "printf '\\033]0;~/s/shop\\007'; exec cat"]
+    };
+    app.cli(&home, &[&more[..], command].concat());
+    app.wait("the command's tab", |a| tabs(a).len() == 2);
+    app.new_tab_by_and_run("ctrl-shift-1", "echo shell", "shell");
+    let run = |app: &mut App, action: &str| {
+        let (root, window) = (app.root.clone(), app.driver.window);
+        let ran = app.driver.cx.update_window(window, |_, window, cx| {
+            root.update(cx, |r, cx| r.hand(cx).run_action(action, window, cx))
+        });
+        assert!(ran.expect("the window"), "{action}");
+    };
+    run(&mut app, "tab.close_others");
+    assert_eq!(
+        question(&mut app),
+        format!("{name} and {name} are still running in work. Closing the tabs stops them.")
+    );
+    app.driver.keys("escape");
+    run(&mut app, "project.remove");
+    assert!(question(&mut app).contains("leaves the list"));
+    app.driver.keys("tab enter");
+    app.wait("the second question", |a| {
+        a.read(|r, cx| r.dialog(cx).is_some_and(|d| d.body.contains("still running")))
+    });
+    assert!(question(&mut app).starts_with(&format!("{name} is still running in work.")));
+    app.driver.keys("escape");
+    assert_eq!(tabs(&mut app).len(), 3);
+}
+
 fn tabs(app: &mut App) -> Vec<String> {
     app.read(|r, cx| r.tab_ids(cx))
 }

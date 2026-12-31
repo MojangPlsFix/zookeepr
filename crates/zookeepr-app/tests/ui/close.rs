@@ -8,9 +8,8 @@
 use std::{cell::Cell, cell::RefCell, rc::Rc};
 
 use gpui::{
-    AppContext as _, Context, Entity, FocusHandle, Focusable as _, InteractiveElement as _, IntoElement, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, PlatformInput, Point, Render, Styled as _,
-    Window, div, px,
+    AppContext as _, Context, Entity, FocusHandle, Focusable as _, InteractiveElement as _, IntoElement,
+    ParentElement as _, PlatformInput, Render, Styled as _, Window, div,
 };
 use zookeepr_app::{
     ui::{
@@ -227,7 +226,7 @@ impl Host {
             Action::RemoveWorktree(request) => self.daemon.borrow_mut().push(Request::WorktreeRemove(request)),
             Action::HideWorktree(request) => self.daemon.borrow_mut().push(Request::WorktreeHide(request)),
             // This harness opens none of these.
-            Action::RemoveProject { .. }
+            Action::RemoveProject(_)
             | Action::RemoveServer { .. }
             | Action::RemoveDistro { .. }
             | Action::SetUp { .. }
@@ -421,24 +420,7 @@ impl Opened {
     }
 
     fn middle_click(&mut self, id: &str) {
-        let (x, y) = self.driver.bounds_now(id).center();
-        let position = Point { x: px(x), y: px(y) };
-        self.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
-            position,
-            ..Default::default()
-        }));
-        self.dispatch(PlatformInput::MouseDown(MouseDownEvent {
-            button: MouseButton::Middle,
-            position,
-            click_count: 1,
-            ..Default::default()
-        }));
-        self.dispatch(PlatformInput::MouseUp(MouseUpEvent {
-            button: MouseButton::Middle,
-            position,
-            click_count: 1,
-            ..Default::default()
-        }));
+        self.driver.middle_click(id);
     }
 }
 

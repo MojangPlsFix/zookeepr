@@ -148,6 +148,26 @@ impl Driver {
             .unwrap_or_else(|e| panic!("dispatch mouse event: {e:#}"));
     }
 
+    /// A click of the middle button on `id`.
+    pub fn middle_click(&mut self, id: &str) -> &mut Self {
+        let (x, y) = self.bounds_now(id).center();
+        let (button, position) = (MouseButton::Middle, Point { x: px(x), y: px(y) });
+        self.point_at(position);
+        self.send(PlatformInput::MouseDown(MouseDownEvent {
+            button,
+            position,
+            click_count: 1,
+            ..Default::default()
+        }));
+        self.dispatch(PlatformInput::MouseUp(MouseUpEvent {
+            button,
+            position,
+            click_count: 1,
+            ..Default::default()
+        }));
+        self
+    }
+
     /// The pointer moves to `position`, for a press in the same frame.
     fn point_at(&mut self, position: Point<gpui::Pixels>) {
         self.send(PlatformInput::MouseMove(MouseMoveEvent {

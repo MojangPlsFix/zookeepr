@@ -137,7 +137,7 @@ impl EnvConn {
         )
     }
 
-    /// `terminal.list` before hiding or deleting a worktree (`removal`); the answer ends in
+    /// `terminal.list` before hiding or deleting a worktree or removing a project (`removal`); the answer ends in
     /// [`Update::RemovalChecked`].
     pub fn check_removal(&mut self, removal: &Action) -> bool {
         self.live_request(TERMINAL_LIST, json!({}), Pending::RemovalCheck(removal.clone()))
@@ -160,15 +160,15 @@ impl EnvConn {
         self.worktrees.iter().filter(|w| !w.hidden).cloned().collect()
     }
 
-    /// `project.remove {id}`: the project leaves through the core's `remove` event; a refusal comes as
+    /// `project.remove {id, force}`: the project leaves through the core's `remove` event; a refusal comes as
     /// [`Update::ProjectRemoveFailed`].
-    pub fn remove_project(&mut self, id: &str, name: &str) -> bool {
+    pub fn remove_project(&mut self, id: &str, name: &str, force: bool) -> bool {
         let id = id.to_owned();
         let pending = Pending::ProjectRemove {
             id: id.clone(),
             name: name.to_owned(),
         };
-        self.live_request(PROJECT_REMOVE, params(ProjectRemove { id, force: false }), pending)
+        self.live_request(PROJECT_REMOVE, params(ProjectRemove { id, force }), pending)
     }
 
     /// `group.remove {project, group}`: its members stay, in no group. The tree follows the core's events, a refusal comes
