@@ -3,6 +3,8 @@
 "use strict";
 window.Demo = {};
 Demo.world = () => {
+  // The user's own programs, below the others behind +.
+  const PROGRAMS = [{ name: "Dev server", icon: "rocket", color: "sage", lines: ["$ npm run dev", "", "  VITE ready in 212 ms", "  Local: http://localhost:5173/"] }];
   const lines = (text) => text.replace(/^\n|\n$/g, "").split("\n");
   const CLIENT = `
  import { sleep } from './time';
@@ -172,5 +174,5 @@ Demo.world = () => {
     copilot: ["Copilot", "mojangplsfix", [["Premium requests", 61, "resets Fri 01:00"]]],
   };
   const PINNED = ["shop-sh"];
-  return { PINNED, lines, CHANGES, FILES, WORKTREES, ENVS, LIMITS, REDIRECT, claude };
+  return { PINNED, PROGRAMS, lines, CHANGES, FILES, WORKTREES, ENVS, LIMITS, REDIRECT, claude };
 };
