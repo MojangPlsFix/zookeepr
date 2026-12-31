@@ -44,6 +44,15 @@ fn runs(repo: &mut Repo, says: &str) {
     });
 }
 
+/// Empties the shell's line of what the rows of a table typed there, with the key that every shell takes for that: Escape is
+/// a question for completions in bash. Nor is it run: in a new home Windows PowerShell reads all its modules for the first
+/// command it does not know, on a hosted runner for longer than a test waits.
+fn empty_line(repo: &mut Repo) {
+    for _ in 0..160 {
+        repo.app.driver.keys("backspace");
+    }
+}
+
 /// The keys of a page do things: a comment, a stage, the end of a draft.
 #[test]
 fn a_page_waits_for_the_end_of_a_sentence() {
@@ -228,10 +237,7 @@ const TABLE: [Way; 14] = [
         repo.app.driver.keys("ctrl-shift-o").type_text("beside").keys("enter");
     }),
     ("the end of his own shell", true, |repo, tabs| {
-        // The line is emptied as both shells know it: what the rows before typed too.
-        for _ in 0..120 {
-            repo.app.driver.keys("backspace");
-        }
+        empty_line(repo);
         repo.app.driver.type_text("exit").keys("enter");
         gone(repo, tabs);
     }),
@@ -454,7 +460,8 @@ const OVERLAYS: [Over; 15] = [
                 true => ("ping", "ping -n 600 127.0.0.1"),
                 false => ("sleep", "sleep 600"),
             };
-            repo.app.driver.keys("enter").type_text(busy).keys("enter");
+            empty_line(repo);
+            repo.app.driver.type_text(busy).keys("enter");
             let tab = active(&mut repo.app).expect("a tab");
             let home = &repo.home;
             repo.app.wait("the program", |_| {
