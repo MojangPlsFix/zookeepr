@@ -25,6 +25,7 @@ use gpui::{
 use toml::Value;
 
 use crate::icons::Icon;
+use crate::ui::press;
 use crate::ui::scrollbar::scrollbar;
 use crate::ui::text_input::{TextInput, TextInputEvent, TextInputStyle};
 use crate::ui::theme::Hairlines as _;
@@ -417,20 +418,21 @@ impl SettingsView {
 
     /// Does what the control `id` asks for.
     fn run(&mut self, id: &str, act: Act, window: &mut Window, cx: &mut Context<Self>) {
+        // The click that left a field comes before the page has looked at it, and may be about the same key.
+        match &act {
+            Act::Set { path, .. } => self.drop_typed(&[path.as_str()]),
+            Act::Reset(paths) => self.drop_typed(paths),
+            _ => {}
+        }
+        self.finish_edit(false, window, cx);
         self.recording = None;
         self.refused = None;
         match act {
             Act::Keep => {}
             Act::Close => cx.emit(SettingsEvent::Close),
             Act::Run(action) => cx.emit(SettingsEvent::Run(action)),
-            Act::Set { path, value } => {
-                self.drop_typed(&[&path]);
-                cx.emit(SettingsEvent::Set { path, value });
-            }
-            Act::Reset(paths) => {
-                self.drop_typed(&paths);
-                cx.emit(SettingsEvent::Reset(paths));
-            }
+            Act::Set { path, value } => cx.emit(SettingsEvent::Set { path, value }),
+            Act::Reset(paths) => cx.emit(SettingsEvent::Reset(paths)),
             Act::Show { id, shown } => cx.emit(SettingsEvent::Show { id, shown }),
             Act::Copy(text) => self.copy(text, cx),
             Act::Open(address) => cx.open_url(&address),
@@ -563,6 +565,7 @@ impl SettingsView {
         self.check_list(now.as_deref(), window);
         if let Some(action) = self.recording
             && now != Some(format!("settings.control:{}", keys_path(action)))
+            && !press::postponed(cx, |_, cx| cx.notify())
         {
             self.recording = None;
             self.refused = None;

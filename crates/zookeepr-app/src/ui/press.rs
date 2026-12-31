@@ -103,10 +103,27 @@ pub fn composed(cx: &mut App) {
     cx.set_global(Composed);
 }
 
+fn held(cx: &App) -> bool {
+    cx.try_global::<Presses>().is_some_and(|p| p.held.is_some())
+}
+
+/// While a press is held nothing may move under it: `does` is for its end, and this is true.
+pub fn postponed<T: 'static>(cx: &mut Context<T>, does: impl FnOnce(&mut T, &mut Context<T>) + 'static) -> bool {
+    let held = held(cx);
+    if held {
+        cx.spawn(async move |this, cx| {
+            released(cx).await;
+            this.update(cx, does).ok();
+        })
+        .detach();
+    }
+    held
+}
+
 /// Resolves while no press is held: at once, or at its end. For a task about to change the window by itself.
 pub async fn released(cx: &AsyncApp) {
     poll_fn(|task| {
-        if cx.try_read_global::<Presses, _>(|p, _| p.held.is_some()) != Some(true) {
+        if !cx.update(|cx| held(cx)) {
             return Poll::Ready(());
         }
         cx.update(|cx| cx.global_mut::<Presses>().waiting.push(task.waker().clone()));

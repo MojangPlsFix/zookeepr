@@ -2,7 +2,6 @@
 //! its field with the reason, also when he goes elsewhere, until it is right, `Escape`, `Reset` or the end of the page.
 
 use super::*;
-use crate::ui::press;
 
 /// A value being typed.
 pub(super) struct Editing {
@@ -19,8 +18,13 @@ pub(super) struct Editing {
 
 impl Editing {
     /// The change it asks for, or what is wrong with it.
-    fn entered(&self, cx: &gpui::App) -> Result<Option<Act>, String> {
-        entered(self.path, &self.before, self.input.read(cx).text())
+    fn entered(&self, page: &Page, cx: &gpui::App) -> Result<Option<Act>, String> {
+        // One that was wrong is over what the key has now: the file may have changed since.
+        let now = match page.cell(&self.stop).and_then(|cell| cell.act.as_ref()) {
+            Some(Act::Edit { text, .. }) if self.wrong.is_some() => text,
+            _ => &self.before,
+        };
+        entered(self.path, now, self.input.read(cx).text())
     }
 }
 
@@ -72,7 +76,7 @@ impl SettingsView {
     pub(super) fn finish_edit(&mut self, with_enter: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(mut edit) = self.editing.take() else { return };
         self.refused = None;
-        match edit.entered(cx) {
+        match edit.entered(self.page(), cx) {
             Ok(act) => {
                 if let Some(Act::Set { path, value }) = act {
                     cx.emit(SettingsEvent::Set { path, value });
@@ -82,27 +86,12 @@ impl SettingsView {
                 }
             }
             Err(why) => {
-                let why = Some(format!("{why}."));
+                edit.wrong = Some(format!("{why}."));
                 if with_enter {
                     self.reveal = Some(edit.path.to_owned());
-                    edit.wrong = why;
                     self.editing = Some(edit);
                 } else {
-                    let field = edit.input.entity_id();
                     self.left.push(edit);
-                    // The line moves the rows below it: not away from under the press that left the field.
-                    cx.spawn(async move |this, cx| {
-                        press::released(cx).await;
-                        this.update(cx, |this, cx| {
-                            let mut edits = this.editing.iter_mut().chain(&mut this.left);
-                            if let Some(edit) = edits.find(|edit| edit.input.entity_id() == field) {
-                                edit.wrong = why;
-                                cx.notify();
-                            }
-                        })
-                        .ok();
-                    })
-                    .detach();
                 }
             }
         }
@@ -111,17 +100,18 @@ impl SettingsView {
 
     /// The change that leaving the field being typed in makes: its key and value.
     pub fn typed(&self, cx: &gpui::App) -> Option<(String, Option<Value>)> {
-        match self.editing.as_ref()?.entered(cx) {
+        match self.editing.as_ref()?.entered(self.page(), cx) {
             Ok(Some(Act::Set { path, value })) => Some((path, value)),
             _ => None,
         }
     }
 
-    /// Whether the keyboard went on from the field, whose typing ends then.
+    /// Whether the keyboard went on from the field, whose typing ends then: what that changes on the page waits for the press
+    /// that left it.
     pub(super) fn leaves_field(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let edit = self.editing.as_ref();
         let leaves = edit.is_some_and(|edit| !edit.input.focus_handle(cx).is_focused(window));
-        if leaves {
+        if leaves && !press::postponed(cx, |_, cx| cx.notify()) {
             cx.defer_in(window, |this, window, cx| this.finish_edit(false, window, cx));
         }
         leaves
