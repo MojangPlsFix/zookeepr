@@ -351,11 +351,7 @@ impl RootView {
         if let Some(worktree) = &target.worktree {
             self.open_worktree(worktree, window, cx);
         } else if let Some(project) = &target.project {
-            self.projects.update(cx, |p, cx| p.select_project(project, cx));
-            // As `open_worktree` does: remembered now, before a list update makes the previous worktree current again.
-            if let Some(worktree) = self.selected_worktree(cx) {
-                self.remember_worktree(&worktree, cx);
-            }
+            self.open_project(project, cx);
         }
         if let Some(tab) = &target.tab {
             self.select_tab(Some(tab.clone()), window, cx);

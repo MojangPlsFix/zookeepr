@@ -189,7 +189,7 @@ impl RootView {
             // As a tree click: remembered at once, so the worktree the switch restored does not come back when the
             // tree's `Selected` events are delivered.
             (Some(worktree), _) => self.open_worktree(&worktree, window, cx),
-            (None, Some(project)) => self.projects.update(cx, |p, cx| p.select_project(&project, cx)),
+            (None, Some(project)) => self.open_project(&project, cx),
             (None, None) => {}
         }
         if let Some(id) = terminal {

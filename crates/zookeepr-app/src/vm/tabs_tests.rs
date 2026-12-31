@@ -464,6 +464,29 @@ fn active_tone_and_close() {
     assert_eq!(no_active.layout_input(None).active, None);
 }
 
+/// AC-TABS-14: a title that changes while a tab is dragged leaves the others their widths until it is measured, so the tab still
+/// drops where the pointer is.
+#[test]
+fn a_change_during_a_drag_keeps_the_widths() {
+    let mut s = TabStrip::new(c3());
+    s.set_title_widths(vec![90.0, 120.0, 120.0]);
+    let [first, second] = [s.width(0), s.width(1)];
+    s.begin_drag("t_nvim", second / 2.0);
+    let mut input = c3();
+    input.tabs[0].user_title = Some("another".into());
+    assert!(s.set_input(input));
+    assert!(s.dragging());
+    s.drag_to(first + second / 2.0);
+    let mut sent = Sent::default();
+    assert_eq!(s.end_drag(&mut sent), DragEnd::Moved(Moved::Order));
+    assert_eq!(s.tabs()[1].id, "t_nvim");
+    // Other tabs are measured first.
+    let mut input = c3();
+    input.tabs.pop();
+    assert!(s.set_input(input));
+    assert_eq!(s.width(1), TAB_MIN_WIDTH);
+}
+
 #[test]
 fn ac_tabs_14_drag_reorders_and_sends_order() {
     // Widths 179 (claude, blocked, active), 88, 88.

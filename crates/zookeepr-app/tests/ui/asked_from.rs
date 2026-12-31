@@ -147,6 +147,30 @@ fn a_project_comes_from_everywhere() {
     });
 }
 
+/// AC-STATE-02: it comes also where the core tells of another change right behind its answer.
+#[test]
+fn a_project_comes_with_another_change_behind_it() {
+    let mut repo = open();
+    let dirs = ["mine", "other"].map(|name| repo.home.root.join(name));
+    for dir in &dirs {
+        std::fs::create_dir_all(dir).expect("a folder");
+    }
+    let [mine, other] = dirs.each_ref().map(|dir| dir.to_str().expect("UTF-8"));
+    // A repository, which the core adds at the first request.
+    crate::files::live::git(&repo.home, &dirs[0], &["init", "-q"]);
+    add(&mut repo, mine);
+    // The app takes nothing in before both are there.
+    let begun = std::time::Instant::now();
+    while !repo.home.cli(&["project", "list"], &[]).to_string().contains("mine") {
+        assert!(begun.elapsed().as_secs() < 20, "the core has it");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    repo.home.cli(&["project", "add", "--folder", other], &[]);
+    repo.app
+        .wait("the other", |a| worktrees(a).iter().any(|(_, path)| path == other));
+    shows(&mut repo.app, "a batch", "mine");
+}
+
 /// AC-STATE-30
 #[test]
 fn a_clone_comes_from_everywhere() {

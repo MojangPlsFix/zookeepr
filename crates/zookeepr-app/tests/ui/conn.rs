@@ -563,8 +563,9 @@ impl App {
                         .and_then(|id| r.terminal_view(id))
                         .map(|v| v.read(cx).input_held());
                     format!(
-                        "phase {:?}, tabs {:?}, active {:?}, held {held:?}",
+                        "phase {:?}, told {:?}, tabs {:?}, active {:?}, held {held:?}",
                         r.phase(),
+                        r.notice().map(|notice| &notice.text),
                         r.tab_ids(cx),
                         r.active_tab()
                     )
