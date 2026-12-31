@@ -9,6 +9,7 @@ use zookeepr_app::ui::root::{Errand, RootView};
 use zookeepr_app::vm::tray::menu::Action;
 use zookeepr_proto::msg::DaemonMsg;
 
+mod pointer;
 mod walk;
 
 use super::live::Repo;

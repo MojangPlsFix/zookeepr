@@ -126,7 +126,7 @@ impl RootView {
     }
 
     /// Likewise for a press of the pointer: one on the page of the files goes on with what is there.
-    pub(super) fn note_press(&mut self, event: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn note_press(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) {
         self.by_hand(cx);
         self.note_used(cx);
         // What a press asks a menu for, it says itself.

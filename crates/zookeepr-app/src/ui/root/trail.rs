@@ -2,7 +2,8 @@
 //! places are noted where the cores are told what the user sees (`view.rs`), once going somewhere is done.
 
 use gpui::{
-    Context, DispatchPhase, IntoElement, MouseButton, MouseDownEvent, NavigationDirection, Styled as _, Window, canvas,
+    Context, DispatchPhase, IntoElement, MouseButton, MouseDownEvent, MouseUpEvent, NavigationDirection, Styled as _,
+    Window, canvas,
 };
 
 use zookeepr_proto::ids::TerminalId;
@@ -156,20 +157,33 @@ impl RootView {
         self.push_views(window, cx);
     }
 
-    /// The side buttons of the mouse, wherever the pointer is and whatever is there: no program ever got them. One of the
-    /// root's children, so that nothing over the root takes them first.
-    pub(super) fn watch_side_buttons(cx: &Context<Self>) -> impl IntoElement + use<> {
+    /// Every press and release of the pointer, wherever it is and whatever is drawn there: what he does. An element's own
+    /// listeners, the root's too, hear nothing under a menu, a step or a dialog that lies over them. One of the root's
+    /// children, so that nothing over the root takes them first.
+    /// The side buttons go back and forward: no program ever got them.
+    pub(super) fn watch_pointer(cx: &Context<Self>) -> impl IntoElement + use<> {
         let root = cx.entity().downgrade();
         canvas(
             |_, _, _| {},
             move |_, (), window, _| {
+                let released = root.clone();
+                window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture {
+                        // The root is gone with its window.
+                        // his-hand: he lets go, which is the click.
+                        let _ = released.update(cx, |root, cx| root.by_hand(cx));
+                    }
+                });
                 window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
-                    let MouseButton::Navigate(to) = event.button else {
-                        return;
-                    };
                     if phase != DispatchPhase::Capture {
                         return;
                     }
+                    // The root is gone with its window.
+                    // his-hand: he presses.
+                    let _ = root.update(cx, |root, cx| root.note_press(event, cx));
+                    let MouseButton::Navigate(to) = event.button else {
+                        return;
+                    };
                     let way = match to {
                         NavigationDirection::Back => Way::Back,
                         NavigationDirection::Forward => Way::Forward,

@@ -539,7 +539,7 @@ DOOR_RULES = [
     (re.compile(r"\b(?:this|root)\s*\.update(?:_in)?\(\s*cx,"), (),
      "may run in the moment he does something: use `by_itself` or `by_itself_in`"),
     # What hears him: the keys, the pointer, and in front.rs what comes from outside the window.
-    (re.compile(r"\.by_hand\("), ("front.rs", "keyboard.rs", "keys.rs", "render.rs"), "says that he does something"),
+    (re.compile(r"\.by_hand\("), ("front.rs", "keyboard.rs", "keys.rs", "trail.rs"), "says that he does something"),
     (re.compile(r"\.as_his\("), (), "says that he did it"),
 ]
 
