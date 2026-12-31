@@ -2,11 +2,14 @@
 //! chooser lists the shell only, a quick-launch chord of a program that is not there opens it and sends
 //! nothing, and the palette lists no launch action for it.
 
+use zookeepr_app::conn::Item;
 use zookeepr_app::ui::root::RootView;
 use zookeepr_app::vm::palette::Mode;
+use zookeepr_app::vm::server::End;
 
 use crate::conn::{App, Home};
 use crate::harness::case;
+use crate::harness::render::Driver;
 use crate::harness::report::untimed;
 
 /// Both test apps read the root the same way.
@@ -256,4 +259,60 @@ fn the_programs_are_listed_once_the_path_is_known() {
         menu(&mut app),
         Some(vec!["harness:shell".to_owned(), "harness:claude".to_owned()])
     );
+}
+
+/// AC-TABS-25: the tab that waits for its agent has its name, and closing it cancels the start: once the core could start it,
+/// nothing runs, and nobody hears of it.
+#[cfg(unix)]
+#[test]
+fn a_tab_that_waits_for_its_agent_can_be_closed() {
+    let (mut home, spec, gate) = with_a_late_path("wait ctl\n");
+    let mut app = App::open_envs(vec![spec], None);
+    app.connected(&mut home);
+    app.in_project();
+    let names = |app: &mut App| {
+        let tabs = app.read(|r, cx| r.strip_tabs(cx));
+        tabs.into_iter().map(|t| (t.title, t.harness)).collect::<Vec<_>>()
+    };
+    app.driver.keys("ctrl-shift-2");
+    assert_eq!(
+        names(&mut app),
+        [("Claude Code".to_owned(), zookeepr_app::vm::tabs::Harness::Claude)]
+    );
+    app.driver.keys("ctrl-shift-w");
+    assert_eq!(names(&mut app), []);
+    // The one after it is not meant.
+    app.driver.keys("ctrl-shift-1");
+    std::fs::write(&gate, "").expect("the gate");
+    app.wait("the shell alone", |a| {
+        !a.read(|r, _| r.requests_pending()) && names(a).len() == 1
+    });
+    let agents = || home.cli(&["agent", "list"], &[]).as_array().map(Vec::len);
+    app.wait("no agent", |_| agents() == Some(0));
+    assert_eq!(app.read(|r, _| r.notice().map(|n| n.text.clone())), None);
+}
+
+/// AC-TABS-25: what is typed for an agent that could not be asked for goes to nobody, also when the connection stands by then,
+/// and the notice goes on saying why.
+#[test]
+fn nothing_typed_for_an_agent_without_a_connection_reaches_the_tab_in_front() {
+    let mut d = crate::harness::Scenario::new("c3-main").open();
+    // Nothing connects it again by itself.
+    d.deliver_batch(vec![Item::Why(End::Gone), Item::Ended("gone".into())]);
+    let root = crate::tree::root_of(&mut d);
+    let front = |cx: &mut gpui::App| {
+        let root = root.read(cx);
+        root.active_tab().and_then(|id| root.terminal_view(id))
+    };
+    let view = d.cx.update(front).expect("a terminal");
+    let told = |d: &mut Driver| {
+        let of = |cx: &mut gpui::App| root.read(cx).notice().map(|n| n.text.clone());
+        d.cx.update(of).unwrap_or_default()
+    };
+    d.keys("ctrl-shift-2").type_text("ok");
+    let why = "Could not start the agent: ";
+    assert!(told(&mut d).starts_with(why), "{}", told(&mut d));
+    assert!(d.cx.update(|cx| view.read(cx).is_deaf(cx)));
+    d.type_text("ay fix it");
+    assert!(told(&mut d).starts_with(why), "{}", told(&mut d));
 }

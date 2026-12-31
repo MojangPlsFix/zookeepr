@@ -281,3 +281,32 @@ fn ac_key_19_f11_fills_the_screen() {
         },
     );
 }
+
+/// AC-TREE-33: where the sections below the list grow over the current row, it comes back into sight; one he scrolled away from
+/// does not.
+#[test]
+fn ac_tree_33_the_row_stays_in_sight_as_the_list_shrinks() {
+    let (_home, mut app, _) = many();
+    let (width, height) = (1280.0, 500.0);
+    crate::narrow::resize_to(&mut app.driver, (width, height));
+    app.driver.keys("ctrl-shift-o").type_text("p25").keys("enter");
+    app.wait("the row", |a| in_sight(a).as_deref() == Some("p25"));
+    let row = |app: &mut App| {
+        let id = app.read(|r, cx| {
+            let tree = r.projects().read(cx).tree();
+            tree.rows()[tree.current_index().expect("a row")].key.ui_key()
+        });
+        app.driver.layout().bounds_of(&format!("panel.tree.row:{id}"))
+    };
+    // It is the last whole one.
+    let list = app.driver.layout().bounds_of("panel.tree.list");
+    let spare = list.bottom() - row(&mut app).bottom();
+    crate::narrow::resize_to(&mut app.driver, (width, height - spare - 10.0));
+    app.driver.deliver_frames();
+    assert_eq!(in_sight(&mut app).as_deref(), Some("p25"));
+    app.driver.wheel("panel.tree", 600.0);
+    assert_eq!(in_sight(&mut app), None);
+    crate::narrow::resize_to(&mut app.driver, (width, height - spare - 60.0));
+    app.driver.deliver_frames();
+    assert_eq!(in_sight(&mut app), None, "he scrolled away");
+}

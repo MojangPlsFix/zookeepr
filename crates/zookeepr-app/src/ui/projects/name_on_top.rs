@@ -13,7 +13,7 @@ impl UniformListDecoration for NameOnTop {
     fn compute(
         &self,
         visible: Range<usize>,
-        _: Bounds<Pixels>,
+        list: Bounds<Pixels>,
         scroll_offset: Point<Pixels>,
         row_height: Pixels,
         _: usize,
@@ -21,6 +21,7 @@ impl UniformListDecoration for NameOnTop {
         cx: &mut App,
     ) -> AnyElement {
         let row = self.0.update(cx, |view, cx| {
+            view.keep_in_sight(list.size.height, scroll_offset.y, row_height, window);
             view.name_on_top(visible.start, scroll_offset.y, row_height, window, cx)
         });
         // The layer scrolls with the list.

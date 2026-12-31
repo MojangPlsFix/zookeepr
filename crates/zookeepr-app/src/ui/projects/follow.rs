@@ -1,6 +1,8 @@
 //! What came to the front from elsewhere than the list: its row is brought into sight (AC-TREE-33). Every way there leads
 //! through here: [`ProjectsView::select`], [`ProjectsView::select_project`], [`ProjectsView::step`], and another environment.
 
+use gpui::Pixels;
+
 use super::*;
 
 /// Whose rows these are, and whether the row of the current worktree is to be brought into sight.
@@ -8,6 +10,8 @@ use super::*;
 pub(super) struct Follow {
     env: Option<String>,
     due: bool,
+    /// How high the list was drawn last.
+    height: Pixels,
 }
 
 impl ProjectsView {
@@ -53,6 +57,20 @@ impl ProjectsView {
     fn follow(&mut self, cx: &mut Context<Self>) {
         self.follow.due = true;
         cx.notify();
+    }
+
+    /// The list is `height` high now and stands at `offset`: where it lost some of that, as the sections below it grew, to the
+    /// row of the current worktree, the row comes back.
+    pub(super) fn keep_in_sight(&mut self, height: Pixels, offset: Pixels, row_height: Pixels, window: &Window) {
+        let before = std::mem::replace(&mut self.follow.height, height);
+        let bottom = self
+            .tree
+            .current_index()
+            .map(|at| row_height * (at + 1) as f32 + offset);
+        if bottom.is_some_and(|bottom| bottom <= before && bottom > height) {
+            self.follow.due = true;
+            window.request_animation_frame();
+        }
     }
 
     /// Once the list is drawn, with the rows it has then: a hidden panel does it when it opens. Nothing unfolds, as no click
