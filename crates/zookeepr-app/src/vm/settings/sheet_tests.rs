@@ -189,14 +189,14 @@ fn errors(edit: &Edit) -> [Option<&str>; 2] {
 }
 
 #[test]
-fn a_search_looks_into_names_and_values_but_the_hidden_ones() {
+fn a_search_looks_into_names_and_values() {
     // AC-CONFIG-27
     let mut file = File::new();
     assert_eq!(file.sheet.count(), "4 variables");
     for (text, found) in [
         ("po", &["PORT"][..]),
         ("HTTP", &["URL"]),
-        ("hunter", &[]),
+        ("hunter", &["API_TOKEN"]),
         ("token", &["API_TOKEN"]),
         (" ", &["API_TOKEN", "EDITOR", "PORT", "URL"]),
     ] {

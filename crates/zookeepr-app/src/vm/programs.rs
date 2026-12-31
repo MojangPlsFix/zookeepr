@@ -63,7 +63,6 @@ pub fn data(programs: &[Program], locked: bool) -> Data {
     let line = |program: &Program| Line {
         name: program.name.clone(),
         value: Secret::new(program.line()),
-        hidden: false,
         whose: None,
         style: Some(program.style()),
     };

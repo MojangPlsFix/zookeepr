@@ -5,7 +5,7 @@ use gpui::{Div, point};
 
 use super::*;
 use crate::ui::text_input::measure;
-use crate::vm::settings::sheet::{HIDDEN, spelled_out};
+use crate::vm::settings::sheet::spelled_out;
 use crate::vm::text_edit::scroll_for_caret;
 
 /// `metrics.modal.second_*`: the lines of a value one sees.
@@ -82,8 +82,6 @@ impl EditModal {
     pub(super) fn second_field(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.edit.second()?;
         let focused = self.edit.focus() == Stop::Second && self.second.focus_handle(cx).is_focused(window);
-        let hides = self.edit.hides() && !focused;
-        self.second.update(cx, |input, _| input.cover(hides.then_some(HIDDEN)));
         if focused {
             self.follow_caret(window, cx);
         }
@@ -93,11 +91,7 @@ impl EditModal {
             (None, true) => theme::FG,
             (None, false) => theme::LINE,
         };
-        let text = if hides && !second.now.reveal().is_empty() {
-            HIDDEN.to_owned()
-        } else {
-            spelled_out(second.now.reveal(), second.lines)
-        };
+        let text = spelled_out(second.now.reveal(), second.lines);
         let height = Self::rows(&text, window).max(LINES) * LINE;
         let inside = if second.fixed {
             div()

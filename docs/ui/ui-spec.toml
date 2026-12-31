@@ -1147,7 +1147,6 @@ variables_find = "Find a variable"             # user, 2026-12-31
 variables_paste = "Paste .env"                 # user, 2026-12-31
 variables_add = "Add"                          # user, 2026-12-31
 variables_none = "No variables yet."           # agent, 2026-12-31
-variables_hidden = "hidden"                    # user, 2026-12-29: for the value of a secret
 variables_name = "Name"                         # user, 2026-12-31: over the fields of its window
 variables_value = "Value"                       # user, 2026-12-31
 variables_named = "For {place}"                 # agent, 2026-12-31: in the window, whom it is for: `For all terminals`, `For project shop`

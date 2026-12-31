@@ -210,43 +210,25 @@ fn ac_config_27_a_place_shows_the_wider_ones_and_whose_they_are() {
     );
 }
 
-/// A secret reads `hidden` in the list and in the window until the caret is in its field. What a screen reader hears is
-/// in `settings.rs`.
+/// Every value stands as it is, whatever its name: in the list, in the search and in its field.
 #[test]
-fn ac_config_27_a_secret_is_covered_until_its_field_is_entered() {
+fn ac_config_27_a_value_is_shown_whatever_its_name() {
     case(
-        "ac_config_27_a_secret_is_covered_until_its_field_is_entered",
+        "ac_config_27_a_value_is_shown_whatever_its_name",
         Some("AC-CONFIG-27"),
         "s-rail-settings",
         "text, interact",
         || {
-            let mut d = over(V, "[variables]\nMY_TOKEN = \"hunter2\"\nPORT = \"hunter3\"\n");
-            assert!(!d.text_dump().has("hunter2") && d.text_dump().has("hunter3"));
+            let mut d = over(V, "[variables]\nMY_TOKEN = \"hunter2\\nrest\"\nPORT = \"3000\"\n");
+            let dump = d.text_dump();
+            assert!(dump.has("hunter2 rest") && !dump.has("hunter2"), "one line in its row");
             d.click("variables.find").type_text("hunter");
-            assert_eq!(
-                sheet(&mut d, V, Sheet::count),
-                "1 of 2 variables",
-                "a search does not tell it either"
-            );
-            d.keys("escape").double_click("variables.row:MY_TOKEN");
-            assert!(d.text_dump().has("hidden"));
-            // Another name does not tell it: it is still that one.
-            d.keys("ctrl-a").type_text("URL");
-            assert!(!d.was_drawn("hunter2"));
-            d.click("modal.second");
-            assert!(d.text_dump().has("hunter2"));
-            // The caret is behind the text, wherever the word was pressed.
-            d.type_text("x");
-            assert_eq!(window(&mut d).expect("the window")[2], "hunter2x");
-            d.keys("tab");
-            assert!(!d.text_dump().has("hunter2x"));
-            d.keys("escape").double_click("variables.row:PORT");
-            // Named as a secret while it is typed.
-            assert!(d.text_dump().has("hunter3"));
-            d.keys("end").type_text("_KEY").keys("tab tab");
-            let field = d.bounds_now("modal.second");
-            let seen = d.text_dump();
-            assert!(field.h > 0.0 && seen.has("hidden"), "{:?}", seen.strings());
+            assert_eq!(sheet(&mut d, V, Sheet::count), "1 of 2 variables");
+            d.keys("escape");
+            // In its field too, which does not have the keyboard.
+            d.double_click("variables.row:MY_TOKEN");
+            assert_eq!(focus(&mut d), "modal.name");
+            assert!(d.text_dump().has("hunter2"), "{:?}", d.text_dump().strings());
         },
     );
 }

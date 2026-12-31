@@ -11,9 +11,7 @@ use crate::vm::variables::{Spot, dotenv};
 mod copy;
 pub mod steps;
 
-pub use copy::{
-    ADD, COMMAND, FIND, GONE, HIDDEN, KEPT, NAME, NO_TEXT, NONE, ODD, OWN, PASTE, SET_FOR, TWINS, UNDO, VALUE,
-};
+pub use copy::{ADD, COMMAND, FIND, GONE, KEPT, NAME, NO_TEXT, NONE, ODD, OWN, PASTE, SET_FOR, TWINS, UNDO, VALUE};
 use steps::{Done, For, STAYS, TAKEN_BACK, Write};
 
 /// What it is a list of.
@@ -78,8 +76,6 @@ pub const PROGRAMS_ABOUT: &str = "Start them from + or the palette. Keyboard sho
 pub struct Line {
     pub name: String,
     pub value: Secret,
-    /// The value reads [`HIDDEN`].
-    pub hidden: bool,
     /// It comes from a wider place, and whose it is there.
     pub whose: Option<String>,
     /// The icon and colour of a program.
@@ -205,7 +201,7 @@ impl Sheet {
         let hit = |line: &Line| {
             query.is_empty()
                 || filter::find(&line.name, query).is_some()
-                || !line.hidden && filter::find(line.value.reveal(), query).is_some()
+                || filter::find(line.value.reveal(), query).is_some()
         };
         let lines = self.data.lines.iter().enumerate();
         self.found = lines.filter(|(_, line)| hit(line)).map(|(at, _)| at).collect();

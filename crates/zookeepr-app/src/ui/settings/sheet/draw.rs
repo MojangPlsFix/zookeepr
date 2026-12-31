@@ -9,7 +9,7 @@ use crate::ui::own_icon;
 use crate::ui::palette::NO_MATCHES;
 use crate::ui::press;
 use crate::ui::tabs::tooltip;
-use crate::vm::settings::sheet::{ADD, HIDDEN, PASTE, SET_FOR, UNDO};
+use crate::vm::settings::sheet::{ADD, PASTE, SET_FOR, UNDO};
 
 impl SettingsView {
     /// Its lines, behind the rows of its category.
@@ -165,15 +165,11 @@ impl SettingsView {
         };
         let (name, value, whose) = (&line.name, &line.value, line.whose.as_deref());
         // One line, and no more of it than can be seen.
-        let shown: SharedString = if line.hidden && !value.reveal().is_empty() {
-            HIDDEN.into()
-        } else {
-            let chars = value.reveal().chars().take(300);
-            chars
-                .map(|c| if c.is_control() { ' ' } else { c })
-                .collect::<String>()
-                .into()
-        };
+        let chars = value.reveal().chars().take(300);
+        let shown: SharedString = chars
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .collect::<String>()
+            .into();
         let chosen = sheet.at() == Some(at);
         let marked = chosen && self.sheets[kind].list.is_focused(window) && window.last_input_was_keyboard();
         let ink = if whose.is_some() { theme::MUTED } else { theme::FG };

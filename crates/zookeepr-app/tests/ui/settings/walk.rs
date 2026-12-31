@@ -1,7 +1,7 @@
 //! Random walks through the window over the lists of the settings (AC-CONFIG-27, AC-CONFIG-28): the mouse, keys pressed and held,
 //! other places, environments and pages, a file that somebody else changes or that cannot be written, with the Edit window open
 //! or not. The file changes only by the button of the window, `Remove`, `Paste .env` and `Undo`, in the place they are for; after
-//! each step the focus is on something that is drawn, and no frame has shown a secret whose field he was not in. What exactly a
+//! each step the focus is on something that is drawn. What exactly a
 //! change is, is walked in `vm/settings/sheet_walk_tests.rs`. `ZOOKEEPR_TEST_WALKS=<walks>` runs longer.
 
 use std::collections::BTreeMap;
@@ -341,7 +341,7 @@ fn walk(kind: Kind, seed: u64, steps: usize, others: bool) {
         } else if writes {
             assert!(differ.iter().all(|(at, _)| *at == table), "{differ:?}: {}", trace());
             if !differ.is_empty() {
-                step = Some((table, was.clone(), keys));
+                step = Some((table, was, keys));
             }
         } else if undoes {
             let (at, before, before_keys) = step.take().unwrap_or_else(|| panic!("{}", trace()));
@@ -352,25 +352,6 @@ fn walk(kind: Kind, seed: u64, steps: usize, others: bool) {
         } else if !outside {
             assert_eq!(text, now_text, "{}", trace());
         }
-        // The value of a secret is only where he is in its field; one of the pasted or renamed is none.
-        let plain = |held: &Held| {
-            held.iter()
-                .any(|((_, name), value)| value.contains("hunter2") && !name.contains("TOKEN"))
-        };
-        let entered = focus == "modal.second" || d.layout().focus() == Some("modal.second");
-        let known = plain(&was) || plain(&held(&now_text));
-        assert!(
-            entered || known || !d.was_drawn("hunter2"),
-            "a secret was drawn: {}",
-            trace()
-        );
-        // This begins the log anew for the next step.
-        let seen_now = d.text_dump().has("hunter2");
-        assert!(
-            d.layout().focus() == Some("modal.second") || known || !seen_now,
-            "a secret is seen: {}",
-            trace()
-        );
     }
 }
 

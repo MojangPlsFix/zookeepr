@@ -11,7 +11,6 @@ use crate::vm::settings::sheet::steps::{For, Write};
 use crate::vm::settings::sheet::{
     COMMAND, Data, KEPT, Kind as Of, Line, NAME, ODD, OWN, PROGRAMS, SET_FOR, TWINS, VALUE, odd,
 };
-use crate::vm::variables::is_private;
 
 /// `copy.modal_own`.
 pub const ADD_VARIABLE: &str = "Add variable";
@@ -148,14 +147,6 @@ impl Edit {
     /// The name can only be read: it is one of a wider place.
     pub fn is_far(&self) -> bool {
         matches!(self.kind, Kind::Variable { far: true, .. })
-    }
-
-    /// Whether the second text is not for everyone's eyes: by the name it has, and by the one it is getting.
-    pub fn hides(&self) -> bool {
-        let Kind::Variable { of, .. } = &self.kind else {
-            return false;
-        };
-        is_private(&self.name) || of.as_deref().is_some_and(is_private)
     }
 
     /// The field of the name holds `text` for the one it was opened for: what a field cannot hold is not typed.

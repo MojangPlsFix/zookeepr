@@ -1,7 +1,5 @@
 //! What the lists say, but for the lines about a change (`steps.rs`).
 
-/// `copy.variables_hidden`: in the place of a value that is not for everyone's eyes.
-pub const HIDDEN: &str = "hidden";
 /// `copy.variables_paste`, `variables_add`, `variables_own`, `variables_kept`, `variables_find`.
 pub const PASTE: &str = "Paste .env";
 pub const ADD: &str = "Add";
