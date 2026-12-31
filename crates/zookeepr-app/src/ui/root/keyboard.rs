@@ -9,6 +9,7 @@
 use gpui::{Context, FocusHandle, Focusable as _, KeyDownEvent, MouseDownEvent, Window};
 
 use super::RootView;
+use crate::ui::text_input::KEY_CONTEXT;
 
 impl RootView {
     /// The focused chrome stop (a rail button, the tree, a tab, …); `None` while the terminal or nothing has focus.
@@ -33,13 +34,6 @@ impl RootView {
             .or_else(|| of(self.errors.view()?.focus_handle(cx)))
             .or_else(|| of(self.skills.as_ref()?.focus_handle(cx)))
             .or_else(|| of(self.usage_popover()?.focus_handle(cx)))
-    }
-
-    /// What is open over the window, for the presses of the pointer.
-    pub(super) fn over(&self, cx: &gpui::App) -> crate::ui::press::Over {
-        let step = self.palette.as_ref();
-        let step = step.map(|palette| palette.read(cx).palette().mode().clone());
-        self.overlay_focus(cx).map(|handle| (handle, step))
     }
 
     /// The focus to what the user has in front: the topmost thing open, else the settings page, else the page of the
@@ -81,19 +75,31 @@ impl RootView {
         window.focus(handle, cx);
     }
 
-    /// Whether a held key repeats where it was not pressed: its press moved the keyboard, into a field or a new terminal, and
-    /// what comes until the next press is not for that. Keys that go from one thing to the next go on.
+    /// Whether a held key repeats in a field or a terminal into which its own press moved the keyboard: what comes until the next
+    /// press is not for that. Keys that go from one thing to the next go on, and so does one whose press was not heard here, as
+    /// those are that an input method takes.
     pub(super) fn strays(&mut self, event: &KeyDownEvent, window: &Window, cx: &gpui::App) -> bool {
-        let at = window.focused(cx);
+        let key = &event.keystroke.key;
         if !event.is_held {
-            self.front.pressed = at;
+            self.front.pressed = Some((key.clone(), window.focused(cx)));
             return false;
         }
         let walks = matches!(
-            event.keystroke.key.as_str(),
+            key.as_str(),
             "tab" | "up" | "down" | "left" | "right" | "home" | "end" | "pageup" | "pagedown"
         );
-        !walks && at != self.front.pressed
+        let pressed = self.front.pressed.as_ref();
+        let moved = pressed.is_some_and(|(pressed, at)| pressed == key && *at != window.focused(cx));
+        !walks && moved && self.takes_text(window, cx)
+    }
+
+    /// Whether what is typed now goes into a field or a terminal, one that only comes included.
+    fn takes_text(&self, window: &Window, cx: &gpui::App) -> bool {
+        let terminal = self.active_tab().zip(self.session.as_ref());
+        let terminal = terminal.is_some_and(|(id, s)| {
+            s.mirrors.is_focused(id, window, cx) || s.pending.contains(id) && self.focus.is_focused(window)
+        });
+        terminal || window.context_stack().iter().any(|at| at.contains(KEY_CONTEXT))
     }
 
     /// Before anything takes the key: whether he writes or does something ([`crate::vm::stray`]).

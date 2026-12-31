@@ -11,10 +11,9 @@ use std::time::Duration;
 
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, ClickEvent, Context, Entity, EventEmitter, Global,
-    InteractiveElement as _, IntoElement, LineFragment, MouseDownEvent, ParentElement as _, Pixels, PlatformDisplay,
-    Render, Role, SharedString, Size, StatefulInteractiveElement as _, Styled as _, Task, Window,
-    WindowBackgroundAppearance, WindowBounds, WindowId, WindowKind, WindowOptions, div, point,
-    prelude::FluentBuilder as _, px, size,
+    InteractiveElement as _, IntoElement, LineFragment, ParentElement as _, Pixels, PlatformDisplay, Render, Role,
+    SharedString, Size, StatefulInteractiveElement as _, Styled as _, Task, Window, WindowBackgroundAppearance,
+    WindowBounds, WindowId, WindowKind, WindowOptions, div, point, prelude::FluentBuilder as _, px, size,
 };
 
 use crate::icons::Icon;
@@ -23,7 +22,7 @@ use crate::ui::clock::WallClock;
 use crate::ui::root::Toasts;
 use crate::ui::test_ids::ui_id;
 use crate::ui::theme::Hairlines as _;
-use crate::ui::{button, fonts, own_icon, press, status, tabs, theme};
+use crate::ui::{button, fonts, own_icon, status, tabs, theme};
 use crate::vm::attention::Toast;
 use crate::vm::display::{Desktop, Display};
 use crate::vm::new_worktree::age;
@@ -494,12 +493,9 @@ impl Notices {
             // The cross itself ends where the texts do.
             .mr(px(-8.0))
             .tooltip(|_, cx| tabs::tooltip(CLOSE, cx))
-            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 cx.stop_propagation();
-                // Another one takes its place.
-                if press::means(&format!("notice.close:{id}"), event.click_count(), cx) {
-                    this.take(&[id], cx);
-                }
+                this.take(&[id], cx);
             }));
         let title = line()
             .gap(px(notices::PART_GAP))
@@ -559,11 +555,7 @@ impl Notices {
             .child(line().flex_none().w(px(notices::SIGN)).justify_center().children(sign))
             .child(div().flex_1().min_w_0().child(title).children(message).children(place))
             .hairline_frame(theme::LINE_STRONG, window)
-            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-                if press::means(&format!("notice:{id}"), event.click_count(), cx) {
-                    this.click(id, cx);
-                }
-            }));
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.click(id, cx)));
         ui_id(whole, format!("notice:{id}")).into_any_element()
     }
 }
@@ -593,9 +585,6 @@ impl Render for Notices {
             .font(fonts::ui_font(400))
             .text_size(px(TEXT_SIZE))
             .text_color(theme::FG)
-            .capture_any_mouse_down(cx.listener(|_, event: &MouseDownEvent, _, cx| {
-                press::went_down(event.click_count, None, cx);
-            }))
             // Only a move brings the pointer: before one, some platforms say it is at the window's corner.
             .on_mouse_move(cx.listener(|this, _, window, cx| {
                 // It may be gone again before the next frame.

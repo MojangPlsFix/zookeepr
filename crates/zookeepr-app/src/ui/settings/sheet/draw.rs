@@ -258,10 +258,11 @@ impl SettingsView {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
-                    let ours = press::means(&kind.id("rows"), event.click_count, cx);
-                    if !press::is_second(event.click_count) {
+                    let rows = kind.id("rows");
+                    if !(press::is_second(event.click_count) && press::chose(&rows, cx)) {
+                        press::means(&rows, event.click_count, cx);
                         this.go_to_row(kind, at, window, cx);
-                    } else if ours && this.sheets[kind].sheet.fields().is_some_and(|fields| fields.open) {
+                    } else if this.sheets[kind].sheet.fields().is_some_and(|fields| fields.open) {
                         // Of the one the first press chose: its row may be elsewhere by now.
                         this.enter_fields(kind, window, cx);
                         window.prevent_default();

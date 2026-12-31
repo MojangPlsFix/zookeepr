@@ -52,6 +52,15 @@ impl Driver {
     /// `chord` goes down, repeats `repeats` times and comes up, as a keyboard's does that is held: a repeat that nothing takes
     /// types its character where the caret is by then.
     pub fn hold_key(&mut self, chord: &str, repeats: usize) -> &mut Self {
+        self.held(chord, repeats, true)
+    }
+
+    /// Likewise when its press never came here, as an input method took it.
+    pub fn repeat_key(&mut self, chord: &str, repeats: usize) -> &mut Self {
+        self.held(chord, repeats, false)
+    }
+
+    fn held(&mut self, chord: &str, repeats: usize, pressed: bool) -> &mut Self {
         let keystroke =
             Keystroke::parse_with_os(chord, host_os()).unwrap_or_else(|e| panic!("keystroke {chord:?}: {e}"));
         let mut to_window = |down: bool| {
@@ -82,7 +91,9 @@ impl Driver {
                 .unwrap_or_else(|e| panic!("hold {chord:?}: {e:#}"));
             self.cx.run_until_parked();
         };
-        to_window(true);
+        if pressed {
+            to_window(true);
+        }
         (0..repeats).for_each(|_| to_window(false));
         self.send(PlatformInput::KeyUp(KeyUpEvent { keystroke }));
         self.cx.run_until_parked();
@@ -230,8 +241,13 @@ impl Driver {
     }
 
     /// The second one of a double click at `(x, y)`.
-    pub fn second_click_at(&mut self, (x, y): (f32, f32)) -> &mut Self {
-        let (position, button, click_count) = (Point { x: px(x), y: px(y) }, MouseButton::Left, 2);
+    pub fn second_click_at(&mut self, at: (f32, f32)) -> &mut Self {
+        self.click_on_at(at, 2)
+    }
+
+    /// The click number `click_count` of a row of fast ones at `(x, y)`, with the pointer standing still.
+    pub fn click_on_at(&mut self, (x, y): (f32, f32), click_count: usize) -> &mut Self {
+        let (position, button) = (Point { x: px(x), y: px(y) }, MouseButton::Left);
         self.dispatch(PlatformInput::MouseDown(MouseDownEvent {
             button,
             position,

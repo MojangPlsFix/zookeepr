@@ -17,7 +17,6 @@ use crate::ui::files::rows::plain;
 use crate::ui::fonts::{mono_text_font, ui_font};
 use crate::ui::guard::held;
 use crate::ui::icons::icon;
-use crate::ui::press;
 use crate::ui::root::UiZoom;
 use crate::ui::scrollbar::Scrolled as _;
 use crate::ui::tabs::tooltip;
@@ -290,16 +289,13 @@ impl FilesPage {
         glyph: Icon,
         tip: &'static str,
         cx: &Context<Self>,
-        does: impl Fn(&mut Files) + 'static,
+        press: impl Fn(&mut Files) + 'static,
     ) -> AnyElement {
-        let pressed = id.clone();
         let button = button::glyph(id.clone(), tip.split("  ").next().unwrap_or(tip), glyph)
             .tooltip(move |_, cx| tooltip(tip, cx))
-            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 cx.stop_propagation();
-                if press::means(&pressed, event.click_count(), cx) {
-                    this.hub.update(cx, |hub, cx| hub.act(cx, |files, _| does(files)));
-                }
+                this.hub.update(cx, |hub, cx| hub.act(cx, |files, _| press(files)));
             }));
         ui_id(button, id).into_any_element()
     }

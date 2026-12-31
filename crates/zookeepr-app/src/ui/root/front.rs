@@ -26,8 +26,8 @@ pub(super) struct Front {
     /// Looks again when he may have stopped.
     timer: Option<Task<()>>,
     pub(super) hands: Hands,
-    /// Where the keyboard was as the last key went down ([`RootView::strays`]).
-    pub(super) pressed: Option<FocusHandle>,
+    /// The key that went down last, until one comes up, and where the keyboard was then ([`RootView::strays`]).
+    pub(super) pressed: Option<(String, Option<FocusHandle>)>,
     /// What he did since he asked a core for something that comes to the front.
     since: Since<FocusHandle>,
     /// Likewise since he asked for anything: a question about it may open where he is still at that.

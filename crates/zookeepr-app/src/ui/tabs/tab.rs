@@ -58,7 +58,6 @@ impl Tabs {
             Some(_) => format!("{element}.hit"),
             None => element.replacen(':', ".hit:", 1),
         };
-        let pressed = hit.clone();
         let button = div()
             .absolute()
             .top_0()
@@ -79,8 +78,9 @@ impl Tabs {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |_, event: &ClickEvent, _, cx| {
                 cx.stop_propagation();
-                // The next tab comes under the pointer.
-                if !press::means(&pressed, event.click_count(), cx) {
+                // Every cross takes every press, so that clicking on closes tab after tab; but not the one a pin gives way to.
+                let kind = if pinned { "tabs.pin" } else { "tabs.close" };
+                if !press::means(kind, event.click_count(), cx) {
                     return;
                 }
                 cx.emit(match pinned {
@@ -207,8 +207,7 @@ impl Tabs {
             }))
             .on_click(cx.listener(move |_, event: &ClickEvent, _, cx| {
                 // Enter and Space activate on key down (`tab_key`); GPUI's key-up click for them is ignored.
-                let ours = press::means(&click_id, event.click_count(), cx);
-                if ours && event.standard_click() && !event.is_keyboard() {
+                if event.standard_click() && !event.is_keyboard() {
                     cx.emit(activated(&click_id));
                 }
             }))
