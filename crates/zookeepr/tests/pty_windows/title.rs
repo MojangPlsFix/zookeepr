@@ -42,21 +42,24 @@ fn a_tab_keeps_its_name_after_a_program_ran() {
             };
             terms.send(&send).unwrap();
         };
-        // `cmd` names a command in its title while it runs.
-        let titled = |title: &str| {
-            eventually(title, || {
-                terms.flush(1);
-                let now = terms.list().remove(0).title;
-                now == title || now.ends_with(&format!(": {title}"))
-            });
+        let title = || {
+            terms.flush(1);
+            terms.list().remove(0).title
         };
         shows(">");
         enter("hostname");
         enter(ran);
         shows("zk-ran");
-        titled(entry.unwrap_or(shell));
+        let name = entry.unwrap_or(shell);
+        // `cmd` names a command in its title while it runs.
+        eventually(name, || title() == name);
         enter(set);
         shows("zk-set");
-        titled("zk-mine");
+        // An elevated `cmd` writes `Administrator:  zk-mine`, with two blanks.
+        eventually("the title zk-mine", || {
+            let title = title();
+            let before = title.strip_suffix("zk-mine");
+            before.is_some_and(|before| before.is_empty() || before.trim_end().ends_with(':'))
+        });
     }
 }
