@@ -3,6 +3,8 @@
 
 use zookeepr_app::vm::config::{ChangeError, Program, ProgramEdit, TEMPLATE, Trigger, change_program};
 
+use zookeepr_app::vm::env_look::Look;
+
 use super::{FakeFs, file, started};
 
 fn typed(name: &str, line: &str) -> Program {
@@ -117,6 +119,46 @@ fn a_program_goes_with_its_shortcut() {
     edits(last, &remove("a"), "[keys]\n");
 }
 
+fn looks(program: Program, icon: Option<&str>, color: Option<&str>) -> Program {
+    let own = |text: Option<&str>| text.map(str::to_owned);
+    program.with_look(Look {
+        name: None,
+        icon: own(icon),
+        color: own(color),
+    })
+}
+
+/// AC-CONFIG-29: a look is written beside the command, and only what changed of it.
+#[test]
+fn a_look_comes_and_goes_with_its_program() {
+    let looked = |icon, color| ProgramEdit::Change {
+        name: "a".to_owned(),
+        to: looks(typed("a", "a"), icon, color),
+    };
+    let rocket = looks(typed("a", "a"), Some("md-rocket"), Some("teal"));
+    let bare = "[[programs]]\nname = \"a\"\ncommand = \"a\"\n";
+    let both = format!("{bare}icon = \"md-rocket\"\ncolor = \"teal\"\n");
+    edits("", &ProgramEdit::Add(rocket.clone()), &both);
+    let behind = "\n[terminal]\nfont_size = 15\n";
+    let (bare, both) = (format!("{bare}{behind}"), format!("{both}{behind}"));
+    edits(&bare, &looked(Some("md-rocket"), Some("teal")), &both);
+    edits(&both, &looked(None, None), &bare);
+    edits(
+        &both,
+        &looked(Some("md-owl"), None),
+        &bare.replace("\n\n[", "\nicon = \"md-owl\"\n\n["),
+    );
+    let one = "programs = [{ name = \"a\", command = \"a\" }]\n";
+    let two = "programs = [{ name = \"a\", command = \"a\", icon = \"md-rocket\", color = \"teal\" }]\n";
+    edits(one, &looked(Some("md-rocket"), Some("teal")), two);
+    edits(two, &looked(None, None), one);
+    edits("programs = []\n", &ProgramEdit::Add(rocket), two);
+    // A wrong one is the user's to mend, unless he chose another.
+    let wrong = bare.replace("\n\n[", "\nicon = \"nope!\" # mine\n\n[");
+    edits(&wrong, &looked(None, None), &wrong);
+    edits(&wrong, &looked(Some("md-owl"), None), &wrong.replace("nope!", "md-owl"));
+}
+
 /// A wrong entry above is stepped over, and one of the same name is not the one meant.
 #[test]
 fn the_entry_that_counts_is_the_one_changed() {
@@ -146,6 +188,17 @@ fn a_program_is_changed_through_the_loader() {
     ] {
         let refused = Err(ChangeError::Refused(why.to_owned()));
         assert_eq!(loader.change_program(&edit), refused, "{edit:?}");
+    }
+    for (icon, color, why) in [
+        (Some("a.png"), None, "The icon must be the full path of a picture"),
+        (
+            None,
+            Some("nope"),
+            "The color must be a colour such as \"teal\" or \"#7fb4ca\"",
+        ),
+    ] {
+        let edit = ProgramEdit::Add(looks(typed("new", "x"), icon, color));
+        assert_eq!(loader.change_program(&edit), Err(ChangeError::Refused(why.to_owned())));
     }
     assert_eq!(fs.text(&file()).as_deref(), Some(TWO));
     assert_eq!(loader.change_program(&to("Dev", "Dev", "npm run dev")), Ok(false));

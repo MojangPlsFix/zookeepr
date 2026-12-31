@@ -626,6 +626,24 @@ fn a_program_is_a_name_and_a_command_that_reads() {
     assert_eq!(read(&file.text).keys.len(), 1);
 }
 
+/// AC-CONFIG-29: the sheet shows no look and loses none.
+#[test]
+fn a_program_keeps_its_look_when_its_name_and_command_change() {
+    let text = "[[programs]]\nname = \"git\"\ncommand = \"lazygit\"\nicon = \"md-git\"\ncolor = \"teal\"\n";
+    let mut file = File::open(text, Kind::Programs, 0);
+    file.choose("git");
+    file.typed(Field::Name, "Git");
+    file.leave(Leave::Away);
+    let look = |file: &File| {
+        let program = read(&file.text).programs[0].clone();
+        (program.name.clone(), program.icon, program.color)
+    };
+    let teal = |name: &str| (name.to_owned(), Some("md-git".to_owned()), Some("teal".to_owned()));
+    assert_eq!(look(&file), teal("Git"));
+    assert!(file.undo());
+    assert_eq!(look(&file), teal("git"));
+}
+
 #[test]
 fn for_all_terminals_two_spellings_are_two_variables() {
     // AC-CONFIG-27: the page is seen from Windows, and other systems get both.

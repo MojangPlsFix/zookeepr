@@ -5,10 +5,12 @@
 use serde::{Deserialize, Serialize};
 use toml::Spanned;
 use toml::de::{DeTable, DeValue};
+use zookeepr_proto::model::Style;
 
 use super::Section;
 use super::check::{IGNORED, Walk};
-use super::servers::named;
+use super::servers::{COLOR, ICON, named};
+use crate::vm::env_look::{Look, wrong};
 
 pub(super) const NAME: &str = "name";
 pub(super) const COMMAND: &str = "command";
@@ -21,6 +23,11 @@ pub struct Program {
     pub name: String,
     /// The program and its arguments, at least the program.
     pub command: Vec<String>,
+    /// As in [`Look`]; without one the sign of a shell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
 }
 
 impl Program {
@@ -35,7 +42,44 @@ impl Program {
         if command.first().is_none_or(String::is_empty) {
             return Err("The program needs a command".to_owned());
         }
-        Ok(Program { name, command })
+        Ok(Program {
+            name,
+            command,
+            icon: None,
+            color: None,
+        })
+    }
+
+    /// Its icon and colour.
+    pub fn look(&self) -> Look {
+        Look {
+            name: None,
+            icon: self.icon.clone(),
+            color: self.color.clone(),
+        }
+    }
+
+    /// The program with the icon and the colour of `look`.
+    pub fn with_look(self, look: Look) -> Program {
+        Program {
+            icon: look.icon,
+            color: look.color,
+            ..self
+        }
+    }
+
+    /// How its tabs look.
+    pub fn style(&self) -> Style {
+        Style {
+            icon: self.look().icon(),
+            color: self.color.clone(),
+        }
+    }
+
+    /// What is wrong with its look, for whoever chose it.
+    pub(super) fn wrong_look(&self) -> Option<String> {
+        let mut looks = [(ICON, &self.icon), (COLOR, &self.color)].into_iter();
+        looks.find_map(|(key, text)| Some(format!("The {key} {}", wrong(key, text.as_deref()?)?)))
     }
 
     /// The command as one line, which reads back as it is.
@@ -72,7 +116,16 @@ pub(super) fn written(text: &str) -> Vec<Option<Program>> {
         let program = entry.get_ref().as_table().and_then(|entry| {
             let name = named(entry.get(NAME)?.get_ref().as_str()?)?;
             let command = command(entry.get(COMMAND)?.get_ref()).ok()?;
-            Some(Program { name, command })
+            let look = |key| {
+                let text = entry.get(key)?.get_ref().as_str()?;
+                wrong(key, text).is_none().then(|| text.to_owned())
+            };
+            Some(Program {
+                name,
+                command,
+                icon: look(ICON),
+                color: look(COLOR),
+            })
         });
         let first = |new: &Program| !programs.iter().flatten().any(|program| program.name == new.name);
         let program = program.filter(first);
@@ -140,10 +193,22 @@ impl Walk<'_> {
     /// The program of `entry`, below those of `above`; `None` after saying why there is none.
     fn program(&mut self, entry: &Spanned<DeValue<'_>>, above: &[Program]) -> Option<Program> {
         let (mut name, mut line) = (None, None);
+        let mut look = Look::default();
         for (key, value) in entry.get_ref().as_table().into_iter().flatten() {
             match key.get_ref().as_ref() {
                 NAME => name = Some(value),
                 COMMAND => line = Some(value),
+                known @ (ICON | COLOR) => {
+                    let text = value.get_ref().as_str();
+                    let must = text.map_or(Some("must be a text in quotes"), |text| wrong(known, text));
+                    if let Some(must) = must {
+                        let what = format!("{known} of a program in [[programs]] {must}");
+                        self.wrong(key.span().start, what, IGNORED);
+                        continue;
+                    }
+                    let slot = if known == ICON { &mut look.icon } else { &mut look.color };
+                    *slot = text.map(str::to_owned);
+                }
                 other => {
                     let what = format!("there is no setting {other} in [[programs]]");
                     self.wrong(key.span().start, what, IGNORED);
@@ -174,7 +239,12 @@ impl Walk<'_> {
             return None;
         };
         match command(line.get_ref()) {
-            Ok(command) => Some(Program { name, command }),
+            Ok(command) => Some(Program {
+                name,
+                command,
+                icon: look.icon,
+                color: look.color,
+            }),
             Err(why) => {
                 self.wrong(
                     line.span().start,
