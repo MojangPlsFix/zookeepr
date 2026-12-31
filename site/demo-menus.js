@@ -238,7 +238,7 @@ Demo.menus = (M) => {
   };
 
   // ---------- finding on the page ----------
-  // Staged first; in each folder the folders, then its files.
+  // The files of the side and of the page: staged first; in each folder the folders, then its files.
   M.inOrder = (files) => {
     const key = (f) => f.path.split("/").map((part, i, all) => (i < all.length - 1 ? "0" : "1") + part.toLowerCase()).join("/");
     return [...files].sort((a, b) => b.staged - a.staged || (key(a) < key(b) ? -1 : 1));

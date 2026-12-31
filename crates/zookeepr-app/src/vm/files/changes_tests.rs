@@ -332,6 +332,42 @@ fn a_folded_folder_stays_folded_when_its_row_changes() {
     assert_eq!(shown(&list), ["v a", "  > b", "  M 2"]);
 }
 
+/// Staged with the key, a file or a folder leaves its group: the cursor goes on there, however many rows come above it, and at
+/// the end back.
+#[test]
+fn the_cursor_goes_on_in_its_group_after_a_stage() {
+    let mut list = list(deep());
+    let stage = |list: &mut ChangeList, dir: &str| {
+        let mut files = list.files().to_vec();
+        for file in files
+            .iter_mut()
+            .filter(|file| file.path == dir || is_in(&file.path, dir))
+        {
+            file.group = Staged;
+        }
+        list.set(Changes { files, more: false });
+    };
+    let on = |list: &ChangeList| list.cursor().and_then(Key::path).map(str::to_owned);
+    for (cursor, then) in [
+        ("app/src/ui/files/b.rs", "app/src/ui/a.rs"),
+        // The folder went with its last file.
+        ("app/src/ui/a.rs", "app/src/vm"),
+        ("app/src/vm", "app/x"),
+        ("docs/d.md", "app/x"),
+    ] {
+        let mut keys = list.rows().iter().map(|row| row.key.clone());
+        let key = keys.find(|key| key.group() == Unstaged && key.path() == Some(cursor));
+        let key = key.expect(cursor);
+        list.set_cursor(&key);
+        stage(&mut list, cursor);
+        assert_eq!(on(&list).as_deref(), Some(then), "from {cursor}");
+        assert_eq!(list.cursor().map(Key::group), Some(Unstaged));
+    }
+    // Nothing is left there.
+    stage(&mut list, "app/x");
+    assert!(list.cursor_index().is_some());
+}
+
 /// 5,000 files in 800 folders: a folder of them folds with the 20 below it.
 #[test]
 fn a_large_tree_has_every_folder_once() {
