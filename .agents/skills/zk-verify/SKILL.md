@@ -52,5 +52,5 @@ his focus. Start no window, console or `explorer.exe` on his by hand
 2. The table above is green. UI tasks: read the `just ui-report` side-by-side and put its path in the summary.
 3. User-visible changes have their line in `changes/`.
 4. `human-pending` criteria and `advisory` goldens are listed in the summary; neither counts as passed.
-5. New or changed pictures go to the user as a page in his browser (skill `idea-deck`; `docs/ui/TEST-PLAN.md`, step 2 of "Approve"), never as a list of names.
-What he answers `Looks good` to, he approves with one `just ui-golden-approve` line that you give him.
+5. New or changed pictures go to the user as a page in his browser (skill `idea-deck`; `docs/ui/TEST-PLAN.md` §5), never as a list of names. What he
+   answers `Looks good` to, he approves with the one `just ui-golden-approve` line that you give him.
