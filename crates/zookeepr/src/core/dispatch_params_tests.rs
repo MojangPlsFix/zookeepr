@@ -271,6 +271,7 @@ fn terminal_methods_decode_their_params_for_the_registry() {
                     focus: false,
                     icon: None,
                     color: None,
+                    program: None,
                     cols: None,
                     rows: None,
                 },

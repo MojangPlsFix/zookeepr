@@ -113,6 +113,7 @@ fn rec(n: u32, state: TermState) -> TerminalRec {
         typed_agent: None,
         pinned: false,
         pinned_here: false,
+        program: None,
         folders: Default::default(),
         style: Default::default(),
     }
@@ -573,9 +574,10 @@ fn every_mark_of_a_terminal_stands_alone() {
     use crate::model::marks_file::Marks;
     use zookeepr_proto::model::InputLeft;
     let plain = || rec(1, TermState::Running);
-    let changes: [fn(&mut TerminalRec); 4] = [
+    let changes: [fn(&mut TerminalRec); 5] = [
         |rec| rec.pinned = true,
         |rec| rec.style.color = Some("clay".to_owned()),
+        |rec| rec.program = Some("Dev server".to_owned()),
         |rec| {
             rec.input_left = Some(InputLeft {
                 composer: true,
@@ -594,10 +596,15 @@ fn every_mark_of_a_terminal_stands_alone() {
         let mut rec = plain();
         change(&mut rec);
         ws.terminals = vec![rec];
-        let marks = serde_json::to_value(Marks::of(&ws)).unwrap();
+        let marks = Marks::of(&ws);
+        let mut next = ws.clone();
+        next.terminals[0].program = None;
+        marks.clone().give(&mut next);
+        assert_eq!(next.terminals[0].program, ws.terminals[0].program);
+        let marks = serde_json::to_value(marks).unwrap();
         marks["terminals"].as_array().map_or(0, Vec::len)
     });
-    assert_eq!(held, [1, 1, 1, 0], "the line itself stands in tabs.json");
+    assert_eq!(held, [1, 1, 1, 1, 0], "the line itself stands in tabs.json");
 }
 
 /// What a core knew of an agent is of no use once another core, which does not read it, ran on: the agent there may be a new

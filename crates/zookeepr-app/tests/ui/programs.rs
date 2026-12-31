@@ -58,9 +58,7 @@ fn an_own_program_is_asked_about_before_it_ends() {
     app.driver.keys("ctrl-shift-6");
     runs(&mut app, 1);
     let own = tabs(&mut app).remove(0);
-    // As its tab says until the program gives it a title.
-    let name = if cfg!(windows) { "cmd" } else { "sh" };
-    let asks = format!("{name} is still running in work. Closing the tab stops it.");
+    let asks = "Mine is still running in work. Closing the tab stops it.";
     let ways: [&dyn Fn(&mut App); 3] = [
         &|a| {
             a.driver.keys("ctrl-shift-w");
@@ -88,6 +86,7 @@ fn an_own_program_is_asked_about_before_it_ends() {
         &["sh", "-c", "printf '\\033]0;~/s/shop\\007'; exec cat"]
     };
     app.cli(&home, &[&more[..], command].concat());
+    let name = if cfg!(windows) { "cmd" } else { "sh" };
     app.wait("the command's tab", |a| tabs(a).len() == 2);
     app.new_tab_by_and_run("ctrl-shift-1", "echo shell", "shell");
     let run = |app: &mut App, action: &str| {
@@ -100,7 +99,7 @@ fn an_own_program_is_asked_about_before_it_ends() {
     run(&mut app, "tab.close_others");
     assert_eq!(
         question(&mut app),
-        format!("{name} and {name} are still running in work. Closing the tabs stops them.")
+        format!("Mine and {name} are still running in work. Closing the tabs stops them.")
     );
     app.driver.keys("escape");
     run(&mut app, "project.remove");
@@ -109,9 +108,19 @@ fn an_own_program_is_asked_about_before_it_ends() {
     app.wait("the second question", |a| {
         a.read(|r, cx| r.dialog(cx).is_some_and(|d| d.body.contains("still running")))
     });
-    assert!(question(&mut app).starts_with(&format!("{name} is still running in work.")));
+    assert!(question(&mut app).starts_with("Mine is still running in work."));
     app.driver.keys("escape");
     assert_eq!(tabs(&mut app).len(), 3);
+
+    // The core that takes the terminals over has the name too, and the tab shows it.
+    drop(app);
+    home.restart_core();
+    let list = home.cli(&["terminal", "list"], &[]);
+    let of = |key: &str| list.as_array().expect("tabs")[0][key].clone();
+    assert_eq!((of("running"), of("program")), (true.into(), "Mine".into()), "{list}");
+    if cfg!(unix) {
+        assert_eq!(of("title"), "Mine", "{list}");
+    }
 }
 
 fn tabs(app: &mut App) -> Vec<String> {

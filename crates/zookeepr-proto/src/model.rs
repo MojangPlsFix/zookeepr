@@ -726,6 +726,10 @@ pub struct TerminalRec {
     /// Kept in `marks.json`, not with the record.
     #[serde(skip)]
     pub style: Style,
+    /// What the user calls the program the tab was opened for ([`TerminalNew::program`](crate::msg::TerminalNew::program)). Kept
+    /// in `marks.json`.
+    #[serde(skip)]
+    pub program: Option<String>,
     /// Those of the user's own variables that move a harness's folder, as its program was started with them: its agent finds
     /// its conversation by them, whatever they are now. Empty where none was set, `None` where nobody knows. Kept in
     /// `marks.json`.

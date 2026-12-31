@@ -495,6 +495,7 @@ mod tests {
         Info {
             held: Vec::new(),
             user_title: None,
+            label: None,
             vt_title: String::new(),
             program: "sh".to_owned(),
             cwd: String::new(),

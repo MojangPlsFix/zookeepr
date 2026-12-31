@@ -527,6 +527,10 @@ pub struct TerminalNew {
     pub icon: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    /// What the user calls the program in `argv`, one of his own: the tab has this name until the program gives it a title. An
+    /// older core leaves it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program: Option<String>,
     /// The grid the program starts at, in cells: the app's terminal area now, so a shell or TUI never starts at a
     /// default size and is resized at once. Absent (the CLI): the app's last grid, else 80×24.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -576,7 +580,7 @@ pub struct TerminalInfo {
     /// `terminal.list` asks; absent while the shell itself is in front and in events.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub foreground: Option<String>,
-    /// What runs in a terminal that is no shell: the name the user gave it, else its program's. Its title is what the program
+    /// What runs in a terminal that is no shell: the name the user gave the tab or the program, else its file's. Its title is what the program
     /// makes of it. Empty for a client of tmux or screen; absent for shells, agents and from a daemon that predates the field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub program: Option<String>,

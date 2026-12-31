@@ -8,7 +8,7 @@ use zookeepr_proto::model::Icon;
 
 use super::RootView;
 use super::app_asks::refused;
-use crate::conn::env::EnvConn;
+use crate::conn::env::{Dress, EnvConn};
 use crate::conn::env_file_path;
 use crate::ui::window::AppConfig;
 use crate::vm::app_asks;
@@ -47,9 +47,9 @@ pub(super) fn named(name: &str, cx: &gpui::App) -> Result<Program, ErrorBody> {
     })
 }
 
-/// The icon and colour of `program` as `terminal.new` takes them there: a picture is one of this computer, which a distro reads
+/// The name, icon and colour of `program` as `terminal.new` takes them there: a picture is one of this computer, which a distro reads
 /// at another path and a server not at all.
-pub(super) fn look_in(program: &Program, conn: &EnvConn) -> (Option<String>, Option<String>) {
+pub(super) fn dress_in(program: &Program, conn: &EnvConn) -> Dress {
     let icon = match program.look().icon() {
         Some(Icon::Image(_)) if !conn.takes_picture() => None,
         Some(Icon::Image(path)) => {
@@ -58,7 +58,11 @@ pub(super) fn look_in(program: &Program, conn: &EnvConn) -> (Option<String>, Opt
         }
         _ => program.icon.clone(),
     };
-    (icon, program.color.clone())
+    Dress {
+        name: Some(program.name.clone()),
+        icon,
+        color: program.color.clone(),
+    }
 }
 
 fn typed(name: &str, command: Vec<String>) -> Result<Program, ErrorBody> {

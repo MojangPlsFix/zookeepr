@@ -3,7 +3,7 @@
 //! under which it lies: whoever shows a terminal leaves both ([`RootView::leave_settings`]).
 
 use gpui::{
-    AnyElement, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement as _, MouseButton,
+    AnyElement, AppContext as _, Context, CursorStyle, Entity, InteractiveElement as _, IntoElement as _, MouseButton,
     MouseDownEvent, ParentElement as _, Styled as _, Subscription, Window, div, px,
 };
 use serde_json::Value;
@@ -487,6 +487,8 @@ impl RootView {
         if !self.panes.files.drawn() {
             return None;
         }
+        // Over the terminal's scrollbar a press is the scrollbar's.
+        let bar = self.shown_terminal().is_some_and(|view| view.read(cx).thumb_held());
         let handle = div()
             .id("files.resize")
             .absolute()
@@ -494,7 +496,11 @@ impl RootView {
             .bottom_0()
             .left(px(-panel::RESIZE_HIT))
             .w(px(panel::HANDLE_WIDTH))
-            .cursor_col_resize()
+            .cursor(if bar {
+                CursorStyle::Arrow
+            } else {
+                CursorStyle::ResizeColumn
+            })
             .on_mouse_down(MouseButton::Left, cx.listener(Self::files_resize_press));
         let sidebar = div()
             .relative()
@@ -517,11 +523,7 @@ impl RootView {
     fn files_resize_press(&mut self, event: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
         // The band reaches over the terminal's scrollbar, which has the press as every other one under such a band.
-        let terminal = self
-            .active_tab()
-            .zip(self.session.as_ref())
-            .filter(|_| !self.files.shown);
-        if let Some(view) = terminal.and_then(|(id, s)| s.mirrors.view(id))
+        if let Some(view) = self.shown_terminal()
             && view.update(cx, |view, cx| view.press_lane(event.position, cx))
         {
             return;

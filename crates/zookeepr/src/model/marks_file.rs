@@ -40,6 +40,8 @@ struct OfTerminal {
     #[serde(default, skip_serializing_if = "Named::is_empty")]
     folders: Named,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    program: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     agent: Option<Agent>,
 }
 
@@ -73,19 +75,29 @@ fn worktrees(ws: &Workspace) -> impl Iterator<Item = (&EnvPath, &Style)> {
         .filter(|(_, style)| **style != Style::default())
 }
 
-fn terminals(ws: &Workspace) -> impl Iterator<Item = (&TermId, &Style, bool, Option<&Named>, Option<Agent>)> {
+/// What the file says of one terminal.
+#[derive(PartialEq)]
+struct Of<'a> {
+    id: &'a TermId,
+    style: &'a Style,
+    pinned: bool,
+    folders: Option<&'a Named>,
+    program: Option<&'a String>,
+    agent: Option<Agent>,
+}
+
+fn terminals(ws: &Workspace) -> impl Iterator<Item = Of<'_>> {
     let all = ws.terminals.iter().chain(ws.closed.iter().map(|note| &note.terminal));
-    all.map(|rec: &TerminalRec| {
-        (
-            &rec.id,
-            &rec.style,
-            rec.pinned,
-            rec.folders.as_ref().filter(|folders| !folders.is_empty()),
-            agent(rec),
-        )
+    all.map(|rec: &TerminalRec| Of {
+        id: &rec.id,
+        style: &rec.style,
+        pinned: rec.pinned,
+        folders: rec.folders.as_ref().filter(|folders| !folders.is_empty()),
+        program: rec.program.as_ref(),
+        agent: agent(rec),
     })
-    .filter(|(_, style, pinned, folders, left)| {
-        *pinned || **style != Style::default() || folders.is_some() || left.is_some()
+    .filter(|of| {
+        of.pinned || *of.style != Style::default() || of.folders.is_some() || of.program.is_some() || of.agent.is_some()
     })
 }
 
@@ -106,12 +118,13 @@ impl Marks {
                 })
                 .collect(),
             terminals: terminals(ws)
-                .map(|(id, style, pinned, folders, agent)| OfTerminal {
-                    id: id.clone(),
-                    style: style.clone(),
-                    pinned,
-                    folders: folders.cloned().unwrap_or_default(),
-                    agent,
+                .map(|of| OfTerminal {
+                    id: of.id.clone(),
+                    style: of.style.clone(),
+                    pinned: of.pinned,
+                    folders: of.folders.cloned().unwrap_or_default(),
+                    program: of.program.cloned(),
+                    agent: of.agent,
                 })
                 .collect(),
         }
@@ -141,6 +154,7 @@ impl Marks {
             if let Some(held) = self.terminals.iter().find(|held| held.id == rec.id) {
                 rec.style.clone_from(&held.style);
                 rec.pinned = held.pinned;
+                rec.program.clone_from(&held.program);
                 rec.folders = Some(held.folders.clone());
                 let agent = held.agent.filter(|agent| agent.seq == rec.status.seq);
                 if let (Some(left), Some(agent)) = (&mut rec.input_left, agent) {

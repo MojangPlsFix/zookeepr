@@ -298,14 +298,14 @@ impl RootView {
         let Some(s) = self.session.as_mut() else { return false };
         let grid = s.area_grid(self.font, zoom);
         let env = s.selected;
-        let look = program.map(|program| programs::look_in(program, &s.envs[env]));
-        let look = look.unwrap_or_default();
+        let dress = program.map(|program| programs::dress_in(program, &s.envs[env]));
+        let dress = dress.unwrap_or_default();
         // Drawn from this computer's file until the core has told about the tab.
         let style = Style {
-            icon: program.and_then(|p| p.style().icon).filter(|_| look.0.is_some()),
-            color: look.1.clone(),
+            icon: program.and_then(|p| p.style().icon).filter(|_| dress.icon.is_some()),
+            color: dress.color.clone(),
         };
-        let Some(request) = s.envs[env].new_styled_terminal(cwd, argv, look, grid) else {
+        let Some(request) = s.envs[env].new_program_terminal(cwd, argv, &dress, grid) else {
             self.tell_unsent(env, false, "open the terminal", cx);
             return false;
         };

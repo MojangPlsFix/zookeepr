@@ -818,6 +818,7 @@ fn terminal(cmd: TerminalCmd, cwd: &Path) -> Plan {
                     worktree,
                     dir,
                     ("title", text(title)),
+                    ("program", text(program.clone())),
                     ("argv", (!argv.is_empty()).then(|| json!(argv))),
                     ("focus", Some(Value::Bool(focus))),
                 ]),

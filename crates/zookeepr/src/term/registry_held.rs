@@ -123,6 +123,7 @@ impl Terminals {
         }
         let info = Arc::new(Mutex::new(Info {
             user_title: rec.title_user.clone(),
+            label: rec.program.clone(),
             pinned: rec.pinned,
             style: rec.style.clone(),
             vt_title: String::new(),

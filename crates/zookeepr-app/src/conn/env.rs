@@ -83,6 +83,8 @@ mod terminals;
 mod twin;
 mod unanswered;
 
+pub use terminals::Dress;
+
 /// A request's params on the wire.
 fn params(params: impl serde::Serialize) -> Value {
     serde_json::to_value(params).unwrap_or(Value::Null)

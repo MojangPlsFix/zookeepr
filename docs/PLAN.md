@@ -1284,7 +1284,7 @@ Every file zookeepr writes and reads back as state. The versions and the pure lo
 | `notes.json` (+`.bak`) | 1 | core → next core | starts without notes and says so in the error list; the file is left as it is until a note is written, then kept beside the new one | ladder |
 | `tabs.json` (+`.bak`) | 1 | core → next core | starts without closed tabs and typed options and says so in the error list; the file is left as it is until one of them changes, then kept beside the new one | ladder |
 | `clones.json` (+`.bak`) | 1 | core → next core | clones all the same, keeps its notes in memory and never writes the file | ladder |
-| `marks.json` (+`.bak`) | 1 | core → next core | starts without pins, the icons and colours of worktrees and tabs and the harness folders their agents were started with, and says so in the error list; the file is left as it is until one of them changes, then kept beside the new one | ladder |
+| `marks.json` (+`.bak`) | 1 | core → next core | starts without pins, the icons and colours of worktrees and tabs, the names of the user's own programs in them and the harness folders their agents were started with, and says so in the error list; the file is left as it is until one of them changes, then kept beside the new one | ladder |
 | `ui.json` (+`.bak`) | 11 | app → app | runs on defaults and never saves | the ladder migrates it in memory; the next save writes it, the old bytes in `.bak` |
 | `envs/native.json`, `envs/wsl-<hash8>.json`, `envs/ssh-<key>.json` (+`.bak`) | 2 | app → app | draws nothing cached for that environment and never saves it | as `ui.json` |
 

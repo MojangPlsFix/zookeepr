@@ -1,9 +1,10 @@
 //! The two side panes as they open and close (`vm::panes`, AC-PANEL-64): each frame of a way, what they take of the window
 //! in it, and what stands beside them.
 
-use gpui::{Context, IntoElement, ParentElement as _, Styled as _, Window, div, px};
+use gpui::{Context, Entity, IntoElement, ParentElement as _, Styled as _, Window, div, px};
 
 use super::{RootView, Session};
+use crate::ui::terminal_view::TerminalView;
 use crate::ui::titlebar;
 use crate::vm::panes::{Pane, Sides, between};
 use crate::vm::tabs::CAPTION_BUTTON_WIDTH;
@@ -60,6 +61,12 @@ pub(super) fn cut(pane: impl IntoElement, edge: Edge, width: f32, seen: f32) -> 
 }
 
 impl RootView {
+    /// The terminal in the work area, with no page of the files over it.
+    pub(super) fn shown_terminal(&self) -> Option<Entity<TerminalView>> {
+        let session = self.session.as_ref().filter(|_| !self.files.shown)?;
+        session.mirrors.view(self.active_tab()?)
+    }
+
     /// Before each frame, once it is known which panes are open: they go on, and what depends on their widths follows.
     pub(super) fn move_panes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let size = window.viewport_size();

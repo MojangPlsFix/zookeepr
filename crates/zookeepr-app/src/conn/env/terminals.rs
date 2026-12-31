@@ -11,6 +11,14 @@ use crate::vm::close::Subject;
 use crate::vm::close_others::Beside;
 use crate::vm::tabs::{PAGE, PEEK_ASKED};
 
+/// How the user has one of his own programs: what `terminal.new` is told of its tab.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Dress {
+    pub name: Option<String>,
+    pub icon: Option<String>,
+    pub color: Option<String>,
+}
+
 impl EnvConn {
     /// Whether `subject` is in none of its lists.
     pub fn lacks(&self, subject: Subject<'_>) -> bool {
@@ -78,19 +86,20 @@ impl EnvConn {
     /// `terminal.new` of `argv` (empty: the default shell) in `cwd`, started at `grid` (cols, rows: the area it will
     /// show in, so it is not resized at once); the request id its answer names, `None` when nothing was sent.
     pub fn new_terminal(&mut self, cwd: Option<&str>, argv: &[String], grid: Option<(u16, u16)>) -> Option<u64> {
-        self.new_styled_terminal(cwd, argv, (None, None), grid)
+        self.new_program_terminal(cwd, argv, &Dress::default(), grid)
     }
 
-    /// [`Self::new_terminal`] whose tab has this icon and colour.
-    pub fn new_styled_terminal(
+    /// [`Self::new_terminal`] of one of the user's own programs.
+    pub fn new_program_terminal(
         &mut self,
         cwd: Option<&str>,
         argv: &[String],
-        look: (Option<String>, Option<String>),
+        dress: &Dress,
         grid: Option<(u16, u16)>,
     ) -> Option<u64> {
         let mut params = json!({});
-        for (key, chosen) in [("icon", look.0), ("color", look.1)] {
+        let given = [("icon", &dress.icon), ("color", &dress.color), ("program", &dress.name)];
+        for (key, chosen) in given {
             if let Some(chosen) = chosen {
                 params[key] = json!(chosen);
             }

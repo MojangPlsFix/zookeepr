@@ -291,9 +291,10 @@ mod tests {
             panic!("a program");
         };
         assert_eq!(ask.params, json!({"op": {"do": "program", "name": "lazygit"}}));
-        let Plan::Wire(plain) = planned("terminal new --title Git") else {
+        let Plan::Wire(mut plain) = planned("terminal new --title Git") else {
             panic!("a terminal");
         };
+        plain.params["program"] = json!("lazygit");
         assert_eq!(new, plain);
     }
 }

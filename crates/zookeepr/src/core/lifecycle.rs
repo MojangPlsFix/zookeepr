@@ -256,6 +256,7 @@ mod tests {
             typed_agent: None,
             pinned: false,
             pinned_here: false,
+            program: None,
             folders: Default::default(),
             style: Default::default(),
         };

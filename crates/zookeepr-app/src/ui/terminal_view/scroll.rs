@@ -210,7 +210,7 @@ impl TerminalView {
         self.bounds.contains(&at) && at.x >= self.bounds.right() - px(PADDING_X) && self.history().is_some()
     }
 
-    pub(super) fn thumb_held(&self) -> bool {
+    pub(crate) fn thumb_held(&self) -> bool {
         self.lane != Lane::Away
     }
 

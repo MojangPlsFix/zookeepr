@@ -124,6 +124,8 @@ struct Entry {
 struct Info {
     /// `terminal.new --title`: shown instead of the program's title.
     user_title: Option<String>,
+    /// What the user calls [`Self::program`], where the tab was opened for one of his own.
+    label: Option<String>,
     pinned: bool,
     style: Style,
     /// The command its shell ran last, for the app's strip.
@@ -409,6 +411,7 @@ impl Terminals {
         let mut pinned = false;
         let mut style = records::chosen(params.icon, params.color);
         let mut title = params.title;
+        let mut label = params.program;
         let (worktree, note) = match origin {
             Origin::New { by, quiet, .. } => {
                 marks.quiet = quiet;
@@ -436,6 +439,7 @@ impl Terminals {
                     unread_hold: false,
                     pinned: false,
                     pinned_here: false,
+                    program: label.clone(),
                     folders: Some(folders),
                     style: style.clone(),
                     typed_agent: None,
@@ -466,6 +470,7 @@ impl Terminals {
                 marks.unread_hold = taken.after.unread_hold;
                 pinned = taken.after.pinned;
                 title.clone_from(&taken.after.title_user);
+                label.clone_from(&taken.after.program);
                 style = taken.after.style.clone();
                 (taken.after.worktree.clone(), note)
             }
@@ -478,6 +483,7 @@ impl Terminals {
         };
         let info = Arc::new(Mutex::new(Info {
             user_title: title,
+            label,
             pinned,
             style,
             vt_title: String::new(),
@@ -734,7 +740,7 @@ mod marks;
 
 #[path = "registry_records.rs"]
 mod records;
-use records::{dormant, record, upsert, with_programs};
+use records::{colors, dormant, record, upsert, with_programs};
 
 /// A program-status report that outlives the VT's parse buffer.
 fn owned(status: ProgramStatus<'_>) -> ProgramStatus<'static> {
@@ -756,25 +762,6 @@ fn program_name(argv: &[OsString]) -> String {
     image
         .map(|image| win_plan::program_name(&image).to_owned())
         .unwrap_or_default()
-}
-
-/// The display facts as VT colours; palette entries the app did not send keep their defaults.
-fn colors(display: &Display) -> Colors {
-    let rgb = |c: &zookeepr_proto::msg::Rgb| Rgb {
-        r: c.0[0],
-        g: c.0[1],
-        b: c.0[2],
-    };
-    let mut colors = Colors {
-        foreground: rgb(&display.fg),
-        background: rgb(&display.bg),
-        cursor: rgb(&display.cursor),
-        ..Colors::ZOOKEEPR_OLED
-    };
-    for (slot, color) in colors.ansi.iter_mut().zip(&display.palette) {
-        *slot = rgb(color);
-    }
-    colors
 }
 
 /// The login shell in the user's passwd entry.

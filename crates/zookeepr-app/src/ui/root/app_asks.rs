@@ -162,11 +162,11 @@ impl RootView {
             }
             AppOp::Program { name } => {
                 let program = programs::named(&name, cx)?;
-                let look = self
+                let dress = self
                     .session
                     .as_ref()
-                    .map(|s| programs::look_in(&program, &s.envs[from]));
-                let (icon, color) = look.unwrap_or_default();
+                    .map(|s| programs::dress_in(&program, &s.envs[from]));
+                let (icon, color) = dress.map(|dress| (dress.icon, dress.color)).unwrap_or_default();
                 let command = program.command;
                 value(&Program { command, icon, color }).map(Done::Now)
             }

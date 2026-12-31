@@ -3219,7 +3219,8 @@ Closing the tab of btop or a dev server from `[[programs]]` ended it without a w
 
 - **One rule says what is lost with a terminal** (`TerminalInfo::lost_program`): the program in front of a shell, or the one the tab was opened for while it runs. Close, close others, removing a worktree or project and Quit go by it. A tab opened for tmux or
   screen loses nothing: its sessions go on.
-- **The question names the program**, not the title it gives its tab; the core tells it (`program`). Of an older core it is the title. A shell opened that way (`terminal new -- fish`) counts as a program: its tab does not come back.
+- **The question names the program**, not the title it gives its tab: by the name of its entry in `[[programs]]` (Main), which the tab has too until the program sets a title, else by its file. The core keeps that name in `marks.json` and tells it (`program`).
+  Of an older core it is the title. A shell opened that way (`terminal new -- fish`) counts as a program: its tab does not come back.
 - **Removing a project asks a second time** where something runs in it, as removing a worktree does.
 
 ## A paint carries what is in force (agent, 2026-12-31)

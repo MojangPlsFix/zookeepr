@@ -124,7 +124,8 @@ fn own_program(info: &Info) -> Option<String> {
     if MULTIPLEXERS.contains(&info.program.as_str()) {
         return Some(String::new());
     }
-    Some(info.user_title.as_ref().unwrap_or(&info.program).clone())
+    let given = info.user_title.as_ref().or(info.label.as_ref());
+    Some(given.unwrap_or(&info.program).clone())
 }
 
 pub(super) fn record(id: &TerminalId, info: &Info, facts: &Facts) -> TerminalInfo {
@@ -132,6 +133,8 @@ pub(super) fn record(id: &TerminalId, info: &Info, facts: &Facts) -> TerminalInf
         .user_title
         .as_deref()
         .or(Some(info.vt_title.as_str()).filter(|title| !title.is_empty()))
+        // What came back in its place is the shell.
+        .or(info.label.as_deref().filter(|_| info.kind != TerminalKind::Shell))
         .unwrap_or(&info.program);
     TerminalInfo {
         id: id.clone(),
@@ -190,7 +193,7 @@ pub(super) fn dormant(rec: &TerminalRec, facts: &Facts) -> TerminalInfo {
     let state = told(harness.as_deref(), Some(rec.state.clone()));
     TerminalInfo {
         id: rec.id.clone(),
-        title: rec.title_user.clone().unwrap_or(program),
+        title: rec.title_user.clone().or(rec.program.clone()).unwrap_or(program),
         env: facts.env.to_string(),
         cwd: rec.last_cwd.as_ref().unwrap_or(&rec.start_cwd).as_str().to_owned(),
         worktree: rec.worktree.as_str().to_owned(),
@@ -233,6 +236,25 @@ pub(super) fn upsert(record: &TerminalInfo) -> EventBody {
         kind: RecordKind::Terminal,
         value: serde_json::to_value(record).unwrap_or_default(),
     }
+}
+
+/// The display facts as VT colours; palette entries the app did not send keep their defaults.
+pub(super) fn colors(display: &Display) -> Colors {
+    let rgb = |c: &zookeepr_proto::msg::Rgb| Rgb {
+        r: c.0[0],
+        g: c.0[1],
+        b: c.0[2],
+    };
+    let mut colors = Colors {
+        foreground: rgb(&display.fg),
+        background: rgb(&display.bg),
+        cursor: rgb(&display.cursor),
+        ..Colors::ZOOKEEPR_OLED
+    };
+    for (slot, color) in colors.ansi.iter_mut().zip(&display.palette) {
+        *slot = rgb(color);
+    }
+    colors
 }
 
 #[cfg(test)]

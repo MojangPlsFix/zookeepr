@@ -77,6 +77,7 @@ fn rec(n: u32, kind: TermKind) -> TerminalRec {
         typed_agent: None,
         pinned: false,
         pinned_here: false,
+        program: None,
         folders: Default::default(),
         style: Default::default(),
     }
