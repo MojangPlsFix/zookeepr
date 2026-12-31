@@ -70,7 +70,9 @@ fn usage(args: &[OsString], err: &clap::Error) -> i32 {
         .unwrap_or_default()
         .trim_start_matches("error: ");
     let mut told = ErrorBody::bad_request(first);
-    if let Some(hint) = dashed(args, rendered.contains("as a value, use '--")) {
+    if err.kind() != clap::error::ErrorKind::InvalidSubcommand
+        && let Some(hint) = dashed(args, rendered.contains("as a value, use '--"))
+    {
         told = told.with_hint(hint);
     }
     print(&Err(told));
@@ -81,28 +83,28 @@ fn usage(args: &[OsString], err: &clap::Error) -> i32 {
 /// it does not of every.
 fn dashed(args: &[OsString], tip: bool) -> Option<String> {
     let args: Vec<&str> = args.iter().map(|arg| arg.to_str().unwrap_or_default()).collect();
-    // No option has a blank in its name.
-    let is_text = |arg: &str| {
-        let name = arg.split('=').next().unwrap_or_default();
-        arg.starts_with('-') && name.contains(char::is_whitespace)
-    };
     let end = args.iter().position(|arg| *arg == "--").unwrap_or(args.len());
-    let at = args[..end].iter().position(|arg| is_text(arg));
-    let before = at
-        .and_then(|at| args.get(at.checked_sub(1)?))
-        .copied()
-        .unwrap_or_default();
+    let args = &args[..end];
     let root = Cli::command();
     let mut command = &root;
     while let Some(next) = args.iter().skip(1).find_map(|name| command.find_subcommand(name)) {
         command = next;
     }
-    let option = before.strip_prefix("--");
-    let takes = |arg: &clap::Arg| option.is_some() && arg.get_long() == option && arg.get_action().takes_values();
-    if command.get_arguments().any(takes) {
-        return Some(format!("a value that begins with - goes behind a =: {before}=\"- a\""));
+    let takes = |option: &str| {
+        let long = option.strip_prefix("--");
+        let named = |arg: &clap::Arg| long.is_some() && arg.get_long() == long && arg.get_action().takes_values();
+        command.get_arguments().any(named)
+    };
+    let given = args.windows(2).find(|two| two[1].starts_with('-') && takes(two[0]));
+    if let Some([option, ..]) = given {
+        return Some(format!("a value that begins with - goes behind a =: {option}=\"- a\""));
     }
-    (at.is_some() || tip)
+    // No option has a blank in its name.
+    let is_text = |arg: &&str| {
+        let name = arg.split('=').next().unwrap_or_default();
+        arg.starts_with('-') && name.contains(char::is_whitespace)
+    };
+    (args.iter().any(is_text) || tip)
         .then(|| "a text that begins with - goes behind --: `zookeepr agent send <terminal> -- \"- a\"`".to_owned())
 }
 

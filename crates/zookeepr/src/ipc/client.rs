@@ -127,12 +127,16 @@ impl Mgmt {
         }
     }
 
-    /// The core's process.
-    fn pid(&mut self) -> Option<u32> {
+    fn status(&mut self) -> Option<Value> {
         match self.call(CORE_STATUS, json!({})) {
-            Ok(Reply::Ok(status)) => status["pid"].as_u64()?.try_into().ok(),
+            Ok(Reply::Ok(status)) => Some(status),
             _ => None,
         }
+    }
+
+    /// The core's process.
+    fn pid(&mut self) -> Option<u32> {
+        self.status()?["pid"].as_u64()?.try_into().ok()
     }
 
     /// Blocks until the daemon closes the connection (it does so as the last step of its drain).
@@ -363,6 +367,13 @@ pub fn run(layout: &Layout, cmd: CoreCmd) -> i32 {
         && let Err(err) = start_own_build(layout)
     {
         return transport(format!("cannot start the new core: {err}"));
+    }
+    // A command of another build may have started its own.
+    let serving = Mgmt::connect(&env, &layout.socket).ok().filter(|_| restarts);
+    let build = serving.and_then(|mut mgmt| mgmt.status()?["build"].as_str().map(str::to_owned));
+    if let Some(build) = build.filter(|build| build != launch::own_build()) {
+        let why = format!("the core was restarted, but by a command of another build: {build} runs now");
+        return print_err(&ErrorBody::new(ErrorCode::Conflict, why).with_hint("run it again"), 1);
     }
     print_ok(&result)
 }
