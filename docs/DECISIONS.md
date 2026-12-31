@@ -2305,6 +2305,8 @@ new-tab menu and the palette; small and simple; no harness and no resume command
   program reports how to resume itself (OSC 7577). `Restart` below a program that failed opens a shell too, as for any command.
 - **A wrong entry is left out alone** and named in the banner with its line; of two with one name the first counts. What a
   command says is not repeated there or in the log, since it may hold a token.
+- **A page of the settings** **[user, 2026-12-31]**, with the same parts as that of the environment variables, so that nobody has to write TOML for a menu entry. The rest is by the agent: the list has the order of the
+  file and so of the menu; it is changed in the file, as dragging would need a move of whole entries with their comments. `Undo` brings a removed one back with its shortcut, but at the end.
 
 ## A Windows terminal that grows (agent, 2026-12-24)
 

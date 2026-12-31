@@ -195,6 +195,18 @@ fn the_page_says_what_the_spec_says() {
     ] {
         assert_eq!(copy(key), Value::from(text), "{key}");
     }
+    let programs = &sheet::PROGRAMS;
+    for (key, text) in [
+        ("programs_title", programs.title),
+        ("programs_about", sheet::PROGRAMS_ABOUT),
+        ("programs_find", programs.find),
+        ("programs_new", programs.new),
+        ("programs_none", programs.none),
+        ("programs_note", programs.note),
+    ] {
+        assert_eq!(copy(key), Value::from(text), "{key}");
+    }
+    assert_eq!(copy("programs_fields"), Value::from(programs.fields.to_vec()));
     assert_eq!(copy("variables_for"), Value::from(variables::FOR.to_vec()));
     assert_eq!(copy("variables_fields"), Value::from(sheet::FIELDS.to_vec()));
     assert_eq!(copy("variables_places"), Value::from(variables::PLACE_NAMES.to_vec()));
@@ -263,7 +275,7 @@ fn every_row_is_in_a_category_and_found_by_its_title() {
             ("logs.open", "logs.open", "settings.control:logs.open"),
         ]
     );
-    assert_eq!(page.sections[6].rows[0].id, "skills.open", "first of Agents");
+    assert_eq!(page.sections[7].rows[0].id, "skills.open", "first of Agents");
 }
 
 /// AC-CONFIG-16: a search goes by title, explanation, category, action and keys, in any case, as one run.
@@ -549,6 +561,7 @@ fn a_broken_file_leaves_nothing_to_change() {
         ("Terminal", &[]),
         // Which place is shown changes nothing in the file.
         ("Environment variables", &["settings.control:variables"]),
+        ("Programs", &[]),
         ("Agents", &["settings.control:skills.open"]),
         ("Log", &["settings.control:errors.open", "settings.control:logs.open"]),
         ("Keyboard shortcuts", &[]),

@@ -295,3 +295,48 @@ fn a_paste_is_one_write_and_can_be_taken_back() {
     let names: Vec<&str> = write.changes.iter().map(|(name, _)| name.as_str()).collect();
     assert_eq!(names, ["PORT", "q"]);
 }
+
+#[test]
+fn a_program_is_a_name_and_a_command_that_reads() {
+    // AC-CONFIG-28
+    let mut programs = data("", &[("lazygit", "lazygit", None), ("Dev server", "npm run dev", None)]);
+    programs.kind = Kind::Programs;
+    let mut sheet = Sheet::new(programs, Drafts::new());
+    assert_eq!((sheet.count().as_str(), sheet.label(1)), ("2 programs", "Dev server"));
+    sheet.typed(Field::Name, " Dev server ");
+    sheet.take(false);
+    let wrong = |sheet: &Sheet| {
+        sheet
+            .fields()
+            .and_then(|f| f.wrong)
+            .map(|(field, why)| (field, why.to_owned()))
+    };
+    assert_eq!(
+        wrong(&sheet),
+        Some((Field::Name, "Dev server is here already.".to_owned()))
+    );
+    sheet.typed(Field::Name, "git token");
+    sheet.typed(Field::Value, "lazygit 'x");
+    assert_eq!(sheet.take(false), None);
+    let open = "The command has a quote that is not closed.";
+    assert_eq!(wrong(&sheet), Some((Field::Value, open.to_owned())));
+    assert!(!sheet.fields().expect("fields").hidden, "its name is no variable's");
+    sheet.typed(Field::Value, "lazygit 'x y'");
+    let write = sheet.take(false).expect("a write");
+    let to = Program::typed("git token", "lazygit 'x y'").expect("right");
+    let change = ProgramEdit::Change {
+        name: "lazygit".to_owned(),
+        to,
+    };
+    assert_eq!(write.programs(), Ok(vec![change]));
+    sheet.add();
+    sheet.typed(Field::Name, "x");
+    sheet.take(true);
+    assert_eq!(wrong(&sheet), None, "its command comes next");
+    sheet.take(false);
+    assert_eq!(
+        wrong(&sheet),
+        Some((Field::Value, "The program needs a command.".to_owned()))
+    );
+    assert_eq!(sheet.paste(Some("A=1")), None);
+}
