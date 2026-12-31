@@ -25,7 +25,9 @@ use gpui::{
 
 use crate::icons::Icon;
 use crate::ui::files::ahead_behind;
+use crate::ui::icons::icon;
 use crate::ui::motion::{OverlaySlide, Slides};
+use crate::ui::pick_list;
 use crate::ui::press;
 use crate::ui::scrollbar::scrollbar;
 use crate::ui::theme::Hairlines as _;
@@ -404,6 +406,9 @@ fn row(item: &PaletteItem, ranked: &Ranked, selected: bool, cx: &mut Context<Pal
         };
         el = el.child(end(format!("palette.row.end:{key}"), text));
     }
+    if item.checked == Some(true) {
+        el = el.child(icon(Icon::Check, pick_list::ICON, theme::MUTED));
+    }
     if selected {
         el = el.bg(theme::FILL_SELECTED);
     }
@@ -422,6 +427,7 @@ fn row(item: &PaletteItem, ranked: &Ranked, selected: bool, cx: &mut Context<Pal
             d.aria_keyshortcuts(SharedString::from(chord.to_string()))
         })
         .aria_selected(selected)
+        .when_some(item.checked, |d, checked| d.aria_toggled(checked.into()))
         .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
             // Its next step has other rows there.
             if press::means(&clicked, event.click_count(), cx) {

@@ -1,5 +1,6 @@
 use zookeepr_proto::files::LineEnding;
 
+use super::super::tree::name;
 use super::*;
 
 /// `src/a.rs M +2 -1` in `group`.
@@ -33,15 +34,21 @@ fn shown(list: &ChangeList) -> Vec<String> {
     let line = |row: &Row| {
         let text = match &row.kind {
             Kind::Group { count } => format!("[{} {count}]", group_title(row.key.group())),
-            Kind::Folder { open } => {
+            Kind::Folder { open, outer, .. } => {
                 let Key::Folder(_, dir) = &row.key else {
                     panic!("{row:?}")
                 };
-                format!("{} {dir}", if *open { "v" } else { ">" })
+                format!("{} {}", if *open { "v" } else { ">" }, nested::own(dir, *outer))
             }
-            Kind::File { at } => {
+            Kind::File { at, tail } => {
                 let file = &list.files()[*at];
-                format!("{} {}", letter(file.kind), name(&file.path))
+                let folder = nested::tail(&file.path, *tail);
+                let folder = if *tail > 0 {
+                    format!("  {folder}")
+                } else {
+                    String::new()
+                };
+                format!("{} {}{folder}", letter(file.kind), name(&file.path))
             }
             Kind::Endings { count, open } => format!("{} {}", if *open { "v" } else { ">" }, endings_row(*count)),
         };
@@ -64,11 +71,12 @@ fn files_stand_under_their_folder_in_their_group() {
     ];
     let list_of = |files: &[Change]| list(files.to_vec());
     let plain = [
-        "v src/api",
-        "  D c.ts",
-        "v src/cart",
-        "  M a.ts",
-        "  M b.ts",
+        "v src",
+        "  v api",
+        "    D c.ts",
+        "  v cart",
+        "    M a.ts",
+        "    M b.ts",
         "M README.md",
     ];
     assert_eq!(shown(&list_of(&unstaged)), plain);
@@ -83,8 +91,8 @@ fn files_stand_under_their_folder_in_their_group() {
             "v src/cart",
             "  A a.ts",
             "[Not staged 4]",
-            "v src/api",
-            "  D c.ts"
+            "v src",
+            "  v api",
         ]
     );
     assert_eq!((both.count(), both.lines()), (4, LineCount { added: 9, removed: 5 }));
@@ -117,7 +125,7 @@ fn many_files_with_other_line_endings_are_one_row() {
     });
     assert_eq!(
         shown(&many)[2..],
-        ["v 3 files differ only in line endings", "  M c", "  M b", "  M d"]
+        ["v 3 files differ only in line endings", "  M c  a", "  M b  z", "  M d"]
     );
     assert_eq!(many.parts().len(), 4);
     many.toggle(&row);
@@ -207,4 +215,132 @@ fn keys_walk_the_list() {
         (Outcome::Moved, Some(1))
     );
     assert_eq!(list.key(ListKey::Down), Outcome::None);
+}
+
+/// Files at every depth, the outermost folder with one of its own.
+fn deep() -> Vec<Change> {
+    [
+        "app/src/ui/a.rs",
+        "app/src/ui/files/b.rs",
+        "app/src/vm/b.rs",
+        "app/x",
+        "docs/d.md",
+    ]
+    .map(|path| change(Unstaged, path, Modified, 1, 0))
+    .to_vec()
+}
+
+fn folder(dir: &str) -> Key {
+    Key::Folder(Unstaged, dir.into())
+}
+
+/// Both views have the files in one order; the list has their folders behind them.
+#[test]
+fn the_same_files_as_a_tree_and_as_a_list() {
+    let mut list = list(deep());
+    let tree = [
+        "v app",
+        "  v src",
+        "    v ui",
+        "      v files",
+        "        M b.rs",
+        "      M a.rs",
+        "    v vm",
+        "      M b.rs",
+        "  M x",
+        "v docs",
+        "  M d.md",
+    ];
+    assert_eq!(shown(&list), tree);
+    let parts = list.parts();
+    list.set_cursor(&folder("app/src/ui"));
+    list.set_as_list(true);
+    let rows = [
+        "M b.rs  …/ui/files",
+        "M a.rs  …/src/ui",
+        "M b.rs  …/src/vm",
+        "M x  app",
+        "M d.md  docs",
+    ];
+    assert_eq!(shown(&list), rows);
+    assert_eq!(
+        (list.parts(), list.cursor_index()),
+        (parts, Some(0)),
+        "on the first file of the folder"
+    );
+    // Back, the folder that hides the file has the cursor.
+    list.set_as_list(false);
+    list.toggle(&folder("app/src"));
+    list.set_as_list(true);
+    list.set_cursor(&Key::File(id(&change(Unstaged, "app/src/vm/b.rs", Modified, 1, 0))));
+    list.set_as_list(false);
+    assert_eq!(shown(&list), ["v app", "  > src", "  M x", "v docs", "  M d.md"]);
+    assert_eq!(list.cursor(), Some(&folder("app/src")));
+}
+
+/// A folder folds with all below it and stands for that; going to a file unfolds all above it.
+#[test]
+fn a_folder_at_any_depth_holds_all_below_it() {
+    let mut list = list(deep());
+    assert_eq!(list.paths(&folder("app/src")).len(), 3);
+    assert_eq!(
+        list.paths(&folder("app/src/ui")),
+        ["app/src/ui/files/b.rs", "app/src/ui/a.rs"]
+    );
+    list.toggle(&folder("app/src/ui"));
+    list.toggle(&folder("app"));
+    assert_eq!(shown(&list), ["> app", "v docs", "  M d.md"]);
+    list.toggle(&folder("app"));
+    assert_eq!(shown(&list)[2], "    > ui", "folded as it was left");
+    list.toggle(&folder("app"));
+    let of = id(&change(Unstaged, "app/src/ui/a.rs", Modified, 1, 0));
+    list.reveal(&of);
+    assert!(list.rows().iter().any(|row| row.key == Key::File(of.clone())));
+
+    // Left goes to the folder around it, folds that, and on; Right into it.
+    list.set_cursor(&Key::File(of));
+    for (key, on, outcome) in [
+        (ListKey::Left, "app/src/ui", Outcome::Moved),
+        (ListKey::Left, "app/src/ui", Outcome::Folded),
+        (ListKey::Left, "app/src", Outcome::Moved),
+        (ListKey::Right, "app/src/ui", Outcome::Moved),
+        (ListKey::Right, "app/src/ui", Outcome::Folded),
+        (ListKey::Right, "app/src/ui/files", Outcome::Moved),
+    ] {
+        assert_eq!((list.key(key), list.cursor()), (outcome, Some(&folder(on))));
+    }
+}
+
+/// What shares a row changes with the files; a folded folder stays so, and one press opens the row.
+#[test]
+fn a_folded_folder_stays_folded_when_its_row_changes() {
+    let file = |path: &str| change(Unstaged, path, Modified, 1, 0);
+    let set = |list: &mut ChangeList, paths: &[&str]| {
+        list.set(Changes {
+            files: paths.iter().map(|path| file(path)).collect(),
+            more: false,
+        });
+    };
+    let mut list = list(vec![file("a/b/1"), file("a/2")]);
+    list.toggle(&folder("a"));
+    set(&mut list, &["a/b/1"]);
+    assert_eq!(shown(&list), ["> a/b"]);
+    list.toggle(&folder("a/b"));
+    assert_eq!(shown(&list), ["v a/b", "  M 1"]);
+    list.toggle(&folder("a/b"));
+    set(&mut list, &["a/b/1", "a/2"]);
+    assert_eq!(shown(&list), ["v a", "  > b", "  M 2"]);
+}
+
+/// 5,000 files in 800 folders: a folder of them folds with the 20 below it.
+#[test]
+fn a_large_tree_has_every_folder_once() {
+    let path = |at: usize| format!("crates/part-{}/src/dir-{}/file-{at}.rs", at % 40, at % 800);
+    let files: Vec<Change> = (0..5_000)
+        .map(|at| change(Unstaged, &path(at), Modified, 1, 1))
+        .collect();
+    let mut list = list(files);
+    assert_eq!(list.rows().len(), 1 + 40 + 800 + 5_000);
+    list.toggle(&folder("crates/part-0/src"));
+    assert_eq!(list.rows().len(), 1 + 40 + 780 + 4_875);
 }

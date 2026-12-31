@@ -156,6 +156,11 @@ Demo.menus = (M) => {
       ];
     },
     project: (name) => [["edit", "Edit…", () => edit("project", name)], ["variables", "Environment variables…", () => M.variables(`project:${name}`)], ["new", "New worktree…", () => A.newWorktree(name), true, "Ctrl+Shift+N"]],
+    // The changed files, under their folders or one below the other.
+    changes: () => [
+      ["list", "Show as list", () => (S.asList = true), "", "", S.asList],
+      ["tree", "Show as tree", () => (S.asList = false), "", "", !S.asList],
+    ],
     file: (path) => {
       const wt = here();
       const f = wt.files.find((x) => x.path === path);
@@ -169,7 +174,7 @@ Demo.menus = (M) => {
       ];
     },
   };
-  M.rows = (of, id) => ROWS[of](id).filter(Boolean).map(([key, label, does, own, keys]) => ({ id: key, label: own ? label : word(label), does, keys }));
+  M.rows = (of, id) => ROWS[of](id).filter(Boolean).map(([key, label, does, own, keys, on]) => ({ id: key, label: own ? label : word(label), does, keys, on }));
 
   // ---------- the palette's steps ----------
   M.choices = ({ step, text, tab, project }) => {

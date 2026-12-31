@@ -1,21 +1,23 @@
 //! The bar of the page: what is shown, and the buttons for it.
 
 use gpui::{
-    AnyElement, App, Context, FocusHandle, InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    AnyElement, App, Context, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, container_query, div, px,
 };
+
+use zookeepr_proto::model::LineCount;
 
 use super::super::hub::HubEvent;
 use super::super::list::FilesList;
 use super::super::look;
-use super::super::rows::{Tool, counts, name, plain, tool};
+use super::super::rows::{Tool, counts, counts_width, name, plain, tool, with_menu};
 use super::{FilesPage, LOOK, LOOK_KEY, NEXT, PREV, SEND, SPACING, SPLIT, TITLE_WEIGHT};
 use crate::icons::Icon;
 use crate::ui::button::{Kind, MORE, button};
 use crate::ui::fonts::ui_font;
 use crate::ui::menu;
 use crate::ui::root::UiZoom;
-use crate::ui::tabs::{keep_focus, tooltip};
+use crate::ui::tabs::{keep_focus, text_width, tooltip};
 use crate::ui::test_ids::{ui_focus_id, ui_id};
 use crate::ui::theme::{self, Hairlines as _};
 use crate::vm::a11y::{self, activates};
@@ -52,6 +54,62 @@ fn pages_told(files: &Files) -> Option<String> {
         100 => number,
         zoom => format!("{zoom}%   {number}"),
     })
+}
+
+/// What the bar over the changes says beside its buttons, in the `room` they leave: the number of files goes first, then the
+/// lines, then what blue means; at last the title is cut.
+fn told_there(
+    title: String,
+    files: Option<String>,
+    lines: LineCount,
+    moved: bool,
+    zoom: ZoomStep,
+    room: f32,
+    window: &Window,
+) -> impl IntoElement + use<> {
+    let text = zoom.scaled(look::ROW_TEXT);
+    let wide = |text: f32| if text > 0.0 { look::CODE_PADDING + text } else { 0.0 };
+    let mut left = room - text_width(window, &title, text);
+    let legend = look::ICON_SMALL + look::LEAD_GAP + text_width(window, MOVED, text);
+    // What stays longest takes its place first.
+    let mut fits = |of: f32| {
+        left -= wide(of);
+        left >= 0.0
+    };
+    let moved = moved && fits(legend);
+    let lines = fits(counts_width(lines, zoom, window)).then_some(lines);
+    let files = files.filter(|files| fits(text_width(window, files, text)));
+    let muted = |text: SharedString| name(text).font(ui_font(400)).text_color(theme::MUTED);
+    let moved = moved.then(|| {
+        let swatch = div().size(px(look::ICON_SMALL)).flex_none().bg(look::MOVED).hairlines(
+            theme::Sides::ALL,
+            look::MOVED_NUMBER,
+            window,
+        );
+        let legend = div()
+            .id("page.moved")
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(look::LEAD_GAP))
+            .child(swatch)
+            .child(muted(MOVED.into()))
+            .tooltip(|_, cx| tooltip(TIP_MOVED, cx));
+        ui_id(legend, "page.moved")
+    });
+    div()
+        .size_full()
+        .flex()
+        .items_center()
+        .gap(px(look::CODE_PADDING))
+        .child(ui_id(div().min_w_0().truncate().child(title), "page.title"))
+        .children(files.map(|files| ui_id(muted(files.into()).flex_none(), "page.count")))
+        .children(
+            lines
+                .and_then(|lines| counts(lines, zoom))
+                .map(|lines| ui_id(lines, "page.lines")),
+        )
+        .children(moved)
 }
 
 impl FilesPage {
@@ -173,30 +231,15 @@ impl FilesPage {
                     off: false,
                 };
                 // Said only while one is in sight.
-                let moved = files.view().is_some_and(CodeView::moved_in_sight).then(|| {
-                    let swatch = div().size(px(look::ICON_SMALL)).flex_none().bg(look::MOVED).hairlines(
-                        theme::Sides::ALL,
-                        look::MOVED_NUMBER,
-                        window,
-                    );
-                    let legend = div()
-                        .id("page.moved")
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .gap(px(look::LEAD_GAP))
-                        .child(swatch)
-                        .child(muted(MOVED.into()))
-                        .tooltip(|_, cx| tooltip(TIP_MOVED, cx));
-                    ui_id(legend, "page.moved")
+                let moved = files.view().is_some_and(CodeView::moved_in_sight);
+                let lines = if more { LineCount::default() } else { files.list.lines() };
+                let told = (count > 0).then_some(told);
+                let told = container_query({
+                    let title = FilesList::scope(hub);
+                    move |room, window, _| told_there(title, told, lines, moved, zoom, room.width.into(), window)
                 });
-                let title = FilesList::scope(hub);
                 let bar = bar
-                    .child(ui_id(div().min_w_0().truncate().child(title), "page.title"))
-                    .children((count > 0).then(|| muted(told.into()).flex_none()))
-                    .children(counts(files.list.lines(), zoom).filter(|_| !more))
-                    .children(moved)
-                    .child(div().flex_1())
+                    .child(div().flex_1().min_w_0().h_full().child(told))
                     .children(send)
                     .child(step(
                         "page.prev",
@@ -214,7 +257,7 @@ impl FilesPage {
                         Icon::ChevronDown,
                         &self.tools[1],
                     ))
-                    .children((!spaced).then(|| muted(SPACING_HIDDEN.into()).flex_none()))
+                    .children((!spaced).then(|| muted(SPACING_HIDDEN.into())))
                     .child(tool(spacing, &self.tools[2], window, run(SPACING)))
                     .child(tool(split, &self.tools[3], window, run(SPLIT)))
                     .child(with_menu(
@@ -267,19 +310,4 @@ impl FilesPage {
             }));
         Some(ui_focus_id(button, "page.send", focused).into_any_element())
     }
-}
-
-/// The button `id`, which opens a menu under itself.
-fn with_menu(id: &'static str, button: AnyElement, cx: &App) -> gpui::Div {
-    div()
-        .relative()
-        .flex_none()
-        .rounded(px(theme::RADIUS_MAX))
-        .bg(if menu::held(id, cx) {
-            theme::FILL_HOVER
-        } else {
-            theme::BG
-        })
-        .child(button)
-        .children(menu::stand(id, cx))
 }

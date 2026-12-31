@@ -10,6 +10,7 @@ pub mod compare;
 pub mod doc;
 pub mod find;
 pub mod goes;
+pub mod nested;
 pub mod pace;
 pub mod pages;
 pub mod recent;

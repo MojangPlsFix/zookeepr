@@ -15,6 +15,7 @@ use gpui::{
     container_query, div, prelude::FluentBuilder as _, px,
 };
 
+use crate::icons::Icon;
 use crate::ui::files::ahead_behind;
 use crate::ui::fonts::mono_font;
 use crate::ui::icons::icon;
@@ -281,7 +282,15 @@ impl MenuView {
             Lead::Blank => Some(div().flex_none().size(px(ICON)).into_any_element()),
             Lead::None | Lead::Status(_) | Lead::Found { .. } => None,
         };
-        let row = pick_list::row(&id, Role::MenuItem, marked)
+        let role = match item.checked {
+            Some(_) => Role::MenuItemRadio,
+            None => Role::MenuItem,
+        };
+        let check = (item.checked == Some(true)).then(|| {
+            let check = icon(Icon::Check, ICON, theme::MUTED).into_any_element();
+            ui_id(div().flex_none().child(check), format!("menu.row.check:{}", item.id))
+        });
+        let row = pick_list::row(&id, role, marked)
             .h(px(row_height(item)))
             .when(!item.muted.is_empty(), |d| d.text_color(theme::MUTED))
             .aria_label(SharedString::from(item.title.to_string()))
@@ -290,6 +299,8 @@ impl MenuView {
             .children(lead)
             .child(div().flex_1().min_w_0().flex().flex_col().child(name).children(second))
             .children(end)
+            .children(check)
+            .when_some(item.checked, |d, checked| d.aria_toggled(checked.into()))
             .on_hover(cx.listener(move |this, over: &bool, _, cx| {
                 if *over {
                     this.mark(at, cx);
@@ -320,7 +331,8 @@ impl MenuView {
             let chord = item.chord.map(|chord| chord.to_string());
             let end = chord.as_deref().or(item.end.as_deref());
             let end = end.map_or(0.0, |end| END_GAP + text_width(window, end, SMALL_TEXT));
-            lead + text_width(window, &item.title, TEXT).max(second) + end
+            let check = if item.checked.is_some() { END_GAP + ICON } else { 0.0 };
+            check + lead + text_width(window, &item.title, TEXT).max(second) + end
         };
         let widest = self.items.iter().map(width).fold(0.0, f32::max);
         let width = widest.ceil() + 2.0 * (PADDING_X + theme::HAIRLINE);

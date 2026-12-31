@@ -80,3 +80,15 @@ fn the_tab_of_a_file_is_kept_with_its_place() {
     assert!(back.record_tab("native", "w1", None));
     assert_eq!(back, FilesState::default());
 }
+
+/// The list instead of the tree is there after the next start; the tree, and a file from before there was a choice, says
+/// nothing of it.
+#[test]
+fn the_way_the_changes_stand_is_kept() {
+    let mut files = FilesState::default();
+    let json = |files: &FilesState| serde_json::to_value(files).expect("JSON");
+    assert!(!json(&files).as_object().expect("an object").contains_key("as_list"));
+    files.as_list = true;
+    let back: FilesState = serde_json::from_value(json(&files)).expect("the state");
+    assert!(back.as_list);
+}

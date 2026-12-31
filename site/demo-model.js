@@ -8,7 +8,7 @@ Demo.model = () => {
   const S = {
     open: true, env: "wsl", front: {}, wt: {}, tabs: {}, closed: [], folded: {}, panel: true,
     side: null, folders: {}, pop: null, menu: null, writing: null, toast: null, touched: false, goto: null, show: null, asking: null,
-    pins: [], projects: {}, edit: null, vars: null, notice: null, pill: null, find: null, seek: "", last: [], shut: {}, places: [], place: -1,
+    asList: false, pins: [], projects: {}, edit: null, vars: null, notice: null, pill: null, find: null, seek: "", last: [], shut: {}, places: [], place: -1,
     log: [], // what the visitor did, for the guide (demo-guide.js)
   };
   const diffOf = ([path, staged, text]) => ({ path, staged: !!staged, rows: W.lines(text).map((l) => ({ id: ++serial, sign: l[0].trim(), text: l.slice(1) })) });

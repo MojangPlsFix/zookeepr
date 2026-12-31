@@ -1,8 +1,8 @@
-//! What changed in a worktree as a list: the files under a row for their folder, in the groups Staged and Not staged, and
-//! those that differ in their line endings alone in one row. The changes view shows them in the same order.
+//! What changed in a worktree: the files as a tree under their folders or as a list, in the groups Staged and Not staged, and
+//! those that differ in their line endings alone in one row. Both ways and the changes view have them in the same order.
 
 use std::cmp::Ordering;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use zookeepr_proto::files::{
     Against, Change, ChangeGroup, ChangeId, ChangeKind, Changes, EndingChange, LineEnding, Only,
@@ -10,7 +10,8 @@ use zookeepr_proto::files::{
 use zookeepr_proto::model::LineCount;
 
 use super::ask::Comparison;
-use super::tree::{Outcome, name, parent};
+use super::nested::{self, What};
+use super::tree::Outcome;
 use crate::vm::keymap::ListKey;
 
 /// From this many on, the files of a group that differ in their line endings alone share one row.
@@ -162,10 +163,15 @@ pub enum Kind {
     },
     Folder {
         open: bool,
+        /// The row stands for the folders whose paths are from so many bytes of its own on ([`nested::chain`]).
+        outer: usize,
+        /// In the whole tree, what is in it ends before this row.
+        end: usize,
     },
-    /// Index into [`ChangeList::files`].
+    /// Index into [`ChangeList::files`]. Where its folder is no row above it, so many of its folders stand behind its name.
     File {
         at: usize,
+        tail: usize,
     },
     Endings {
         count: usize,
@@ -176,7 +182,7 @@ pub enum Kind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
     pub key: Key,
-    /// 1 for a file under a folder row.
+    /// How many rows it is under.
     pub level: usize,
     pub kind: Kind,
 }
@@ -196,9 +202,15 @@ pub struct ChangeList {
     files: Vec<Change>,
     more: bool,
     endings: Endings,
+    /// All that can be a row, with nothing folded.
+    whole: Vec<Row>,
+    /// How many different files there are.
+    count: usize,
     rows: Vec<Row>,
-    /// Folders that are folded.
-    folded: BTreeSet<(ChangeGroup, String)>,
+    /// One row for each file, none for its folders.
+    as_list: bool,
+    /// Folders that are folded, of each group.
+    folded: [BTreeSet<String>; 3],
     /// Groups whose files with other line endings are shown one by one.
     unfolded: BTreeSet<ChangeGroup>,
     cursor: Option<Key>,
@@ -228,11 +240,33 @@ impl Endings {
         only_endings(file) && self.shared(file.group).is_some()
     }
 
-    /// Folders by name, a folder's files by name; then the files of the root, then those under the row of the line endings.
+    /// As in the tree; those under the row of the line endings behind it.
     fn order(self, a: &Change, b: &Change) -> Ordering {
-        let of = |file: &Change| (file.group, self.holds(file), parent(&file.path).is_empty());
-        let by_name = || (parent(&a.path), name(&a.path)).cmp(&(parent(&b.path), name(&b.path)));
-        of(a).cmp(&of(b)).then_with(by_name)
+        let of = |file: &Change| (file.group, self.holds(file));
+        of(a).cmp(&of(b)).then_with(|| nested::order(&a.path, &b.path))
+    }
+}
+
+impl Key {
+    /// The path of a file or a folder.
+    pub fn path(&self) -> Option<&str> {
+        match self {
+            Key::File(id) => Some(&id.path),
+            Key::Folder(_, dir) => Some(dir),
+            Key::Group(_) | Key::Endings(_) => None,
+        }
+    }
+}
+
+/// Whether the file `path` is in the folder `dir`, or in one in it.
+fn is_in(path: &str, dir: &str) -> bool {
+    path.strip_prefix(dir).is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// Unfolds `path` and the folders around it.
+fn unfold(folded: &mut BTreeSet<String>, path: &str) {
+    if !folded.is_empty() {
+        nested::chain(path, 0).for_each(|dir| _ = folded.remove(dir));
     }
 }
 
@@ -244,11 +278,44 @@ impl ChangeList {
         self.endings = Endings::of(&self.files);
         self.files.sort_by(|a, b| self.endings.order(a, b));
         self.more = changes.more;
+        self.count = self.files.iter().map(|file| &file.path).collect::<HashSet<_>>().len();
+        self.whole = self.whole();
         self.rebuild();
         if self.cursor.is_some() && self.cursor_index().is_none() {
             let last = self.rows.len().checked_sub(1);
             self.cursor = at.zip(last).map(|(at, last)| self.rows[at.min(last)].key.clone());
         }
+    }
+
+    /// One row for each file, or the tree; the cursor goes to the file it was above, or to the folder that hides its own.
+    pub fn set_as_list(&mut self, as_list: bool) {
+        if self.as_list == as_list {
+            return;
+        }
+        self.as_list = as_list;
+        self.rebuild();
+        if self.cursor_index().is_none()
+            && let Some(cursor) = &self.cursor
+        {
+            self.cursor = match cursor {
+                Key::Folder(..) => {
+                    let mut files = self.files.iter();
+                    files
+                        .find(|file| self.stands_for(cursor, file))
+                        .map(|file| Key::File(id(file)))
+                }
+                Key::File(file) => {
+                    let mut rows = self.rows.iter().map(|row| &row.key);
+                    let around = |key: &&Key| matches!(key, Key::Folder(group, dir) if *group == file.group && is_in(&file.path, dir));
+                    rows.rfind(around).cloned()
+                }
+                Key::Group(_) | Key::Endings(_) => None,
+            };
+        }
+    }
+
+    pub fn is_list(&self) -> bool {
+        self.as_list
     }
 
     pub fn files(&self) -> &[Change] {
@@ -271,7 +338,7 @@ impl ChangeList {
 
     /// How many files changed; one that is in both groups counts once.
     pub fn count(&self) -> usize {
-        self.files.iter().map(|file| &file.path).collect::<BTreeSet<_>>().len()
+        self.count
     }
 
     pub fn lines(&self) -> LineCount {
@@ -350,9 +417,13 @@ impl ChangeList {
     pub fn toggle(&mut self, key: &Key) {
         match key {
             Key::Folder(group, dir) => {
-                let folder = (*group, dir.clone());
-                if !self.folded.remove(&folder) {
-                    self.folded.insert(folder);
+                let open = |row: &Row| row.key == *key && matches!(row.kind, Kind::Folder { open: true, .. });
+                let folded = &mut self.folded[*group as usize];
+                if self.rows.iter().any(open) {
+                    folded.insert(dir.clone());
+                } else {
+                    // With the folders in its row, which may have been folded when they had rows of their own.
+                    unfold(folded, dir);
                 }
             }
             Key::Endings(group) => {
@@ -371,23 +442,25 @@ impl ChangeList {
         if self.endings.holds(file) {
             self.unfolded.insert(id.group);
         }
-        self.folded.remove(&(id.group, parent(&id.path).to_owned()));
+        unfold(&mut self.folded[id.group as usize], &id.path);
         self.cursor = Some(Key::File(id.clone()));
         self.rebuild();
     }
 
+    /// Whether `file` is one of those that `key` stands for, at whatever depth.
+    fn stands_for(&self, key: &Key, file: &Change) -> bool {
+        file.group == key.group()
+            && match key {
+                Key::Group(_) => true,
+                Key::Folder(_, dir) => is_in(&file.path, dir) && !self.endings.holds(file),
+                Key::File(id) => file.path == id.path,
+                Key::Endings(_) => self.endings.holds(file),
+            }
+    }
+
     /// The paths `key` stands for as `changes.stage` takes them: a renamed file's old one too.
     pub fn paths(&self, key: &Key) -> Vec<String> {
-        let stands = |file: &&Change| {
-            file.group == key.group()
-                && match key {
-                    Key::Group(_) => true,
-                    Key::Folder(_, dir) => parent(&file.path) == dir && !self.endings.holds(file),
-                    Key::File(id) => file.path == id.path,
-                    Key::Endings(_) => self.endings.holds(file),
-                }
-        };
-        let files = self.files.iter().filter(stands);
+        let files = self.files.iter().filter(|file| self.stands_for(key, file));
         files
             .flat_map(|file| std::iter::once(file.path.clone()).chain(file.old_path.clone()))
             .collect()
@@ -426,14 +499,18 @@ impl ChangeList {
                 match (row.kind, key) {
                     (Kind::File { .. }, ListKey::Activate) => Outcome::Open(self.path_of(&row.key)),
                     (Kind::Folder { .. } | Kind::Endings { .. }, ListKey::Activate)
-                    | (Kind::Folder { open: false } | Kind::Endings { open: false, .. }, ListKey::Right)
-                    | (Kind::Folder { open: true } | Kind::Endings { open: true, .. }, ListKey::Left) => {
+                    | (Kind::Folder { open: false, .. } | Kind::Endings { open: false, .. }, ListKey::Right)
+                    | (Kind::Folder { open: true, .. } | Kind::Endings { open: true, .. }, ListKey::Left) => {
                         self.toggle(&row.key);
                         Outcome::Folded
                     }
-                    (Kind::File { .. }, ListKey::Left) if row.level > 0 => {
-                        let folder = self.rows[..at].iter().rposition(|row| row.level == 0);
-                        to(self, folder)
+                    (Kind::Folder { .. } | Kind::Endings { .. }, ListKey::Right) => {
+                        let inside = self.rows.get(at + 1).is_some_and(|next| next.level > row.level);
+                        to(self, inside.then_some(at + 1))
+                    }
+                    (_, ListKey::Left) if row.level > 0 => {
+                        let above = self.rows[..at].iter().rposition(|above| above.level < row.level);
+                        to(self, above)
                     }
                     _ => Outcome::None,
                 }
@@ -449,58 +526,92 @@ impl ChangeList {
         }
     }
 
-    fn rebuild(&mut self) {
+    /// Every row there can be, the folders open.
+    fn whole(&self) -> Vec<Row> {
         let mut rows = Vec::with_capacity(self.files.len());
         // Without anything staged there is one group, which needs no heading.
         let headed = self.files.iter().any(|file| file.group == ChangeGroup::Staged);
-        let mut group = None;
-        let mut folder: Option<(ChangeGroup, &str)> = None;
-        let mut endings = None;
-        for (at, file) in self.files.iter().enumerate() {
-            if headed && group != Some(file.group) {
-                group = Some(file.group);
+        let paths: Vec<&str> = self.files.iter().map(|file| file.path.as_str()).collect();
+        let tails = nested::tails(&paths);
+        let row = |at: usize, level: usize, tail: usize| Row {
+            key: Key::File(id(&self.files[at])),
+            level,
+            kind: Kind::File { at, tail },
+        };
+        let mut from = 0;
+        for files in self.files.chunk_by(|a, b| a.group == b.group) {
+            let group = files[0].group;
+            if headed {
                 rows.push(Row {
-                    key: Key::Group(file.group),
+                    key: Key::Group(group),
                     level: 0,
-                    kind: Kind::Group {
-                        count: self.files.iter().filter(|other| other.group == file.group).count(),
+                    kind: Kind::Group { count: files.len() },
+                });
+            }
+            let nested = files.partition_point(|file| !self.endings.holds(file));
+            let first = rows.len();
+            for node in nested::nest(&paths[from..from + nested]) {
+                rows.push(match node.what {
+                    What::Folder { dir, outer, end } => Row {
+                        key: Key::Folder(group, dir),
+                        level: node.level,
+                        kind: Kind::Folder {
+                            open: true,
+                            outer,
+                            end: first + end,
+                        },
+                    },
+                    What::File(at) => row(from + at, node.level, tails[from + at]),
+                });
+            }
+            if nested < files.len() {
+                rows.push(Row {
+                    key: Key::Endings(group),
+                    level: 0,
+                    kind: Kind::Endings {
+                        count: files.len() - nested,
+                        open: true,
                     },
                 });
+                rows.extend((from + nested..from + files.len()).map(|at| row(at, 1, tails[at])));
             }
-            let key = Key::File(id(file));
-            let kind = Kind::File { at };
-            if let Some(count) = self.endings.shared(file.group).filter(|_| self.endings.holds(file)) {
-                let open = self.unfolded.contains(&file.group);
-                if endings != Some(file.group) {
-                    endings = Some(file.group);
-                    rows.push(Row {
-                        key: Key::Endings(file.group),
-                        level: 0,
-                        kind: Kind::Endings { count, open },
-                    });
+            from += files.len();
+        }
+        rows
+    }
+
+    /// The rows that are not folded away, as he wants them.
+    fn rebuild(&mut self) {
+        let mut rows = Vec::with_capacity(self.whole.len());
+        let mut at = 0;
+        // Under the row of the line endings a file's folder is no row above it.
+        let mut apart = false;
+        while let Some(row) = self.whole.get(at) {
+            at += 1;
+            let mut row = row.clone();
+            match (&mut row.kind, &row.key) {
+                (Kind::Group { .. }, _) => apart = false,
+                (Kind::Folder { .. }, _) if self.as_list => continue,
+                (Kind::Folder { open, outer, end }, Key::Folder(group, dir)) => {
+                    let folded = &self.folded[*group as usize];
+                    *open = folded.is_empty() || !nested::chain(dir, *outer).any(|dir| folded.contains(dir));
+                    if !*open {
+                        at = *end;
+                    }
                 }
-                if open {
-                    rows.push(Row { key, level: 1, kind });
+                (Kind::Endings { open, count }, key) => {
+                    apart = true;
+                    *open = self.unfolded.contains(&key.group());
+                    if !*open {
+                        at += *count;
+                    }
                 }
-                continue;
+                (Kind::File { .. }, _) if apart => {}
+                (Kind::File { .. }, _) if self.as_list => row.level = 0,
+                (Kind::File { tail, .. }, _) => *tail = 0,
+                (Kind::Folder { .. }, _) => {}
             }
-            let dir = parent(&file.path);
-            let open = !self.folded.contains(&(file.group, dir.to_owned()));
-            if !dir.is_empty() && folder != Some((file.group, dir)) {
-                folder = Some((file.group, dir));
-                rows.push(Row {
-                    key: Key::Folder(file.group, dir.to_owned()),
-                    level: 0,
-                    kind: Kind::Folder { open },
-                });
-            }
-            if dir.is_empty() || open {
-                rows.push(Row {
-                    key,
-                    level: usize::from(!dir.is_empty()),
-                    kind,
-                });
-            }
+            rows.push(row);
         }
         self.rows = rows;
         if self

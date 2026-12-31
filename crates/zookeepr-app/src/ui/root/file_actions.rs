@@ -26,6 +26,8 @@ const FIND: &str = "files.find";
 pub(super) const EDIT_COPY: &str = "edit.copy";
 const SHOW_CHANGES: &str = "changes.show";
 const BASE: &str = crate::ui::files::changes_rows::CHOOSE_BASE;
+const AS_LIST: &str = "changes.as_list";
+const AS_TREE: &str = "changes.as_tree";
 const FOLD: &str = "change.fold";
 const STAGE: &str = "changes.stage";
 const UNSTAGE: &str = "changes.unstage";
@@ -63,6 +65,8 @@ pub(super) fn is_file(id: &str) -> bool {
         FIND,
         SHOW_CHANGES,
         BASE,
+        AS_LIST,
+        AS_TREE,
         page::NEXT,
         page::PREV,
         page::SPLIT,
@@ -124,9 +128,18 @@ impl RootView {
             Side::Files => files.tree.cursor_row().map(|row| row.path.clone()),
             Side::Changes => match files.list.cursor()? {
                 changes::Key::File(id) => Some(id.path.clone()),
-                _ => None,
+                changes::Key::Folder(_, dir) => Some(dir.clone()),
+                changes::Key::Group(_) | changes::Key::Endings(_) => None,
             },
         }
+    }
+
+    /// The folder of the changes that is meant where [`Self::file_target`] is `path`: its row has the cursor.
+    fn folder_target<'a>(&self, path: &str, cx: &'a gpui::App) -> Option<&'a changes::Key> {
+        let of_rows = self.files.menu.is_some() || !self.files.shown;
+        let key = self.files.hub.read(cx).files().list.cursor()?;
+        let folder = matches!(key, changes::Key::Folder(_, dir) if dir == path);
+        (of_rows && folder && self.files_side(cx) == Side::Changes).then_some(key)
     }
 
     /// The change that is folded: that of the open menu, else the one he reads, else the one the cursor of the
@@ -150,9 +163,12 @@ impl RootView {
         cursor().filter(of_menu).or_else(|| read().filter(of_menu)).or_else(any)
     }
 
-    /// Whether `path` stands in `group` of what is not committed, and not in conflict.
+    /// Whether `path` stands in `group` of what is not committed, and not in conflict; of a folder, whether such a file does.
     fn in_group(&self, path: &str, group: ChangeGroup, cx: &gpui::App) -> bool {
         let files = self.files.hub.read(cx).files();
+        if let Some(folder) = self.folder_target(path, cx) {
+            return folder.group() == group && files.list.stageable(folder);
+        }
         files
             .list
             .files()
@@ -168,7 +184,7 @@ impl RootView {
             // Without room it says so.
             TOGGLE => here,
             FIND => here && self.files.room.is_some(),
-            SHOW_CHANGES | BASE | page::NEXT | page::PREV | page::SPACING => here && git,
+            SHOW_CHANGES | BASE | AS_LIST | AS_TREE | page::NEXT | page::PREV | page::SPACING => here && git,
             page::SPLIT => here && git && self.files.shown,
             page::LOOK => self.files.shown && hub.files().turns(),
             STAGE_PART | UNSTAGE_PART => {
@@ -188,7 +204,7 @@ impl RootView {
                     .rows()
                     .iter()
                     .any(|row| row.path == path && row.is_dir());
-                !shown && !folder
+                !shown && !folder && self.folder_target(&path, cx).is_none()
             }),
             OPEN_EDITOR | REVEAL => {
                 let env = self.selected_env();
@@ -233,6 +249,16 @@ impl RootView {
                 self.changed(cx);
                 self.files.page.update(cx, |page, cx| page.set_split(split, cx));
             }
+            AS_LIST | AS_TREE => {
+                let as_list = id == AS_LIST;
+                self.ui.files.as_list = as_list;
+                self.changed(cx);
+                self.files.hub.update(cx, |hub, cx| {
+                    hub.set_as_list(as_list);
+                    cx.notify();
+                });
+                self.files.list.update(cx, |list, cx| list.show_cursor(cx));
+            }
             page::LOOK => {
                 self.ui.files.code = self.files.hub.update(cx, Hub::turn_look);
                 self.changed(cx);
@@ -269,7 +295,10 @@ impl RootView {
         match id {
             SHOW => self.open_file(path, None, true, window, cx),
             STAGE | UNSTAGE => {
-                let paths = vec![path.to_owned()];
+                let paths = match self.folder_target(path, cx) {
+                    Some(folder) => self.files.hub.read(cx).files().list.paths(folder),
+                    None => vec![path.to_owned()],
+                };
                 self.files.hub.update(cx, |hub, cx| hub.stage(paths, id == STAGE, cx));
             }
             COPY_PATH => self.copy_text(whole, cx),
@@ -375,6 +404,13 @@ impl RootView {
         }
     }
 
+    /// How the changed files stand in the sidebar.
+    pub(super) fn open_list_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let items = self.menu_items(&[AS_LIST, AS_TREE], cx);
+        let marked = items.iter().position(|item| item.checked == Some(true)).unwrap_or(0);
+        self.open_menu("Changes", items, marked, window, cx);
+    }
+
     /// What can be done with the file `path`.
     pub(super) fn file_menu_items(&mut self, path: &str, cx: &mut Context<Self>) -> Vec<PaletteItem> {
         self.files.menu = Some(path.to_owned());
@@ -397,6 +433,13 @@ impl RootView {
             super::comment_actions::DONE => self.comment_is_done(cx),
             _ => false,
         });
+        for item in items.iter_mut() {
+            item.checked = match item.id.as_ref() {
+                AS_LIST => Some(self.ui.files.as_list),
+                AS_TREE => Some(!self.ui.files.as_list),
+                _ => None,
+            };
+        }
         if let [(_, agent)] = self.takers(cx).0.as_slice()
             && let Some(item) = items.iter_mut().find(|item| item.id == GIVE)
         {

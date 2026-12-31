@@ -61,6 +61,8 @@ change.prev - the user's view
 change.fold - the user's view
 changes.base = changes open
 changes.split - the user's view
+changes.as_list - the user's view
+changes.as_tree - the user's view
 changes.spacing - the user's view; `changes list --ignore-spacing` leaves them out
 file.show = files open
 file.code - the user's view; an agent reads the file itself, and `files open --line` shows him its code
