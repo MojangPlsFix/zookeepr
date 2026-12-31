@@ -1,6 +1,6 @@
 //! Pinned tabs in the strip (AC-TABS-43) and the tab of a file among the others (AC-FILES-06), against a real core.
 
-use zookeepr_app::vm::tabs::PAGE;
+use zookeepr_app::vm::tabs::{PAGE, Tab, TabStatus};
 
 use crate::conn::{App, Home};
 use crate::harness::{Backend, Scenario};
@@ -161,12 +161,14 @@ fn clicking_on_closes_tab_after_tab() {
     for name in ["one", "two", "three", "four", "five", "six"] {
         app.new_tab_and_run(&format!("echo {name}"), name);
     }
-    // One width for all.
+    // One width for all: one name, and the sign of the command that ended, which the core tells a moment later. One that came
+    // between two clicks would move the cross.
     for id in strip(&mut app) {
         home.cli(&["terminal", "rename", &id, "same"], &[]);
     }
-    app.wait("the names", |a| {
-        a.read(|r, cx| r.strip_tabs(cx)).iter().all(|tab| tab.title == "same")
+    app.wait("the names and the signs", |a| {
+        let same = |tab: &Tab| tab.title == "same" && tab.status == Some(TabStatus::Done);
+        a.read(|r, cx| r.strip_tabs(cx)).iter().all(same)
     });
     let ids = strip(&mut app);
     // Its cross comes with the pointer.
