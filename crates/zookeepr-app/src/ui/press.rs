@@ -56,6 +56,17 @@ pub fn end(cx: &mut App) {
     presses.waiting.drain(..).for_each(Waker::wake);
 }
 
+/// The platform puts text into the field with the keyboard. From an input method no key comes with it.
+#[derive(Default)]
+pub struct Composed;
+
+impl Global for Composed {}
+
+/// Tells who observes [`Composed`] so.
+pub fn composed(cx: &mut App) {
+    cx.set_global(Composed);
+}
+
 /// Resolves while no press is held: at once, or at its end. For a task about to change the window by itself.
 pub async fn released(cx: &AsyncApp) {
     poll_fn(|task| {

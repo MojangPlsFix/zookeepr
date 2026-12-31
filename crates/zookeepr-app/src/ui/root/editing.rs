@@ -13,6 +13,7 @@ use gpui::{AppContext as _, Context, Entity, Focusable as _, KeyDownEvent, PathP
 
 use zookeepr_proto::model::EnvId;
 
+use super::front::ByItself as _;
 use super::{RootEvent, RootView, paste, status::tab_harness};
 use crate::ui::{
     actions,
@@ -250,7 +251,7 @@ impl RootView {
         })
         .detach();
         view.update(cx, |modal, cx| modal.prefill(window, cx));
-        window.focus(&view.focus_handle(cx), cx);
+        self.focus_opened(&view.focus_handle(cx), window, cx);
         self.replace_leaving(cx);
         self.editing.modal = Some(view);
         cx.notify();
@@ -339,7 +340,7 @@ impl RootView {
                 }
             };
             // The root or the modal may be gone by now; then nothing changes.
-            let _ = this.update_in(cx, |root, window, cx| {
+            let _ = this.by_itself_in(cx, |root, window, cx| {
                 if let Some(modal) = root.editing.modal.clone().filter(|modal| asked == *modal) {
                     modal.update(cx, |m, cx| m.chosen(&path, window, cx));
                     if let Some(env) = root.session.as_ref().map(|s| s.selected) {

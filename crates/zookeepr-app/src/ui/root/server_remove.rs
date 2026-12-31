@@ -3,6 +3,7 @@
 use gpui::{AppContext as _, Context, Window};
 
 use super::RootView;
+use super::front::ByItself as _;
 use super::servers::id_of;
 use crate::conn::Launch;
 use crate::ssh_remove::Removal;
@@ -92,7 +93,7 @@ impl RootView {
             cx.spawn(async move |this, cx| {
                 let result = run.await;
                 crate::ui::press::released(cx).await;
-                let _ = this.update(cx, |this, cx| this.uninstalled(&server, result, cx));
+                let _ = this.by_itself(cx, |this, cx| this.uninstalled(&server, result, cx));
             })
             .detach();
         };
@@ -151,7 +152,7 @@ impl RootView {
             cx.defer(move |cx| {
                 // Closed meanwhile, the file's change is followed without the window.
                 let _ = cx.update_window(handle, |_, window, cx| {
-                    root.update(cx, |root, cx| {
+                    root.by_itself(cx, |root, cx| {
                         root.drop_server(&key, Some(window), cx);
                         // Showing another environment clears the notice, and this one is about no environment any more.
                         if root.notice.is_none() {

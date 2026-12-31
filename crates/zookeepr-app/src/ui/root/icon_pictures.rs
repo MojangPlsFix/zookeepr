@@ -8,6 +8,7 @@ use serde_json::Value;
 use zookeepr_proto::model::{Icon, Style};
 
 use super::RootView;
+use super::front::ByItself as _;
 use crate::ui::guard::aside;
 use crate::ui::picture;
 use crate::vm::far_picture::{self, Came, Loads};
@@ -94,7 +95,7 @@ impl RootView {
                     let Some((name, made)) = made.await.flatten() else {
                         return;
                     };
-                    let _ = root.update(cx, |root, cx| {
+                    let _ = root.by_itself(cx, |root, cx| {
                         // It may be shown nowhere by now.
                         if root.icon_pictures.values().any(|loads| loads.wants(&name)) {
                             picture::hold_far(name, made, cx);

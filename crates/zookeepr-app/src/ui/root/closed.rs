@@ -6,6 +6,7 @@ use zookeepr_proto::ids::TerminalId;
 
 use super::RootView;
 use super::focus::Focus;
+use super::front::Wants;
 use crate::vm::closed_tabs;
 use crate::vm::notice::{Notice, NoticeKind};
 use crate::vm::palette::{Mode, Palette};
@@ -26,7 +27,7 @@ impl RootView {
         };
         let key = s.pending.open_reopen((env, worktree), request, s.active.clone());
         self.select_tab(Some(key), window, cx);
-        self.note_asked(window, cx);
+        self.note_asked(Wants::Front, window, cx);
         self.refresh_tabs(window, cx);
     }
 
@@ -39,12 +40,11 @@ impl RootView {
         let here = self.projects.read(cx).tree().selected();
         let is_here = here.map(|w| w.path.as_str()) == path.as_deref();
         if is_here {
-            self.tab_came(tab, window, cx);
-        } else if !self.has_his(window, cx) {
-            if let Ok(id) = tab.parse() {
-                self.show_focus(Focus::tab(env, id), window, cx);
-            }
-        } else {
+            self.show_tab(Some(tab), window, cx);
+        } else if let Ok(id) = tab.parse()
+            && !self.show_focus(Focus::tab(env, id), window, cx)
+        {
+            self.keys_behind(env, &tab, cx);
             // It is in no strip here: the tab he came from shows again.
             if let Some(s) = self.session.as_mut() {
                 s.active = None;
@@ -57,7 +57,7 @@ impl RootView {
 
     /// `tab.closed`: the list is asked for; it opens on the answer.
     pub(super) fn list_closed(&mut self, window: &Window, cx: &mut Context<Self>) {
-        self.note_asked(window, cx);
+        self.note_asked(Wants::Front, window, cx);
         if let Some(s) = self.session.as_mut() {
             let env = s.selected;
             let sent = s.envs[env].closed_tabs();
@@ -72,7 +72,7 @@ impl RootView {
             cx.notify();
             return;
         }
-        if self.has_his(window, cx) {
+        if !self.may_come(window, cx) {
             // He is at something else since.
             self.notice = Some(Notice::new(NoticeKind::Info, closed_tabs::NOT_SHOWN.to_owned()));
             cx.notify();

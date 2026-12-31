@@ -97,24 +97,27 @@ fn harness(rec: &TerminalRec) -> Option<&str> {
     }
 }
 
+/// What the tab of `rec` is called while nothing of its program is known: its own name, its agent's, else that of `folder`.
+pub(crate) fn title_of(rec: &TerminalRec, folder: &str) -> String {
+    let named = harness(rec).map(name_of);
+    let title = rec.title_user.as_deref().or(named);
+    title.unwrap_or_else(|| last_part(folder)).to_owned()
+}
+
+/// The name of the folder `path`.
+pub(crate) fn last_part(path: &str) -> &str {
+    let mut parts = path.rsplit(['/', '\\']);
+    parts.find(|part| !part.is_empty()).unwrap_or(path)
+}
+
 /// `note` as `terminal.closed` tells it; `None` when it cannot be opened.
 fn row(note: &ClosedRec, is_dir: &dyn Fn(&str) -> bool) -> Option<ClosedTab> {
     let cwd = folder(note, is_dir)?.to_owned();
     let rec = &note.terminal;
     let harness = harness(rec);
-    let named = harness.map(name_of);
-    let title = rec.title_user.as_deref().or(named).map_or_else(
-        || {
-            cwd.rsplit(['/', '\\'])
-                .find(|part| !part.is_empty())
-                .unwrap_or(&cwd)
-                .to_owned()
-        },
-        str::to_owned,
-    );
     Some(ClosedTab {
         id: rec.id.clone(),
-        title,
+        title: title_of(rec, &cwd),
         worktree: rec.worktree.0.clone(),
         harness: harness.map(str::to_owned),
         cwd,

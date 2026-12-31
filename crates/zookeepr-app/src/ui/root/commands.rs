@@ -1,6 +1,7 @@
 //! The root's action ids (D29): running a palette or keymap action, whether one applies now, and the tree row
 //! actions.
 
+use crate::ui::root::front::Wants;
 use gpui::{Context, Window};
 use zookeepr_proto::usage::USAGE_REFRESH;
 
@@ -135,8 +136,10 @@ impl RootView {
             PANEL_SEARCH => self.focus_filter(window, cx),
             BACK => self.go(Way::Back, window, cx),
             FORWARD => self.go(Way::Forward, window, cx),
-            WORKTREE_NEXT => self.projects.update(cx, |p, cx| p.step(true, cx)),
-            WORKTREE_PREV => self.projects.update(cx, |p, cx| p.step(false, cx)),
+            WORKTREE_NEXT | WORKTREE_PREV => {
+                self.chose();
+                self.projects.update(cx, |p, cx| p.step(id == WORKTREE_NEXT, cx));
+            }
             PROJECT_MOVE_UP => self.move_row(true, false, cx),
             PROJECT_MOVE_DOWN => self.move_row(true, true, cx),
             WORKTREE_MOVE_UP => self.move_row(false, false, cx),
@@ -273,8 +276,12 @@ impl RootView {
         if let Some(Command::Start(env)) = &command {
             self.lists.jump.confirm(env);
         }
+        let starts = matches!(command, Some(Command::Start(_)));
         let file = self.files.take_menu();
         self.close_palette(window, cx);
+        if starts {
+            self.note_asked(Wants::Front, window, cx);
+        }
         if let Some(request) = moved {
             if let Err(why) = self.send_request(request, cx) {
                 self.notice = Some(Notice::new(NoticeKind::Error, why));

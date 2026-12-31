@@ -38,9 +38,12 @@ Rules (each violation prints `test-policy: <rule>: <message>`):
                    demo-words.js, the variables of the style sheets and the names of the signs are compared with the spec
   whose-path       no source of the core looks at a path of a repository by itself, only through `files::here`, which asks no
                    other computer for a link's sake; whose paths the other files look at is in ci/whose_path.py
+  front-door       in the root of the window (ui/root) the keyboard moves only through ui/root/keyboard.rs, and a task, a timer or
+                   a deferred turn reaches the root only by `by_itself`, so that what it brings asks whether something is
+                   his (`RootView::has_his`). What he did himself a moment ago says so
   Exceptions sit on the line or the line above, with a reason: `// root-safe: <reason>`, `// sleep: <reason>`,
   `// harness-name: <reason>`, `// not-a-skip: <reason>`, `// defaulted: <reason>`, `// one-look: <reason>`,
-  `// whose-path: <reason>`.
+  `// whose-path: <reason>`, `// his-hand: <reason>`.
 The testkit boundary rule (`just boundary-check`), `just no-test-hooks` and the `just e2e-coverage`/`just ui-coverage`
 lints (ci/e2e-coverage.py, ci/ui-coverage.py) run next to this script in the job; the quarantine checks join in M2.B1.
 """
@@ -526,6 +529,35 @@ def check_one_look(root: Path) -> list[str]:
     return problems
 
 
+# What may move the front of the window, and where that stands (DECISIONS "What he does meanwhile stays").
+DOOR = "crates/zookeepr-app/src/ui/root"
+DOOR_RULES = [
+    (re.compile(r"\bwindow\s*\.focus\(|\bmirrors\s*\.focus\("), ("keyboard.rs", "mirrors.rs"),
+     "moves the keyboard: use `focus_shown`, `refocus` or `focus_opened`"),
+    (re.compile(r"\bfront\s*\.(?:by_itself|since\w*)\b"), ("front.rs",), "goes around the door: ask `may_come` or `may_ask`"),
+    (re.compile(r"\b(?:this|root)\s*\.update(?:_in)?\(\s*cx,"), ("front.rs",),
+     "reaches the root as if he did it: use `by_itself` or `by_itself_in`"),
+    (re.compile(r"\.as_his\("), (), "says that he did it"),
+]
+
+
+def check_front_door(root: Path) -> list[str]:
+    door = root / DOOR
+    problems = []
+    for path in sorted(door.rglob("*.rs")):
+        rel = path.relative_to(door).as_posix()
+        _, bare, tests = test_code(root, path)
+        source = path.read_text(encoding="utf-8")
+        lines = source.splitlines()
+        for pattern, may, why in DOOR_RULES:
+            for m in pattern.finditer(bare):
+                line = source.count("\n", 0, m.start())
+                if rel in may or any(a <= m.start() < b for a, b in tests) or exempt(lines, line, "his-hand"):
+                    continue
+                problems.append(f"front-door: {DOOR}/{rel}:{line + 1}: {why}, or give the reason after `// his-hand:`")
+    return problems
+
+
 # The website's window follows the app (AGENTS.md "the website and its demo follow the app"). What can be compared without
 # drawing it: its words, colours, lengths and signs, each by the name it has in the spec. Not where things stand.
 SITE = "site"
@@ -888,6 +920,18 @@ def selftest() -> int:
         if not check_one_look(root):
             failures.append("one-look passed without its word list")
 
+        door = root / DOOR
+        door.mkdir(parents=True, exist_ok=True)
+        (door / "keyboard.rs").write_text("fn f() { window.focus(&h, cx); }\n")
+        (door / "tabs.rs").write_text(
+            "fn f() {\n    window.focus(&h, cx);\n    s.mirrors\n        .focus(id, window, cx);\n"
+            "    self.front.by_itself = false;\n    this.update_in(cx, |this, _, _| ());\n    this.by_itself(cx, |_, _| ());\n"
+            "    // his-hand: he pressed it\n    root.update(cx, |_, _| ());\n    self.as_his(|_| ());\n"
+            "    view.update(cx, |_, _| ());\n}\n#[cfg(test)]\nmod tests {\n    fn g() { window.focus(&h, cx); }\n}\n")
+        got = [int(re.search(r"tabs\.rs:(\d+):", p).group(1)) for p in check_front_door(root)]
+        if sorted(got) != [2, 3, 5, 6, 10]:
+            failures.append(f"front-door found lines {got}")
+
         (root / SITE).mkdir()
         (root / LOOK_SPEC).write_text(
             '[words]\navoid = [["\\\\bblocked\\\\b", "say that it waits for you"]]\n[signs]\ndrawn = ["check"]\n'
@@ -948,6 +992,7 @@ def main() -> int:
     problems += whose_path.check(ROOT, test_sources(ROOT), globals())
     problems += check_one_look(ROOT)
     problems += check_site_demo(ROOT)
+    problems += check_front_door(ROOT)
     for p in problems:
         print(f"test-policy: {p}", file=sys.stderr)
     if problems:

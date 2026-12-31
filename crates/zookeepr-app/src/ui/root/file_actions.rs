@@ -3,6 +3,7 @@
 use gpui::{Context, Window};
 use zookeepr_proto::files::{Against, ChangeGroup, ChangeId, ChangeKind};
 
+use super::front::ByItself as _;
 use super::status::{tab_harness, tab_status};
 use super::{RootView, Session};
 use crate::ui::file_manager::{self, OpenFile};
@@ -300,7 +301,7 @@ impl RootView {
         let looked = file_manager::find(cx, setting);
         cx.spawn(async move |this, cx| {
             let found = looked.await;
-            this.update(cx, |this, cx| {
+            this.by_itself(cx, |this, cx| {
                 let file = OpenFile {
                     env: &env,
                     folder: &folder,

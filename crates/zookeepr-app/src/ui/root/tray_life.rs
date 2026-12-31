@@ -4,12 +4,14 @@
 //! `focus_requested` ask the app to show the window again ([`RootEvent::ShowWindow`]). A new window binds the same
 //! root: no reconnect, no new `events.subscribe`, the previous selection.
 
+use crate::ui::press::Composed;
 use gpui::{AppContext as _, Context, Task, Window};
 
 use zookeepr_proto::msg::FocusOutcome;
 
 use super::batch::{Batch, Changes};
 use super::focus::Focus;
+use super::front::ByItself as _;
 use super::{
     Chrome, Inbox, Incoming, Mirrors, ProjectsEvent, RailAction, RootEvent, RootView, TabsEvent, ViewInput, view_for,
 };
@@ -38,13 +40,15 @@ pub(super) fn pump(inbox: Inbox, cx: &mut Context<RootView>) -> Task<()> {
             if let Some(handle) = window {
                 let _ = cx.update_window(handle, |_, window, cx| {
                     if let Some(batch) = batch.take() {
-                        let _ = this.update(cx, |root, cx| root.on_batch(batch, window, cx));
+                        let _ = this.by_itself(cx, |root, cx| root.on_batch(batch, window, cx));
                     }
                 });
             }
             // No window, or it closed before its close handler ran.
             if let Some(batch) = batch
-                && this.update(cx, |root, cx| root.on_batch_headless(batch, cx)).is_err()
+                && this
+                    .by_itself(cx, |root, cx| root.on_batch_headless(batch, cx))
+                    .is_err()
             {
                 break;
             }
@@ -65,10 +69,11 @@ impl RootView {
     pub(super) fn bind_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.window = Some(window.window_handle());
         self.os_title = None;
-        window.focus(&self.focus, cx);
+        self.focus_opened(&self.focus, window, cx);
         let mut subs = vec![
             cx.observe_window_bounds(window, |this, window, cx| this.record_bounds(window, cx)),
             cx.on_focus_lost(window, Self::focus_shown),
+            cx.observe_global_in::<Composed>(window, |this, window, cx| this.note_composed(window, cx)),
             cx.subscribe_in(&self.projects, window, |this, _, event: &ProjectsEvent, window, cx| {
                 this.tree_event(event, window, cx)
             }),

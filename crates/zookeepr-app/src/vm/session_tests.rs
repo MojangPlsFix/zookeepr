@@ -187,6 +187,14 @@ fn a_jump_is_dropped_when_the_user_moves_on() {
         Jump::Idle,
         "a confirmation for another environment is dropped too"
     );
+    jump.wait(t.clone());
+    jump.given_up(WIN);
+    assert_eq!(jump, Jump::Waiting(t.clone()));
+    jump.given_up(UB);
+    assert_eq!(jump, Jump::Idle, "its core will not come");
+    jump.ask(t.clone());
+    jump.given_up(UB);
+    assert_eq!(jump, Jump::Asking(t.clone()), "its start is still asked");
     jump.wait(t);
     let other = target(WIN, "t_mcclaude");
     jump.ask(other.clone());

@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use gpui::{AppContext as _, Context, Entity, FocusHandle, Focusable as _, KeyDownEvent, Task, Window};
 use zookeepr_proto::ssh_ask::{FromAsk, Secret};
 
+use super::front::ByItself as _;
 use super::{Incoming, RootView};
 use crate::conn::ask::Asker;
 use crate::conn::{Item, Launch};
@@ -136,14 +137,14 @@ impl RootView {
         let pump = cx.spawn(async move |this, cx| {
             let started = start.await;
             released(cx).await;
-            let Ok(Some(told)) = this.update(cx, |root, cx| root.asker_started(&of, no, started, launch, ready, cx))
+            let Ok(Some(told)) = this.by_itself(cx, |root, cx| root.asker_started(&of, no, started, launch, ready, cx))
             else {
                 return;
             };
             loop {
                 let messages = told.next().await;
                 released(cx).await;
-                if this.update(cx, |root, cx| root.told(&of, messages, cx)).is_err() {
+                if this.by_itself(cx, |root, cx| root.told(&of, messages, cx)).is_err() {
                     return;
                 }
             }
@@ -351,7 +352,7 @@ impl RootView {
             }
         })
         .detach();
-        window.focus(&view.focus_handle(cx), cx);
+        self.focus_opened(&view.focus_handle(cx), window, cx);
         self.replace_leaving(cx);
         if let Some(connection) = self.asking.connections.get_mut(&env) {
             connection.asks.shown();

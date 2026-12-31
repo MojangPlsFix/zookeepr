@@ -14,6 +14,7 @@ use gpui::{App, AppContext as _, Context, Entity, FocusHandle, Subscription, Tas
 use zookeepr_proto::app_ask::UpdateChecked;
 use zookeepr_proto::release::{Checked, Source, Version};
 
+use super::front::ByItself as _;
 use super::{RootEvent, RootView};
 use crate::ui::rail::usage_button_height;
 use crate::ui::tray::Mailbox;
@@ -94,6 +95,7 @@ pub fn follow_updates(root: &Entity<RootView>, cx: &mut App) {
             None => Err("no installer made this installation".to_owned()),
         }),
     };
+    // his-hand: the app starts, and has no window yet.
     root.update(cx, |root, cx| {
         root.start_updates(running, replaceable, failure, jobs, cx)
     });
@@ -122,7 +124,7 @@ impl RootView {
                 let events = inbox.next().await;
                 crate::ui::press::released(cx).await;
                 for event in events {
-                    if this.update(cx, |this, cx| this.update_event(event, cx)).is_err() {
+                    if this.by_itself(cx, |this, cx| this.update_event(event, cx)).is_err() {
                         return;
                     }
                 }
@@ -300,7 +302,7 @@ impl RootView {
                 updates.next = wanted(cx).then(|| {
                     cx.spawn(async move |this, cx| {
                         cx.background_executor().timer(wait).await;
-                        let _ = this.update(cx, |this, cx| this.check_updates(false, cx));
+                        let _ = this.by_itself(cx, |this, cx| this.check_updates(false, cx));
                     })
                 });
                 if by_hand {
@@ -394,6 +396,7 @@ impl RootView {
             cx.defer(move |cx| {
                 // The window may be gone, and the card with it.
                 let _ = cx.update_window(handle, |_, window, cx| {
+                    // his-hand: he pressed it.
                     root.update(cx, |root, cx| root.card_event(event, window, cx))
                 });
             });

@@ -5,6 +5,7 @@ use gpui::{AppContext as _, Context, Window};
 use zookeepr_proto::model::EnvId;
 
 use super::RootView;
+use super::front::ByItself as _;
 use crate::conn::Launch;
 use crate::conn::env::Update;
 use crate::ui::window::AppConfig;
@@ -64,7 +65,7 @@ impl RootView {
         cx.defer(move |cx| {
             // A window closed meanwhile takes the root's session with it or leaves nothing to show.
             let _ = cx.update_window(handle, |_, window, cx| {
-                root.update(cx, |root, cx| root.reconcile_hidden(Some(window), cx))
+                root.by_itself(cx, |root, cx| root.reconcile_hidden(Some(window), cx))
             });
         });
     }
@@ -146,7 +147,7 @@ impl RootView {
         let task = cx.spawn(async move |this, cx| {
             let running = cx.background_executor().spawn(async move { query() }).await;
             crate::ui::press::released(cx).await;
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.by_itself(cx, |this, cx| {
                 let state = env_chooser::shown_state(env_chooser::runs(running.as_deref(), &name));
                 if env_chooser::connects(state, false) {
                     this.distro_runs(env, &name, cx);
@@ -200,7 +201,7 @@ impl RootView {
         cx.defer(move |cx| {
             // A window closed meanwhile has no title.
             let _ = cx.update_window(handle, |_, window, cx| {
-                root.update(cx, |root, cx| root.refresh_phase(window, cx))
+                root.by_itself(cx, |root, cx| root.refresh_phase(window, cx))
             });
         });
     }
@@ -249,7 +250,7 @@ impl RootView {
         match action {
             RailAction::SelectEnv(id) => {
                 // An open palette may still name a distro that was unregistered meanwhile.
-                if gone(&id, cx) {
+                if gone(&id, cx) || !self.may_come(window, cx) {
                     return;
                 }
                 self.leave_settings(window, cx);
@@ -310,6 +311,15 @@ impl RootView {
         self.changed(cx);
         self.feed_tree(i, cx);
         self.tell_failed_clone(i, cx);
+    }
+
+    /// Tab `tab` of environment `env` takes the keys that wait for it, behind what shows.
+    pub(super) fn keys_behind(&mut self, env: usize, tab: &str, cx: &gpui::App) {
+        let (font, zoom) = (self.font, self.ui.zoom_state().terminal);
+        if let Some(s) = self.session.as_mut().filter(|s| s.mirrors.waits(tab, cx)) {
+            let grid = s.attach_grid(font, zoom);
+            s.envs[env].show_behind(tab, grid);
+        }
     }
 
     /// The tabs of environment `env`, which does not show, that no typed key waits for any more are detached.

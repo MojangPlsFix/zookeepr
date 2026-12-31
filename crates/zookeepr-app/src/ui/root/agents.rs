@@ -2,6 +2,8 @@
 //! from every environment the rail shows, laying the sections out each frame, persisting the splitter caps, and going to
 //! a place (M3.U11).
 
+use crate::ui::root::front::Wants;
+use crate::vm::notice::{Notice, NoticeKind};
 use std::time::Duration;
 
 use gpui::{AppContext as _, Context, Entity, MouseButton, MouseMoveEvent, Subscription, Task, Window};
@@ -70,6 +72,9 @@ impl Lists {
         }
     }
 }
+
+/// The jump of a search ends where he is at something else by the time its place is there.
+const NOT_GONE_TO: &str = "What you chose is there now. It was not opened, because you are at something else.";
 
 impl RootView {
     /// The window-bound subscriptions: the lists' events, and the minute tick following window focus.
@@ -322,10 +327,14 @@ impl RootView {
         self.rail_action(crate::vm::rail::RailAction::SelectEnv(target.env.clone()), window, cx);
         match state {
             EnvState::Stopped | EnvState::Away => {
+                self.note_asked(Wants::Front, window, cx);
                 self.ask_to_start(&target.env, window, cx);
                 self.lists.jump.ask(target);
             }
-            EnvState::Starting => self.lists.jump.wait(target),
+            EnvState::Starting => {
+                self.note_asked(Wants::Front, window, cx);
+                self.lists.jump.wait(target);
+            }
             EnvState::Connected => self.show_session(&target, window, cx),
         }
     }
@@ -342,7 +351,12 @@ impl RootView {
             (t.tab.is_none() || conn.terminals_live()) && listed(t, &conn.terminals, conn.projects(), conn.worktrees())
         });
         if let Some(target) = target {
-            self.show_session(&target, window, cx);
+            if self.may_come(window, cx) {
+                self.show_session(&target, window, cx);
+            } else {
+                self.notice = Some(Notice::new(NoticeKind::Info, NOT_GONE_TO.to_owned()));
+                cx.notify();
+            }
         }
     }
 
@@ -351,7 +365,7 @@ impl RootView {
         if let Some(worktree) = &target.worktree {
             self.open_worktree(worktree, window, cx);
         } else if let Some(project) = &target.project {
-            self.open_project(project, cx);
+            self.open_project(project, window, cx);
         }
         if let Some(tab) = &target.tab {
             self.select_tab(Some(tab.clone()), window, cx);

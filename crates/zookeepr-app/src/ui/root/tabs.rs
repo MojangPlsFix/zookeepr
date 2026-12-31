@@ -4,6 +4,7 @@
 use gpui::{AppContext as _, Context, Focusable as _, Window};
 use zookeepr_proto::msg::TerminalInfo;
 
+use super::front::Wants;
 use super::programs;
 use super::status::{tab_harness, tab_sign};
 use super::{RootView, native_host};
@@ -40,13 +41,10 @@ impl RootView {
     /// Rebuilds the strip; keeps the visible tab when it is still listed, else shows its neighbour when it closed,
     /// else the worktree's remembered tab (AC-RAIL-19), else the first. The strip's first worktree (the tree filled
     /// after the tabs) shows its remembered tab even over a listed one.
+    /// Where the user went somewhere what was open closes; where the core's lists changed under him, only what is about
+    /// something that went.
     pub(super) fn refresh_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.follow_tabs(true, window, cx);
-    }
-
-    /// [`Self::refresh_tabs`] once the user `went` somewhere, or else once the core's lists changed under him: then only what is
-    /// about something that went closes.
-    pub(super) fn follow_tabs(&mut self, went: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let went = self.is_by_hand();
         let terminals = self.visible_terminals(cx);
         let worktree = self.projects.read(cx).tree().selected_id().map(str::to_owned);
         let Some(s) = self.session.as_mut() else { return };
@@ -56,7 +54,7 @@ impl RootView {
             .filter(|tab| terminals.iter().any(|t| t.id.as_str() == *tab))
             .map(str::to_owned);
         let first_worktree = s.strip_worktree.is_none() && worktree.is_some();
-        // The user went to another worktree: it shows, not the settings page over it.
+        // The user went to another worktree: it shows, not the settings page over it. They stay where the current one went away.
         let moved = s.strip_worktree.is_some() && s.strip_worktree != worktree;
         let add = worktree.is_some();
         s.strip_worktree = worktree;
@@ -100,7 +98,7 @@ impl RootView {
             .or_else(|| terminals.first().map(|t| t.id.as_str().to_owned()));
         let changed = active != s.active;
         let left = s.active.is_some() && changed;
-        if moved {
+        if moved && went {
             self.leave_settings(window, cx);
         }
         // Behind the page of a file no tab was in front.
@@ -108,11 +106,8 @@ impl RootView {
         if (about || left && !went) && self.drop_moot(about, moved, cx) {
             self.focus_shown(window, cx);
         }
-        if changed && went {
+        if changed {
             self.show_tab(active.clone(), window, cx);
-        } else if changed {
-            let focus = went || !self.has_his(window, cx);
-            self.put_tab(active.clone(), focus, window, cx);
         }
         let label = self.worktree_label(cx);
         let toggle = !self.squeezed();
@@ -179,32 +174,19 @@ impl RootView {
 
     /// The user's choice of a tab: it shows, in the place of the settings page too.
     pub(super) fn select_tab(&mut self, id: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        self.chose();
         self.leave_settings(window, cx);
         self.show_tab(id, window, cx);
     }
 
-    /// Makes `id` the visible tab because the user goes to it: moving away from a visible one closes the overlays it owned (as
-    /// Cancel).
+    /// Makes `id` the visible tab: its mirror exists before the attach goes out; the attach plan detaches the LRU's overflow.
+    /// Where the user goes to it, moving away from a visible one closes the overlays it owned (as Cancel). The keyboard goes
+    /// there too, but not out of what is his when it comes by itself.
     pub(super) fn show_tab(&mut self, id: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
-        if self
-            .session
-            .as_ref()
-            .is_some_and(|s| s.active.is_some() && s.active != id)
-        {
+        let session = self.session.as_ref();
+        if self.is_by_hand() && session.is_some_and(|s| s.active.is_some() && s.active != id) {
             self.dismiss_overlays(cx);
         }
-        self.put_tab(id, true, window, cx);
-    }
-
-    /// The visible tab `id` has its terminal, or has it again; the keyboard goes there unless he is at something else since.
-    pub(super) fn tab_came(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
-        let focus = !self.has_his(window, cx);
-        self.put_tab(Some(id), focus, window, cx);
-    }
-
-    /// Makes `id` the visible tab: its mirror exists before the attach goes out; the attach plan detaches the LRU's overflow.
-    /// `focus`: the keyboard goes there.
-    fn put_tab(&mut self, id: Option<String>, focus: bool, window: &mut Window, cx: &mut Context<Self>) {
         let keymap = self.keymap.clone();
         let zoom = self.ui.zoom_state().terminal;
         let font = self.font;
@@ -242,7 +224,7 @@ impl RootView {
             .as_deref()
             .and_then(|id| conn.terminals.iter().find(|t| t.id.as_str() == id))
             .cloned();
-        if focus && self.settings.is_none() {
+        if self.settings.is_none() {
             self.focus_shown(window, cx);
         }
         let worktree = self.projects.read(cx).tree().selected().cloned();
@@ -301,7 +283,7 @@ impl RootView {
         };
         let key = s.pending.open((env, worktree), request, s.active.clone());
         self.select_tab(Some(key), window, cx);
-        self.note_asked(window, cx);
+        self.note_asked(Wants::Front, window, cx);
         self.refresh_tabs(window, cx);
         true
     }
@@ -314,6 +296,7 @@ impl RootView {
         s.mirrors.drop_ids(&keys);
         if s.active.as_ref().is_some_and(|a| keys.contains(a)) {
             let exists = |id: &str| s.pending.contains(id) || s.env().terminals.iter().any(|t| t.id.as_str() == id);
+            // His keys went into a tab that is no more: they stay in what he writes in since.
             let previous = over.into_iter().find_map(|p| p.previous).filter(|p| exists(p));
             s.active = None;
             self.show_tab(previous, window, cx);
@@ -327,7 +310,7 @@ impl RootView {
         if id == tabs_vm::PAGE {
             return self.close_files_page(window, cx);
         }
-        self.note_asked(window, cx);
+        self.note_asked(Wants::Deed, window, cx);
         let Some(s) = self.session.as_mut() else { return };
         let Some(running) = s
             .env()
@@ -350,8 +333,11 @@ impl RootView {
 
     /// Opens `dialog` for the selected environment: its action goes to that environment's core, and it closes as
     /// Cancel when the visible session moves on (`dismiss_overlays`) or its subject leaves the lists
-    /// (`dismiss_moot_dialog`).
-    pub(super) fn open_dialog(&mut self, dialog: Dialog, window: &mut Window, cx: &mut Context<Self>) {
+    /// (`dismiss_moot_dialog`). False when it may not ask now.
+    pub(super) fn open_dialog(&mut self, dialog: Dialog, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.may_ask(window, cx) {
+            return false;
+        }
         let env = self
             .session
             .as_ref()
@@ -379,7 +365,7 @@ impl RootView {
                 Some(Action::RemoveDistro { id }) => this.remove_distro(&id, Some(window), cx),
                 Some(Action::SetUp { id, yes, from }) => this.set_up_answered(&id, yes, from, window, cx),
                 Some(action) => {
-                    this.note_asked(window, cx);
+                    this.note_asked(Wants::Deed, window, cx);
                     this.perform(action, &env, Some(window), cx);
                 }
                 None => {}
@@ -388,10 +374,11 @@ impl RootView {
         })
         .detach();
         self.note_invoker(window, cx);
-        window.focus(&view.focus_handle(cx), cx);
+        self.focus_opened(&view.focus_handle(cx), window, cx);
         self.replace_leaving(cx);
         self.dialog = Some(view);
         cx.notify();
+        true
     }
 
     /// The selected environment's lists changed: an open dialog whose subject left them (its tab closed, its
@@ -589,7 +576,7 @@ impl RootView {
             .pending
             .open_agent((env, worktree), request, s.active.clone(), replaces);
         self.select_tab(Some(key), window, cx);
-        self.note_asked(window, cx);
+        self.note_asked(Wants::Front, window, cx);
         self.refresh_tabs(window, cx);
         true
     }

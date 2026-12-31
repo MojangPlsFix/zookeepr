@@ -317,7 +317,7 @@ impl RootView {
         cx: &mut Context<Self>,
     ) {
         let (selected, path) = (self.is_at(env), worktree.path.as_str());
-        let his = window.as_deref().is_some_and(|window| self.has_his(window, cx));
+        let his = window.as_deref().is_some_and(|window| !self.may_come(window, cx));
         if selected
             && !his
             && let Some(window) = window
@@ -396,7 +396,9 @@ impl RootView {
             ))
         });
         match hidden {
-            None => self.open_worktree(worktree, window, cx),
+            None => {
+                self.open_worktree(worktree, window, cx);
+            }
             Some((true, ..)) => {}
             Some((false, name, env)) => {
                 self.notice = Some(remove::remove_failed(&name, &not_connected(&env)));

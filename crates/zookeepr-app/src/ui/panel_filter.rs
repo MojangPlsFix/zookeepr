@@ -54,6 +54,12 @@ pub struct PanelFilter {
 impl EventEmitter<FilterEvent> for PanelFilter {}
 
 impl PanelFilter {
+    /// Its field.
+    #[cfg(feature = "ui-test")]
+    pub fn input(&self) -> &Entity<TextInput> {
+        &self.input
+    }
+
     pub fn new(cx: &mut Context<Self>) -> Self {
         let input = cx.new(|cx| TextInput::new(PLACEHOLDER, TextInputStyle::field(), cx).tab_stop());
         cx.subscribe(&input, |_, input, _: &TextInputEvent, cx| {

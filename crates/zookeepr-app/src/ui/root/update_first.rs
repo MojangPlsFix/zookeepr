@@ -7,6 +7,7 @@ use std::time::Duration;
 use gpui::{Context, Window};
 use zookeepr_proto::update::SessionUpdateOp;
 
+use super::front::ByItself as _;
 use super::setup::{may_ask, serving};
 use super::{RootView, Session};
 use crate::conn::env::EnvConn;
@@ -75,7 +76,7 @@ impl RootView {
                     cx.background_executor().timer(wait).await;
                     crate::ui::press::released(cx).await;
                     // The window may be gone: another one asks when it opens.
-                    let _ = this.update_in(cx, |this, window, cx| this.open_waiting(window, cx));
+                    let _ = this.by_itself_in(cx, |this, window, cx| this.open_waiting(window, cx));
                 })
                 .detach();
             }

@@ -3,6 +3,7 @@
 //! config reload, applying each environment's updates, and refreshing the phase
 //! banner and the rail.
 
+use crate::vm::conn_state::Phase;
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -13,6 +14,7 @@ use zookeepr_proto::msg::Settings;
 
 use super::editing;
 use super::envs::setting_up;
+use super::front::ByItself as _;
 use super::layout;
 use super::mirrors::Mirrors;
 use super::tray_life;
@@ -70,7 +72,7 @@ impl RootView {
         let root = cx.weak_entity();
         let key_layout = cx.on_keyboard_layout_change(move |cx| {
             let layout = actions::platform_key_layout(cx);
-            root.update(cx, |root, cx| root.set_key_layout(layout, cx)).ok();
+            root.by_itself(cx, |root, cx| root.set_key_layout(layout, cx)).ok();
         });
         Self {
             front: super::front::Front::default(),
@@ -391,6 +393,11 @@ impl RootView {
         let Some(s) = self.session.as_mut() else { return };
         let conn = &s.envs[s.selected];
         let frozen = conn.state.frozen();
+        // It will not come: nobody waits for it any more.
+        if matches!(conn.state.phase(), Phase::Refused { .. } | Phase::Disconnected { .. }) && conn.state.given_up(now)
+        {
+            self.lists.jump.given_up(&conn.spec.id);
+        }
         self.projects.update(cx, |view, cx| view.set_frozen(frozen, cx));
         s.mirrors.set_open(s.selected, conn.state.accepts_input(), cx);
         s.fallback = conn.state.banner_changes_at(now).map(|at| {
@@ -398,7 +405,7 @@ impl RootView {
             cx.spawn_in(window, async move |this, cx| {
                 cx.background_executor().timer(wait).await;
                 released(cx).await;
-                let _ = this.update_in(cx, |this, window, cx| this.refresh_phase(window, cx));
+                let _ = this.by_itself_in(cx, |this, window, cx| this.refresh_phase(window, cx));
             })
         });
         self.tell_command(cx);

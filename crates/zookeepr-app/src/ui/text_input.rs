@@ -6,6 +6,7 @@
 //! The field has no box of its own (R5, DD4): hosts draw the hairline. The caret is a steady 1 px bar that is
 //! only painted while the field has focus (DD5, `motion.caret_blink = false`), and so is the selection.
 
+use crate::ui::press;
 use std::{ops::Range, rc::Rc};
 
 use gpui::{
@@ -458,6 +459,7 @@ impl EntityInputHandler for TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        press::composed(cx);
         let changed = self.edit.replace_text_in_range(range_utf16, new_text);
         self.after_edit(changed, window, cx);
     }
@@ -470,6 +472,7 @@ impl EntityInputHandler for TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        press::composed(cx);
         let changed = self
             .edit
             .replace_and_mark(range_utf16, new_text, new_selected_range_utf16);

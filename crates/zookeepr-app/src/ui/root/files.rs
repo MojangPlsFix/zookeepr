@@ -12,6 +12,7 @@ use zookeepr_proto::files::{Against, ChangeId};
 use zookeepr_proto::model::{GitStatus, ProjectKind};
 
 use super::focus::Focus;
+use super::front::ByItself as _;
 use super::panes::{Edge, cut};
 use super::status::tab_status;
 use super::{RootView, Session};
@@ -187,7 +188,7 @@ impl RootView {
         let looked = file_manager::find(cx, setting.clone());
         cx.spawn(async move |this, cx| {
             let found = looked.await;
-            this.update(cx, |this, cx| {
+            this.by_itself(cx, |this, cx| {
                 if this.files.editor_for.as_ref() == Some(&setting) && this.files.editor != found {
                     this.files.editor = found;
                     this.sync_settings(cx);

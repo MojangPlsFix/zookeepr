@@ -52,9 +52,10 @@ impl RootView {
         window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) {
-        match window {
-            Some(window) if self.is_at(env) && !self.has_his(window, cx) => self.open_dialog(dialog, window, cx),
-            _ => self.tell_of(env, untold(dialog.why()), cx),
+        let untold = untold(dialog.why());
+        let asks = window.is_some_and(|window| self.is_at(env) && self.open_dialog(dialog, window, cx));
+        if !asks {
+            self.tell_of(env, untold, cx);
         }
     }
 
@@ -235,11 +236,12 @@ impl RootView {
     }
 
     /// The core added project `id` to environment `env`: it is opened there, else he reads that it is.
-    pub(super) fn project_added(&mut self, env: usize, id: &str, window: Option<&Window>, cx: &mut Context<Self>) {
-        if self.is_at(env) && window.is_some_and(|window| !self.has_his(window, cx)) {
+    pub(super) fn project_added(&mut self, env: usize, id: &str, window: Option<&mut Window>, cx: &mut Context<Self>) {
+        if self.is_at(env) {
             self.feed_tree(env, cx);
-            self.open_project(id, cx);
-            return;
+            if window.is_some_and(|window| self.open_project(id, window, cx)) {
+                return;
+            }
         }
         let projects = self.session.as_ref().map_or(&[][..], |s| s.envs[env].projects());
         if let Some(view) = projects.iter().find(|p| p.project.id.as_str() == id) {
@@ -251,7 +253,7 @@ impl RootView {
 
     /// Whether a step opens again that a core refused: not over what is his, nor while he writes in a terminal or reads a page.
     pub(super) fn may_step(&self, window: &Window, cx: &gpui::App) -> bool {
-        !self.typed_since && !self.has_his(window, cx) && self.overlay_focus(cx).is_none()
+        !self.typed_since && self.may_come(window, cx)
     }
 
     /// Environment `env` refused to add `path`: the step opens again with why under its field, where the user is still at it.

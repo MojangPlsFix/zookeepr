@@ -13,6 +13,7 @@ use gpui::{AppContext as _, Context, Entity, FocusHandle, Focusable as _, Pixels
 use zookeepr_proto::usage::Provider;
 
 use super::RootView;
+use super::front::ByItself as _;
 use crate::ui::clock;
 use crate::ui::rail::usage_button_height;
 use crate::ui::usage_popover::{PopoverEvent, UsagePopover};
@@ -107,7 +108,7 @@ impl RootView {
             Some(open) => open.invoker,
             None => self.chrome_focus(window, cx),
         };
-        window.focus(&view.focus_handle(cx), cx);
+        self.focus_opened(&view.focus_handle(cx), window, cx);
         self.usage = Some(OpenUsage {
             provider,
             invoker,
@@ -182,7 +183,7 @@ impl RootView {
         open.tick = wait.map(|wait| {
             cx.spawn_in(window, async move |this, cx| {
                 cx.background_executor().timer(wait).await;
-                let _ = this.update_in(cx, |this, window, cx| this.sync_usage(window, cx));
+                let _ = this.by_itself_in(cx, |this, window, cx| this.sync_usage(window, cx));
             })
         });
     }

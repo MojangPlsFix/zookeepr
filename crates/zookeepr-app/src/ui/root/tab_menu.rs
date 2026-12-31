@@ -5,6 +5,7 @@ use gpui::{Context, Window};
 use zookeepr_proto::msg::TerminalInfo;
 
 use super::agents::AGENT_MARK_UNREAD;
+use super::front::Wants;
 use super::status::{tab_close_status, tab_harness};
 use super::{RootView, Session, TAB_CLOSE, TAB_RENAME};
 use crate::ui::files::hub::Place;
@@ -156,7 +157,7 @@ impl RootView {
 
     /// Asks the core for it; it refuses one that works, waits or has company in its shell, and the user is asked.
     pub(super) fn restart_agent(&mut self, window: &Window, cx: &mut Context<Self>) {
-        self.note_asked(window, cx);
+        self.note_asked(Wants::Deed, window, cx);
         let Some(tab) = self.restart_target().map(str::to_owned) else {
             return;
         };
@@ -201,7 +202,7 @@ impl RootView {
 
     pub(super) fn run_tab(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         if id == TAB_CLOSE_OTHERS {
-            self.note_asked(window, cx);
+            self.note_asked(Wants::Deed, window, cx);
             if let Some(beside) = self.beside(cx)
                 && let Some(s) = self.session.as_mut()
             {

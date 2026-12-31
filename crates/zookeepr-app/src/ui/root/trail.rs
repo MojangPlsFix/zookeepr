@@ -177,6 +177,7 @@ impl RootView {
                     window.prevent_default();
                     cx.stop_propagation();
                     // The root is gone with its window.
+                    // his-hand: the button of his mouse.
                     let _ = root.update(cx, |root, cx| {
                         root.acted(cx);
                         root.go(way, window, cx);

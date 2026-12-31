@@ -8,6 +8,7 @@ use gpui::{
 use zookeepr_proto::clone::ClonePlan;
 
 use super::bar::{bar, bar_action, sign};
+use super::front::Wants;
 use super::{RootView, Session};
 use crate::ui::tabs;
 use crate::ui::test_ids::ui_id;
@@ -36,7 +37,8 @@ impl RootView {
         let Some(view) = self.palette.clone() else { return };
         let mode = view.read(cx).palette().mode().clone();
         if let Some(outcome) = view.update(cx, |view, cx| view.answer_clone(question, answer, window, cx)) {
-            self.palette_outcome(&mode, outcome, window, cx);
+            // his-hand: his Enter in the step waited for this answer.
+            self.as_his(|this| this.palette_outcome(&mode, outcome, window, cx));
         }
     }
 
@@ -56,7 +58,7 @@ impl RootView {
         if sent {
             // Of an earlier try.
             self.notice = None;
-            self.note_asked(window, cx);
+            self.note_asked(Wants::Front, window, cx);
         } else {
             let message = not_connected(&conn.spec.name);
             let again = match cloning {

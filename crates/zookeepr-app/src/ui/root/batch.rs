@@ -224,6 +224,7 @@ fn redraws_itself(update: &Update) -> bool {
 
 impl RootView {
     pub(super) fn on_batch(&mut self, batch: Vec<Incoming>, window: &mut Window, cx: &mut Context<Self>) {
+        self.by_itself(cx);
         let now = (self.now_ms(cx), self.clock.unix_ms());
         let mut changes = Changes::default();
         let mut batch = Batch::new(batch);
@@ -302,7 +303,7 @@ impl RootView {
                 if change.projects {
                     self.feed_tree(env, cx);
                 }
-                self.follow_tabs(false, window, cx);
+                self.refresh_tabs(window, cx);
                 self.dismiss_moot_dialog(window, cx);
                 self.finish_jump(env, window, cx);
             }

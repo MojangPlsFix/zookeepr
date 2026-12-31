@@ -97,6 +97,7 @@ impl RootView {
     }
 
     pub(super) fn show_files_page(&mut self, focus: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let focus = focus && self.may_come(window, cx);
         if focus {
             self.leave_settings(window, cx);
             self.files.shown = true;

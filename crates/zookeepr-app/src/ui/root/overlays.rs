@@ -4,6 +4,7 @@
 use gpui::{AppContext as _, Context, Entity, Focusable as _, Window};
 use zookeepr_proto::worktree::Branches;
 
+use super::front::Wants;
 use super::{RootEvent, RootView};
 use crate::ui::menu;
 use crate::ui::motion::{Leaving, Slides};
@@ -83,8 +84,11 @@ impl RootView {
         let now = self.clock.unix_ms();
         let source = jump::branches_source(view_project, conn.worktrees(), home, branches, now);
         if let Some(Outcome::Worktree(command)) = view.update(cx, |view, cx| view.set_source(source, cx)) {
-            self.close_palette(window, cx);
-            self.worktree_command(command, window, cx);
+            // his-hand: his Enter in the step waited for this answer.
+            self.as_his(|this| {
+                this.close_palette(window, cx);
+                this.worktree_command(command, window, cx);
+            });
         }
     }
 
@@ -156,7 +160,7 @@ impl RootView {
 
     /// The new-worktree step's choice: create (UI creates focus) or open the existing checkout.
     pub(super) fn worktree_command(&mut self, command: WorktreeCommand, window: &mut Window, cx: &mut Context<Self>) {
-        self.note_asked(window, cx);
+        self.note_asked(Wants::Front, window, cx);
         match command {
             WorktreeCommand::Open { worktree } => self.open_checkout(&worktree, window, cx),
             WorktreeCommand::Create { project, branch, from } => {
@@ -174,7 +178,11 @@ impl RootView {
         }
     }
 
-    pub(super) fn open_palette(&mut self, mut palette: Palette, window: &mut Window, cx: &mut Context<Self>) {
+    /// The palette or a step of it opens; false when it may not now.
+    pub(super) fn open_palette(&mut self, mut palette: Palette, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.may_come(window, cx) {
+            return false;
+        }
         self.chooser = None;
         self.drop_menu(cx);
         self.clear_targets();
@@ -211,10 +219,11 @@ impl RootView {
         })
         .detach();
         self.note_invoker(window, cx);
-        window.focus(&view.focus_handle(cx), cx);
+        self.focus_opened(&view.focus_handle(cx), window, cx);
         self.replace_leaving(cx);
         self.palette = Some(view);
         cx.notify();
+        true
     }
 
     /// Before a palette, dialog or page opens over nothing: its invoker, the chrome focus stop that has focus (`None`
@@ -229,8 +238,9 @@ impl RootView {
 
     /// Opens a palette text step with its starting text in the field (selected when `select`).
     pub(super) fn open_text(&mut self, palette: Palette, select: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_palette(palette, window, cx);
-        if let Some(view) = &self.palette {
+        if self.open_palette(palette, window, cx)
+            && let Some(view) = &self.palette
+        {
             view.update(cx, |view, cx| view.prefill(select, window, cx));
         }
     }
@@ -369,7 +379,7 @@ impl RootView {
 
     /// The text a step submitted: `project.add {path}`, or a variable's value.
     pub(super) fn submit_step(&mut self, step: &Mode, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.note_asked(window, cx);
+        self.note_asked(Wants::Front, window, cx);
         match (step, self.session.as_mut()) {
             (Mode::Text(Step::AddProject), Some(s)) => {
                 // A WSL UNC path goes to its distro's core with the Linux path (M2.P7); an environment the app
