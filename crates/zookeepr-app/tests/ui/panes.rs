@@ -166,23 +166,21 @@ fn layout(d: &mut Driver) -> Vec<String> {
 
 /// AC-PANEL-64: both panes close and open in at most 200 ms, one frame after the other, and end where they are without motion.
 /// A terminal gets its new size with the first frame of a pane that closes and the last of one that opens.
-/// One pane a test, `action` shutting it and then opening it: each stays within its time.
+/// One pane a test, `action` shutting it and then opening it, first without motion and then with it: each stays within its time.
 fn beside(action: &str) {
-    let size = (1400.0, 800.0);
     let ways = [action, action];
-    let mut instant = open("s-files", size, false);
+    let mut d = open("s-files", (1400.0, 800.0), false);
     let ends: Vec<Vec<String>> = ways
         .iter()
         .map(|action| {
-            run(&mut instant, action);
-            let end = layout(&mut instant);
-            assert_eq!(instant.frame_requests(), 0, "{action}: at once");
+            run(&mut d, action);
+            let end = layout(&mut d);
+            assert_eq!(d.frame_requests(), 0, "{action}: at once");
             end
         })
         .collect();
-    drop(instant);
 
-    let mut d = open("s-files", size, true);
+    d.slides(true);
     let shot = d.layout();
     let widths = (shot.bounds_of("panel").w, shot.bounds_of("files").w);
     let most = Spec::get().motion_value("panel_slide_ms");

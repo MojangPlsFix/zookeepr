@@ -181,10 +181,9 @@ fn ac_config_25_the_mouse_and_what_closes_the_list() {
 
 /// AC-CONFIG-25: in a low window and at twice the scale too the list is in the window, the marked entry in view, and a
 /// long one scrolls with the wheel.
-#[test]
-fn ac_config_25_the_list_fits_every_window() {
+fn list_fits(name: &str, windows: &[((f32, f32), f32)]) {
     case(
-        "ac_config_25_the_list_fits_every_window",
+        name,
         Some("AC-CONFIG-25"),
         "s-rail-settings",
         "layout, interact",
@@ -198,12 +197,7 @@ fn ac_config_25_the_list_fits_every_window() {
                     .and_then(toml::Value::as_integer)
                     .expect("a length") as f32
             };
-            for ((w, h), scale) in [
-                ((1280.0, 800.0), 1.0),
-                ((640.0, 360.0), 1.0),
-                ((640.0, 360.0), 2.0),
-                ((420.0, 360.0), 1.0),
-            ] {
+            for &((w, h), scale) in windows {
                 let mut d = Scenario::new("s-rail-settings")
                     .size(w, h)
                     .scale(scale)
@@ -240,6 +234,22 @@ fn ac_config_25_the_list_fits_every_window() {
                 }
             }
         },
+    );
+}
+
+#[test]
+fn ac_config_25_the_list_fits_a_large_and_a_low_window() {
+    list_fits(
+        "ac_config_25_the_list_fits_a_large_and_a_low_window",
+        &[((1280.0, 800.0), 1.0), ((640.0, 360.0), 1.0)],
+    );
+}
+
+#[test]
+fn ac_config_25_the_list_fits_a_narrow_window_and_twice_the_scale() {
+    list_fits(
+        "ac_config_25_the_list_fits_a_narrow_window_and_twice_the_scale",
+        &[((640.0, 360.0), 2.0), ((420.0, 360.0), 1.0)],
     );
 }
 

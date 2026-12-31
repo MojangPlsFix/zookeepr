@@ -114,25 +114,44 @@ fn ac_config_27_a_double_click_is_for_one() {
     );
 }
 
-/// The keyboard is never on a part that is not there.
+/// The keyboard is never on a part that is not there: `key` on a row of a file that got a mistake. A case for each key, which
+/// starts with a page of its own.
+fn a_row_went(name: &str, key: &str) {
+    case(name, Some("AC-KEY-17"), "s-rail-settings", "interact, probe", || {
+        let mut d = over(V, FIVE);
+        d.click("variables.row:A");
+        edit(&mut d, &format!("{FIVE}[[["));
+        d.keys(key);
+        shortcuts_work(&mut d, key);
+    });
+}
+
 #[test]
-fn ac_key_17_the_shortcuts_work_when_a_part_goes() {
+fn ac_key_17_the_shortcuts_work_after_enter_on_a_row_that_went() {
+    a_row_went("ac_key_17_the_shortcuts_work_after_enter_on_a_row_that_went", "enter");
+}
+
+#[test]
+fn ac_key_17_the_shortcuts_work_after_space_on_a_row_that_went() {
+    a_row_went("ac_key_17_the_shortcuts_work_after_space_on_a_row_that_went", "space");
+}
+
+#[test]
+fn ac_key_17_the_shortcuts_work_after_delete_on_a_row_that_went() {
+    a_row_went("ac_key_17_the_shortcuts_work_after_delete_on_a_row_that_went", "delete");
+}
+
+/// `Add`, whose window closes over a file with a mistake, and `Undo`.
+#[test]
+fn ac_key_17_the_shortcuts_work_when_a_button_goes() {
     case(
-        "ac_key_17_the_shortcuts_work_when_a_part_goes",
+        "ac_key_17_the_shortcuts_work_when_a_button_goes",
         Some("AC-KEY-17"),
         "s-rail-settings",
         "interact, probe",
         || {
             let broken = format!("{FIVE}[[[");
-            for key in ["enter", "space", "delete"] {
-                let mut d = over(V, FIVE);
-                d.click("variables.row:A");
-                edit(&mut d, &broken);
-                d.keys(key);
-                shortcuts_work(&mut d, key);
-            }
             let mut d = over(V, FIVE);
-            // `Add`, whose window closes over a file with a mistake, and `Undo`.
             d.click("variables.add");
             edit(&mut d, &broken);
             d.keys("escape");
