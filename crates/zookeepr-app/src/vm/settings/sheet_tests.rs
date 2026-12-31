@@ -322,6 +322,13 @@ fn one_of_a_wider_place_becomes_one_of_this_place() {
     assert_eq!(file.text, before);
     assert!(file.save(&mut edit));
     assert_eq!(file.text, format!("{before}EDITOR = \"nvim\"\n"));
+    // Without a field for the value the keyboard is on the button.
+    let mut file = File::new();
+    file.edit("nvim", "a\\tb");
+    let mut edit = file.window(Some("EDITOR"));
+    assert!(!file.save(&mut edit));
+    assert_eq!((edit.primary(), edit.focus()), ("Add", Stop::Primary));
+    assert!(file.save(&mut edit) && file.text.ends_with("EDITOR = \"a\\tb\"\n"));
 }
 
 #[test]

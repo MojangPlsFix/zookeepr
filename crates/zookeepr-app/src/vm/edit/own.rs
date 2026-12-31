@@ -200,11 +200,17 @@ impl Edit {
         Outcome::Stay
     }
 
+    /// Where the keyboard goes for the second text: one that is only read has no field.
+    fn second_stop(&self) -> Stop {
+        let fixed = self.second.as_ref().is_some_and(|second| second.fixed);
+        if fixed { Stop::Primary } else { Stop::Second }
+    }
+
     fn second_wrong(&mut self, why: String) -> Outcome {
         if let Some(second) = &mut self.second {
             second.error = Some(why);
         }
-        self.focus = Stop::Second;
+        self.focus = self.second_stop();
         Outcome::Stay
     }
 
@@ -227,7 +233,7 @@ impl Edit {
                     second.fixed = what.is_some();
                     second.note = what.map_or_else(|| KEPT.to_owned(), |what| ODD.replace("{what}", what));
                 }
-                self.focus = Stop::Second;
+                self.focus = self.second_stop();
                 Outcome::Stay
             }
             Kind::Variable { of: Some(_), .. } if !renamed && !typed => Outcome::Close,

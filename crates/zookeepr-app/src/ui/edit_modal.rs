@@ -12,7 +12,7 @@
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement as _,
     IntoElement, MouseButton, ParentElement as _, Render, Role, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 
 use crate::icons::Icon;
@@ -395,10 +395,12 @@ impl EditModal {
                 div().flex_1().min_w_0().child(self.name.clone())
             })
             .hairlines(theme::Sides::BOTTOM, line, window)
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, window, cx| this.field_clicked(Stop::Name, window, cx)),
-            );
+            .when(!self.edit.is_far(), |d| {
+                d.on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, window, cx| this.field_clicked(Stop::Name, window, cx)),
+                )
+            });
         ui_focus_id(field, "modal.name", focused)
     }
 

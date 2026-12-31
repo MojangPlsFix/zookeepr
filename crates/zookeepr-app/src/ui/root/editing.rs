@@ -366,7 +366,10 @@ impl RootView {
         if let Some(key) = modal_key(chord)
             && modal.read(cx).takes(key)
         {
-            modal.update(cx, |m, cx| m.handle_key(key, window, cx));
+            // A held key presses a button once, and not the one that its press opened the dialog with.
+            if !(event.is_held && matches!(event.keystroke.key.as_str(), "enter" | "space")) {
+                modal.update(cx, |m, cx| m.handle_key(key, window, cx));
+            }
             cx.stop_propagation();
         } else if let Route::Global(_) = keymap::dispatch(&self.keymap, false, Focus::Field, chord) {
             cx.stop_propagation();

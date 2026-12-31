@@ -42,6 +42,10 @@ fn ac_config_27_a_held_key_is_one_press() {
             d.type_text("A").hold_key("enter", 5);
             assert_eq!(window(&mut d), None);
             assert_ne!(config.text(), before);
+            // Of one of a wider place it opens the window, and does not press `Change it here`.
+            super::variables::choose_place(&mut d, 1);
+            d.click("variables.row:B").hold_key("enter", 5);
+            assert_eq!(window(&mut d).expect("the window")[0], "Edit variable");
         },
     );
 }
