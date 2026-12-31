@@ -23,9 +23,6 @@ use crate::pty::Exit;
 #[path = "signals_message.rs"]
 mod message;
 pub use message::{AGAIN_MS, Fate, Message, SEEN_MS, TAKEN_MS};
-#[path = "signals_early.rs"]
-mod early;
-pub use early::Early;
 
 /// How long no key (and, where no agent reads, no output either) must have come until an input that the screen shows
 /// empty is believed.
@@ -82,8 +79,6 @@ pub struct State {
     known: bool,
     /// It is past its start: its composer stood for a while, or it took a turn.
     started: bool,
-    /// He sent a line before that ([`early`]).
-    early: bool,
     /// Since when its first composer stands.
     stood_ms: Option<u64>,
     /// What looks like a question on its screen is none that a message could answer: it took a turn, or the user said that a
@@ -420,10 +415,9 @@ impl State {
             self.ended = false;
         }
         let place = vt.and_then(|vt| self.place(vt));
-        let (any, sent) = (typed.any(), typed.sent == Some(true));
+        let any = typed.any();
         self.line.take(typed, now, place);
         if any {
-            self.note_early(sent);
             self.line.at_prompt(self.input_marked && self.commands.at_prompt());
         }
     }

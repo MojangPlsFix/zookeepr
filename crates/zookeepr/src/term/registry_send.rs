@@ -18,7 +18,7 @@ use crate::agent::options;
 use crate::pty::Exit;
 use crate::status;
 use crate::term::queue::{Guard, May, send_error};
-use crate::term::signals::{Early, Fate, Reads, Sender, Signals, Watching};
+use crate::term::signals::{Fate, Reads, Sender, Signals, Watching};
 use crate::term::waiting::{self, Over};
 use crate::term::{Drawer, control, keys};
 
@@ -85,10 +85,6 @@ fn shown_agent(entry: &Entry) -> (Option<Shown>, Reads) {
     let info = lock(&entry.info);
     (status::shown(&info.status), reads(&info))
 }
-
-/// For how long an agent that starts is watched for a line of the user's, and how often.
-const EARLY_FOR: Duration = Duration::from_secs(60);
-const EARLY_LOOK: Duration = Duration::from_millis(50);
 
 /// How long what a command entered in a shell may take until its process is in front: who is there before that is not who reads
 /// the next text.
@@ -480,44 +476,6 @@ impl Terminals {
         _ = entry
             .session
             .send_guarded(vec![control::ENTER.to_vec()], control::ENTER_DELAY, guard);
-    }
-
-    /// The user may just have sent a line to an agent that still starts: once it reads, and the line stands there, Enter is
-    /// pressed for him again ([`Early`]).
-    pub(super) fn follow_early(&self, entry: &Arc<Entry>) {
-        if !entry.session.signals().lock().sent_early() {
-            return;
-        }
-        let (of, host) = (Arc::downgrade(entry), Arc::clone(&self.host));
-        let since = Instant::now();
-        let follow = move || {
-            while since.elapsed() < EARLY_FOR {
-                let Some(entry) = of.upgrade().filter(|entry| entry.session.exit().is_none()) else {
-                    return;
-                };
-                if shown_agent(&entry).0 == Some(Shown::Blocked) {
-                    return;
-                }
-                {
-                    let vt = entry.session.vt();
-                    // Held over the admission: no key of his comes between.
-                    let mut state = entry.session.signals().lock();
-                    match state.early(&vt, host.wall_ms()) {
-                        Early::Wait => {}
-                        Early::Over => return,
-                        Early::Enter => {
-                            // Refused only where the terminal is full or ends, and then the line stands.
-                            _ = entry.session.send(control::ENTER.to_vec());
-                            return;
-                        }
-                    }
-                }
-                drop(entry);
-                thread::sleep(EARLY_LOOK);
-            }
-        };
-        // Without the thread the line stands, and he sees it.
-        _ = thread::Builder::new().name("zk-early".to_owned()).spawn(follow);
     }
 
     /// The signals of running terminal `id`, to wait on.

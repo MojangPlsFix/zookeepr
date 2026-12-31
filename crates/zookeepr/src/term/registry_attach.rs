@@ -73,9 +73,7 @@ impl Terminals {
                             status::shown(&info.status) == Some(Shown::Blocked),
                         )
                     };
-                    let admitted = session.input(key.stream, frame.into_payload(), reads, blocked);
-                    self.follow_early(&entry);
-                    admitted
+                    session.input(key.stream, frame.into_payload(), reads, blocked)
                 };
             }
             return;

@@ -544,27 +544,3 @@ composers! {
     a_message_waits_for_text_in_copilots_composer, random_drafts_in_copilot: "copilot" as "copilot", "copilot.json";
     a_message_waits_for_text_in_copilots_plain_composer, random_drafts_in_copilots_plain_composer: "copilot" as "copilot", "copilot_plain.json";
 }
-
-/// What he types and sends while his agent still starts goes in with its Enter as a part of the text, as the real ones take it:
-/// Enter is pressed for him once it stands there.
-#[cfg(target_os = "linux")]
-#[test]
-fn a_line_sent_while_the_agent_starts_is_sent() {
-    let recorded = Recording::parse(include_str!("../fixtures/composers/claude.json")).unwrap();
-    let empty = String::from_utf8(recorded.empty()).unwrap().replace('\x1b', "\\e");
-    let script = format!(
-        "print LOADING\nwait input fix it\nwait input \\r\nprint HERE\nwait ctl\nemit raw \"{empty}fix it\"\nwait input \\r\nprint BEGUN\nwait ctl\n"
-    );
-    let (inst, t, mut app, stream) = agent("claude", &script, &recorded);
-    shows(&inst, &t, "LOADING");
-    app.input(stream, b"fix it");
-    app.input(stream, b"\r");
-    shows(&inst, &t, "HERE");
-    // The core may have asked it for its options before.
-    let pid = inst.fake().launches().last().unwrap()["pid"].as_u64().unwrap();
-    inst.fake().ctl(pid).next();
-    shows(&inst, &t, "❯");
-    assert!(!screen(&inst, &t).contains("BEGUN"));
-    advance(&inst, 2_000);
-    shows(&inst, &t, "BEGUN");
-}

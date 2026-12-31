@@ -4402,9 +4402,8 @@ An agent's `project remove` closed seven tabs of idle agents. The window said no
 - **`worktree remove` stays without an undo**: it deletes the folder, as `Delete worktree` does. So does what is refused without `--force`: an agent that works or waits, not one that is idle.
 - **The Agents page starts on its close button.** It started on the first `Remove`, and Enter took a setup away. After a setup or an update the keyboard stands on the row, not on the `Remove` that has come there.
 - **The Quit question names the agents that do not come back**, by their tabs' titles, as it names programs.
-## A line sent while the agent starts (review round 12, 2026-12-31)
+## A line sent while the agent starts (review rounds 12 and 13, 2026-12-31)
 
-- Tried with the real programs: Claude Code 2.1.358 and Codex 0.180.0 read what was typed before they were ready in one piece with its Enter, take that for part of the text, and it stands in the composer unsent. A second Enter sends it. omp 19.9.0 sends it at once.
-- **The core presses Enter once more** (`term/signals_early.rs`) where the user's last key was an Enter that sent a line before the agent had started, the composer has stood for a second, text stands in it and nothing moved for half a second. His keys go in at once as before: nothing is held back.
-- **Not where the agent asks something**, as whether it may trust the folder, not once it works or its composer is empty, and not once he pressed another key: then the line is in his hands.
+- **The core presses no key for what the user typed, ever**: only he knows whether a line is finished. Pressing Enter once more for one that stood there sent half-written first prompts of agents that had long started (`Do three things:\` with Enter, a file picked behind `@`).
+- Known and left: Claude Code 2.1.358 and Codex 0.180.0 take the Enter of a line sent while they still start for a part of the text, so it may stand there unsent until he presses Enter again.
 - Without a connection a shortcut for an agent starts nothing later: the notice says why, and what he types for it goes to nobody, as in a tab that gave way.
