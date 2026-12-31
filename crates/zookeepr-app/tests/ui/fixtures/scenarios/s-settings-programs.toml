@@ -8,10 +8,14 @@ scales = [1.0]
 config = """
 [[programs]]
 name = "lazygit"
+icon = "U+F02A2"
+color = "clay"
 command = "lazygit"
 
 [[programs]]
 name = "Dev server"
+icon = "U+F1064"
+color = "sage"
 command = ["npm", "run", "dev"]
 
 [[programs]]

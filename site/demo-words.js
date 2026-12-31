@@ -126,9 +126,14 @@ Demo.words = {
   "variables_find": "Find a variable",
   "variables_add": "Add",
   "variables_hidden": "hidden",
-  "variables_fields": [
-    "Name",
-    "Value"
+  "variables_name": "Name",
+  "variables_value": "Value",
+  "variables_named": "For {place}",
+  "modal_own": [
+    "Add variable",
+    "Edit variable",
+    "Add program",
+    "Edit program"
   ],
   "variables_kept": "Kept as plain text in config.toml.",
   "variables_set_for": "Set for {whose}.",

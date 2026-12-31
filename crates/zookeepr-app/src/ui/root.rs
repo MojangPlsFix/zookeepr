@@ -494,6 +494,8 @@ pub struct RootView {
     menu_env: Option<String>,
     /// The tree row whose menu is open.
     menu_row: Option<RowKey>,
+    /// The entry of a list of the settings whose menu it is.
+    menu_entry: Option<(crate::vm::settings::sheet::Kind, String)>,
     /// The tree row the keyboard was on when the palette opened or the action ran.
     tree_row: Option<RowKey>,
     /// The tab whose menu is open, with its environment.

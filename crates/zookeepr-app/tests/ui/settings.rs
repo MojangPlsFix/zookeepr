@@ -613,7 +613,7 @@ fn ac_config_13_the_controls_have_roles_and_names(cx: &mut gpui::TestAppContext)
     );
     for (title, controls) in named {
         let page = page.clone();
-        let (_, cx) = cx.add_window_view(|_, cx| SettingsView::new(page, Some(title), Default::default(), cx));
+        let (_, cx) = cx.add_window_view(|_, cx| SettingsView::new(page, Some(title), cx));
         cx.simulate_accessibility_activation();
         cx.run_until_parked();
         let json = cx.update(|window, cx| {

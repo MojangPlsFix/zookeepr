@@ -24,8 +24,6 @@ pub enum ProgramEdit {
     Remove(String),
     /// In front of the one of the same name, which counts no more then.
     Before(Program),
-    /// Without its shortcut, which stood there before it.
-    TakeBack(String),
 }
 
 impl ProgramEdit {
@@ -33,7 +31,7 @@ impl ProgramEdit {
     fn of(&self) -> Option<&str> {
         match self {
             ProgramEdit::Add(_) | ProgramEdit::Before(_) => None,
-            ProgramEdit::Change { name, .. } | ProgramEdit::Remove(name) | ProgramEdit::TakeBack(name) => Some(name),
+            ProgramEdit::Change { name, .. } | ProgramEdit::Remove(name) => Some(name),
         }
     }
 
@@ -41,13 +39,8 @@ impl ProgramEdit {
     fn to(&self) -> Option<&Program> {
         match self {
             ProgramEdit::Add(to) | ProgramEdit::Before(to) | ProgramEdit::Change { to, .. } => Some(to),
-            ProgramEdit::Remove(_) | ProgramEdit::TakeBack(_) => None,
+            ProgramEdit::Remove(_) => None,
         }
-    }
-
-    /// The program whose shortcut goes with it.
-    fn led(&self) -> Option<&str> {
-        self.of().filter(|_| !matches!(self, ProgramEdit::TakeBack(_)))
     }
 
     /// Why it does not go with `programs`, those of the file.
@@ -114,7 +107,7 @@ fn put(text: &str, at: usize, to: &Program) -> Result<Option<String>, EditError>
 
 /// `text` with the shortcut of the program of `edit` under its new name, or without it.
 fn with_shortcut(text: &str, edit: &ProgramEdit) -> Result<String, EditError> {
-    let Some(old) = edit.led().map(programs::id) else {
+    let Some(old) = edit.of().map(programs::id) else {
         return Ok(text.to_owned());
     };
     let key = |name| Key { table: KEYS, name };
@@ -140,9 +133,9 @@ fn with_shortcut(text: &str, edit: &ProgramEdit) -> Result<String, EditError> {
 fn only_program_changed(old: &str, new: &str, (at, place): (Option<usize>, Option<usize>), edit: &ProgramEdit) -> bool {
     // A new one takes no shortcut, and leaves one that stands there already.
     let names = edit
-        .led()
+        .of()
         .into_iter()
-        .chain(edit.led().and(edit.to()).map(|to| to.name.as_str()));
+        .chain(edit.of().and(edit.to()).map(|to| to.name.as_str()));
     let ids: BTreeSet<String> = names.map(programs::id).collect();
     let read = |text: &str, at: Option<usize>, shortcut: Option<&str>| {
         let mut root: toml::Table = text.parse().ok()?;

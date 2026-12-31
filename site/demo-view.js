@@ -300,7 +300,7 @@ Demo.view = (M) => {
         });
       }
       rove(frame);
-      for (const input of frame.querySelectorAll("input")) {
+      for (const input of frame.querySelectorAll("input, textarea.vi")) {
         // A field that opens has the keys; the one that finds files says what is looked for also after "Start over".
         const words = input.getAttribute("data-focus");
         if (words !== null && !input._open) {

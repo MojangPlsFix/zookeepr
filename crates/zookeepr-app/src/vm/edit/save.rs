@@ -22,6 +22,9 @@ impl Edit {
             self.hex_error = Some(BAD_HEX.to_owned());
             return Outcome::Stay;
         }
+        if let Some(outcome) = self.save_own() {
+            return outcome;
+        }
         if let Kind::Env { id, own, .. } = &self.kind {
             let change = self.env_edit(own);
             return if change == EnvEdit::default() {
@@ -91,7 +94,7 @@ impl Edit {
                     },
                 )
             }
-            // An environment is saved above.
+            // The others are saved above.
             _ => {
                 return Outcome::Close;
             }
@@ -99,7 +102,7 @@ impl Edit {
     }
 
     /// What changed. No name, or the environment's own one, is no name of the user's.
-    fn env_edit(&self, own: &str) -> EnvEdit {
+    pub(super) fn env_edit(&self, own: &str) -> EnvEdit {
         let name = self.name.trim();
         let clear = |text: String| {
             if text == NONE { Choice::Clear } else { Choice::Set(text) }

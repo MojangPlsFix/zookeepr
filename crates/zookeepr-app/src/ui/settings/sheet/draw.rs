@@ -1,12 +1,15 @@
-//! How the list and its fields are drawn.
+//! How the list is drawn.
 
 use gpui::{MouseButton, uniform_list};
 
 use super::*;
+use crate::icons::Icon;
+use crate::ui::button::MORE;
+use crate::ui::own_icon;
 use crate::ui::palette::NO_MATCHES;
 use crate::ui::press;
-use crate::vm::settings::REMOVE;
-use crate::vm::settings::sheet::{ADD, Fields, ODD, OWN, PASTE, Row, SET_FOR, TWINS, UNDO, spelled_out};
+use crate::ui::tabs::tooltip;
+use crate::vm::settings::sheet::{ADD, HIDDEN, PASTE, SET_FOR, UNDO};
 
 impl SettingsView {
     /// Its lines, behind the rows of its category.
@@ -16,14 +19,10 @@ impl SettingsView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> [AnyElement; Shown::SHEET_LINES] {
-        let fields = self.sheets[kind].sheet.fields();
         [
             self.sheet_bar(kind, window, cx),
             self.sheet_list(kind, window, cx),
             self.sheet_told(kind, window, cx),
-            fields.map_or_else(|| div().into_any_element(), |f| self.name_line(kind, f, window)),
-            fields.map_or_else(|| div().into_any_element(), |f| self.value_line(kind, f, window)),
-            self.sheet_foot(kind, fields, window, cx),
         ]
     }
 
@@ -43,12 +42,9 @@ impl SettingsView {
             .when(focused && window.last_input_was_keyboard(), |d| {
                 d.child(theme::focus_ring(window))
             })
-            .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, _| this.aim(kind)))
             // Enter and Space act on key down; GPUI's key-up click for them is ignored.
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                // What comes under the pointer once one is removed is not removed as well.
-                let again = part == Part::Act && press::is_second(event.click_count());
-                if !event.is_keyboard() && !again {
+                if !event.is_keyboard() {
                     this.press_part(kind, part, window, cx);
                 }
             }));
@@ -117,7 +113,7 @@ impl SettingsView {
         let sheet = &self.sheets[kind].sheet;
         let focused = self.sheets[kind].list.is_focused(window);
         let spare = (f32::from(window.viewport_size().height) - BESIDE_ROWS) / ROW_HEIGHT;
-        let height = spare.floor().clamp(ROWS.0, ROWS.1) * ROW_HEIGHT + 2.0 * theme::HAIRLINE;
+        let height = spare.floor().max(ROWS_MIN) * ROW_HEIGHT + 2.0 * theme::HAIRLINE;
         let list = div()
             .id(SharedString::from(Part::List.id(kind)))
             .role(Role::ListBox)
@@ -164,24 +160,12 @@ impl SettingsView {
 
     fn sheet_row(&self, kind: Kind, at: usize, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let sheet = &self.sheets[kind].sheet;
-        let Some(row) = sheet.row(at) else {
+        let Some(line) = sheet.row(at) else {
             return div().into_any_element();
         };
-        let (name, value, whose, wrong) = match row {
-            Row::Typed(gone, draft) => {
-                let wrong = draft.wrong.is_some() || gone.is_some();
-                (draft.name(), draft.value(), None, wrong)
-            }
-            Row::Line(line, draft) => (
-                line.name.as_str(),
-                &line.value,
-                line.whose.as_deref(),
-                draft.is_some_and(|draft| draft.wrong.is_some()),
-            ),
-        };
-        let hidden = sheet.hides(row);
+        let (name, value, whose) = (&line.name, &line.value, line.whose.as_deref());
         // One line, and no more of it than can be seen.
-        let shown: SharedString = if hidden && !value.reveal().is_empty() {
+        let shown: SharedString = if line.hidden && !value.reveal().is_empty() {
             HIDDEN.into()
         } else {
             let chars = value.reveal().chars().take(300);
@@ -192,22 +176,41 @@ impl SettingsView {
         };
         let chosen = sheet.at() == Some(at);
         let marked = chosen && self.sheets[kind].list.is_focused(window) && window.last_input_was_keyboard();
-        let ink = match (wrong, whose, name.is_empty()) {
-            (true, ..) => theme::ERROR.color,
-            (_, Some(_), _) | (.., true) => theme::MUTED,
-            _ => theme::FG,
+        let ink = if whose.is_some() { theme::MUTED } else { theme::FG };
+        let width = NAME_WIDTH.min(self.sheet_width() * NAME_PART);
+        let id = kind.id(&format!("row:{name}"));
+        let group = SharedString::from(format!("{id}.group"));
+        let more = {
+            let id = kind.id(&format!("more:{name}"));
+            let button = div()
+                .id(SharedString::from(id.clone()))
+                .role(Role::Button)
+                .aria_label(MORE)
+                .tooltip(|_, cx| tooltip(MORE, cx))
+                .absolute()
+                .top_0()
+                .right_0()
+                .h_full()
+                .w(px(ROW_HEIGHT))
+                .flex()
+                .items_center()
+                .justify_center()
+                .opacity(0.0)
+                .bg(if chosen { theme::FILL_SELECTED } else { theme::BG })
+                .group_hover(group.clone(), |d| d.opacity(1.0))
+                .child(icon(Icon::More, FIND_ICON, theme::MUTED))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.go_to_row(kind, at, cx);
+                    this.row_menu(kind, cx);
+                }));
+            ui_id(button, id)
         };
-        let title = if name.is_empty() { kind.words().new } else { name };
-        let width = NAME_WIDTH.min((self.field_width() + LABEL_WIDTH) * NAME_PART);
-        let id = match row {
-            Row::Typed(None, _) => kind.id("new"),
-            Row::Typed(Some(gone), _) => kind.id(&format!("gone:{gone}")),
-            Row::Line(line, _) => kind.id(&format!("row:{}", line.name)),
-        };
+        let pressed = id.clone();
         let drawn = div()
             .id(SharedString::from(id.clone()))
             .role(Role::ListBoxOption)
-            .aria_label(title.to_owned())
+            .aria_label(name.clone())
             .aria_value(match whose {
                 Some(whose) => format!("{shown}, {}", SET_FOR.replace("{whose}", whose)),
                 None => shown.to_string(),
@@ -229,6 +232,13 @@ impl SettingsView {
                     d.hover(|s| s.bg(theme::FILL_HOVER))
                 }
             })
+            .children(line.style.as_ref().map(|style| {
+                let drawn = own_icon::tab_icon(Icon::Shell, style, theme::MUTED);
+                ui_id(
+                    div().flex_none().mr(px(COLUMN_GAP)).child(drawn),
+                    kind.id(&format!("icon:{name}")),
+                )
+            }))
             .child(
                 div()
                     .flex_none()
@@ -236,7 +246,7 @@ impl SettingsView {
                     .pr(px(COLUMN_GAP))
                     .truncate()
                     .text_color(ink)
-                    .child(title.to_owned()),
+                    .child(name.clone()),
             )
             .child(
                 div()
@@ -254,20 +264,27 @@ impl SettingsView {
                     .text_color(theme::MUTED)
                     .child(whose.to_owned())
             }))
+            .group(group)
+            .child(more)
             .when(marked, |d| d.child(theme::focus_ring(window)))
+            .children(menu::stand(&id, cx))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
-                    let rows = kind.id("rows");
-                    if !(press::is_second(event.click_count) && press::chose(&rows, cx)) {
-                        press::means(&rows, event.click_count, cx);
-                        this.go_to_row(kind, at, window, cx);
-                    } else if this.sheets[kind].sheet.fields().is_some_and(|fields| fields.open) {
-                        // Of the one the first press chose: its row may be elsewhere by now.
-                        this.enter_fields(kind, window, cx);
-                        window.prevent_default();
-                        cx.stop_propagation();
-                    }
+                cx.listener(move |this, _: &gpui::MouseDownEvent, _, cx| {
+                    this.sheets[kind].sheet.go(at);
+                    cx.notify();
+                }),
+            )
+            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                if press::means(&pressed, event.click_count(), cx) && event.click_count() == 2 {
+                    this.edit_chosen(kind, cx);
+                }
+            }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, _: &gpui::MouseDownEvent, _, cx| {
+                    this.go_to_row(kind, at, cx);
+                    this.row_menu(kind, cx);
                 }),
             );
         ui_id(drawn, id).into_any_element()
@@ -303,169 +320,12 @@ impl SettingsView {
             .into_any_element()
     }
 
-    /// A field with its name before it, and what is wrong with it below.
-    fn field_line(&self, kind: Kind, label: &'static str, field: AnyElement, wrong: Option<&str>) -> Div {
-        let name = div()
-            .flex_none()
-            .w(px(LABEL_WIDTH))
-            .line_height(px(CELL_HEIGHT))
-            .text_color(theme::MUTED)
-            .child(label);
-        let wrong = wrong.map(|why| {
-            let line = div()
-                .pt(px(COLUMN_GAP / 2.0))
-                .text_size(px(SMALL_SIZE))
-                .line_height(px(SMALL_LINE_HEIGHT))
-                .text_color(theme::ERROR.color)
-                .child(why.to_owned());
-            ui_id(line, kind.id("error"))
-        });
-        div()
-            .w_full()
-            .flex()
-            .when(self.tight, |d| d.flex_col())
-            .child(name)
-            .child(div().flex_1().min_w_0().child(field).children(wrong))
-    }
-
-    /// The text of a field that cannot be typed in.
-    fn read_only(kind: Kind, part: Part, label: &'static str, text: String) -> AnyElement {
-        let text = div()
-            .id(SharedString::from(part.id(kind)))
-            .role(Role::Label)
-            .aria_label(label)
-            .aria_value(text.clone())
-            .w_full()
-            .text_color(theme::MUTED)
-            .child(text);
-        ui_id(text, part.id(kind)).into_any_element()
-    }
-
-    fn name_line(&self, kind: Kind, fields: Fields<'_>, window: &Window) -> AnyElement {
-        let wrong = fields
-            .wrong
-            .filter(|(field, _)| *field == Field::Name)
-            .map(|(_, why)| why);
-        let focused = self.sheets[kind].typing == Some(Field::Name);
-        let line = match () {
-            () if wrong.is_some() => theme::ERROR.color,
-            () if focused => theme::FG_STRONG,
-            () if fields.takes(Field::Name) => theme::LINE_STRONG,
-            () => theme::LINE,
-        };
-        let inside = if fields.takes(Field::Name) {
-            ui_focus_id(self.sheets[kind].name.clone(), Part::Name.id(kind), focused).into_any_element()
+    /// How wide the lines of the sheet are.
+    fn sheet_width(&self) -> f32 {
+        if self.narrow {
+            (self.lines.unwrap_or(self.place.1) - 2.0 * PADDING).min(CONTENT_WIDTH)
         } else {
-            Self::read_only(
-                kind,
-                Part::Name,
-                kind.words().fields[0],
-                spelled_out(fields.name, false),
-            )
-        };
-        let field = div()
-            .relative()
-            .w_full()
-            .h(px(CELL_HEIGHT))
-            .px(px(COLUMN_GAP))
-            .flex()
-            .items_center()
-            .overflow_hidden()
-            .rounded(px(theme::RADIUS_MAX))
-            .child(div().flex_1().min_w_0().truncate().child(inside))
-            .hairline_frame(line, window);
-        self.field_line(kind, kind.words().fields[0], field.into_any_element(), wrong)
-            .into_any_element()
-    }
-
-    fn value_line(&self, kind: Kind, fields: Fields<'_>, window: &Window) -> AnyElement {
-        let wrong = fields
-            .wrong
-            .filter(|(field, _)| *field == Field::Value)
-            .map(|(_, why)| why);
-        let focused = self.sheets[kind].typing == Some(Field::Value);
-        let line = match () {
-            () if wrong.is_some() => theme::ERROR.color,
-            () if focused => theme::FG_STRONG,
-            () if fields.takes(Field::Value) => theme::LINE_STRONG,
-            () => theme::LINE,
-        };
-        let covered = fields.hidden && !focused && !fields.value.is_empty();
-        let text = if covered {
-            HIDDEN.to_owned()
-        } else {
-            spelled_out(fields.value, true)
-        };
-        let height = self.value_rows(&text, window).max(VALUE_LINES) * LINE_HEIGHT;
-        let inside = if fields.takes(Field::Value) {
-            ui_focus_id(
-                div().size_full().child(self.sheets[kind].value.clone()),
-                Part::Value.id(kind),
-                focused,
-            )
-            .into_any_element()
-        } else {
-            Self::read_only(kind, Part::Value, kind.words().fields[1], text)
-        };
-        let scrolled = div()
-            .id(SharedString::from(kind.id("value.scroll")))
-            .size_full()
-            .overflow_y_scroll()
-            .track_scroll(&self.sheets[kind].value_scroll)
-            .px(px(COLUMN_GAP))
-            .py(px(VALUE_PADDING))
-            .line_height(px(LINE_HEIGHT))
-            .child(div().flex_none().w_full().h(px(height)).child(inside));
-        let field = div()
-            .relative()
-            .w_full()
-            .h(px(VALUE_LINES * LINE_HEIGHT + 2.0 * (VALUE_PADDING + theme::HAIRLINE)))
-            .rounded(px(theme::RADIUS_MAX))
-            .child(scrolled)
-            .child(scrollbar(kind.id("value.scrollbar"), &self.sheets[kind].value_scroll))
-            .hairline_frame(line, window);
-        self.field_line(kind, kind.words().fields[1], field.into_any_element(), wrong)
-            .pt(px(COLUMN_GAP))
-            .into_any_element()
-    }
-
-    fn sheet_foot(
-        &self,
-        kind: Kind,
-        fields: Option<Fields<'_>>,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let whose = fields.and_then(|fields| fields.whose);
-        let odd = fields.and_then(|fields| fields.odd.into_iter().flatten().next());
-        let twin = self.sheets[kind].sheet.twin();
-        let note = match (whose, odd, twin) {
-            (Some(whose), ..) => SET_FOR.replace("{whose}", whose),
-            (None, Some(what), _) => ODD.replace("{what}", what),
-            (None, None, Some((name, first))) => TWINS[usize::from(first)].replace("{name}", name),
-            (None, None, None) => kind.words().note.to_owned(),
-        };
-        let act = self.sheets[kind].draws(Part::Act).then(|| {
-            let label = if whose.is_some() { OWN } else { REMOVE };
-            self.sheet_button(kind, Part::Act, label, window, cx)
-        });
-        let indent = fields.is_some() && !self.tight;
-        let note = div()
-            .flex_1()
-            .min_w_0()
-            .pr(px(COLUMN_GAP))
-            .text_size(px(SMALL_SIZE))
-            .line_height(px(SMALL_LINE_HEIGHT))
-            .text_color(theme::MUTED)
-            .child(note);
-        div()
-            .w_full()
-            .pt(px(COLUMN_GAP))
-            .flex()
-            .items_center()
-            .when(indent, |d| d.child(div().flex_none().w(px(LABEL_WIDTH))))
-            .child(ui_id(note, kind.id("note")))
-            .children(act)
-            .into_any_element()
+            self.grid.content
+        }
     }
 }

@@ -18,17 +18,22 @@ use zookeepr_proto::model::{Icon, ProjectView, Worktree};
 use zookeepr_proto::msg::TerminalInfo;
 
 use crate::vm::close::Subject;
+use crate::vm::config::Program;
 use crate::vm::env_look::{EnvEdit, Look};
 use crate::vm::rail::EnvIcon;
+use crate::vm::settings::sheet::steps::Write;
 use crate::vm::tabs::sanitize_title;
 use crate::vm::tree::{IconDraw, icon_draw, tint};
+use crate::vm::variables::Spot;
 
 mod colour;
 mod glyphs;
+mod own;
 mod save;
 
 pub use colour::{Hsv, hex, parse_hex};
 pub use glyphs::{GLYPHS, GlyphTable, Hit, glyph, search};
+pub use own::{ADD_PROGRAM, ADD_VARIABLE, EDIT_PROGRAM, EDIT_VARIABLE, ProgramSave, Second};
 
 /// `copy.*` of the modal.
 pub const EDIT_PROJECT: &str = "Edit project";
@@ -37,6 +42,7 @@ pub const EDIT_ENVIRONMENT: &str = "Edit environment";
 pub const EDIT_WORKTREE: &str = "Edit worktree";
 pub const EDIT_TAB: &str = "Edit tab";
 pub const SAVE: &str = "Save";
+pub const ADD: &str = "Add";
 pub const CREATE_GROUP: &str = "Create group";
 /// Accepted defaults (DECISIONS 2026-12-16, delegated UX copy): the empty-name line (AC-MODAL-24), the reserved group
 /// name, an invalid hex.
@@ -84,6 +90,14 @@ pub enum Kind {
         own: String,
         icon: EnvIcon,
     },
+    /// A variable of the place `spot`: the one called `of`, or a new one. `far`: it is of a wider place, and only read.
+    Variable {
+        spot: Spot,
+        of: Option<String>,
+        far: bool,
+    },
+    /// One of the user's own programs, or a new one.
+    Program(Option<Program>),
 }
 
 /// How a thing that is no folder looks without an icon of the user's: the first cell of its grid.
@@ -131,6 +145,8 @@ pub enum Stop {
     /// A server's address.
     Address,
     Name,
+    /// The text below the name ([`Second`]).
+    Second,
     Icons,
     /// The Custom icon search field (the hits move with ↑/↓ from it).
     Glyphs,
@@ -152,6 +168,8 @@ pub enum ModalKey {
     Enter,
     Space,
     Escape,
+    /// The primary button, from wherever the focus is.
+    Save,
 }
 
 /// A daemon request.
@@ -178,6 +196,9 @@ pub enum Outcome {
     Save(Request),
     /// The environment `id` changes so; the modal closes once that is saved.
     SaveEnv(String, EnvEdit),
+    /// This is to be written; the modal closes once it is.
+    Write(Write),
+    SaveProgram(ProgramSave),
     /// Open the platform file chooser for a PNG or SVG (AC-MODAL-16).
     ChooseImage,
 }
@@ -191,6 +212,7 @@ pub struct Edit {
     /// A server's, and the one it had.
     address: Option<(String, String)>,
     address_error: Option<String>,
+    second: Option<Second>,
     /// Sibling group names a group may not take.
     taken: Vec<String>,
     initial_name: String,
@@ -250,6 +272,7 @@ impl Edit {
             info,
             address: None,
             address_error: None,
+            second: None,
             taken: Vec::new(),
             initial_name: name.to_owned(),
             name: name.to_owned(),
@@ -409,14 +432,19 @@ impl Edit {
         };
         let (title, info) = (EDIT_ENVIRONMENT.into(), info.map(Info::Text));
         let mut edit = Edit::new(kind, title, shown, info, None, look.color.as_deref(), curated, swatches);
-        edit.icon = match look.draw(swatches).icon {
+        edit.set_look_icon(look);
+        edit.address = address.map(|address| (address.to_owned(), address.to_owned()));
+        edit
+    }
+
+    /// The icon that `config.toml` has for it.
+    fn set_look_icon(&mut self, look: &Look) {
+        self.icon = match look.draw(self.swatches).icon {
             Some(IconDraw::Glyph(c)) => IconPick::Glyph(c),
             Some(IconDraw::Image(path)) => IconPick::Image(path),
             None => IconPick::Folder,
         };
-        edit.initial_icon = edit.icon.clone();
-        edit.address = address.map(|address| (address.to_owned(), address.to_owned()));
-        edit
+        self.initial_icon = self.icon.clone();
     }
 
     pub fn kind(&self) -> &Kind {
@@ -430,7 +458,7 @@ impl Edit {
             Kind::Group { project, .. } | Kind::NewGroup { project } => Subject::Project(project),
             Kind::Worktree { id, .. } => Subject::Worktree(id),
             Kind::Tab { id, .. } => Subject::Tab(id),
-            Kind::Env { .. } => Subject::App,
+            Kind::Env { .. } | Kind::Variable { .. } | Kind::Program(_) => Subject::App,
         }
     }
 
@@ -438,12 +466,17 @@ impl Edit {
         &self.title
     }
 
-    /// The primary button: `Create group` for a new group, else `Save`.
+    /// The primary button.
     pub fn primary(&self) -> &'static str {
         match self.kind {
             Kind::NewGroup { .. } => CREATE_GROUP,
-            _ => SAVE,
+            _ => self.own_primary().unwrap_or(SAVE),
         }
+    }
+
+    /// The name as it is typed so far.
+    pub fn name(&self) -> &str {
+        &self.name
     }
 
     /// The name the field starts with.
@@ -485,7 +518,8 @@ impl Edit {
         match self.kind {
             Kind::Env { icon, .. } => Some(Own::Env(icon)),
             Kind::Tab { icon, .. } => Some(Own::Program(icon)),
-            Kind::Worktree { .. } => Some(Own::Nothing),
+            Kind::Worktree { .. } | Kind::Variable { .. } => Some(Own::Nothing),
+            Kind::Program(_) => Some(Own::Program(crate::icons::Icon::Shell)),
             Kind::Project { .. } | Kind::Group { .. } | Kind::NewGroup { .. } => None,
         }
     }
@@ -700,7 +734,12 @@ impl Edit {
     /// The stops in Tab order.
     fn stops(&self) -> Vec<Stop> {
         let mut stops: Vec<Stop> = self.address.iter().map(|_| Stop::Address).collect();
-        stops.push(Stop::Name);
+        if !self.is_far() {
+            stops.push(Stop::Name);
+        }
+        if self.second.as_ref().is_some_and(|second| !second.fixed) {
+            stops.push(Stop::Second);
+        }
         if self.styled() {
             stops.push(if self.glyphs.is_some() {
                 Stop::Glyphs
@@ -742,6 +781,7 @@ impl Edit {
     pub fn handle(&mut self, key: ModalKey) -> Outcome {
         match key {
             ModalKey::Escape => return Outcome::Close,
+            ModalKey::Save => return self.save(),
             ModalKey::Next => self.tab(true),
             ModalKey::Prev => self.tab(false),
             _ => return self.key_in(key),
@@ -752,7 +792,11 @@ impl Edit {
     fn key_in(&mut self, key: ModalKey) -> Outcome {
         let activate = matches!(key, ModalKey::Enter | ModalKey::Space);
         match self.focus {
-            Stop::Address | Stop::Name | Stop::Hex if key == ModalKey::Enter => self.save(),
+            Stop::Name if key == ModalKey::Enter && self.goes_on() => {
+                self.focus = Stop::Second;
+                Outcome::Stay
+            }
+            Stop::Address | Stop::Name | Stop::Second | Stop::Hex if key == ModalKey::Enter => self.save(),
             Stop::Icons if activate => self.pick_icon(),
             Stop::Icons => {
                 self.grid = grid_step(self.grid, self.custom_cell(), key);

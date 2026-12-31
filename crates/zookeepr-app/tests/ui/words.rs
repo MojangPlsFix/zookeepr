@@ -96,9 +96,9 @@ fn on_the_settings_page() {
         d.click(&format!("settings.category:{title}"));
         word(&mut d, &format!("{kind}.find"), 24.0);
         d.keys("escape").click(&format!("{kind}.add"));
-        for field in ["name", "value"] {
-            word(&mut d, &format!("{kind}.{field}"), 0.0);
-        }
+        word(&mut d, "modal.name", if kind == "programs" { 24.0 } else { 0.0 });
+        word(&mut d, "modal.second", if kind == "programs" { 0.0 } else { 8.0 });
+        d.keys("escape");
     }
 }
 

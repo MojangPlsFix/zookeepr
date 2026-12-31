@@ -25,15 +25,19 @@ use crate::ui::{
     fonts::{mono_font, ui_font},
     icon_picker, icons,
     picture::picture,
+    press,
     scrollbar::scrollbar,
     test_ids::{ui_focus_id, ui_id},
     text_input::{TextInput, TextInputEvent, TextInputStyle},
     theme::{self, Color},
 };
-use crate::vm::edit::{Edit, GLYPHS, Hsv, IconPick, Info, Kind, ModalKey, Outcome, Own, Request, Stop};
+use crate::vm::edit::{Edit, GLYPHS, Hsv, IconPick, Info, Kind, ModalKey, Outcome, Own, ProgramSave, Request, Stop};
 use crate::vm::env_look::EnvEdit;
 use crate::vm::keymap::{Chord, Key};
 use crate::vm::server_dialog::{ADDRESS, ADDRESS_PLACEHOLDER};
+use crate::vm::settings::sheet::steps::Write;
+
+mod second;
 
 /// `metrics.modal.*`.
 const WIDTH: f32 = 420.0;
@@ -49,8 +53,8 @@ const INFO_MARGIN_TOP: f32 = 4.0;
 const ERROR_PADDING_TOP: f32 = 4.0;
 const ERROR_LINE: f32 = 16.0;
 const STYLED_INDENT: f32 = 22.0;
-/// The rows of the body before those of [`icon_picker::rows`]: the address, the name, its error and the info line.
-const FIRST_ROW: usize = 4;
+/// The rows of the body before those of [`icon_picker::rows`]: the address, the name, its error, the info line and the second text.
+const FIRST_ROW: usize = 5;
 /// `metrics.icon_box`, `limits.custom_icon_px`.
 pub const ICON_BOX: f32 = 14.0;
 const CUSTOM_ICON: f32 = 16.0;
@@ -69,6 +73,10 @@ pub enum ModalEvent {
     Save(Request),
     /// Change environment `id` so; the modal waits for [`EditModal::refuse`] or to be closed.
     SaveEnv(String, EnvEdit),
+    /// Write this; likewise.
+    Write(Box<Write>),
+    /// Change the user's own programs so; likewise.
+    SaveProgram(ProgramSave),
     /// Open the file chooser for a PNG or SVG; answer with [`EditModal::chosen`].
     ChooseImage,
 }
@@ -79,6 +87,7 @@ pub fn modal_key(chord: Chord) -> Option<ModalKey> {
     match chord.key {
         Key::Tab if plain => Some(ModalKey::Next),
         Key::Tab if chord.shift && !chord.ctrl && !chord.alt => Some(ModalKey::Prev),
+        Key::Enter if chord == Chord::ctrl(Key::Enter) => Some(ModalKey::Save),
         _ if !plain => None,
         Key::Up => Some(ModalKey::Up),
         Key::Down => Some(ModalKey::Down),
@@ -102,6 +111,10 @@ pub struct EditModal {
     pub(crate) edit: Edit,
     address: Entity<TextInput>,
     name: Entity<TextInput>,
+    second: Entity<TextInput>,
+    second_scroll: ScrollHandle,
+    /// The caret and the text's length as the second text was drawn last: another one is brought into view.
+    caret: (usize, usize),
     query: Entity<TextInput>,
     hex: Entity<TextInput>,
     /// Keyboard focus for the grid, the colour row and the buttons.
@@ -134,6 +147,12 @@ impl EditModal {
             _ => String::new(),
         };
         let name = cx.new(|cx| TextInput::new(own, TextInputStyle::field(), cx).named("Name"));
+        let second = second::input(&edit, cx);
+        cx.subscribe(&second, |this, input, _: &TextInputEvent, cx| {
+            this.edit.set_second(input.read(cx).text());
+            cx.notify();
+        })
+        .detach();
         let query = cx.new(|cx| TextInput::new("", TextInputStyle::field(), cx).named("Glyph name or codepoint"));
         let hex = cx.new(|cx| TextInput::new("", TextInputStyle::field(), cx).named("Hex colour"));
         cx.subscribe(&address, |this, input, _: &TextInputEvent, cx| {
@@ -160,6 +179,9 @@ impl EditModal {
             edit,
             address,
             name,
+            second,
+            second_scroll: ScrollHandle::new(),
+            caret: (0, 0),
             query,
             hex,
             focus: cx.focus_handle(),
@@ -193,17 +215,23 @@ impl EditModal {
                 input.select_all_text(window, cx);
             }
         });
+        let shown = self.name.read(cx).text().to_owned();
+        self.edit.name_shown(&shown);
+        self.sync_second(window, cx);
         self.sync_hex(window, cx);
     }
 
     /// Whether the open modal takes `key` (the focused field gets the others: typing, caret moves, Space).
     pub fn takes(&self, key: ModalKey) -> bool {
         match key {
-            ModalKey::Next | ModalKey::Prev | ModalKey::Enter | ModalKey::Escape => true,
-            ModalKey::Up | ModalKey::Down => !matches!(self.edit.focus(), Stop::Address | Stop::Name | Stop::Hex),
-            ModalKey::Left | ModalKey::Right | ModalKey::Space => {
-                !matches!(self.edit.focus(), Stop::Address | Stop::Name | Stop::Hex | Stop::Glyphs)
+            ModalKey::Next | ModalKey::Prev | ModalKey::Enter | ModalKey::Escape | ModalKey::Save => true,
+            ModalKey::Up | ModalKey::Down => {
+                !matches!(self.edit.focus(), Stop::Address | Stop::Name | Stop::Second | Stop::Hex)
             }
+            ModalKey::Left | ModalKey::Right | ModalKey::Space => !matches!(
+                self.edit.focus(),
+                Stop::Address | Stop::Name | Stop::Second | Stop::Hex | Stop::Glyphs
+            ),
         }
     }
 
@@ -230,12 +258,15 @@ impl EditModal {
     pub(crate) fn after(&mut self, outcome: Outcome, window: &mut Window, cx: &mut Context<Self>) {
         match outcome {
             Outcome::Stay => {
+                self.sync_second(window, cx);
                 self.sync_focus(window, cx);
                 self.reveal_focus();
             }
             Outcome::Close => cx.emit(ModalEvent::Closed),
             Outcome::Save(request) => cx.emit(ModalEvent::Save(request)),
             Outcome::SaveEnv(id, change) => cx.emit(ModalEvent::SaveEnv(id, change)),
+            Outcome::Write(write) => cx.emit(ModalEvent::Write(Box::new(write))),
+            Outcome::SaveProgram(edit) => cx.emit(ModalEvent::SaveProgram(edit)),
             Outcome::ChooseImage => cx.emit(ModalEvent::ChooseImage),
         }
         cx.notify();
@@ -252,7 +283,7 @@ impl EditModal {
                 }
             }
             Stop::Hex => self.sync_hex(window, cx),
-            Stop::Address | Stop::Name | Stop::Icons | Stop::Colors | Stop::Cancel | Stop::Primary => {}
+            Stop::Address | Stop::Name | Stop::Second | Stop::Icons | Stop::Colors | Stop::Cancel | Stop::Primary => {}
         }
         let target = self.focus_handle(cx);
         if !target.is_focused(window) {
@@ -265,6 +296,7 @@ impl EditModal {
         let row = match self.edit.focus() {
             Stop::Address => 0,
             Stop::Name => 1,
+            Stop::Second => 4,
             Stop::Icons | Stop::Glyphs => FIRST_ROW + icon_picker::ICONS_ROW,
             Stop::Colors => FIRST_ROW + icon_picker::COLOURS_ROW,
             Stop::Hex => FIRST_ROW + icon_picker::PICKER_ROW,
@@ -358,7 +390,11 @@ impl EditModal {
             .items_center()
             .gap(px(FIELD_GAP))
             .children(icon)
-            .child(div().flex_1().min_w_0().child(self.name.clone()))
+            .child(if self.edit.is_far() {
+                second::read_only(div().flex_1().min_w_0(), self.edit.initial_name())
+            } else {
+                div().flex_1().min_w_0().child(self.name.clone())
+            })
             .hairlines(theme::Sides::BOTTOM, line, window)
             .on_mouse_down(
                 MouseButton::Left,
@@ -484,6 +520,7 @@ impl Focusable for EditModal {
         match self.edit.focus() {
             Stop::Address => self.address.focus_handle(cx),
             Stop::Name => self.name.focus_handle(cx),
+            Stop::Second => self.second.focus_handle(cx),
             Stop::Glyphs => self.query.focus_handle(cx),
             Stop::Hex => self.hex.focus_handle(cx),
             Stop::Icons | Stop::Colors | Stop::Cancel | Stop::Primary => self.focus.clone(),
@@ -537,10 +574,15 @@ impl Render for EditModal {
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
-            .child(div().children(self.address_field(window, cx)))
+            .child(
+                div()
+                    .children(self.address_field(window, cx))
+                    .children(self.name_label()),
+            )
             .child(self.name_field(window, cx))
             .child(div().children(self.error_line()))
             .child(div().children(self.info_line()))
+            .child(div().children(self.second_field(window, cx)))
             .children(pickers);
         let buttons = div()
             .flex_none()

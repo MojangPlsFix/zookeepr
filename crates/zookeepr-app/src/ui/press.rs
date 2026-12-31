@@ -91,12 +91,6 @@ pub fn means(id: &str, clicks: usize, cx: &mut App) -> bool {
     true
 }
 
-/// Whether the first press of a double click chose `id`.
-pub fn chose(id: &str, cx: &App) -> bool {
-    let presses = cx.try_global::<Presses>();
-    presses.is_some_and(|presses| presses.first.as_deref() == Some(id))
-}
-
 /// The text of the field with the keyboard changes by him, and no key tells: an input method writes, or a chord of the field
 /// itself pastes, cuts or deletes.
 #[derive(Default)]

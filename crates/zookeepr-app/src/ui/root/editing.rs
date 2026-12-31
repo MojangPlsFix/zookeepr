@@ -281,6 +281,8 @@ impl RootView {
         match event {
             ModalEvent::ChooseImage => return self.choose_image(window, cx),
             ModalEvent::SaveEnv(id, change) => return self.save_env_edit(&id, change, window, cx),
+            ModalEvent::Write(write) => return self.save_variable(&write, window, cx),
+            ModalEvent::SaveProgram(edit) => return self.save_program(&edit, window, cx),
             ModalEvent::Save(request) => {
                 if let Err(why) = self.send_request(request, cx) {
                     // It stays, with what was typed.
@@ -318,7 +320,7 @@ impl RootView {
         // An environment's picture is drawn by this app, wherever the environment is.
         let here = self
             .edit_modal()
-            .is_some_and(|modal| matches!(modal.read(cx).edit().kind(), Kind::Env { .. }));
+            .is_some_and(|modal| matches!(modal.read(cx).edit().kind(), Kind::Env { .. } | Kind::Program(_)));
         let paths = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,

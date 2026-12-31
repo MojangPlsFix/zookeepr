@@ -22,10 +22,7 @@ fn shown(app: &mut App) -> (String, Option<String>) {
     app.read(|root, cx| {
         let view = root.settings().expect("the page").read(cx);
         let place = view.page().cell("settings.control:variables").expect("the place");
-        let name = view
-            .sheet(Kind::Variables)
-            .fields()
-            .map(|fields| fields.name.to_owned());
+        let name = view.sheet(Kind::Variables).line().map(|line| line.name.clone());
         (place.label.clone(), name)
     })
 }
@@ -69,7 +66,7 @@ fn ac_pal_29_a_variable_is_set_for_a_project_and_new_terminals_have_it() {
     app.driver
         .click("settings.control:variables")
         .click("settings.option:1");
-    app.driver.click("variables.row:GREETING").click("variables.act");
+    app.driver.click("variables.row:GREETING").keys("delete");
     assert!(!file.text().contains("goodbye"));
     app.driver.keys("escape");
     app.new_tab_and_run(&format!("echo \"[{greeting}]\""), "[hello]");
@@ -195,8 +192,8 @@ fn ac_pal_29_the_menu_of_a_row_leads_to_its_variables() {
     }
 }
 
-/// AC-CONFIG-27: the worktree goes and the core starts anew while he types a variable of it: what he typed is that worktree's,
-/// and what he goes on typing is nobody's.
+/// AC-CONFIG-27: the worktree goes and the core starts anew while he types a variable of it: the window stays, and its button
+/// says that the place is gone.
 #[test]
 fn ac_config_27_a_worktree_that_goes_takes_nothing_along() {
     let start = format!("[variables]\nAPI = \"global\"\nHUGE = \"{}\"\n", "x".repeat(200_000));
@@ -235,19 +232,20 @@ fn ac_config_27_a_worktree_that_goes_takes_nothing_along() {
         home.pids.extend(app.read(|r, _| r.core_pid()));
     });
     app.driver.type_text("ret");
-    assert_eq!(shown(&mut app).1.as_deref(), Some("OWN"));
     untimed(|| {
         home.cli(&["worktree", "remove", "shop/login", "--force"], &[]);
         app.wait("the worktree gone", |a| trees(a) == 2);
     });
-    app.driver.type_text("more").keys("delete");
-    let text = file.text();
+    app.driver.keys("ctrl-enter");
+    assert_eq!(file.text(), start, "to no other place");
+    let why = app.read(|root, cx| {
+        let edit = root.edit_modal().expect("the window").read(cx).edit();
+        edit.error().map(str::to_owned)
+    });
+    assert_eq!(why.as_deref(), Some("Worktree shop › login is no longer there."));
+    app.driver.keys("escape");
     assert_eq!(shown(&mut app).0, "All terminals");
-    let rest = text.strip_prefix(&start).expect("nothing else changed");
-    assert!(
-        rest.contains("[worktree_variables.") && rest.ends_with("OWN = \"secret\"\n"),
-        "{rest}"
-    );
+    add(&mut app, "LATER", "1");
     app.driver.keys("escape");
 
     // Too long for a program to start with, written past the page: terminals open without it.

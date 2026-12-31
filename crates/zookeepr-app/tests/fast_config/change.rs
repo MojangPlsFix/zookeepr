@@ -322,7 +322,11 @@ fn a_file_with_variables_is_the_users_alone() {
     let write = Write {
         kind: Kind::Variables,
         spot: Spot::default(),
-        of: For::Own("A".to_owned(), Secret::new("hunter2")),
+        of: For::Put {
+            of: None,
+            name: "A".to_owned(),
+            value: Some(Secret::new("hunter2")),
+        },
     };
     assert_eq!(loader.change_sheet(&write).map(|(written, _)| written), Ok(true));
     assert_eq!(

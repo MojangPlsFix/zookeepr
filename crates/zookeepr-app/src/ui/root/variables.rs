@@ -5,29 +5,38 @@
 use gpui::{Context, Window};
 use zookeepr_proto::variables::{Place, VARIABLES};
 
-use super::RootView;
+use super::{RootView, programs};
 use crate::conn::env::EnvConn;
-use crate::ui::settings::SettingsView;
+use crate::ui::theme;
 use crate::ui::window::AppConfig;
-use crate::vm::config::ChangeError;
-use crate::vm::notice::{Notice, NoticeKind};
-use crate::vm::settings::sheet::steps::{Done, Write};
-use crate::vm::settings::sheet::{Data, Drafts};
+use crate::vm::config::{ChangeError, Program};
+use crate::vm::edit::{Edit, ProgramSave};
+use crate::vm::keymap::{Chord, Key};
+use crate::vm::palette::PaletteItem;
+use crate::vm::settings::sheet::steps::{Done, For, Write};
+use crate::vm::settings::sheet::{Data, GONE, Kind};
 use crate::vm::tree::RowKey;
 use crate::vm::variables::{ALL, Spot};
 
-/// What of the page outlives it.
+/// The place the page shows, chosen last ([`Spot::id`]).
 #[derive(Default)]
 pub(super) struct Shown {
-    /// The place chosen last ([`Spot::id`]).
     pub(super) at: String,
-    /// What was typed and could not be written.
-    pub(super) drafts: [Drafts; 2],
 }
 
-fn not_saved(err: ChangeError) -> String {
-    let (ChangeError::Refused(why) | ChangeError::NotSaved(why)) = err;
-    format!("Not saved: {why}.")
+/// The rows of the menu of an entry of the settings' lists.
+const ENTRY_EDIT: &str = "entry.edit";
+const ENTRY_REMOVE: &str = "entry.remove";
+
+fn why(err: ChangeError) -> String {
+    match err {
+        ChangeError::Refused(why) => format!("{why}."),
+        ChangeError::NotSaved(why) => format!("Not saved: {why}."),
+    }
+}
+
+fn program_edit(program: Option<&Program>) -> Option<Edit> {
+    Some(Edit::program(program, &theme::ICONS_WITH_DEFAULT, &theme::SWATCHES))
 }
 
 impl RootView {
@@ -142,38 +151,117 @@ impl RootView {
         if applied {
             self.push_settings(cx);
         }
-        result.map_err(not_saved)
+        self.sync_settings(cx);
+        result.map_err(why)
     }
 
-    /// What the page asks for; it says at the field why something was not written, a notice once the page is gone.
+    /// `Remove`, `Paste .env` or `Undo` of the page.
     pub(super) fn write_sheet(&mut self, write: &Write, cx: &mut Context<Self>) {
-        let view = self.settings().cloned();
-        if let Some(view) = &view {
-            view.update(cx, |view, _| view.writes(write.kind));
-        }
         let result = self.save_sheet(write, cx);
-        if let Some(view) = view {
-            self.sync_settings(cx);
+        if let Some(view) = self.settings().cloned() {
             view.update(cx, |view, cx| view.written(write, result, cx));
-        } else if let Err(why) = result {
-            self.say_not_saved(why, cx);
         }
     }
 
-    fn say_not_saved(&mut self, why: String, cx: &mut Context<Self>) {
-        self.notice = Some(Notice::new(NoticeKind::Error, why));
-        cx.notify();
-    }
-
-    /// The page `view` goes: what is typed in it is written, or kept for the next one.
-    pub(super) fn keep_sheets(&mut self, view: &mut SettingsView, cx: &mut Context<Self>) {
-        for write in view.unwritten() {
-            let result = self.save_sheet(&write, cx);
-            if let Err(why) = &result {
-                self.say_not_saved(why.clone(), cx);
+    /// The Edit window of the entry `name` of the page's list `kind`, or of a new one.
+    pub(super) fn edit_entry(&mut self, kind: Kind, name: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
+        let edit = match kind {
+            Kind::Variables => {
+                let data = self.variables_shown(&self.variable_places(cx), cx);
+                let line = name.map(|name| data.lines.iter().find(|line| line.name == name));
+                match line {
+                    _ if data.locked => None,
+                    Some(None) => None,
+                    line => Some(Edit::variable(&data, line.flatten())),
+                }
             }
-            view.kept(&write, result);
+            Kind::Programs if AppConfig::get(cx).loader().broken().is_some() => None,
+            Kind::Programs => match name.map(|name| programs::named(name, cx)) {
+                Some(Err(_)) => None,
+                Some(Ok(program)) => program_edit(Some(&program)),
+                None => program_edit(None),
+            },
+        };
+        if let Some(edit) = edit {
+            self.show_edit(edit, window, cx);
         }
-        self.variables.drafts = view.drafts();
+    }
+
+    /// The menu of the entry `name`.
+    pub(super) fn open_entry_menu(&mut self, kind: Kind, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(view) = self.settings() else { return };
+        let sheet = view.read(cx).sheet(kind);
+        let mut items = Vec::new();
+        if !sheet.data().locked {
+            items.push(PaletteItem::new(ENTRY_EDIT, "Edit…").chord(Some(Chord::bare(Key::Enter))));
+            if sheet.remove(name).is_some() {
+                items.push(PaletteItem::new(ENTRY_REMOVE, "Remove").chord(Some(Chord::bare(Key::Delete))));
+            }
+        }
+        if self.open_menu(name, items, 0, window, cx) {
+            self.menu_entry = Some((kind, name.to_owned()));
+        }
+    }
+
+    /// A row of that menu; false for any other.
+    pub(super) fn pick_entry(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some((kind, name)) = self.menu_entry.clone() else {
+            return false;
+        };
+        match id {
+            ENTRY_EDIT => self.edit_entry(kind, Some(&name), window, cx),
+            ENTRY_REMOVE => {
+                if let Some(view) = self.settings().cloned() {
+                    view.update(cx, |view, cx| view.remove_entry(kind, &name, cx));
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// The button of the Edit window of a variable: it closes, or says why nothing was written.
+    pub(super) fn save_variable(&mut self, write: &Write, window: &mut Window, cx: &mut Context<Self>) {
+        let For::Put { name, .. } = &write.of else { return };
+        // Its project or worktree may have gone meanwhile.
+        let here = self.selected_env() == Some(write.spot.env.as_str());
+        let gone = here && !self.variable_places(cx).iter().any(|spot| spot.id == write.spot.id);
+        let result = if gone {
+            Err(GONE[1].replace("{place}", &write.spot.label()))
+        } else {
+            self.save_sheet(write, cx).map(drop)
+        };
+        self.entry_saved(Kind::Variables, name, result, window, cx);
+    }
+
+    /// Likewise of a program.
+    pub(super) fn save_program(&mut self, save: &ProgramSave, window: &mut Window, cx: &mut Context<Self>) {
+        let edit = save.over(programs::own(cx));
+        let (applied, result) = AppConfig::change_program(cx, &edit);
+        if applied {
+            self.push_settings(cx);
+        }
+        self.sync_settings(cx);
+        self.entry_saved(Kind::Programs, &save.to.name, result.map_err(why), window, cx);
+    }
+
+    fn entry_saved(
+        &mut self,
+        kind: Kind,
+        name: &str,
+        result: Result<(), String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Err(why) = result {
+            if let Some(modal) = self.edit_modal().cloned() {
+                modal.update(cx, |modal, cx| modal.refuse(why, window, cx));
+            }
+            return;
+        }
+        if let Some(view) = self.settings().cloned() {
+            view.update(cx, |view, cx| view.show_entry(kind, name, cx));
+        }
+        self.end_edit(window, cx);
     }
 }

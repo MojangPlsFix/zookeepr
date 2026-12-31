@@ -2,41 +2,58 @@
 //! are in `variables.rs`.
 
 use gpui::ClipboardItem;
-use zookeepr_app::vm::settings::sheet::{Field, Kind, Sheet};
+use zookeepr_app::vm::settings::sheet::{Kind, Sheet};
 
-use super::{open, read, scene};
+use super::{read, scene};
 use crate::config::{edit, file};
 use crate::harness::{Backend, Scenario, case, render::Driver};
 use crate::narrow::resize_to;
 
-/// The page at the variables of all terminals, over `config`.
-fn over(config: &str) -> Driver {
+pub(super) const ADD: &str = "modal.btn:primary";
+pub(super) const CANCEL: &str = "modal.btn:cancel";
+
+/// The page at `kind`, over `config`; the variables are those of all terminals.
+pub(super) fn over(kind: Kind, config: &str) -> Driver {
     let mut d = scene("s-rail-settings");
     edit(&mut d, config);
-    d.click("settings.category:Environment variables");
+    d.click(&format!("settings.category:{}", kind.words().title));
     d
 }
 
-fn sheet<R>(d: &mut Driver, f: impl FnOnce(&Sheet) -> R) -> R {
+pub(super) fn sheet<R>(d: &mut Driver, kind: Kind, f: impl FnOnce(&Sheet) -> R) -> R {
+    read(d, |root, cx| f(root.settings().expect("the page").read(cx).sheet(kind)))
+}
+
+/// The title of the Edit window with its name and second text; `None` while none is open.
+pub(super) fn window(d: &mut Driver) -> Option<[String; 3]> {
+    d.frame();
     read(d, |root, cx| {
-        f(root.settings().expect("the page").read(cx).sheet(Kind::Variables))
+        let edit = root.edit_modal()?.read(cx).edit();
+        let second = edit.second().expect("a second text").now.reveal();
+        Some([edit.title().to_owned(), edit.name().to_owned(), second.to_owned()])
     })
 }
 
-/// The name and value in the fields.
-fn fields(d: &mut Driver) -> (String, String) {
-    sheet(d, |sheet| {
-        let fields = sheet.fields().expect("a chosen one");
-        (fields.name.to_owned(), fields.value.to_owned())
+/// What is wrong in it, at the name and at the second text.
+pub(super) fn wrong(d: &mut Driver) -> [Option<String>; 2] {
+    read(d, |root, cx| {
+        let edit = root.edit_modal().expect("the window").read(cx).edit();
+        let second = edit.second().and_then(|second| second.error.clone());
+        [edit.error().map(str::to_owned), second]
     })
 }
 
-fn is(d: &mut Driver, name: &str, value: &str) {
-    assert_eq!(fields(d), (name.to_owned(), value.to_owned()));
-}
-
-fn focus(d: &mut Driver) -> String {
+pub(super) fn focus(d: &mut Driver) -> String {
     d.layout().focus().unwrap_or_default().to_owned()
+}
+
+/// The chosen row.
+pub(super) fn chosen(d: &mut Driver, kind: Kind) -> String {
+    sheet(d, kind, |sheet| sheet.line().map(|line| line.name.clone())).unwrap_or_default()
+}
+
+pub(super) fn told(d: &mut Driver, kind: Kind) -> String {
+    sheet(d, kind, |sheet| sheet.told().map(|told| told.text)).unwrap_or_default()
 }
 
 fn copy(d: &mut Driver, text: &str) {
@@ -44,21 +61,14 @@ fn copy(d: &mut Driver, text: &str) {
     d.cx.update(|cx| cx.write_to_clipboard(item));
 }
 
-fn told(d: &mut Driver) -> String {
-    sheet(d, |sheet| sheet.told().map(|told| told.text)).unwrap_or_default()
-}
-
-/// The text of the file with the paths of Windows as those of Linux.
-fn plain(text: &str) -> String {
-    text.replace('\\', "/").replace("']", "\"]").replace(".'wsl", ".\"wsl")
-}
-
-fn choose_place(d: &mut Driver, at: usize) {
+pub(super) fn choose_place(d: &mut Driver, at: usize) {
     d.click("settings.control:variables");
     d.click(&format!("settings.option:{at}"));
 }
 
-/// Added, changed, renamed and removed, with the mouse and the keys, each written once the field is left.
+const V: Kind = Kind::Variables;
+
+/// Added, changed and removed: the file has it with the button of the window, and with nothing before it.
 #[test]
 fn ac_config_27_a_variable_is_added_changed_and_removed() {
     case(
@@ -67,79 +77,86 @@ fn ac_config_27_a_variable_is_added_changed_and_removed() {
         "s-rail-settings",
         "interact, probe",
         || {
-            let mut d = over("# mine\n");
+            let mut d = over(V, "# mine\n");
             let config = file(&mut d);
             assert!(d.text_dump().has("No variables yet.") && d.text_dump().has("0 variables"));
-            d.click("variables.add");
-            assert_eq!(focus(&mut d), "variables.name");
-            d.type_text("PORT").keys("enter");
+            // Closed by any way but its button, nothing was ever there.
+            for close in [CANCEL, "escape", "scrim"] {
+                d.click("variables.add");
+                assert_eq!(focus(&mut d), "modal.name");
+                d.type_text("PORT").keys("tab").type_text("3000");
+                assert_eq!(config.text(), "# mine\n");
+                match close {
+                    "escape" => drop(d.keys("escape")),
+                    "scrim" => {
+                        let at = d.bounds_now("modal.scrim");
+                        d.click_at((at.x + 4.0, at.y + 4.0));
+                    }
+                    button => drop(d.click(button)),
+                }
+                assert_eq!((window(&mut d), config.text().as_str()), (None, "# mine\n"));
+                assert_eq!(sheet(&mut d, V, Sheet::len), 0);
+            }
+            d.click("variables.add").type_text("PORT").keys("enter");
+            assert_eq!(focus(&mut d), "modal.second");
+            d.type_text("3000").keys("shift-enter").type_text("b").keys("enter");
+            assert_eq!(window(&mut d), None);
+            let text = config.text();
+            assert!(
+                text.contains("PORT = \"3000\\nb\"") || text.contains("3000\nb"),
+                "{text}"
+            );
             assert_eq!(
-                (focus(&mut d).as_str(), config.text().as_str()),
-                ("variables.value", "# mine\n")
-            );
-            d.type_text("3000").keys("enter");
-            assert_eq!(config.text(), "# mine\n\n[variables]\nPORT = \"3000\"\n");
-            assert_eq!(focus(&mut d), "variables.list");
-
-            // Left with the pointer, and Escape takes back what was typed.
-            d.click("variables.value").type_text("1").click("variables.find");
-            assert!(config.text().contains("PORT = \"30001\""));
-            d.click("variables.name").type_text("_2").keys("escape");
-            is(&mut d, "PORT", "30001");
-            assert!(open(&mut d) && focus(&mut d) == "variables.name");
-            d.keys("escape");
-            assert_eq!(focus(&mut d), "variables.list");
-            d.click("variables.name").type_text("_2").keys("tab");
-            assert_eq!(config.text(), "# mine\n\n[variables]\nPORT_2 = \"30001\"\n");
-            assert_eq!(focus(&mut d), "variables.value");
-
-            // A line break is one of the value.
-            d.keys("shift-enter").type_text("b").keys("enter");
-            is(&mut d, "PORT_2", "30001\nb");
-            assert!(
-                config.text().contains("30001\\nb") || config.text().contains("30001\nb"),
-                "{}",
-                config.text()
+                (focus(&mut d).as_str(), chosen(&mut d, V).as_str()),
+                ("variables.add", "PORT")
             );
 
-            // What is wrong stands at its field; it is there again after another category and after the page.
-            d.click("variables.name").keys("ctrl-a").type_text("PATH").keys("enter");
-            assert!(
-                d.text_dump()
-                    .has("PATH is put together by your shell and zookeepr: add to it in your shell's own settings."),
-                "{:?}",
-                d.text_dump().strings()
-            );
-            assert_eq!(focus(&mut d), "variables.name");
-            assert!(!config.text().contains("PATH"));
-            d.click("settings.category:General")
-                .click("settings.category:Environment variables");
-            is(&mut d, "PATH", "30001\nb");
-            d.click("rail.config").click("rail.config");
-            is(&mut d, "PATH", "30001\nb");
-            assert!(d.layout().has_id("variables.error"));
+            // The one of the row, by a double click, Enter and the menu; Ctrl+Enter is the button from anywhere.
+            for way in 0..3 {
+                match way {
+                    0 => drop(d.double_click("variables.row:PORT")),
+                    1 => drop(d.click("variables.row:PORT").keys("enter")),
+                    _ => {
+                        d.right_click("variables.row:PORT");
+                        assert_eq!(crate::menus::titles(&mut d), ["Edit…", "Remove"]);
+                        crate::menus::choose(&mut d, "entry.edit");
+                    }
+                }
+                let [title, name, _] = window(&mut d).expect("the window");
+                assert_eq!((title.as_str(), name.as_str()), ("Edit variable", "PORT"), "{way}");
+                d.keys("escape");
+                assert_eq!(focus(&mut d), "variables.list");
+            }
+            d.keys("enter tab ctrl-a").type_text("5").keys("ctrl-enter");
+            assert_eq!(config.text(), "# mine\n\n[variables]\nPORT = \"5\"\n");
 
-            // What is right is written as the page goes.
-            d.click("variables.name")
-                .keys("ctrl-a")
-                .type_text("LAST")
-                .click("rail.config");
-            assert!(!open(&mut d) && config.text().contains("LAST = ") && !config.text().contains("PORT_2"));
-            d.click("rail.config").click("variables.act");
-            assert_eq!(config.text(), "# mine\n\n[variables]\n");
-            assert_eq!(told(&mut d), "LAST removed.");
+            // What is wrong stands at its field, once he presses the button.
+            d.click("variables.add").type_text("PATH").keys("enter");
+            assert_eq!(wrong(&mut d), [None, None]);
+            d.keys("enter");
+            let why = "PATH is put together by your shell and zookeepr: add to it in your shell's own settings.";
+            assert_eq!(wrong(&mut d), [Some(why.to_owned()), None]);
+            assert_eq!(focus(&mut d), "modal.name");
+            d.type_text("_2").click(ADD);
+            assert!(config.text().ends_with("PATH_2 = \"\"\n"));
+
+            // Removed by the menu of its ⋯ and by Delete, and back again.
+            d.hover("variables.row:PORT").click("variables.more:PORT");
+            crate::menus::choose(&mut d, "entry.remove");
+            assert_eq!(told(&mut d, V), "PORT removed.");
+            assert!(!config.text().contains("PORT"));
             d.click("variables.undo");
-            is(&mut d, "LAST", "30001\nb");
-            assert!(config.text().contains("LAST = "));
-            // A new one that nothing was typed into was none.
-            d.click("variables.add").click("variables.find");
-            assert_eq!(sheet(&mut d, Sheet::count), "1 variable");
-            assert_eq!(sheet(&mut d, Sheet::len), 1);
+            assert_eq!(
+                (chosen(&mut d, V).as_str(), told(&mut d, V).as_str()),
+                ("PORT", "Taken back.")
+            );
+            d.click("variables.row:PATH_2").keys("delete");
+            assert_eq!(config.text(), "# mine\n\n[variables]\nPORT = \"5\"\n");
         },
     );
 }
 
-/// The project's own and the ones it gets from all terminals; what is typed for one place is there after another.
+/// The project's own and the ones it gets from all terminals, which are read until he says that he wants one here.
 #[test]
 fn ac_config_27_a_place_shows_the_wider_ones_and_whose_they_are() {
     case(
@@ -148,58 +165,49 @@ fn ac_config_27_a_place_shows_the_wider_ones_and_whose_they_are() {
         "s-rail-settings",
         "interact, probe, text",
         || {
-            let mut d = over("[variables]\nEDITOR = \"nvim\"\nMY_TOKEN = \"hunter2\"\nPORT = \"1\"\n");
+            let start = "[variables]\nEDITOR = \"nvim\"\nMY_TOKEN = \"hunter2\"\nPORT = \"12\"\n";
+            let mut d = over(V, start);
             let config = file(&mut d);
-            d.click("variables.row:PORT").click("variables.value").type_text("2");
             choose_place(&mut d, 1);
-            assert!(config.text().contains("PORT = \"12\""), "left for another place");
-            let dump = d.text_dump();
-            assert!(
-                dump.has("Project zookeepr") && dump.has("Set for all terminals."),
-                "{:?}",
-                dump.strings()
+            assert!(d.text_dump().has("Project zookeepr") && d.text_dump().has("all terminals"));
+            d.click("variables.row:PORT").keys("delete");
+            assert_eq!(config.text(), start, "it is not this place's");
+            d.right_click("variables.row:PORT");
+            assert_eq!(crate::menus::ids(&mut d), ["entry.edit"]);
+            d.keys("enter");
+            assert!(d.text_dump().has("Set for all terminals.") && d.text_dump().has("For project zookeepr"));
+            d.click("modal.second").type_text("9");
+            assert_eq!(window(&mut d).expect("the window")[2], "12");
+            d.click(ADD);
+            assert_eq!(config.text(), start);
+            assert_eq!(
+                (window(&mut d).expect("the window")[0].as_str(), focus(&mut d).as_str()),
+                ("Add variable", "modal.second")
             );
-            // It is read, and changed here only when he says so.
-            d.click("variables.row:PORT").click("variables.value").type_text("9");
-            is(&mut d, "PORT", "12");
-            d.click("variables.act");
+            d.type_text("3").keys("enter");
             let text = config.text();
             // The place is a path of this platform, so only its ends are the same everywhere.
-            let (before, added) = text
-                .rsplit_once("\n[project_variables.")
-                .expect("a section of the project");
+            let added = text.strip_prefix(start).expect("the others as they were");
             assert!(
-                added.contains("wsl:Ubuntu:") && added.contains("zookeepr") && added.ends_with("]\nPORT = \"12\"\n"),
-                "{before}\n{added}"
+                added.contains("[project_variables.")
+                    && added.contains("zookeepr")
+                    && added.ends_with("]\nPORT = \"123\"\n"),
+                "{added}"
             );
-            assert_eq!(focus(&mut d), "variables.value");
-            d.type_text("3").click("variables.find");
-            assert!(config.text().ends_with("PORT = \"123\"\n") && config.text().contains("PORT = \"12\"\n"));
-            assert_eq!(sheet(&mut d, Sheet::len), 3);
-            d.click("variables.act");
-            is(&mut d, "PORT", "12");
+            assert_eq!(sheet(&mut d, V, Sheet::len), 3);
 
-            // Refused here, and still here after the other place.
-            d.click("variables.add").type_text("TERM").click("variables.find");
-            choose_place(&mut d, 0);
-            assert_eq!(sheet(&mut d, Sheet::len), 3);
-            choose_place(&mut d, 1);
-            d.click("variables.add");
-            is(&mut d, "TERM", "");
-            assert!(d.text_dump().has("TERM is set by zookeepr itself."));
-
-            // A file that cannot be read leaves them to see.
+            // A file that cannot be read leaves them to see, and nothing opens.
             edit(&mut d, "[variables\n");
-            assert!(!d.layout().has_id("variables.add") && !d.layout().has_id("variables.act"));
+            assert!(!d.layout().has_id("variables.add"));
+            d.double_click("variables.row:PORT");
+            assert_eq!(window(&mut d), None);
             edit(&mut d, "[variables]\nPORT = \"5\"\n");
             assert!(d.layout().has_id("variables.add"));
-            d.click("variables.row:PORT");
-            is(&mut d, "PORT", "5");
         },
     );
 }
 
-/// A secret reads `hidden` in the list and in its field until the caret is in it. What a screen reader hears is
+/// A secret reads `hidden` in the list and in the window until the caret is in its field. What a screen reader hears is
 /// in `settings.rs`.
 #[test]
 fn ac_config_27_a_secret_is_covered_until_its_field_is_entered() {
@@ -209,26 +217,33 @@ fn ac_config_27_a_secret_is_covered_until_its_field_is_entered() {
         "s-rail-settings",
         "text, interact",
         || {
-            let mut d = over("[variables]\nMY_TOKEN = \"hunter2\"\nPORT = \"hunter3\"\n");
+            let mut d = over(V, "[variables]\nMY_TOKEN = \"hunter2\"\nPORT = \"hunter3\"\n");
             assert!(!d.text_dump().has("hunter2") && d.text_dump().has("hunter3"));
             d.click("variables.find").type_text("hunter");
             assert_eq!(
-                sheet(&mut d, Sheet::count),
+                sheet(&mut d, V, Sheet::count),
                 "1 of 2 variables",
                 "a search does not tell it either"
             );
-            d.keys("escape").click("variables.value");
+            d.keys("escape").double_click("variables.row:MY_TOKEN");
+            assert!(d.text_dump().has("hidden"));
+            // Another name does not tell it: it is still that one.
+            d.keys("ctrl-a").type_text("URL");
+            assert!(!d.was_drawn("hunter2"));
+            d.click("modal.second");
             assert!(d.text_dump().has("hunter2"));
             // The caret is behind the text, wherever the word was pressed.
             d.type_text("x");
-            is(&mut d, "MY_TOKEN", "hunter2x");
+            assert_eq!(window(&mut d).expect("the window")[2], "hunter2x");
             d.keys("tab");
             assert!(!d.text_dump().has("hunter2x"));
+            d.keys("escape").double_click("variables.row:PORT");
             // Named as a secret while it is typed.
-            d.click("variables.row:PORT").click("variables.name").type_text("_KEY");
-            assert!(d.text_dump().has("hunter3"), "the list has what the file does");
-            d.click("variables.find");
-            assert!(!d.text_dump().has("hunter3"));
+            assert!(d.text_dump().has("hunter3"));
+            d.keys("end").type_text("_KEY").keys("tab tab");
+            let field = d.bounds_now("modal.second");
+            let seen = d.text_dump();
+            assert!(field.h > 0.0 && seen.has("hidden"), "{:?}", seen.strings());
         },
     );
 }
@@ -242,7 +257,7 @@ fn ac_config_27_a_paste_brings_many_and_says_what_it_left_out() {
         "s-rail-settings",
         "interact, probe",
         || {
-            let mut d = over("[variables]\nPORT = \"1\"\n");
+            let mut d = over(V, "[variables]\nPORT = \"1\"\n");
             let config = file(&mut d);
             let before = config.text();
             copy(
@@ -252,24 +267,28 @@ fn ac_config_27_a_paste_brings_many_and_says_what_it_left_out() {
             d.click("variables.paste");
             let after = "[variables]\nPORT = \"2\"\nURL = \"http://a\"\nNAME = \"a b\"\n";
             assert_eq!(config.text(), after);
-            assert_eq!(told(&mut d), "2 added, 1 replaced. Left out: line 5.");
+            assert_eq!(told(&mut d, V), "2 added, 1 replaced. Left out: line 5.");
             assert!(!d.text_dump().has("secret words"));
             d.click("variables.undo");
-            assert_eq!((config.text(), told(&mut d)), (before, "Taken back.".to_owned()));
+            assert_eq!((config.text(), told(&mut d, V)), (before, "Taken back.".to_owned()));
             d.click("variables.row:PORT").keys("ctrl-v");
             assert_eq!(config.text(), after);
-            // In a field it is its text.
-            copy(&mut d, "7");
-            d.click("variables.value").keys("ctrl-a ctrl-v enter");
-            assert!(config.text().contains("PORT = \"7\""));
+            // The step before is still there to take back.
             copy(&mut d, " ");
             d.click("variables.paste");
-            assert!(told(&mut d).starts_with("There is no text to paste. Before that: "));
+            assert!(told(&mut d, V).starts_with("There is no text to paste. 2 added"));
+            assert!(d.layout().has_id("variables.undo"));
+            // In a field it is its text.
+            copy(&mut d, "7");
+            d.keys("escape");
+            d.click("rail.config").click("settings.category:Environment variables");
+            d.double_click("variables.row:PORT").keys("tab ctrl-a ctrl-v enter");
+            assert!(config.text().contains("PORT = \"7\""), "{}", config.text());
         },
     );
 }
 
-/// The keys: from the place down to the find field, the list and the fields, by letter too, and Escape back out.
+/// The keys: from the place down to the find field and the list, by letter too, and Escape back out.
 #[test]
 fn ac_config_27_the_keys_reach_everything() {
     case(
@@ -278,14 +297,19 @@ fn ac_config_27_the_keys_reach_everything() {
         "s-rail-settings",
         "interact",
         || {
-            let mut d = over("[variables]\nALPHA = \"1\"\nBETA = \"2\"\nBOTH = \"3\"\nGAMMA = \"4\"\n");
+            let mut d = over(
+                V,
+                "[variables]\nALPHA = \"1\"\nBETA = \"2\"\nBOTH = \"3\"\nGAMMA = \"4\"\n",
+            );
             d.keys("tab");
             assert_eq!(focus(&mut d), "settings.control:variables");
             d.keys("down").type_text("a");
             assert_eq!(focus(&mut d), "variables.find");
             d.keys("escape down");
-            assert_eq!(focus(&mut d), "variables.list");
-            is(&mut d, "ALPHA", "1");
+            assert_eq!(
+                (focus(&mut d).as_str(), chosen(&mut d, V).as_str()),
+                ("variables.list", "ALPHA")
+            );
             for (key, name) in [
                 ("b", "BETA"),
                 ("b", "BOTH"),
@@ -296,18 +320,28 @@ fn ac_config_27_the_keys_reach_everything() {
                 ("down", "GAMMA"),
             ] {
                 d.keys(key);
-                assert_eq!(fields(&mut d).0, name, "{key}");
+                assert_eq!(chosen(&mut d, V), name, "{key}");
             }
+            d.keys("shift-f10");
+            assert_eq!(crate::menus::ids(&mut d), ["entry.edit", "entry.remove"]);
+            d.keys("down enter");
+            assert_eq!(
+                (told(&mut d, V).as_str(), focus(&mut d).as_str()),
+                ("GAMMA removed.", "variables.list")
+            );
+            d.keys("tab");
+            assert_eq!(focus(&mut d), "variables.undo");
             d.keys("enter");
-            assert_eq!(focus(&mut d), "variables.value");
-            d.keys("escape tab tab tab enter");
-            assert_eq!(told(&mut d), "GAMMA removed.");
-            assert_eq!(focus(&mut d), "variables.list");
-            is(&mut d, "BOTH", "3");
-            d.keys("tab enter");
-            is(&mut d, "GAMMA", "4");
+            assert_eq!(
+                (chosen(&mut d, V).as_str(), focus(&mut d).as_str()),
+                ("GAMMA", "variables.list")
+            );
+            d.keys("shift-tab enter");
+            assert_eq!(window(&mut d).expect("the window")[0], "Add variable");
             d.keys("escape");
-            assert!(!open(&mut d));
+            assert_eq!(focus(&mut d), "variables.add");
+            d.keys("escape");
+            assert!(!super::open(&mut d));
         },
     );
 }
@@ -322,38 +356,44 @@ fn ac_config_27_two_thousand_variables_scroll() {
         "layout, interact",
         || {
             let lines: String = (0..2000).map(|i| format!("N_{i:04} = \"value {i}\"\n")).collect();
-            let mut d = over(&format!("[variables]\n{lines}"));
+            let mut d = over(V, &format!("[variables]\n{lines}"));
             assert!(d.text_dump().has("2000 variables"));
             let rows = |d: &mut Driver| {
                 let shot = d.layout();
-                let rows: Vec<String> = shot
-                    .ids_matching("variables.row:")
-                    .iter()
-                    .map(|r| r.id.clone())
-                    .collect();
-                rows
+                let rows = shot.ids_matching("variables.row:");
+                rows.iter().map(|row| row.id.clone()).collect::<Vec<_>>()
             };
-            assert!(rows(&mut d).len() <= 14, "{:?}", rows(&mut d));
-            let page = d.layout().bounds_of("variables.list").y;
+            let list = d.layout().bounds_of("variables.list");
+            // As many as there is room for, down to the end of the window.
+            assert!(list.h > 480.0, "{list:?}");
+            let most = (list.h / 24.0) as usize + 2;
+            assert!(rows(&mut d).len() <= most, "{:?}", rows(&mut d));
             d.wheel("variables.list", -24.0 * 1000.0);
             let seen = rows(&mut d);
             assert!(
-                seen.len() <= 14 && seen.contains(&"variables.row:N_1005".to_owned()),
+                seen.len() <= most && seen.contains(&"variables.row:N_1005".to_owned()),
                 "{seen:?}"
             );
-            assert_eq!(d.layout().bounds_of("variables.list").y, page, "the page stays");
-            d.click("variables.row:N_1005").keys("end");
-            is(&mut d, "N_1999", "value 1999");
+            assert_eq!(d.layout().bounds_of("variables.list").y, list.y, "the page stays");
+            // A row half out of the list is the one a double click opens.
+            let half = d.layout().bounds_of("variables.row:N_1010");
+            d.wheel("variables.list", -12.0);
+            let first = rows(&mut d)[0].clone();
+            let at = d.bounds_now(&first);
+            d.double_click_at((half.x + 40.0, at.bottom().max(list.y + 4.0) - 3.0));
+            assert!(first.ends_with(&window(&mut d).expect("the window")[1]), "{first}");
+            d.keys("escape end");
+            assert_eq!(chosen(&mut d, V), "N_1999");
             assert!(rows(&mut d).contains(&"variables.row:N_1999".to_owned()));
             d.click("variables.find").type_text("1234");
             assert_eq!(rows(&mut d), ["variables.row:N_1234"]);
-            d.keys("enter enter").type_text("!").keys("enter");
+            d.keys("enter enter tab end").type_text("!").keys("enter");
             assert!(file(&mut d).text().contains("N_1234 = \"value 1234!\""));
         },
     );
 }
 
-/// A value of 4,000 characters wraps in its field, scrolls there, and the caret stays in view.
+/// A value of 4,000 characters wraps in its field, scrolls there with the caret, and the window stays in the app's.
 #[test]
 fn ac_config_27_a_long_value_scrolls_in_its_field() {
     case(
@@ -362,20 +402,29 @@ fn ac_config_27_a_long_value_scrolls_in_its_field() {
         "s-rail-settings",
         "layout, interact",
         || {
-            let long: String = (0..4000)
-                .map(|i| char::from(b'a' + u8::try_from(i % 26).unwrap_or(0)))
-                .collect();
-            let mut d = over(&format!("[variables]\nLONG = \"{long}\"\n"));
-            let field = |d: &mut Driver| d.layout().bounds_of("variables.value");
-            let top = field(&mut d);
-            assert!(top.h > 500.0, "all its lines are there: {top:?}");
-            d.click("variables.name").keys("tab end ctrl-end");
-            d.keys("end").type_text("Z");
-            let end = field(&mut d);
-            assert!((end.h - top.h).abs() < 21.0 && end.y < top.y - 400.0, "{top:?} {end:?}");
+            let long = "abcdefghij".repeat(400);
+            let mut d = over(V, &format!("[variables]\nLONG = \"{long}\"\n"));
+            d.double_click("variables.row:LONG");
+            let text = |d: &mut Driver| d.layout().bounds_of("modal.second.input");
+            let (top, field) = (text(&mut d), d.layout().bounds_of("modal.second"));
+            assert!(top.h > 500.0 && field.h < 120.0, "{top:?} {field:?}");
+            d.keys("tab");
+            let end = text(&mut d);
+            assert!(
+                end.y < top.y - 400.0 && (end.bottom() - field.bottom()).abs() < 12.0,
+                "{end:?} {field:?}"
+            );
+            for size in [(700.0, 500.0), (420.0, 420.0)] {
+                resize_to(&mut d, size);
+                let shot = d.layout();
+                let buttons = shot.bounds_of(ADD);
+                assert!(
+                    buttons.bottom() <= size.1 && buttons.right() <= size.0,
+                    "{size:?} {buttons:?}"
+                );
+            }
             d.keys("ctrl-a").type_text("s").keys("enter");
-            is(&mut d, "LONG", "s");
-            assert!(field(&mut d).h <= 61.0 && field(&mut d).y >= top.y - 1.0);
+            assert!(file(&mut d).text().contains("LONG = \"s\""));
         },
     );
 }
@@ -390,8 +439,6 @@ fn ac_config_27_it_fits_narrow_windows() {
         "layout",
         || {
             let mut d = Scenario::new("s-settings-variables").backend(Backend::NoGpu).open();
-            // Three lines fit the field, so nothing is there to scroll.
-            assert!(!d.layout().has_id("variables.value.scrollbar.thumb"));
             for size in [(1568.0, 853.0), (1029.0, 700.0), (700.0, 600.0), (420.0, 420.0)] {
                 resize_to(&mut d, size);
                 let shot = d.layout();
@@ -410,15 +457,6 @@ fn ac_config_27_it_fits_narrow_windows() {
                         "{size:?} {id}: {at:?} {page:?}"
                     );
                 }
-                for id in ["variables.name", "variables.value", "variables.act"] {
-                    // It may be below the edge, where the page scrolls to.
-                    let at = shot.id(id).expect(id).bounds;
-                    assert!(
-                        at.x >= page.x && at.right() <= page.right() + 0.5,
-                        "{size:?} {id}: {at:?} {page:?}"
-                    );
-                    assert!(at.w >= 40.0, "{size:?} {id}: {at:?}");
-                }
             }
         },
     );
@@ -429,106 +467,52 @@ fn ac_config_14_golden_s_settings_variables() {
     super::golden("ac_config_14_golden_s_settings_variables", "s-settings-variables");
 }
 
-/// The field that is wrong is the one that says so.
 #[test]
-fn ac_config_27_a_refused_value_is_said_at_its_field() {
-    case(
-        "ac_config_27_a_refused_value_is_said_at_its_field",
-        Some("AC-CONFIG-27"),
-        "s-rail-settings",
-        "probe",
-        || {
-            let mut d = over("[variables]\nA = \"1\"\nB = \"2\"\n");
-            file(&mut d).set_read_only(true);
-            d.click("variables.value").type_text("0").keys("enter");
-            let wrong = |d: &mut Driver| {
-                sheet(d, |s| {
-                    s.fields()
-                        .and_then(|f| f.wrong)
-                        .map(|(field, why)| (field, why.to_owned()))
-                })
-            };
-            let (field, why) = wrong(&mut d).expect("not saved");
-            assert!(field == Field::Value && why.starts_with("Not saved: "), "{why}");
-            file(&mut d).set_read_only(false);
-            d.keys("enter enter");
-            assert_eq!(wrong(&mut d), None);
-            assert!(file(&mut d).text().contains("A = \"10\""));
-            d.click("variables.name").keys("ctrl-a").type_text("B").keys("enter");
-            assert_eq!(wrong(&mut d), Some((Field::Name, "B is here already.".to_owned())));
-        },
-    );
+fn ac_config_14_golden_s_settings_variable() {
+    super::golden("ac_config_14_golden_s_settings_variable", "s-settings-variable");
 }
 
-/// Round 6: what a key or a press leads to is not changed by what the same one goes on to, and the caret is never in
-/// the field of another variable than the one it was put into.
+/// While the window is open the file changes, the environment does, or the file cannot be written.
 #[test]
-fn ac_config_27_the_caret_leaves_with_its_variable() {
+fn ac_config_27_the_window_writes_to_the_one_it_was_opened_for() {
     case(
-        "ac_config_27_the_caret_leaves_with_its_variable",
+        "ac_config_27_the_window_writes_to_the_one_it_was_opened_for",
         Some("AC-CONFIG-27"),
         "s-rail-settings",
         "interact, probe",
         || {
-            let mut d = over("[variables]\nA = \"1\"\nB = \"2\"\nC = \"3\"\n");
+            let mut d = over(V, "[variables]\nA = \"1\"\nB = \"2\"\nTAB = \"a\\tb\"\n");
             let config = file(&mut d);
+            // Another one is chosen by now, and its value is another: neither matters.
+            d.double_click("variables.row:A").keys("ctrl-a").type_text("AA");
+            edit(&mut d, "[variables]\nA = \"one\"\nB = \"2\"\nTAB = \"a\\tb\"\n");
+            d.click(ADD);
+            assert!(config.text().contains("AA = \"one\""), "{}", config.text());
+            d.double_click("variables.row:B").keys("tab end").type_text("0");
+            edit(&mut d, "[variables]\nAA = \"one\"\nTAB = \"a\\tb\"\n");
             let before = config.text();
-            // Escape on a new one goes back to the list.
-            d.click("variables.add").type_text("FOO").keys("escape");
-            assert_eq!(focus(&mut d), "variables.list");
-            d.type_text("BAR").keys("enter escape");
-            assert_eq!(config.text(), before);
-            // `Remove` pressed on an empty new one takes away that one alone.
-            d.click("variables.add").click("variables.act");
-            assert_eq!(config.text(), before);
-            // One that somebody takes out while he types goes with what he typed so far.
-            d.click("variables.row:A").click("variables.value");
-            edit(&mut d, "[variables]\nB = \"2\"\nC = \"3\"\n");
-            d.type_text("rest");
-            d.keys("tab");
-            assert_eq!(config.text(), "[variables]\nB = \"2\"\nC = \"3\"\n");
-            // A held Delete is one press, and one `Undo` brings that one back.
-            d.click("variables.row:B").hold_key("delete", 3);
-            assert_eq!(config.text(), "[variables]\nC = \"3\"\n");
-            d.click("variables.undo");
-            assert!(config.text().contains("B = \"2\""));
-        },
-    );
-}
-
-/// Round 6: another environment, with the page of a place that is not there, and with something typed.
-#[test]
-fn ac_config_27_another_environment_changes_nothing_by_itself() {
-    case(
-        "ac_config_27_another_environment_changes_nothing_by_itself",
-        Some("AC-CONFIG-27"),
-        "s-rail-settings",
-        "interact, probe",
-        || {
-            let mut d = over("[variables]\nPORT = \"1\"\nTAB = \"a\\tb\"\n");
-            let config = file(&mut d);
-            choose_place(&mut d, 1);
-            d.click("variables.add").type_text("MINE").keys("enter").type_text("7");
-            // Written at its own place as the page goes.
-            d.click("rail.env:native");
-            let text = config.text();
-            assert!(
-                !open(&mut d) && plain(&text).ends_with("src/zookeepr\"]\nMINE = \"7\"\n"),
-                "{text}"
+            d.click(ADD);
+            assert_eq!(wrong(&mut d)[0].as_deref(), Some("B is no longer in config.toml."));
+            assert_eq!(
+                (window(&mut d).expect("the window")[2].as_str(), config.text()),
+                ("20", before)
             );
-            d.click("rail.config").click("settings.category:Environment variables");
-            assert!(d.text_dump().has("All terminals") && d.text_dump().has("2 variables"));
-            copy(&mut d, "PORT=2\nNEW=1");
-            d.click("variables.paste");
-            assert_eq!(told(&mut d), "1 added, 1 replaced.");
-            d.click("variables.undo");
-            assert_eq!(config.text(), text);
+            d.keys("escape").double_click("variables.row:AA").keys("tab end");
+            config.set_read_only(true);
+            d.type_text("0").keys("enter");
+            assert!(
+                wrong(&mut d)[0]
+                    .as_deref()
+                    .is_some_and(|why| why.starts_with("Not saved: "))
+            );
+            config.set_read_only(false);
+            d.keys("ctrl-enter");
+            assert!(window(&mut d).is_none() && config.text().contains("AA = \"one0\""));
             // One with a tab is there to read, and says why.
-            d.click("variables.row:TAB").click("variables.value").type_text("x");
+            d.double_click("variables.row:TAB");
             let dump = d.text_dump();
             assert!(dump.has("a\\tb"), "{:?}", dump.strings());
             assert!(dump.has("It has a tab, which cannot be typed here. Change it in config.toml."));
-            assert_eq!(config.text(), text);
         },
     );
 }

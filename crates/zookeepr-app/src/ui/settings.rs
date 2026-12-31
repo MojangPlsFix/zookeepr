@@ -37,7 +37,7 @@ use crate::ui::{
 use crate::vm::a11y::activates;
 use crate::vm::config::keys_path;
 use crate::vm::settings::sheet::steps::Write;
-use crate::vm::settings::sheet::{Drafts, Kind, Sheet};
+use crate::vm::settings::sheet::{Kind, Sheet};
 use crate::vm::settings::shortcuts::RECORDING;
 use crate::vm::settings::shown::{SEARCH_ID, SEARCH_PLACEHOLDER, Shown, category_id};
 use crate::vm::settings::{Act, CLOSE_ID, Cell, Look, Page, Pc, Row, Section, ServerAct, Step, TITLE, entered};
@@ -136,8 +136,12 @@ pub enum SettingsEvent {
     Sound(sounds::Ask),
     /// Show the environment variables of this place.
     Place(String),
-    /// Write these environment variables, and tell the page what came of it ([`SettingsView::written`]).
+    /// Make this change, and tell the page what came of it ([`SettingsView::written`]).
     Write(Box<Write>),
+    /// Open the Edit window of this entry, or of a new one.
+    EditEntry(Kind, Option<String>),
+    /// Open the menu of this entry.
+    EntryMenu(Kind, String),
     /// Do this about a newer zookeepr.
     Update(update::Action),
     /// Do this to the server `id`.
@@ -207,8 +211,8 @@ pub struct SettingsView {
 impl EventEmitter<SettingsEvent> for SettingsView {}
 
 impl SettingsView {
-    /// The page, at the category `last` shown, with the `drafts` the one before it left.
-    pub fn new(page: Page, last: Option<&'static str>, drafts: [Drafts; 2], cx: &mut Context<Self>) -> Self {
+    /// The page, at the category `last` shown.
+    pub fn new(page: Page, last: Option<&'static str>, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| TextInput::new(SEARCH_PLACEHOLDER, TextInputStyle::field(), cx).tab_stop());
         cx.subscribe(&search, |this, search, _: &TextInputEvent, cx| {
             let text = search.read(cx).text();
@@ -218,7 +222,7 @@ impl SettingsView {
             }
         })
         .detach();
-        let sheets = Sheets::new(&page, drafts, cx);
+        let sheets = Sheets::new(&page, cx);
         let mut view = Self {
             sheets,
             shown: Shown::new(page, last),
@@ -290,7 +294,7 @@ impl SettingsView {
             self.reveal = self.shown.problem().map(str::to_owned);
         }
         self.sync_stops(cx);
-        self.set_sheets(cx);
+        self.set_sheets();
         // A broken file takes the field away under the typing.
         if self
             .editing
