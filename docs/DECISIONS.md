@@ -4355,3 +4355,11 @@ machine), and trusted the folder by the Enter of a message that went into that f
 - **The choice is the user's look, not a setting**: `⋯` at the right of `Against main`, or the palette; kept in `ui.json` for all worktrees. `⋯` keeps its place: a long name of a branch is cut before it.
 - **(agent)** A folder row has the menu of a folder now, with `Stage` or `Unstage` for all of its files in that group. Files under the row of the line endings have their folder behind them in the tree too: no folder row is above them.
 - **(review)** The bar over the changes gives up the number of files first, then the lines, never a button. The second press of a double click on `+` or `−` does nothing, however slow: it took back what the first did.
+
+## Ignored signals stop at the core (agent, 2026-12-31)
+
+- **A child gets the signals of a fresh login.** An ignored signal stays ignored in everything a process starts. With `nohup`, a script's `&` or some autostarts at the beginning, `Ctrl+C` ended nothing in a terminal, and a program outlived its closed tab.
+- **They are reset in three places**: when a core or PTY holder is started apart from its caller, for each program of a terminal, and for what the core runs itself (git, the login shell). Rust's standard library resets `SIGPIPE` and the blocked signals.
+- **`core serve` started by hand keeps what it was given**, so `nohup zookeepr core serve` outlives its terminal; its programs do not inherit that.
+- **`SIGCHLD` is reset in `zookeepr` itself.** A caller that ignores it kept the core from starting at all ("No child processes").
+- **Terminals that run already stay as they are.** The holder of the release before goes on with them after an update; new ones start in a new holder. Closing such a tab and opening it again is enough.

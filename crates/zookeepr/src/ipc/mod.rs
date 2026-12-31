@@ -39,7 +39,7 @@ pub mod keeper;
 pub mod launch;
 mod linger;
 pub(crate) mod platform;
-pub use platform::sys_forward;
+pub use platform::{sys_forward, sys_keep_exit_codes};
 mod resumer;
 pub mod server;
 mod term_ops;

@@ -347,14 +347,41 @@ fn winsize(size: Size) -> Winsize {
     }
 }
 
+/// What a program expects to act on it unless it says otherwise. `SIGPIPE` and the signal mask are not here: std resets both
+/// in the child, before the `pre_exec` closures.
+const DEFAULTS: [libc::c_int; 8] = [
+    libc::SIGHUP,
+    libc::SIGINT,
+    libc::SIGQUIT,
+    libc::SIGTERM,
+    libc::SIGTSTP,
+    libc::SIGTTIN,
+    libc::SIGTTOU,
+    libc::SIGCHLD,
+];
+
+/// Gives a forked child the signals of a fresh login. An ignored signal stays ignored through `exec`, so a core started by
+/// `nohup`, or by a script with `&`, would hand it to every program: `Ctrl+C` would end nothing, and a program would
+/// outlive its closed terminal. Async-signal-safe: it only calls `signal`.
+pub fn sys_default_signals() -> io::Result<()> {
+    for signal in DEFAULTS {
+        // SAFETY: `signal` with `SIG_DFL` installs no handler of ours, takes numbers alone and is async-signal-safe.
+        if unsafe { libc::signal(signal, libc::SIG_DFL) } == libc::SIG_ERR {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    Ok(())
+}
+
 /// Makes the child a session leader whose controlling terminal is its stdin (the slave).
 fn sys_session_leader(command: &mut Command) {
     // SAFETY: the closure runs in the forked child between `fork` and `exec`, where only async-signal-safe work is
-    // allowed. It makes two raw syscalls (`setsid`, then `ioctl(0, TIOCSCTTY)` on the slave std has already put on
-    // stdin), allocates nothing, takes no lock and touches no memory shared with the parent; an `Errno` converts to
+    // allowed. It calls `signal` (`sys_default_signals`) and makes two raw syscalls (`setsid`, then `ioctl(0,
+    // TIOCSCTTY)` on the slave std has already put on stdin), allocates nothing, takes no lock and touches no memory shared with the parent; an `Errno` converts to
     // an `io::Error` without allocating.
     unsafe {
         command.pre_exec(|| {
+            sys_default_signals()?;
             rustix::process::setsid()?;
             rustix::process::ioctl_tiocsctty(rustix::stdio::stdin())?;
             Ok(())
@@ -367,10 +394,11 @@ fn sys_session_leader(command: &mut Command) {
 /// it over (the daemon's runner, [`crate::exec`]).
 pub fn sys_new_session(command: &mut Command) {
     // SAFETY: the closure runs in the forked child between `fork` and `exec`, where only async-signal-safe work is
-    // allowed. It makes one raw syscall (`setsid`), allocates nothing, takes no lock and touches no memory shared
+    // allowed. It calls `signal` (`sys_default_signals`) and makes one raw syscall (`setsid`), allocates nothing, takes no lock and touches no memory shared
     // with the parent; an `Errno` converts to an `io::Error` without allocating.
     unsafe {
         command.pre_exec(|| {
+            sys_default_signals()?;
             rustix::process::setsid()?;
             Ok(())
         });
