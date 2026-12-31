@@ -8144,6 +8144,7 @@ dependencies = [
  "hayro",
  "image",
  "jiff",
+ "libc",
  "log",
  "merman",
  "miniz_oxide 0.9.1",

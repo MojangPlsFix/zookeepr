@@ -109,7 +109,7 @@ pub fn sys_spawn_daemon(cmd: &DaemonCommand) -> Result<(), SpawnError> {
         .stdout(log.try_clone()?)
         .stderr(log);
     // SAFETY: the closure runs in the single-threaded forked child and calls only async-signal-safe functions:
-    // `fork`, `_exit`, `setsid` and `signal` (`sys_default_signals`). It touches no memory shared with the parent and allocates nothing.
+    // `fork`, `_exit`, `setsid` and those of `sys_default_signals`. It touches no memory shared with the parent and allocates nothing.
     unsafe {
         command.pre_exec(|| {
             match libc::fork() {
