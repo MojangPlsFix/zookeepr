@@ -291,3 +291,43 @@ fn a_resumed_tab_shows_what_was_changed_while_it_waited() {
     assert_eq!(resumed.style.color.as_deref(), Some("red"));
     f.terms.close(&target(&resumed.id)).expect("closed");
 }
+
+/// AC-RESUME-51: the agent of a terminal that comes back may name its session while the start still writes its record, and is
+/// heard. Its hook reports once, so its options stayed unknown.
+#[test]
+fn a_report_during_the_start_is_heard() {
+    let mut stored = lost_shell();
+    stored.pid_start = None;
+    let f = Arc::new(fixture(vec![stored.clone()], None));
+    let report = serde_json::from_value::<zookeepr_proto::agent::SessionReport>(serde_json::json!({
+        "terminal": stored.id, "harness": "codex", "session_id": "0b5e2c1a-3f4d-4e6b-8a7c-9d0e1f2a3b4c", "seq": 9
+    }))
+    .expect("a report");
+    let (tell, told) = std::sync::mpsc::channel();
+    let told = Arc::new(Mutex::new(told));
+    *lock(&f.book.before_update) = Some(Box::new({
+        let (reporter, told) = (Arc::clone(&f), Arc::clone(&told));
+        move || {
+            std::thread::spawn(move || tell.send(reporter.terms.typed_report(&report)));
+            // Refused at once, or waiting for the start to end.
+            let early = lock(&told).recv_timeout(std::time::Duration::from_millis(200));
+            assert!(early.is_err(), "answered before the terminal was there: {early:?}");
+        }
+    }));
+    let params = TerminalNew {
+        cwd: Some(std::env::temp_dir().to_string_lossy().into_owned()),
+        ..TerminalNew::default()
+    };
+    let settings = Settings {
+        shell: "/bin/sh".to_owned(),
+        ..Settings::default()
+    };
+    let run = super::Resumed::default();
+    f.terms
+        .respawn(stored.clone(), params, None, run, &settings, None)
+        .expect("started");
+    let answer = lock(&told).recv_timeout(std::time::Duration::from_secs(10));
+    answer.expect("answered").expect("taken");
+    assert_eq!(f.recs()[0].typed_agent.as_ref().map(|typed| typed.seq), Some(9));
+    f.terms.close(&target(&stored.id)).expect("closed");
+}

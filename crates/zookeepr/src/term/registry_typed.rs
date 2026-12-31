@@ -271,6 +271,10 @@ impl Terminals {
     /// inside an agent tab ([`typed::nested`]) are refused.
     pub fn typed_report(&self, report: &SessionReport) -> Result<(), ErrorBody> {
         let new = typed::validate(report).map_err(|why| ErrorBody::bad_request(why.message()))?;
+        if !self.is_live(&report.terminal) {
+            // The agent of a terminal that comes back may report before it is listed: its start writes to the disk in between.
+            drop(lock(&self.lifecycle));
+        }
         let entry = self.find(&report.terminal)?;
         // An agent tab comes back with the arguments it was spawned with; a typed agent with those of its process.
         let shell = lock(&entry.info).kind == TerminalKind::Shell;
