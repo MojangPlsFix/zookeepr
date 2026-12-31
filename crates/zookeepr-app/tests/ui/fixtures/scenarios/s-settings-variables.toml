@@ -1,5 +1,5 @@
 # docs/ui/FIXTURES.md `s-settings-variables`: the settings page over c3-main at `Environment variables`, for the project
-# zookeepr, with the caret in a long value. `{home}` is that of the core.
+# zookeepr, with the caret in a long value. `{src}` is where the core has its projects.
 id = "s-settings-variables"
 available = "M5"
 base = "c3-main"
@@ -13,7 +13,7 @@ NPM_TOKEN = "npm_hunter2"
 LOG_LEVEL = "info"
 
 [project_variables]
-"wsl:Ubuntu:{home}/src/zookeepr" = { API_BASE_URL = "http://localhost:8080/v2", AWS_PROFILE = "dev-frankfurt", CLAUDE_CONFIG_DIR = "~/.claude-work", DATABASE_URL = "postgres://dev@localhost:5432/zookeepr?sslmode=disable&application_name=zookeepr-dev&connect_timeout=10&options=-c%20search_path%3Dapp", FEATURE_FLAGS = "search,panes,new-usage,copilot", GITHUB_TOKEN = "ghp_hunter2", JAVA_HOME = "/usr/lib/jvm/java-25-openjdk", LOG_LEVEL = "debug", NODE_OPTIONS = "--max-old-space-size=8192 --enable-source-maps", OTEL_EXPORTER_OTLP_ENDPOINT = "http://localhost:4317", PGHOST = "localhost", PORT = "3000", RUST_BACKTRACE = "1" }
+"wsl:Ubuntu:{src}zookeepr" = { API_BASE_URL = "http://localhost:8080/v2", AWS_PROFILE = "dev-frankfurt", CLAUDE_CONFIG_DIR = "~/.claude-work", DATABASE_URL = "postgres://dev@localhost:5432/zookeepr?sslmode=disable&application_name=zookeepr-dev&connect_timeout=10&options=-c%20search_path%3Dapp", FEATURE_FLAGS = "search,panes,new-usage,copilot", GITHUB_TOKEN = "ghp_hunter2", JAVA_HOME = "/usr/lib/jvm/java-25-openjdk", LOG_LEVEL = "debug", NODE_OPTIONS = "--max-old-space-size=8192 --enable-source-maps", OTEL_EXPORTER_OTLP_ENDPOINT = "http://localhost:4317", PGHOST = "localhost", PORT = "3000", RUST_BACKTRACE = "1" }
 """
 
 [[step]]

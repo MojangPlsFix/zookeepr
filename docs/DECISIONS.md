@@ -3788,6 +3788,9 @@ top???"). Amends "Files and changes in a sidebar", "Pinned tabs" and "Tabs out o
 - **Values may be secrets.** They are plain text in `config.toml` and, for terminals opened while no app runs, in the own folder of every core that was given them (this
   computer's, and those of the distros and servers that are connected), which only the user can read; the page says where one is set, and `docs/security.md` the rest; the app takes other users' right to read the file. A keyring was not taken: none is there in WSL and on servers. No log, error or banner has a value, and the list
   hides those whose name says that they are secret.
+- **A value too long for the system is refused, and left out where the file has one** (review round 6): Linux starts no program at all with more than 128 KB in one variable, Windows takes 32,767 characters, so one such value would stop every
+  terminal. The banner about the file names it once; one that only becomes too long with the home for its `~`, or by all of them together (1 MB on Linux), is named in the core's log.
+- **A section by hand counts as it is written**: with a slash at the end, or a distro in other letters. The page changes that one and makes no second.
 - **`PATH` is refused** beside zookeepr's own names. It would replace the one of the user's shell and nothing would be found; no `$NAME` in a value is replaced either.
 - **`~` at the start of a value is the user's home** (Main, 2026-12-30), alone or before a slash (on Windows a backslash too), on the machine where the terminal starts, as a shell reads an assignment: Claude Code does not read it and made a folder named `~`
   in the repository. Nowhere else in a value, not for `~name`, and not in quotes, which are part of the value. The file and the lists keep what was typed; a terminal gets the path, and its agent's conversations are looked for there.
@@ -3795,8 +3798,13 @@ top???"). Amends "Files and changes in a sidebar", "Pinned tabs" and "Tabs out o
   and nothing else comes to the front.
 - **A page of the settings instead of a list in the palette** **[user, 2026-12-31]**, from a picture: choose the place, find, read, change and paste a whole `.env` in one place. The palette list and its steps are gone;
   its entry and the menu open the page. The rest is by the agent:
+  - **The file changes only by something he typed, pasted, added, removed or undid, only in the variable and the place he saw at that moment, and each of these can be taken back until the page closes** **[Main, after review round 6]**.
+    What a field does to a text, loading it, and going to another row, place, environment, page or window are never a change. So: a value a field cannot hold as it is (a tab, an escape character, a carriage return) is only read, with
+    where to change it; a write carries its place and is made against the file as it is then; when the variable under the caret is no longer there, the caret leaves the field; a held key is one press. Random walks against a plain model of the file prove it.
   - **Nothing asks to be saved.** A field is written when it is left, as every setting is. What cannot be written stays as it was typed, with the reason, until it can or is taken back with `Escape`: for another row, another place and the next page too, until the app ends.
-  - **A paste is one write, and `Undo` takes it back**, so it does not ask before it replaces. A line that was not understood is told by its number only, as it may be a secret. `$NAME` in a pasted value stays as it is: what it stood for in the project's own tools is not ours to guess.
+    What somebody else took out of the file meanwhile comes back only with Enter.
+  - **`Undo` goes back step by step** and says what it takes back next. It leaves alone what somebody else has changed since. A paste is one step, so it does not ask before it replaces. A line that was not understood is told by its number only, as it may be a secret.
+    `$NAME` in a pasted value stays as it is: what it stood for in the project's own tools is not ours to guess.
   - **`Change it here` copies a wider one.** To type into a grey one could mean either place, so it says which.
   - **A secret opens by a click into its field**, not by a button: he who can click there can read `config.toml` too. The search does not look into it, or it would tell the value letter by letter.
 - **No command for agents:** they see their own variables, and the others are none of their business.

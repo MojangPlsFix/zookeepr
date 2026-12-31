@@ -309,23 +309,39 @@ fn a_change_goes_to_the_file_behind_the_link_with_its_permissions() {
 #[test]
 fn a_file_with_variables_is_the_users_alone() {
     use std::os::unix::fs::PermissionsExt;
+    use zookeepr_app::vm::settings::sheet::Kind;
+    use zookeepr_app::vm::settings::sheet::steps::{For, Write};
+    use zookeepr_app::vm::variables::Spot;
+    use zookeepr_proto::variables::Secret;
     let dir = Dir::new("private");
     let path = dir.0.join("config.toml");
     std::fs::write(&path, "[app]\n").expect("write");
     std::fs::set_permissions(&path, PermissionsExt::from_mode(0o644)).expect("mode");
     let mode = || std::fs::metadata(&path).expect("stat").permissions().mode() & 0o777;
-    let loader = dir.loader();
-    let key = |name| zookeepr_app::vm::config::Key {
-        table: "variables",
-        name,
+    let mut loader = dir.loader();
+    let write = Write {
+        kind: Kind::Variables,
+        spot: Spot::default(),
+        of: For::Own("A".to_owned(), Secret::new("hunter2")),
     };
-    let secret = Some(toml::Value::String("hunter2".to_owned()));
-    assert_eq!(loader.change_keys(&[(key("A"), secret), (key("B"), None)]), Ok(true));
+    assert_eq!(loader.change_sheet(&write).map(|(written, _)| written), Ok(true));
     assert_eq!(
         std::fs::read_to_string(&path).expect("read"),
         "[app]\n\n[variables]\nA = \"hunter2\"\n"
     );
     assert_eq!(mode(), 0o600);
+    // However they are written.
+    for text in [
+        "variables = { A = \"x\" }\n",
+        "variables.A = \"x\"\n",
+        "[ \"variables\" ]\nA = \"x\"\n",
+    ] {
+        std::fs::write(&path, text).expect("write");
+        std::fs::set_permissions(&path, PermissionsExt::from_mode(0o644)).expect("mode");
+        loader.check(Trigger::Focus);
+        assert_eq!(loader.change(FONT, sixteen), Ok(true), "{text}");
+        assert_eq!(mode(), 0o600, "{text}");
+    }
 }
 
 #[test]
