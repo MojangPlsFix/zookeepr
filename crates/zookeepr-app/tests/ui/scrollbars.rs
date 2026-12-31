@@ -128,6 +128,8 @@ fn ac_panel_44_a_thumb_shows_while_overflowing_and_follows_the_scroll() {
             assert!(d.bounds_now(TREE).h >= content - 0.5, "c3-main's tree fits");
             d.capture().assert_absent(TREE_THUMB);
             overflow_tree(&mut d);
+            // The row of the current worktree came along (AC-TREE-33).
+            d.wheel(TREE, 100_000.0);
             let shot = d.capture();
             let (list, thumb) = (shot.bounds_of(TREE), shot.bounds_of(TREE_THUMB));
             assert!(list.h < content, "the tree overflows now");

@@ -2,9 +2,10 @@
 //! chooser lists the shell only, a quick-launch chord of a program that is not there opens it and sends
 //! nothing, and the palette lists no launch action for it.
 
+use zookeepr_app::conn::Item;
 use zookeepr_app::ui::root::RootView;
 use zookeepr_app::vm::palette::Mode;
-use zookeepr_app::vm::tabs::Harness;
+use zookeepr_app::vm::server::End;
 
 use crate::conn::{App, Home};
 use crate::harness::case;
@@ -274,7 +275,10 @@ fn a_tab_that_waits_for_its_agent_can_be_closed() {
         tabs.into_iter().map(|t| (t.title, t.harness)).collect::<Vec<_>>()
     };
     app.driver.keys("ctrl-shift-2");
-    assert_eq!(names(&mut app), [("Claude Code".to_owned(), Harness::Claude)]);
+    assert_eq!(
+        names(&mut app),
+        [("Claude Code".to_owned(), zookeepr_app::vm::tabs::Harness::Claude)]
+    );
     app.driver.keys("ctrl-shift-w");
     assert_eq!(names(&mut app), []);
     // The one after it is not meant.
@@ -293,7 +297,8 @@ fn a_tab_that_waits_for_its_agent_can_be_closed() {
 #[test]
 fn nothing_typed_for_an_agent_without_a_connection_reaches_the_tab_in_front() {
     let mut d = crate::harness::Scenario::new("c3-main").open();
-    d.deliver(zookeepr_app::conn::Item::Ended("gone".into()));
+    // Nothing connects it again by itself.
+    d.deliver_batch(vec![Item::Why(End::Gone), Item::Ended("gone".into())]);
     let root = crate::tree::root_of(&mut d);
     let front = |cx: &mut gpui::App| {
         let root = root.read(cx);
