@@ -774,6 +774,7 @@ fn second_launch() -> ! {
 }
 
 mod distros;
+mod own_programs;
 mod servers;
 mod state_dir;
 #[cfg(test)]
