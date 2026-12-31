@@ -224,6 +224,8 @@ fn a_held_enter_answers_no_question_that_it_opened() {
     let mut d = open("c3-main");
     d.settle_cores();
     d.keys("ctrl-shift-p").type_text("stops terminals").keys("enter");
+    // It asks once the core told what runs.
+    d.settle_cores();
     assert!(d.layout().has_id("dialog.scrim"));
     d.repeat_key("enter", 5);
     assert!(d.layout().has_id("dialog.scrim"), "it stays open");
