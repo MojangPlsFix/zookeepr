@@ -1,5 +1,6 @@
 //! The environment variables of the settings page against a real core (AC-PAL-29, AC-CONFIG-24, AC-CONFIG-27).
 
+use zookeepr_app::vm::settings::sheet::Kind;
 use zookeepr_app::vm::tree::RowKey;
 
 use crate::conn::{App, Home};
@@ -20,7 +21,10 @@ fn shown(app: &mut App) -> (String, Option<String>) {
     app.read(|root, cx| {
         let view = root.settings().expect("the page").read(cx);
         let place = view.page().cell("settings.control:variables").expect("the place");
-        let name = view.sheet().fields().map(|fields| fields.name.to_owned());
+        let name = view
+            .sheet(Kind::Variables)
+            .fields()
+            .map(|fields| fields.name.to_owned());
         (place.label.clone(), name)
     })
 }

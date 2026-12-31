@@ -85,6 +85,7 @@ Demo.words = {
   ],
   "menu_rows": [
     "Edit…",
+    "Environment variables…",
     "Copy path",
     "Copy relative path",
     "Copy branch",
@@ -110,6 +111,27 @@ Demo.words = {
   "tooltip_nowhere": [
     "Nowhere to go back to",
     "Nowhere to go forward to"
-  ]
+  ],
+  "variables_title": "Environment variables",
+  "variables_for": [
+    "For",
+    "New terminals and agents get them.",
+    "Its new terminals and agents get them."
+  ],
+  "variables_places": [
+    "All terminals",
+    "Project {name}",
+    "Worktree {project} › {name}"
+  ],
+  "variables_find": "Find a variable",
+  "variables_add": "Add",
+  "variables_hidden": "hidden",
+  "variables_fields": [
+    "Name",
+    "Value"
+  ],
+  "variables_kept": "Kept as plain text in config.toml.",
+  "variables_set_for": "Set for {whose}.",
+  "variables_own": "Change it here"
 };
 Demo.say = (key, names = {}) => (Demo.words[key] || key).replace(/\{(\w+)\}/g, (all, name) => names[name] ?? all);

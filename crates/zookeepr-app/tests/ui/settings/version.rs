@@ -183,7 +183,7 @@ fn ac_config_19_the_version_stands_below_the_categories() {
                 ((1280.0, 800.0), 1.0),
                 ((1280.0, 800.0), 1.5),
                 ((1280.0, 700.0), 2.0),
-                ((1029.0, 408.0), 1.0),
+                ((1029.0, 432.0), 1.0),
             ] {
                 let mut d = Scenario::new("s-settings")
                     .size(size.0, size.1)
@@ -250,7 +250,7 @@ fn ac_config_19_the_name_of_a_system_is_whole() {
                 ("Red Hat Enterprise Linux 9.5", 3.0),
             ] {
                 let mut d = Scenario::new("s-settings")
-                    .size(1029.0, 408.0)
+                    .size(1029.0, 432.0)
                     .backend(Backend::NoGpu)
                     .open();
                 let system = zookeepr_app::vm::about::System {

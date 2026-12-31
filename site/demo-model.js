@@ -8,7 +8,7 @@ Demo.model = () => {
   const S = {
     open: true, env: "wsl", front: {}, wt: {}, tabs: {}, closed: [], folded: {}, panel: true,
     side: null, folders: {}, pop: null, menu: null, writing: null, toast: null, touched: false, goto: null, show: null, asking: null,
-    pins: [], projects: {}, edit: null, notice: null, pill: null, find: null, seek: "", last: [], shut: {}, places: [], place: -1,
+    pins: [], projects: {}, edit: null, vars: null, notice: null, pill: null, find: null, seek: "", last: [], shut: {}, places: [], place: -1,
     log: [], // what the visitor did, for the guide (demo-guide.js)
   };
   const diffOf = ([path, staged, text]) => ({ path, staged: !!staged, rows: W.lines(text).map((l) => ({ id: ++serial, sign: l[0].trim(), text: l.slice(1) })) });
@@ -186,7 +186,7 @@ Demo.model = () => {
     S.env = wt.env;
     S.front[wt.env] = id;
     S.folded[wt.project] = false;
-    S.pop = S.menu = null;
+    S.pop = S.menu = S.vars = null;
     S.show = id;
     if (small()) (S.panel = false), (S.side = null);
     look();
@@ -266,7 +266,7 @@ Demo.model = () => {
     }),
     tab: did((id) => {
       here().tab = id;
-      S.menu = null;
+      S.menu = S.vars = null;
       look();
     }),
     closeTab: did((id) => {
@@ -445,5 +445,6 @@ Demo.model = () => {
 
   const M = { S, A, W, NAMES, did, look, close, addWorktree, put, pump, terminals, title, folder, here, agents, shown, attention, label, count, drafts, text, paths, go, reveal, page, askNext, tests, spawn, life, small, narrow, fresh: () => ++serial };
   Demo.menus(M);
+  M.page = Demo.variables(M);
   return M;
 };

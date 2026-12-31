@@ -6,11 +6,14 @@
 use std::collections::BTreeSet;
 use std::sync::{Mutex, PoisonError};
 
+use zookeepr_proto::variables::Secret;
+
 use crate::icons::Icon;
 use crate::vm::config::Program;
 use crate::vm::jump;
 use crate::vm::keymap::Keymap;
 use crate::vm::palette::{Group, Lead, PaletteItem};
+use crate::vm::settings::sheet::{Data, Kind, Line};
 
 const ACTION: &str = "program.";
 const ROW: &str = "program:";
@@ -51,6 +54,22 @@ pub fn of_action(id: &str) -> Option<&str> {
 /// The name of the program that a row of the new-tab menu stands for.
 pub fn of_row(key: &str) -> Option<&str> {
     key.strip_prefix(ROW)
+}
+
+/// The list of them on the settings page, in the file's order.
+pub fn data(programs: &[Program], locked: bool) -> Data {
+    let line = |program: &Program| Line {
+        name: program.name.clone(),
+        value: Secret::new(program.line()),
+        hidden: false,
+        whose: None,
+    };
+    Data {
+        kind: Kind::Programs,
+        lines: programs.iter().map(line).collect(),
+        locked,
+        ..Data::default()
+    }
 }
 
 /// The rows of the new-tab menu, each with its shortcut from `keymap`.

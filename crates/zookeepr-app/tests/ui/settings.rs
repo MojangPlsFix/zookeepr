@@ -2,6 +2,7 @@
 //! search are in `settings/shown.rs`.
 
 mod hover;
+mod programs;
 mod servers;
 mod shown;
 mod sounds;
@@ -544,7 +545,7 @@ fn ac_config_13_the_controls_have_roles_and_names(cx: &mut gpui::TestAppContext)
             cores: Vec::new(),
         },
     });
-    let named: [(&str, &[(&str, &str)]); 10] = [
+    let named: [(&str, &[(&str, &str)]); 11] = [
         (
             "General",
             &[
@@ -572,6 +573,14 @@ fn ac_config_13_the_controls_have_roles_and_names(cx: &mut gpui::TestAppContext)
                 ("Find a variable", "TextInput"),
                 ("Environment variables", "ListBox"),
                 ("Paste .env", "Button"),
+                ("Add", "Button"),
+            ],
+        ),
+        (
+            "Programs",
+            &[
+                ("Find a program", "TextInput"),
+                ("Programs", "ListBox"),
                 ("Add", "Button"),
             ],
         ),

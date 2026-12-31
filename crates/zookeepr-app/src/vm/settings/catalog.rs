@@ -9,6 +9,8 @@ use crate::vm::sounds::{self, Moment};
 use crate::vm::update;
 use crate::vm::variables;
 
+use super::sheet::PROGRAMS;
+
 /// The action that opens `config.toml`.
 pub const CONFIG_OPEN: &str = "config.open";
 /// The action that adds a server.
@@ -143,7 +145,7 @@ pub struct Section {
 pub const SHORTCUTS: &str = "Keyboard shortcuts";
 pub const SHORTCUTS_ABOUT: &str = "Choose a shortcut, then press the new keys. Escape cancels.";
 
-pub const SECTIONS: [Section; 9] = [
+pub const SECTIONS: [Section; 10] = [
     Section {
         title: "General",
         items: &[
@@ -271,6 +273,11 @@ pub const SECTIONS: [Section; 9] = [
     // Its list is no row of keys (`vm/settings/sheet.rs`).
     Section {
         title: variables::TITLE,
+        items: &[],
+    },
+    // Nor is that of `[[programs]]`.
+    Section {
+        title: PROGRAMS.title,
         items: &[],
     },
     Section {

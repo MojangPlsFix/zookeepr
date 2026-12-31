@@ -1,4 +1,4 @@
-//! A long list of named texts on the settings page, and the fields of the chosen one below it (AC-CONFIG-27): what is found and
+//! A long list of named texts on the settings page, and the fields of the chosen one below it (AC-CONFIG-27, AC-CONFIG-28): what is found and
 //! chosen, what is being typed, and what is to be written for it. Nothing typed is lost: what cannot be written stays a [`Draft`]
 //! until it can, whatever is chosen or shown meanwhile. `ui/settings/sheet.rs` paints it.
 
@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 use zookeepr_proto::variables::{Secret, bad_value, refused};
 
+use crate::vm::config::{Program, ProgramEdit};
 use crate::vm::filter;
 use crate::vm::variables::{dotenv, is_private};
 
@@ -33,7 +34,63 @@ pub const NO_TEXT: &str = "There is no text to paste.";
 pub enum Kind {
     #[default]
     Variables,
+    /// The user's own programs, `[[programs]]`, in the file's order.
+    Programs,
 }
+
+/// What a list and its fields say.
+#[derive(Debug)]
+pub struct Words {
+    /// The category's name.
+    pub title: &'static str,
+    pub find: &'static str,
+    pub new: &'static str,
+    pub none: &'static str,
+    pub fields: [&'static str; 2],
+    pub note: &'static str,
+    /// One of them, and several.
+    pub things: [&'static str; 2],
+}
+
+impl Kind {
+    pub const ALL: [Kind; 2] = [Kind::Variables, Kind::Programs];
+
+    /// The element id of its part `part`.
+    pub fn id(self, part: &str) -> String {
+        match self {
+            Kind::Variables => format!("variables.{part}"),
+            Kind::Programs => format!("programs.{part}"),
+        }
+    }
+
+    pub fn words(self) -> &'static Words {
+        match self {
+            Kind::Variables => &Words {
+                title: crate::vm::variables::TITLE,
+                find: FIND,
+                new: NEW,
+                none: NONE,
+                fields: FIELDS,
+                note: KEPT,
+                things: ["variable", "variables"],
+            },
+            Kind::Programs => &PROGRAMS,
+        }
+    }
+}
+
+/// `copy.programs_*`.
+pub const PROGRAMS: Words = Words {
+    title: "Programs",
+    find: "Find a program",
+    new: "New program",
+    none: "No programs yet.",
+    fields: ["Name", "Command"],
+    note: "No shell reads it: $ and | are plain text. Quotes keep spaces.",
+    things: ["program", "programs"],
+};
+/// `copy.programs_about`.
+pub const PROGRAMS_ABOUT: &str = "Start them from + or the palette. Keyboard shortcuts has a line for each.";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Line {
@@ -109,6 +166,31 @@ pub struct Write {
     of: For,
     /// What is said once it is done, and what takes it back.
     told: Option<(String, Changes)>,
+}
+
+impl Write {
+    /// Whether it takes back a removal.
+    pub fn is_undo(&self) -> bool {
+        matches!(self.of, For::Chosen(_))
+    }
+
+    /// It as changes of `[[programs]]`, or what is wrong with a command.
+    pub fn programs(&self) -> Result<Vec<ProgramEdit>, String> {
+        let mut changes = &self.changes[..];
+        let mut edits = Vec::new();
+        if let (For::Fields(Some(old), _), Some((name, Some(line)))) = (&self.of, changes.last()) {
+            let to = Program::typed(name, line.reveal())?;
+            edits.push(ProgramEdit::Change { name: old.clone(), to });
+            changes = &[];
+        }
+        for (name, line) in changes {
+            edits.push(match line {
+                Some(line) => ProgramEdit::Add(Program::typed(name, line.reveal())?),
+                None => ProgramEdit::Remove(name.clone()),
+            });
+        }
+        Ok(edits)
+    }
 }
 
 /// The line below the list.
@@ -297,10 +379,11 @@ impl Sheet {
     /// `copy.variables_count`.
     pub fn count(&self) -> String {
         let all = self.data.lines.len();
+        let [one, many] = self.data.kind.words().things;
         match (self.found.len(), all) {
-            (found, all) if found != all => format!("{found} of {all} variables"),
-            (_, 1) => "1 variable".to_owned(),
-            (_, all) => format!("{all} variables"),
+            (found, all) if found != all => format!("{found} of {all} {many}"),
+            (_, 1) => format!("1 {one}"),
+            (_, all) => format!("{all} {many}"),
         }
     }
 
@@ -390,7 +473,7 @@ impl Sheet {
         Some(Fields {
             name,
             value,
-            hidden: is_private(name),
+            hidden: self.data.kind == Kind::Variables && is_private(name),
             open: whose.is_none() && !self.data.locked,
             whose,
             wrong: draft
@@ -461,6 +544,15 @@ impl Sheet {
 
     /// Why the one that was `of` cannot be called `name` or hold `value`.
     fn wrong(&self, of: Option<&str>, name: &str, value: &str) -> Option<(Field, String)> {
+        if self.data.kind == Kind::Programs {
+            // Its name is what is wrong as long as that is so with a command that is right.
+            let named = Program::typed(name, "x").map_err(|why| (Field::Name, format!("{why}.")));
+            let named = named.err().or_else(|| self.taken(of, name));
+            return named.or_else(|| {
+                let line = Program::typed(name, value).err();
+                line.map(|why| (Field::Value, format!("{why}.")))
+            });
+        }
         if let Some(why) = refused(name) {
             let said = if name.is_empty() {
                 format!("This {why}.")
@@ -469,11 +561,14 @@ impl Sheet {
             };
             return Some((Field::Name, said));
         }
-        let other = self.data.own(name).filter(|line| Some(line.name.as_str()) != of);
-        if let Some(other) = other {
-            return Some((Field::Name, format!("{} is here already.", other.name)));
-        }
-        bad_value(value).map(|why| (Field::Value, format!("The value {why}.")))
+        let bad = || bad_value(value).map(|why| (Field::Value, format!("The value {why}.")));
+        self.taken(of, name).or_else(bad)
+    }
+
+    /// Whether another one is called `name`.
+    fn taken(&self, of: Option<&str>, name: &str) -> Option<(Field, String)> {
+        let other = self.data.own(name).filter(|line| Some(line.name.as_str()) != of)?;
+        Some((Field::Name, format!("{} is here already.", other.name)))
     }
 
     /// The fields are left, or `only_name` is done and the value comes next: what is to be written for them. What is wrong is
@@ -493,7 +588,13 @@ impl Sheet {
             }
             return None;
         }
+        let mut draft = draft;
+        if self.data.kind == Kind::Programs && draft.name != draft.name.trim() {
+            draft.name = draft.name.trim().to_owned();
+            self.drafts.insert(key.clone(), draft.clone());
+        }
         let wrong = self.wrong(of.as_deref(), &draft.name, draft.value.reveal());
+        let wrong = wrong.filter(|(field, _)| !(only_name && *field == Field::Value));
         if wrong.is_some() || only_name && of.is_none() {
             if let Some(draft) = self.drafts.get_mut(&key) {
                 draft.wrong = wrong;
@@ -555,7 +656,7 @@ impl Sheet {
 
     /// The variables written in `text` come here.
     pub fn paste(&mut self, text: Option<&str>) -> Option<Write> {
-        if self.data.locked {
+        if self.data.locked || self.data.kind != Kind::Variables {
             return None;
         }
         let Some(text) = text.filter(|text| !text.trim().is_empty()) else {

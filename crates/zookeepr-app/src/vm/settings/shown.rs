@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 
 use super::catalog::{CONFIG_OPEN, SERVER_ADD};
+use super::sheet::Kind;
 use super::{Act, Cell, HIDDEN, Look, Page, Row, Section, Step};
 use crate::vm::filter;
 
@@ -157,7 +158,11 @@ impl Shown {
         sections
             .filter(|section| searching || section.title == self.category)
             .map(|section| (section, section.rows.iter().filter(in_view).collect::<Vec<_>>()))
-            .filter(|(_, rows)| !rows.is_empty())
+            .filter(|(section, rows)| {
+                // A list without rows of its own is found by its name.
+                let named = !searching || filter::find(section.title, self.query.trim()).is_some();
+                !rows.is_empty() || section.sheet.is_some() && named
+            })
             .collect()
     }
 
@@ -195,17 +200,18 @@ impl Shown {
     }
 
     fn sheet_lines(section: &Section) -> usize {
-        if section.sheet { Self::SHEET_LINES } else { 0 }
+        if section.sheet.is_some() { Self::SHEET_LINES } else { 0 }
     }
 
-    /// The place in the list of the first line of the sheet, where one is in view.
-    pub fn sheet_place(&self) -> Option<usize> {
+    /// The place in the list of the first line of the sheet `kind`, where it is in view.
+    pub fn sheet_place(&self, kind: Kind) -> Option<usize> {
         let mut place = 0;
         for (section, rows) in self.sections() {
             place += rows.len() + 1;
-            if section.sheet {
+            if section.sheet == Some(kind) {
                 return Some(place);
             }
+            place += Self::sheet_lines(section);
         }
         None
     }

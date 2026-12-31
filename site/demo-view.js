@@ -168,6 +168,7 @@ Demo.view = (M) => {
   const body = () => {
     const wt = M.here();
     hits = M.hits();
+    if (S.vars) return variables();
     if (wt.tab === "page") return pageOf(wt);
     const t = S.tabs[wt.tab];
     return t ? h(".term", { key: t.id, keep: t.id, end: 1, tabindex: 0, role: "region", "aria-label": `Terminal ${M.title(t)}` }, terminal(t)) : h(".none", { key: "none" }, "No tab is open here.");
@@ -230,6 +231,7 @@ Demo.view = (M) => {
   };
 
   const { over, desk, toast } = Demo.over(M);
+  const variables = M.page;
 
   // Lists have one stop for Tab; the arrow keys go through them.
   const rove = (frame) => {
@@ -305,6 +307,8 @@ Demo.view = (M) => {
           input._open = true;
           input.value = words;
           if (!input.closest(".dialog") || !touch.matches) input.focus({ preventScroll: true }), input.select();
+        } else if (input.hasAttribute("data-value")) {
+          if (input !== document.activeElement && input.value !== input.dataset.value) input.value = input.dataset.value;
         } else if (words === null && input !== document.activeElement && input.value !== S.seek) input.value = S.seek;
       }
       // What had the focus is there but was moved, or it went: then the first thing of what came, else the window.

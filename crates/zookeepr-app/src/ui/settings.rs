@@ -36,7 +36,7 @@ use crate::ui::{
 };
 use crate::vm::a11y::activates;
 use crate::vm::config::keys_path;
-use crate::vm::settings::sheet::{Drafts, Sheet, Write};
+use crate::vm::settings::sheet::{Drafts, Kind, Sheet, Write};
 use crate::vm::settings::shortcuts::RECORDING;
 use crate::vm::settings::shown::{SEARCH_ID, SEARCH_PLACEHOLDER, Shown, category_id};
 use crate::vm::settings::{Act, CLOSE_ID, Cell, Look, Page, Pc, Row, Section, ServerAct, Step, TITLE, entered};
@@ -45,7 +45,7 @@ use crate::vm::update;
 use crate::vm::variables::PLACES;
 
 pub use sheet::Part;
-use sheet::SheetView;
+use sheet::Sheets;
 
 // The grid (DECISIONS "The settings page has a grid"): the list and the content beside each other, centred together. What
 // has a fill or a line starts `FILL_INSET` before its text; what takes a value away hangs in the margin behind the content.
@@ -184,8 +184,8 @@ pub struct SettingsView {
     /// A focused stop that is gone from the page.
     lost: Option<(String, FocusHandle)>,
     editing: Option<Editing>,
-    /// The environment variables below their rows.
-    sheet: SheetView,
+    /// The lists of the environment variables and of the programs.
+    sheets: Sheets,
     /// The select box whose list is open.
     open: Option<select::Open>,
     places: select::Places,
@@ -205,7 +205,7 @@ impl EventEmitter<SettingsEvent> for SettingsView {}
 
 impl SettingsView {
     /// The page, at the category `last` shown, with the `drafts` the one before it left.
-    pub fn new(page: Page, last: Option<&'static str>, drafts: Drafts, cx: &mut Context<Self>) -> Self {
+    pub fn new(page: Page, last: Option<&'static str>, drafts: [Drafts; 2], cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| TextInput::new(SEARCH_PLACEHOLDER, TextInputStyle::field(), cx).tab_stop());
         cx.subscribe(&search, |this, search, _: &TextInputEvent, cx| {
             let text = search.read(cx).text();
@@ -215,9 +215,9 @@ impl SettingsView {
             }
         })
         .detach();
-        let sheet = SheetView::new(&page, drafts, cx);
+        let sheets = Sheets::new(&page, drafts, cx);
         let mut view = Self {
-            sheet,
+            sheets,
             shown: Shown::new(page, last),
             narrow: false,
             tight: false,
@@ -248,9 +248,9 @@ impl SettingsView {
         self.shown.page()
     }
 
-    /// The environment variables as the page has them.
-    pub fn sheet(&self) -> &Sheet {
-        &self.sheet.sheet
+    /// The list `kind` as the page has it.
+    pub fn sheet(&self, kind: Kind) -> &Sheet {
+        &self.sheets[kind].sheet
     }
 
     /// What of the page is in view.
@@ -286,7 +286,7 @@ impl SettingsView {
             self.reveal = self.shown.problem().map(str::to_owned);
         }
         self.sync_stops(cx);
-        self.set_sheet(cx);
+        self.set_sheets(cx);
         // A broken file takes the field away under the typing.
         if self
             .editing
@@ -332,7 +332,7 @@ impl SettingsView {
         } else if id == category_id(self.shown.category()) {
             Some(self.categories.clone())
         } else {
-            self.stops.get(id).cloned().or_else(|| self.sheet.handle_of(id, cx))
+            self.stops.get(id).cloned().or_else(|| self.sheets.handle_of(id, cx))
         }
     }
 
@@ -555,7 +555,7 @@ impl SettingsView {
             if let Some(to) = self.shown.moved(&at, step).map(str::to_owned) {
                 self.focus_stop(&to, window, cx);
             } else if step == Step::Down && at == PLACES {
-                self.focus_part(Part::Find, window, cx);
+                self.focus_part(Kind::Variables, Part::Find, window, cx);
             }
         }
     }
@@ -568,8 +568,8 @@ impl SettingsView {
         if self.categories.is_focused(window) {
             return Some(category_id(self.shown.category()));
         }
-        if let Some(part) = self.sheet.focused(window, cx) {
-            return Some(part.id().to_owned());
+        if let Some((kind, part)) = self.sheets.focused(window, cx) {
+            return Some(part.id(kind));
         }
         let edited = self.editing.as_ref().map(|edit| edit.stop.clone());
         edited.or_else(|| {
@@ -610,7 +610,9 @@ impl SettingsView {
             self.refused = None;
         }
         let moved = now.is_some() && now != self.focused && window.last_input_was_keyboard();
-        let in_sheet = self.follow_sheet(moved, window, cx);
+        let in_sheet = Kind::ALL
+            .into_iter()
+            .fold(None, |found, kind| found.or(self.follow_sheet(kind, moved, window, cx)));
         let place = if let Some(id) = self.reveal.take() {
             self.shown.place(|row| row.holds(&id))
         } else if in_sheet.is_some() {
@@ -670,8 +672,8 @@ impl Render for SettingsView {
                     None => row,
                 });
             }
-            if section.sheet {
-                let lines = self.sheet_lines(window, cx).into_iter();
+            if let Some(kind) = section.sheet {
+                let lines = self.sheet_lines(kind, window, cx).into_iter();
                 // It ends where the values of the rows do.
                 let width = if self.narrow { CONTENT_WIDTH } else { self.grid.content };
                 children.extend(lines.map(|line| div().max_w(px(width)).child(line).into_any_element()));

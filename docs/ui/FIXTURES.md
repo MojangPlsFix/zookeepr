@@ -1173,6 +1173,7 @@ Arrow keys move focus only; the current choice (owl, clay) is unchanged until En
 | `s-notices` | The scene `notices`, 432×298 at 1.0 and 1.25: `ui-mockups waits for you`, `zoo-showcase is done` with two symbols of a Nerd Font, `cargo test failed` | Three notifications as in the picture the user approved (AC-NOTIF-27) |
 | `s-settings-sounds` | `s-settings-notifications` + `click "settings.control:notify.sound_done"` | The list at its field, `Zookeeper's keys` first, marked and with the check (AC-CONFIG-14, 23, 25) |
 | `s-settings-variables` | c3-main over a `config.toml` with variables for all terminals and for the project zookeepr (`{home}` in it is the core's) + `click rail.config`, `Environment variables`, `Project zookeepr`, `DATABASE_URL`, `variables.value` | The list with its own, the wider ones in grey, a secret, and the long value wrapped in its field (AC-CONFIG-14, 27) |
+| `s-settings-programs` | c3-main over a `config.toml` with three `[[programs]]` + `click rail.config`, `Programs`, `Dev server` | The list in the file's order and the fields of the chosen one (AC-CONFIG-14, 28) |
 
 ### 7.4 Statuses, Attention, Agents
 

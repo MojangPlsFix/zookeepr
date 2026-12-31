@@ -2,7 +2,7 @@
 //! are in `variables.rs`.
 
 use gpui::ClipboardItem;
-use zookeepr_app::vm::settings::sheet::{Field, Sheet};
+use zookeepr_app::vm::settings::sheet::{Field, Kind, Sheet};
 
 use super::{open, read, scene};
 use crate::config::{edit, file};
@@ -18,7 +18,9 @@ fn over(config: &str) -> Driver {
 }
 
 fn sheet<R>(d: &mut Driver, f: impl FnOnce(&Sheet) -> R) -> R {
-    read(d, |root, cx| f(root.settings().expect("the page").read(cx).sheet()))
+    read(d, |root, cx| {
+        f(root.settings().expect("the page").read(cx).sheet(Kind::Variables))
+    })
 }
 
 /// The name and value in the fields.

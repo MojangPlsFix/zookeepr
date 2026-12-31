@@ -95,7 +95,7 @@ impl RootView {
                 }
                 SettingsEvent::Sound(ask) => this.sound_asked(ask, cx),
                 SettingsEvent::Place(id) => this.show_variables_of(id, cx),
-                SettingsEvent::Write(write) => this.write_variables(write, cx),
+                SettingsEvent::Write(write) => this.write_sheet(write, cx),
                 SettingsEvent::Update(action) => this.run_update(*action, cx),
                 SettingsEvent::Server { id, what } => this.page_server_act(id, *what, window, cx),
                 SettingsEvent::Distro { id, add: true } => this.choose_distro(id, true, window, cx),
@@ -113,7 +113,7 @@ impl RootView {
             if let Some((path, value)) = view.typed(cx) {
                 this.change_setting(&path, value.as_ref(), cx);
             }
-            this.keep_variables(view, cx);
+            this.keep_sheets(view, cx);
         })
         .detach();
         view.update(cx, |view, cx| view.focus_first(window, cx));
@@ -129,8 +129,9 @@ impl RootView {
             self.change_setting(&path, value.as_ref(), cx);
         }
         let view = self.settings.as_ref().map(|open| open.view.clone());
-        if let Some(write) = view.and_then(|view| view.update(cx, |view, _| view.unwritten())) {
-            self.write_variables(&write, cx);
+        let writes = view.map(|view| view.update(cx, |view, _| view.unwritten()));
+        for write in writes.into_iter().flatten() {
+            self.write_sheet(&write, cx);
         }
         self.flush(cx);
         Self::withdraw_every_toast(cx);

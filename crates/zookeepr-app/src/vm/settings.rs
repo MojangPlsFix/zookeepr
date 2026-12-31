@@ -20,6 +20,7 @@ use crate::vm::about::{About, COPY, NEWS};
 use crate::vm::config::keys::{self, Kind, Word};
 use crate::vm::config::{Config, Problem, Show, keys_path};
 use crate::vm::keymap::Keymap;
+use crate::vm::programs;
 use crate::vm::rail::{EnvState, NativeOs};
 use crate::vm::server_state::ServerBanner;
 use crate::vm::sounds::{self, Ask, Moment};
@@ -258,8 +259,8 @@ pub struct Section {
     pub title: &'static str,
     pub about: Option<&'static str>,
     pub rows: Vec<Row>,
-    /// The list of the environment variables stands behind the rows ([`Page::variables`]).
-    pub sheet: bool,
+    /// The list that stands behind the rows ([`Page::sheets`]).
+    pub sheet: Option<sheet::Kind>,
 }
 
 /// What the page is built from.
@@ -299,7 +300,8 @@ pub struct Page {
     pub broken: Option<String>,
     pub close: Cell,
     pub sections: Vec<Section>,
-    pub variables: sheet::Data,
+    /// By [`sheet::Kind::ALL`].
+    pub sheets: [sheet::Data; 2],
     pub foot: Foot,
 }
 
@@ -465,12 +467,15 @@ impl Page {
         let mut sections: Vec<Section> = SECTIONS
             .iter()
             .map(|section| {
-                let sheet = section.title == variables::TITLE;
-                let places = sheet.then(|| variables::row(input.places, input.place));
+                let sheet = sheet::Kind::ALL
+                    .into_iter()
+                    .find(|kind| kind.words().title == section.title);
+                let of_variables = sheet == Some(sheet::Kind::Variables);
+                let places = of_variables.then(|| variables::row(input.places, input.place));
                 let rows = section.items.iter().flat_map(|item| builder.rows(item));
                 Section {
                     title: section.title,
-                    about: None,
+                    about: (sheet == Some(sheet::Kind::Programs)).then_some(sheet::PROGRAMS_ABOUT),
                     rows: places.into_iter().chain(rows).collect(),
                     sheet,
                 }
@@ -483,7 +488,7 @@ impl Page {
                 .into_iter()
                 .map(|(group, id, title)| builder.shortcut(group, id, title))
                 .collect(),
-            sheet: false,
+            sheet: None,
         });
         Page {
             broken: input.broken.map(ToString::to_string),
@@ -495,7 +500,10 @@ impl Page {
                 act: Some(Act::Close),
             },
             sections,
-            variables: input.variables.clone(),
+            sheets: [
+                input.variables.clone(),
+                programs::data(&input.config.programs, input.broken.is_some()),
+            ],
             foot: foot(input.about),
         }
     }

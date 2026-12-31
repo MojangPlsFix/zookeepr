@@ -9,7 +9,7 @@ use gpui::{ScrollStrategy, UniformListScrollHandle};
 use super::*;
 use crate::ui::text_input::measure;
 use crate::vm::pick_list::{Press, press};
-use crate::vm::settings::sheet::{FIELDS, FIND, Field, HIDDEN};
+use crate::vm::settings::sheet::{Field, HIDDEN};
 use crate::vm::text_edit::scroll_for_caret;
 
 const ROW_HEIGHT: f32 = 24.0;
@@ -54,17 +54,17 @@ impl Part {
         Part::Act,
     ];
 
-    pub fn id(self) -> &'static str {
-        match self {
-            Part::Find => "variables.find",
-            Part::Paste => "variables.paste",
-            Part::Add => "variables.add",
-            Part::List => "variables.list",
-            Part::Undo => "variables.undo",
-            Part::Name => "variables.name",
-            Part::Value => "variables.value",
-            Part::Act => "variables.act",
-        }
+    pub fn id(self, kind: Kind) -> String {
+        kind.id(match self {
+            Part::Find => "find",
+            Part::Paste => "paste",
+            Part::Add => "add",
+            Part::List => "list",
+            Part::Undo => "undo",
+            Part::Name => "name",
+            Part::Value => "value",
+            Part::Act => "act",
+        })
     }
 
     /// Which of the sheet's lines it is in.
@@ -107,34 +107,35 @@ pub(super) struct SheetView {
 }
 
 impl SheetView {
-    pub(super) fn new(page: &Page, drafts: Drafts, cx: &mut Context<SettingsView>) -> SheetView {
+    fn new(kind: Kind, page: &Page, drafts: Drafts, cx: &mut Context<SettingsView>) -> SheetView {
         let field = |name: &'static str, cx: &mut Context<SettingsView>, lines: bool| {
             cx.new(|cx| {
                 let input = TextInput::new("", TextInputStyle::field(), cx).named(name).tab_stop();
                 if lines { input.with_lines() } else { input }
             })
         };
-        let find = cx.new(|cx| TextInput::new(FIND, TextInputStyle::field(), cx).tab_stop());
-        let (name, value) = (field(FIELDS[0], cx, false), field(FIELDS[1], cx, true));
-        cx.subscribe(&find, |this, find, _: &TextInputEvent, cx| {
+        let words = kind.words();
+        let find = cx.new(|cx| TextInput::new(kind.words().find, TextInputStyle::field(), cx).tab_stop());
+        let (name, value) = (field(words.fields[0], cx, false), field(words.fields[1], cx, true));
+        cx.subscribe(&find, move |this, find, _: &TextInputEvent, cx| {
             let text = find.read(cx).text();
-            if text != this.sheet.sheet.query() {
-                this.sheet.sheet.search(text);
-                this.show_chosen_row();
+            if text != this.sheets[kind].sheet.query() {
+                this.sheets[kind].sheet.search(text);
+                this.show_chosen_row(kind);
                 cx.notify();
             }
         })
         .detach();
         for (input, field) in [(&name, Field::Name), (&value, Field::Value)] {
             cx.subscribe(input, move |this, input, _: &TextInputEvent, cx| {
-                this.sheet.sheet.typed(field, input.read(cx).text());
+                this.sheets[kind].sheet.typed(field, input.read(cx).text());
                 cx.notify();
             })
             .detach();
         }
         let stop = |cx: &mut Context<SettingsView>| cx.focus_handle().tab_stop(true);
         let view = SheetView {
-            sheet: Sheet::new(page.variables.clone(), drafts),
+            sheet: Sheet::new(page.sheets[kind as usize].clone(), drafts),
             find,
             name,
             value,
@@ -166,13 +167,15 @@ impl SheetView {
     }
 
     /// The handle of the stop `id`, while there is one to go to.
-    pub(super) fn handle_of(&self, id: &str, cx: &gpui::App) -> Option<FocusHandle> {
-        let part = Part::ALL.into_iter().find(|part| part.id() == id)?;
+    fn handle_of(&self, id: &str, cx: &gpui::App) -> Option<FocusHandle> {
+        let part = Part::ALL
+            .into_iter()
+            .find(|part| part.id(self.sheet.data().kind) == id)?;
         let there = part.field().is_none() || self.sheet.fields().is_some_and(|fields| fields.open);
         there.then(|| self.handle(part, cx))
     }
 
-    pub(super) fn focused(&self, window: &Window, cx: &gpui::App) -> Option<Part> {
+    fn focused(&self, window: &Window, cx: &gpui::App) -> Option<Part> {
         let mut parts = Part::ALL.into_iter();
         parts.find(|part| self.handle(*part, cx).is_focused(window))
     }
@@ -192,103 +195,153 @@ impl SheetView {
     }
 }
 
+/// Both of them, by their kind.
+pub(super) struct Sheets([SheetView; 2]);
+
+impl std::ops::Index<Kind> for Sheets {
+    type Output = SheetView;
+
+    fn index(&self, kind: Kind) -> &SheetView {
+        &self.0[kind as usize]
+    }
+}
+
+impl std::ops::IndexMut<Kind> for Sheets {
+    fn index_mut(&mut self, kind: Kind) -> &mut SheetView {
+        &mut self.0[kind as usize]
+    }
+}
+
+impl Sheets {
+    pub(super) fn new(page: &Page, drafts: [Drafts; 2], cx: &mut Context<SettingsView>) -> Sheets {
+        let [variables, programs] = drafts;
+        Sheets([
+            SheetView::new(Kind::Variables, page, variables, cx),
+            SheetView::new(Kind::Programs, page, programs, cx),
+        ])
+    }
+
+    /// The part that has the focus, and of which one.
+    pub(super) fn focused(&self, window: &Window, cx: &gpui::App) -> Option<(Kind, Part)> {
+        let mut kinds = Kind::ALL.into_iter();
+        kinds.find_map(|kind| Some((kind, self[kind].focused(window, cx)?)))
+    }
+
+    /// The handle of the stop `id`, while there is one to go to.
+    pub(super) fn handle_of(&self, id: &str, cx: &gpui::App) -> Option<FocusHandle> {
+        self.0.iter().find_map(|view| view.handle_of(id, cx))
+    }
+}
+
 impl SettingsView {
-    /// The page has another list, or the same one with changes.
-    pub(super) fn set_sheet(&mut self, cx: &mut Context<Self>) {
-        if *self.sheet.sheet.data() == self.page().variables {
-            return;
-        }
-        let elsewhere = self.sheet.sheet.data().place != self.page().variables.place;
-        let data = self.page().variables.clone();
-        self.sheet.sheet.set(data);
-        self.sheet.load(None, cx);
-        if elsewhere {
-            self.sheet.scroll.scroll_to_item(0, ScrollStrategy::Top);
-            self.show_chosen_row();
+    /// The page has other lists, or the same ones with changes.
+    pub(super) fn set_sheets(&mut self, cx: &mut Context<Self>) {
+        for kind in Kind::ALL {
+            let data = &self.shown.page().sheets[kind as usize];
+            let view = &mut self.sheets[kind];
+            if view.sheet.data() == data {
+                continue;
+            }
+            let elsewhere = view.sheet.data().place != data.place;
+            view.sheet.set(data.clone());
+            view.load(None, cx);
+            if elsewhere {
+                view.scroll.scroll_to_item(0, ScrollStrategy::Top);
+                self.show_chosen_row(kind);
+            }
         }
     }
 
     /// Shows the environment variables, with the focus on their list.
     pub fn show_variables(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.choose(crate::vm::variables::TITLE, window, cx);
-        self.focus_part(Part::List, window, cx);
-        self.show_chosen_row();
+        let kind = Kind::Variables;
+        self.choose(kind.words().title, window, cx);
+        self.focus_part(kind, Part::List, window, cx);
+        self.show_chosen_row(kind);
     }
 
-    pub(super) fn focus_part(&self, part: Part, window: &mut Window, cx: &mut Context<Self>) {
-        window.focus(&self.sheet.handle(part, cx), cx);
+    pub(super) fn focus_part(&self, kind: Kind, part: Part, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.sheets[kind].handle(part, cx), cx);
     }
 
     /// `write` was made, or why it was not.
     pub fn written(&mut self, write: Write, result: Result<(), String>, cx: &mut Context<Self>) {
-        self.sheet.sheet.written(write, result);
-        self.sheet.load(None, cx);
-        self.show_chosen_row();
+        let kind = write.kind;
+        self.sheets[kind].sheet.written(write, result);
+        self.sheets[kind].load(None, cx);
+        self.show_chosen_row(kind);
         cx.notify();
     }
 
     /// What is typed in the fields and is to be written, as they are left.
-    pub fn unwritten(&mut self) -> Option<Write> {
-        self.sheet.sheet.take(false)
+    pub fn unwritten(&mut self) -> Vec<Write> {
+        let sheets = self.sheets.0.iter_mut();
+        sheets.filter_map(|view| view.sheet.take(false)).collect()
     }
 
     /// [`SettingsView::written`] for a page that is going.
     pub fn kept(&mut self, write: Write, result: Result<(), String>) {
-        self.sheet.sheet.written(write, result);
+        self.sheets[write.kind].sheet.written(write, result);
     }
 
     /// The page goes: what could not be written is there again in the next one.
-    pub fn drafts(&mut self) -> Drafts {
-        std::mem::take(&mut self.sheet.sheet).drafts()
+    pub fn drafts(&mut self) -> [Drafts; 2] {
+        self.sheets
+            .0
+            .each_mut()
+            .map(|view| std::mem::take(&mut view.sheet).drafts())
     }
 
-    fn show_chosen_row(&self) {
-        if let Some(at) = self.sheet.sheet.at() {
-            self.sheet.scroll.scroll_to_item(at, ScrollStrategy::Nearest);
+    fn show_chosen_row(&self, kind: Kind) {
+        if let Some(at) = self.sheets[kind].sheet.at() {
+            self.sheets[kind].scroll.scroll_to_item(at, ScrollStrategy::Nearest);
         }
     }
 
     /// `write` goes to the root, and the page shows what the sheet holds now.
-    fn sheet_changed(&mut self, write: Option<Write>, window: &Window, cx: &mut Context<Self>) {
+    fn sheet_changed(&mut self, kind: Kind, write: Option<Write>, window: &Window, cx: &mut Context<Self>) {
         if let Some(write) = write {
             cx.emit(SettingsEvent::Write(write));
         }
-        self.sheet.load(Some(window), cx);
-        self.show_chosen_row();
+        self.sheets[kind].load(Some(window), cx);
+        self.show_chosen_row(kind);
         cx.notify();
     }
 
-    fn go_to_row(&mut self, at: usize, window: &Window, cx: &mut Context<Self>) {
-        let write = self.sheet.sheet.go(at);
-        self.sheet.value_scroll.set_offset(point(px(0.0), px(0.0)));
-        self.sheet_changed(write, window, cx);
+    fn go_to_row(&mut self, kind: Kind, at: usize, window: &Window, cx: &mut Context<Self>) {
+        let write = self.sheets[kind].sheet.go(at);
+        self.sheets[kind].value_scroll.set_offset(point(px(0.0), px(0.0)));
+        self.sheet_changed(kind, write, window, cx);
     }
 
-    fn paste_variables(&mut self, window: &Window, cx: &mut Context<Self>) {
+    fn paste_variables(&mut self, kind: Kind, window: &Window, cx: &mut Context<Self>) {
         let text = cx.read_from_clipboard().and_then(|item| item.text());
-        let write = self.sheet.sheet.paste(text.as_deref());
-        self.sheet_changed(write, window, cx);
+        let write = self.sheets[kind].sheet.paste(text.as_deref());
+        self.sheet_changed(kind, write, window, cx);
     }
 
     /// A click, Enter or Space on a button.
-    fn press_part(&mut self, part: Part, window: &mut Window, cx: &mut Context<Self>) {
+    fn press_part(&mut self, kind: Kind, part: Part, window: &mut Window, cx: &mut Context<Self>) {
         match part {
-            Part::Paste => self.paste_variables(window, cx),
+            Part::Paste => self.paste_variables(kind, window, cx),
             Part::Add => {
-                let write = self.sheet.sheet.add();
-                self.sheet_changed(write, window, cx);
-                self.focus_part(Part::Name, window, cx);
+                let write = self.sheets[kind].sheet.add();
+                self.sheet_changed(kind, write, window, cx);
+                self.focus_part(kind, Part::Name, window, cx);
             }
             Part::Undo => {
-                let write = self.sheet.sheet.undo();
-                self.sheet_changed(write, window, cx);
-                self.focus_part(Part::List, window, cx);
+                let write = self.sheets[kind].sheet.undo();
+                self.sheet_changed(kind, write, window, cx);
+                self.focus_part(kind, Part::List, window, cx);
             }
             Part::Act => {
-                let own = self.sheet.sheet.fields().is_some_and(|fields| fields.whose.is_some());
-                let write = self.sheet.sheet.act();
-                self.sheet_changed(write, window, cx);
-                self.focus_part(if own { Part::Value } else { Part::List }, window, cx);
+                let own = self.sheets[kind]
+                    .sheet
+                    .fields()
+                    .is_some_and(|fields| fields.whose.is_some());
+                let write = self.sheets[kind].sheet.act();
+                self.sheet_changed(kind, write, window, cx);
+                self.focus_part(kind, if own { Part::Value } else { Part::List }, window, cx);
             }
             Part::Find | Part::List | Part::Name | Part::Value => {}
         }
@@ -296,19 +349,19 @@ impl SettingsView {
 
     /// The sheet's part of a key. True when it was one of its.
     pub(super) fn sheet_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some(part) = self.sheet.focused(window, cx) else {
+        let Some((kind, part)) = self.sheets.focused(window, cx) else {
             return false;
         };
         let key = event.keystroke.key.as_str();
         let plain = !event.keystroke.modifiers.modified();
         let taken = match part {
-            Part::Find => plain && self.find_key(key, window, cx),
-            Part::List => self.rows_key(event, window, cx),
-            Part::Name | Part::Value => plain && self.field_key(part, key, window, cx),
+            Part::Find => plain && self.find_key(kind, key, window, cx),
+            Part::List => self.rows_key(kind, event, window, cx),
+            Part::Name | Part::Value => plain && self.field_key(kind, part, key, window, cx),
             _ if activates(key, plain) => {
                 // A held key is one press.
                 if !event.is_held {
-                    self.press_part(part, window, cx);
+                    self.press_part(kind, part, window, cx);
                 }
                 true
             }
@@ -322,37 +375,40 @@ impl SettingsView {
         taken || key != "escape"
     }
 
-    fn find_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    fn find_key(&mut self, kind: Kind, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         match key {
-            "escape" if !self.sheet.sheet.query().is_empty() => {
-                self.sheet.find.update(cx, |find, cx| find.set_text("", window, cx));
+            "escape" if !self.sheets[kind].sheet.query().is_empty() => {
+                self.sheets[kind]
+                    .find
+                    .update(cx, |find, cx| find.set_text("", window, cx));
             }
             "enter" | "down" => {
-                if self.sheet.sheet.at().is_none() {
-                    self.go_to_row(0, window, cx);
+                if self.sheets[kind].sheet.at().is_none() {
+                    self.go_to_row(kind, 0, window, cx);
                 }
-                self.focus_part(Part::List, window, cx);
+                self.focus_part(kind, Part::List, window, cx);
             }
             _ => return false,
         }
         true
     }
 
-    fn rows_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    fn rows_key(&mut self, kind: Kind, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let key = event.keystroke.key.as_str();
         let m = event.keystroke.modifiers;
         let plain = !m.modified();
-        if (m.control && !m.alt && !m.shift && key == "v") || (m.shift && !m.control && key == "insert") {
-            self.paste_variables(window, cx);
+        let paste = (m.control && !m.alt && !m.shift && key == "v") || (m.shift && !m.control && key == "insert");
+        if paste && kind == Kind::Variables {
+            self.paste_variables(kind, window, cx);
             return true;
         }
-        let sheet = &self.sheet.sheet;
+        let sheet = &self.sheets[kind].sheet;
         let (at, last) = (sheet.at().unwrap_or(0), sheet.len().saturating_sub(1));
         let to = match key {
             "pageup" if plain => at.saturating_sub(LEAP),
             "pagedown" if plain => (at + LEAP).min(last),
             "delete" if plain && sheet.fields().is_some_and(|fields| fields.whose.is_none()) => {
-                self.press_part(Part::Act, window, cx);
+                self.press_part(kind, Part::Act, window, cx);
                 return true;
             }
             _ => match press(sheet.len(), |at| sheet.label(at), at, key, plain) {
@@ -361,38 +417,39 @@ impl SettingsView {
                     let open = sheet.fields().map(|fields| fields.open);
                     let to = if open == Some(true) { Part::Value } else { Part::Act };
                     if open.is_some() {
-                        self.focus_part(to, window, cx);
+                        self.focus_part(kind, to, window, cx);
                     }
                     return true;
                 }
                 _ => return false,
             },
         };
-        self.go_to_row(to, window, cx);
+        self.go_to_row(kind, to, window, cx);
         true
     }
 
-    fn field_key(&mut self, part: Part, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    fn field_key(&mut self, kind: Kind, part: Part, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         match key {
             "enter" => {
                 let on = part == Part::Name;
-                let write = self.sheet.sheet.take(on && self.sheet.sheet.is_new());
-                self.sheet_changed(write, window, cx);
-                let wrong = self.sheet.sheet.fields().and_then(|fields| fields.wrong);
+                let only_name = on && self.sheets[kind].sheet.is_new();
+                let write = self.sheets[kind].sheet.take(only_name);
+                self.sheet_changed(kind, write, window, cx);
+                let wrong = self.sheets[kind].sheet.fields().and_then(|fields| fields.wrong);
                 if wrong.is_none() {
-                    self.focus_part(if on { Part::Value } else { Part::List }, window, cx);
+                    self.focus_part(kind, if on { Part::Value } else { Part::List }, window, cx);
                 }
             }
             "escape" => {
-                if !self.sheet.sheet.take_back() {
+                if !self.sheets[kind].sheet.take_back() {
                     // A new one without anything in it goes.
-                    let write = self.sheet.sheet.take(false);
-                    self.focus_part(Part::List, window, cx);
-                    self.sheet_changed(write, window, cx);
+                    let write = self.sheets[kind].sheet.take(false);
+                    self.focus_part(kind, Part::List, window, cx);
+                    self.sheet_changed(kind, write, window, cx);
                 } else {
-                    self.sheet_changed(None, window, cx);
-                    if self.sheet.sheet.fields().is_none() {
-                        self.focus_part(Part::Add, window, cx);
+                    self.sheet_changed(kind, None, window, cx);
+                    if self.sheets[kind].sheet.fields().is_none() {
+                        self.focus_part(kind, Part::Add, window, cx);
                     }
                 }
             }
@@ -403,28 +460,34 @@ impl SettingsView {
 
     /// Before each frame: fields that were left are written, a secret is covered while its field has no focus, and the caret
     /// of the value is in view. Says which line of the page the focus moved to with a key.
-    pub(super) fn follow_sheet(&mut self, moved: bool, window: &mut Window, cx: &mut Context<Self>) -> Option<usize> {
-        let now = self.sheet.focused(window, cx);
+    pub(super) fn follow_sheet(
+        &mut self,
+        kind: Kind,
+        moved: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<usize> {
+        let now = self.sheets[kind].focused(window, cx);
         let field = now.and_then(Part::field);
-        let before = std::mem::replace(&mut self.sheet.typing, field);
-        let both_left = field.is_none() || !self.sheet.sheet.is_new();
+        let before = std::mem::replace(&mut self.sheets[kind].typing, field);
+        let both_left = field.is_none() || !self.sheets[kind].sheet.is_new();
         if before.is_some() && before != field && both_left {
-            cx.defer_in(window, |this, window, cx| {
-                let write = this.sheet.sheet.take(false);
-                this.sheet_changed(write, window, cx);
+            cx.defer_in(window, move |this, window, cx| {
+                let write = this.sheets[kind].sheet.take(false);
+                this.sheet_changed(kind, write, window, cx);
             });
         }
-        let hidden = self.sheet.sheet.fields().is_some_and(|fields| fields.hidden);
+        let hidden = self.sheets[kind].sheet.fields().is_some_and(|fields| fields.hidden);
         let focused = field == Some(Field::Value);
-        self.sheet
+        self.sheets[kind]
             .value
             .update(cx, |value, _| value.cover((hidden && !focused).then_some(HIDDEN)));
-        let value = self.sheet.value.read(cx);
+        let value = self.sheets[kind].value.read(cx);
         let caret = (value.edit().cursor(), value.text().len());
-        if focused && std::mem::replace(&mut self.sheet.caret, caret) != caret {
+        if focused && std::mem::replace(&mut self.sheets[kind].caret, caret) != caret {
             let above = value.text().get(..caret.0).unwrap_or_default();
             let row = self.value_rows(above, window) - 1.0;
-            let scroll = &self.sheet.value_scroll;
+            let scroll = &self.sheets[kind].value_scroll;
             let at = scroll_for_caret(
                 -f32::from(scroll.offset().y),
                 row * LINE_HEIGHT,
@@ -434,7 +497,7 @@ impl SettingsView {
             );
             scroll.set_offset(point(px(0.0), px(-at)));
         }
-        let line = self.shown.sheet_place()? + now.filter(|_| moved)?.line();
+        let line = self.shown.sheet_place(kind)? + now.filter(|_| moved)?.line();
         Some(line)
     }
 
