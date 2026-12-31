@@ -74,6 +74,12 @@ fn remove_in_app(app: &mut AppDriver, id: &str) {
     app.click("dialog.btn:action");
 }
 
+/// Says yes to the question about the program that runs there.
+fn end_program(app: &mut AppDriver) {
+    app.wait(json!({"path": "$.dialog.title", "eq": "Close a running program?"}));
+    app.click("dialog.btn:action");
+}
+
 zk_journey! {
     id = "E2E-07", milestone = "M2", platforms = "linux,windows", tier = "fast",
     fn e2e_07_worktree_removal_refusals_and_timeout(j) {
@@ -132,6 +138,7 @@ zk_journey! {
             let mut app = AppDriver::launch(&inst);
             connected(&mut app);
             remove_in_app(&mut app, &id_of(&main));
+            end_program(&mut app);
             app.wait(json!({"path": "$.notice.text", "contains": "is the main checkout and stays"}));
             let (locked, locked_path) = wt("wt-locked");
             let before = snapshot(&repo, &locked_path);
@@ -141,6 +148,7 @@ zk_journey! {
             let (dirty, dirty_path) = wt("wt-dirty");
             let before = snapshot(&repo, &dirty_path);
             remove_in_app(&mut app, &dirty);
+            end_program(&mut app);
             app.wait(json!({"path": "$.dialog.title", "eq": "Discard uncommitted changes?"}));
             app.click("dialog.btn:cancel");
             app.wait(json!({"path": "$.dialog", "exists": false}));
