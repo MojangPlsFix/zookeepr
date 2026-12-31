@@ -4364,3 +4364,10 @@ machine), and trusted the folder by the Enter of a message that went into that f
 - **`core serve` started by hand keeps what it was given**, so `nohup zookeepr core serve` outlives its terminal; its programs do not inherit that.
 - **`SIGCHLD` is reset in `zookeepr` itself.** A caller that ignores it kept the core from starting at all ("No child processes").
 - **Terminals that run already stay as they are.** The holder of the release before goes on with them after an update; new ones start in a new holder. Closing such a tab and opening it again is enough.
+
+## A shortcut for an agent never opens a menu that nobody asked for (Main and agent, 2026-12-31)
+
+- **Until a new core knows the login shell's `PATH`, a shortcut starts its agent without a look at the list.** The core answers the app before it has asked the login shell, so its first list of agents may be empty. The `+` menu opened then, and the letters of the task acted in it: another agent
+  started with the rest of the sentence. The core itself waits for the `PATH` before it starts an agent, so the tab opens at once and holds what is typed.
+- **The app asks for the list again** once the core has told what is set up: it looked for the agents with the full `PATH` for that. Only an answer to that second question counts as the whole list.
+- **An agent that is not installed says so in the notice** in that time, and not with the menu, since the user is typing already.

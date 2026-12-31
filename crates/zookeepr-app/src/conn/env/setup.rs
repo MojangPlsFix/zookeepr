@@ -9,7 +9,7 @@ use zookeepr_proto::setup::{
 };
 use zookeepr_proto::skill::{SKILL_INSTALL, SKILL_REMOVE, SKILL_STATUS, SkillParams, SkillStatus};
 
-use super::{EnvConn, Pending, Update, params};
+use super::{EnvConn, Listing, Pending, Update, params};
 use crate::vm::conn_state::Phase;
 use crate::vm::setup::{Known, SetupCall, skill_rows, skill_target};
 
@@ -132,6 +132,13 @@ impl EnvConn {
             // What was read before stays.
             Err(why) if call == SetupCall::Status && self.setup.is_none() => self.setup = Some(Err(why.clone())),
             _ => {}
+        }
+        // It looked for the harnesses with the login shell's `PATH` for this, which its first list may be older than.
+        if self.sets_up() && self.listing == Listing::Early {
+            let from = self.next_id;
+            if self.core_status() {
+                self.listing = Listing::Asked(from);
+            }
         }
         vec![Update::Setup { call, result, void }]
     }

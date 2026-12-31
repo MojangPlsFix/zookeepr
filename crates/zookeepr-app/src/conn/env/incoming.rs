@@ -20,7 +20,7 @@ use zookeepr_proto::worktree::{Branches, WORKTREE_BRANCHES, WorktreeCreated, Wor
 use super::features;
 use super::files;
 use super::refusal::{log_refusal, refused};
-use super::{EnvConn, Item, Pending, SetUp, StreamFrame, TAB_UPDATE_IDS, Update};
+use super::{EnvConn, Item, Listing, Pending, SetUp, StreamFrame, TAB_UPDATE_IDS, Update};
 use crate::vm::close::StopResult;
 use crate::vm::network_login;
 use crate::vm::palette::completion_answer;
@@ -192,6 +192,9 @@ impl EnvConn {
                 updates
             }
             Pending::CoreStatus => {
+                if matches!(self.listing, Listing::Asked(from) if id >= from) {
+                    self.listing = Listing::Whole;
+                }
                 if let (Ok(status), Some(welcome)) = (CoreStatus::from_json(value), self.welcome.as_mut()) {
                     Harness::describe(&status.harness_descriptors);
                     // Not its `safe_mode`: a `core` event newer than this reply may have come first.

@@ -253,6 +253,17 @@ impl Home {
         }
     }
 
+    #[cfg(unix)]
+    pub(crate) fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// The user's home of its core.
+    #[cfg(unix)]
+    pub(crate) fn user(&self) -> PathBuf {
+        self.root.join("fakehome")
+    }
+
     pub(crate) fn state(&self) -> PathBuf {
         self.root.join("state")
     }
