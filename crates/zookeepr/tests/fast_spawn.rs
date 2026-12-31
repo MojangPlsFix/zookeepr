@@ -91,10 +91,11 @@ fn required_vars_set() {
         ("PI_FORCE_IMAGE_PROTOCOL", "kitty"),
         ("PI_KITTY_PLACEHOLDERS", "1"),
         ("PI_IMAGE_PROTOCOL", "kitty"),
+        ("PI_NO_DESKTOP_NOTIFY", "1"),
     ] {
         assert_eq!(get(&env, key), [value], "{key} in {env:?}");
     }
-    assert_eq!(env.len(), 13, "{env:?}");
+    assert_eq!(env.len(), 14, "{env:?}");
     for cut in ["ZOOKEEPR_ROOT_PATH", "ZOOKEEPR_WORKTREE_PATH", "ZOOKEEPR_WORKTREE_NAME"] {
         assert!(get(&env, cut).is_empty());
     }
@@ -153,6 +154,7 @@ fn stale_vars_stripped() {
             "PI_FORCE_IMAGE_PROTOCOL",
             "PI_KITTY_PLACEHOLDERS",
             "PI_IMAGE_PROTOCOL",
+            "PI_NO_DESKTOP_NOTIFY",
             "TERM",
             "COLORTERM",
             "TERM_PROGRAM",
@@ -172,14 +174,19 @@ fn stale_vars_stripped() {
     );
 }
 
-/// What the user set about pictures stands.
+/// What the user set about pictures and omp's own notifications stands.
 #[test]
-fn a_users_word_on_pictures_stands() {
-    let base = [("PI_FORCE_IMAGE_PROTOCOL", "none"), ("PI_KITTY_PLACEHOLDERS", "0")];
+fn a_users_word_on_omps_variables_stands() {
+    let base = [
+        ("PI_FORCE_IMAGE_PROTOCOL", "none"),
+        ("PI_KITTY_PLACEHOLDERS", "0"),
+        ("PI_NO_DESKTOP_NOTIFY", "0"),
+    ];
     let env = Facts::new(EnvId::Native).plan(Os::Unix, &base);
     assert_eq!(get(&env, "PI_FORCE_IMAGE_PROTOCOL"), ["none"]);
     assert_eq!(get(&env, "PI_KITTY_PLACEHOLDERS"), ["0"]);
     assert_eq!(get(&env, "PI_IMAGE_PROTOCOL"), ["kitty"]);
+    assert_eq!(get(&env, "PI_NO_DESKTOP_NOTIFY"), ["0"]);
 }
 
 /// Windows names ignore case: `Path` keeps its name and gets `;`, `wt_session` is stripped, `Term` replaced.
@@ -207,7 +214,7 @@ fn windows_env_names_ignore_case() {
             ("Path", r"C:\zk\core\0.1.0-abcd1234;C:\Windows;C:\Tools"),
         ])
     );
-    assert_eq!(env.len(), 13, "{env:?}");
+    assert_eq!(env.len(), 14, "{env:?}");
     assert!(get(&env, "PATH").is_empty());
     assert_eq!(get(&env, "TERM"), ["xterm-256color"]);
     assert_eq!(get(&env, "ZOOKEEPR_SOCKET"), [r"C:\zk\zookeepr.sock"]);

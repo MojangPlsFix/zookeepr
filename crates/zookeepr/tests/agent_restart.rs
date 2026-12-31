@@ -149,6 +149,25 @@ fn an_agent_typed_by_hand_comes_back_inside_its_shell() {
     assert_eq!(record(&inst, t)["kind"]["type"], "shell");
 }
 
+/// Without its hook nothing told which conversation it is in, however much was said there: that is the reason, and the way out.
+#[cfg(target_os = "linux")]
+#[test]
+fn one_typed_by_hand_without_a_hook_says_that_its_session_is_unknown() {
+    let (inst, cwd) = serve();
+    let t = ok(&inst, &["terminal", "new", "--cwd", &cwd]);
+    let t = t["id"].as_str().unwrap();
+    let program = inst.path("fakebin/claude").display().to_string();
+    ok(&inst, &["terminal", "send", t, &program]);
+    wait_state(&inst, t, "idle");
+    let refused = inst.cli().args(["agent", "restart", t]).run().envelope.unwrap();
+    let told = refused["error"].to_string();
+    assert!(
+        told.contains("does not know which conversation") && told.contains("Agents page"),
+        "{refused}"
+    );
+    assert_eq!(state(&inst, t), "idle", "it runs on");
+}
+
 #[cfg(target_os = "linux")]
 const U: &str = "0150dfa9-cfda-469c-aca4-03b1d25b2a8f";
 
