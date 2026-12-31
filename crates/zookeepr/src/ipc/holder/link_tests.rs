@@ -660,6 +660,25 @@ impl Sink for Exits {
     fn flush_at(&self, _terminal: &TerminalId, _at: Instant) {}
 }
 
+/// A window that takes its size while a taken over program is made to draw anew keeps it.
+#[test]
+fn a_nudge_ends_with_the_size_asked_for_last() {
+    let (held, mut pair) = held_terminal("t_1");
+    let old = held.size;
+    let remote = Remote::adopt(held, |_| {}, |_| {}, std::iter::empty()).expect("adopted");
+    let mut resized = || {
+        let frame = proto::read(&mut pair.holder).expect("a frame").expect("not closed");
+        assert_eq!(frame.kind, proto::RESIZE);
+        let size: proto::Size = serde_json::from_slice(&frame.payload).expect("a size");
+        (size.cols, size.rows)
+    };
+    remote.nudge();
+    assert_eq!(resized(), (old.cols, old.rows - 1));
+    let new = Size::new(old.cols + 9, old.rows + 9);
+    remote.resize(new).expect("sent");
+    assert_eq!([resized(), resized()], [(new.cols, new.rows); 2]);
+}
+
 #[test]
 fn a_panic_of_a_held_terminals_delivery_ends_it_as_lost() {
     // AC-CORE-21, for a program a holder runs.
