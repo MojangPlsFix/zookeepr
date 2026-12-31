@@ -748,6 +748,10 @@ impl TerminalView {
         press: &terminal_input::KeyPress<'_>,
         cx: &mut Context<Self>,
     ) {
+        // What a dead key showed has become this key's character.
+        if self.marked.take().is_some() {
+            cx.notify();
+        }
         if self.strays(cx) {
             return;
         }

@@ -151,3 +151,61 @@ fn ac_files_06_the_tab_of_a_file_behind_another_is_muted_and_has_no_cross() {
     assert!((agent.right() - page.x).abs() < 0.5);
     shot.assert_absent("tabs.page.close");
 }
+
+/// Five fast clicks on the crosses close five tabs, as in a browser: the next cross comes to where the last one was.
+#[test]
+fn clicking_on_closes_tab_after_tab() {
+    let mut home = Home::new();
+    let mut app = wide(&home);
+    app.connected(&mut home);
+    for name in ["one", "two", "three", "four", "five", "six"] {
+        app.new_tab_and_run(&format!("echo {name}"), name);
+    }
+    // One width for all.
+    for id in strip(&mut app) {
+        home.cli(&["terminal", "rename", &id, "same"], &[]);
+    }
+    app.wait("the names", |a| {
+        a.read(|r, cx| r.strip_tabs(cx)).iter().all(|tab| tab.title == "same")
+    });
+    let ids = strip(&mut app);
+    // Its cross comes with the pointer.
+    let cross = format!("tabs.tab.close:{}", ids[0]);
+    app.wait("one width and the first cross", |a| {
+        let shot = a.driver.hover(&format!("tabs.tab:{}", ids[0])).layout();
+        let wide = |id: &String| shot.bounds_of(&format!("tabs.tab:{id}")).w;
+        ids[..5].iter().all(|id| (wide(id) - wide(&ids[0])).abs() < 0.5) && shot.has_id(&cross)
+    });
+    let there = app.driver.bounds_now(&cross).center();
+    for n in 1..=5 {
+        if n == 1 {
+            app.driver.click_at(there);
+        } else {
+            app.driver.click_on_at(there, n);
+        }
+        // The pointer stands still, and the next cross comes to it.
+        let next = format!("tabs.tab.close:{}", ids[n]);
+        app.wait("one less", |a| strip(a) == ids[n..] && a.driver.layout().has_id(&next));
+    }
+}
+
+/// The second press of a double click on a pin does not close the tab whose cross has come there.
+#[test]
+fn a_double_click_on_a_pin_closes_nothing() {
+    let mut home = Home::new();
+    let mut app = wide(&home);
+    app.connected(&mut home);
+    app.new_tab_and_run("echo one", "one");
+    let id = strip(&mut app).remove(0);
+    home.cli(&["terminal", "pin", &id], &[]);
+    let pin = format!("tabs.tab.pin:{id}");
+    app.wait("the pin", |a| a.driver.layout().has_id(&pin));
+    let there = app.driver.bounds_now(&pin).center();
+    app.driver.click_at(there);
+    app.wait("no pin", |a| !a.driver.layout().has_id(&pin));
+    app.driver.click_on_at(there, 2);
+    // A close would be on its way before this answer.
+    home.cli(&["terminal", "list"], &[]);
+    app.driver.settle_cores();
+    assert_eq!(strip(&mut app), [id]);
+}

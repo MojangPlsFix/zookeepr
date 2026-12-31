@@ -161,6 +161,8 @@ fn a_double_click_opens_one_row_of_attention() {
     let before = rows(&mut d);
     let there = d.bounds_now(&before[1]).center();
     d.click_at(there);
+    // What its core says to that comes first.
+    d.settle_cores();
     d.deliver(told_of("t_zk_codex", "working", 90_000));
     d.advance(Duration::from_millis(300));
     d.second_click_at(there);

@@ -577,7 +577,11 @@ impl Render for PaletteView {
                         .inset_0()
                         .bg(theme::SCRIM.alpha(theme::SCRIM_OPACITY))
                         .occlude()
-                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+                            // The step that a row led to may be lower, and leave this under the pointer.
+                            if !press::means("palette.scrim", event.click_count(), cx) {
+                                return;
+                            }
                             let mode = this.palette.mode().clone();
                             cx.emit(PaletteEvent::Clicked(mode, Outcome::Close));
                         })),

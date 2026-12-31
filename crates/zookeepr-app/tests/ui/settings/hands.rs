@@ -167,3 +167,19 @@ fn ac_config_27_no_frame_shows_a_secret() {
         },
     );
 }
+
+/// AC-CONFIG-11: likewise in the field of a value, which a click opens.
+#[test]
+fn a_double_click_takes_a_typed_value() {
+    let mut d = super::over_template();
+    for open in [false, true] {
+        super::go_to(&mut d, "Terminal", super::FONT);
+        if open {
+            d.keys("enter ctrl-a").type_text("13");
+        }
+        let at = d.bounds_now(super::FONT);
+        d.double_click_at((at.x + 14.0, at.center().1));
+        d.type_text("21").keys("enter");
+        assert_eq!(super::label(&mut d, super::FONT), "21 px");
+    }
+}

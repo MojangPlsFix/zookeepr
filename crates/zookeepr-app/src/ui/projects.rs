@@ -578,7 +578,6 @@ impl ProjectsView {
         let button = |part: &str, tip: String, c: Icon, more: bool, cx: &mut Context<Self>| {
             let key = key.clone();
             let hit = format!("panel.tree.row.actions.{part}.hit:{ui_key}");
-            let pressed = hit.clone();
             let target = div()
                 .id(SharedString::from(hit.clone()))
                 .role(Role::Button)
@@ -603,11 +602,7 @@ impl ProjectsView {
                         square.into_any_element()
                     }
                 })
-                .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-                    if press::means(&pressed, event.click_count(), cx) {
-                        this.row_action(&key, more, cx);
-                    }
-                }));
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.row_action(&key, more, cx)));
             if shown {
                 ui_id(target, hit).into_any_element()
             } else {

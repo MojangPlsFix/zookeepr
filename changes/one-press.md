@@ -1,1 +1,1 @@
-Fixed: A held key or a double click does one thing, even when a list moves or a field opens under it.
+Fixed: A key that is held, or a double click in a list that moves, does one thing and not a second one beside it.

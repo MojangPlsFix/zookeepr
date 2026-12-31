@@ -140,6 +140,11 @@ fn a_password_goes_from_the_field_to_who_asked() {
     app.driver.keys("enter");
     assert!(sheet(&mut app).is_some(), "nothing typed yet");
     // A global chord does nothing over it, and a space is a character.
+    // A double click takes all of a text that is hidden, with the keyboard in it before or not.
+    for keys in ["", "tab"] {
+        app.driver.type_text("wrong one").keys(keys);
+        app.driver.double_click("ask.field");
+    }
     app.driver.type_text("hunter 2").keys("ctrl-shift-p");
     assert!(app.read(|r, _| r.palette().is_none()));
     let facts = app.read(|r, cx| {

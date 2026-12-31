@@ -100,6 +100,7 @@ impl RootView {
     pub(super) fn capture_key_up(&mut self, event: &KeyUpEvent, window: &mut Window, cx: &mut Context<Self>) {
         // It presses the button with the focus.
         self.by_hand(cx);
+        self.front.pressed = None;
         if self.dialog.is_some()
             || self.palette.is_some()
             || self.menu.is_some()

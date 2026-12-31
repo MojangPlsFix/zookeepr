@@ -3815,13 +3815,15 @@ top???"). Amends "Files and changes in a sidebar", "Pinned tabs" and "Tabs out o
   - **A secret opens by a click into its field**, not by a button: he who can click there can read `config.toml` too. The search does not look into it, or it would tell the value letter by letter.
 - **No command for agents:** they see their own variables, and the others are none of their business.
 
-## One press, one thing (Main, after review round 8, 2026-12-31)
+## One press, one thing (Main, after review rounds 8 and 9, 2026-12-31)
 
-- **A held key goes on only where it was pressed.** Once its press has moved the keyboard, into a field, a step or a new terminal, the repeats do nothing until the next press (`RootView::strays`, one place for the whole
-  window). Keys that go from one thing to the next (`Tab`, arrows, `Home`, `End`, pages) repeat as before.
-- **The second press of a double click belongs to what the first one was on** (`ui/press.rs`). When the first one opened, closed or replaced something over the window, the second does nothing. Rows and buttons that can come under a pointer
-  that stands still ask it: the tree, Pinned, Attention, Agents, tabs and their crosses, the palette, found files, comments, notifications, the lists of the settings. A third press begins anew, so tabs are still closed one after another by clicking on, every other click.
+- **A press does what it always does, everywhere.** Nothing is swallowed by default: the first rule did that and listed exceptions, and each one that was missing cost the user something (fast clicks on the crosses of tabs, a double click on a word in a dialog).
+- **Only where rows move under the pointer by themselves** once one is chosen, the second press of a double click belongs to the row the first one chose (`ui/press.rs`): the lists of the settings, Attention, Pinned, Agents and the tree
+  below them, the palette with its steps, found files. When the first press chose nothing there, a shaky one that became a drag for instance, the second one counts.
+- **Every press on the cross of a tab closes one**, as in every browser. Only the cross that takes the place of a pin does nothing at the second press.
 - **`Remove` on the settings page does nothing at the second press** of a double click, also for the same one.
+- **The repeats of a held key do nothing in a field or a terminal into which its own press moved the keyboard**, until the next press (`RootView::strays`). Keys that go from one thing to the next (`Tab`, arrows, `Home`, `End`, pages) repeat as before,
+  and so does a key whose press an input method took.
 - **The keyboard is never on a part that is not drawn.** The page draws and focuses by the same question (`SheetView::draws`).
 
 ## `Tab` completes zookeepr's commands (user, 2026-12-29)
