@@ -144,7 +144,9 @@ fn run(app: &mut App, action: &str) {
     app.driver
         .cx
         .update_window(window, |_, window, cx| {
-            root.update(cx, |r, cx| assert!(r.run_action(action, window, cx), "{action}"))
+            root.update(cx, |r, cx| {
+                assert!(r.hand(cx).run_action(action, window, cx), "{action}")
+            })
         })
         .expect("window");
     app.driver.cx.run_until_parked();

@@ -23,7 +23,7 @@ fn at_once(app: &mut App, then: impl FnOnce(&mut RootView, &mut Window, &mut Con
 /// Runs action `id`, and goes to the other environment before the core can answer.
 fn and_leave(app: &mut App, id: &'static str) {
     at_once(app, |r, window, cx| {
-        assert!(r.run_action(id, window, cx));
+        assert!(r.hand(cx).run_action(id, window, cx));
         r.show_env(FAKE, window, cx);
     });
 }
@@ -101,7 +101,7 @@ fn tabs_close_wherever_the_user_is_by_then() {
     app.wait("the tab to close", |_| !terminals(&native).contains(&four));
     switch(&mut app, "native");
     at_once(&mut app, |r, window, cx| {
-        assert!(r.run_action("tab.close", window, cx));
+        assert!(r.hand(cx).run_action("tab.close", window, cx));
         r.detach_window(cx);
     });
     app.wait("the last one to close", |_| terminals(&native).is_empty());

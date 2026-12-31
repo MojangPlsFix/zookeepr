@@ -359,7 +359,7 @@ pub fn connect(driver: &mut Driver, base: &str) {
         driver
             .cx
             .update_window(driver.window, |_, window, cx| {
-                root.update(cx, |root, cx| root.open_worktree(&current, window, cx));
+                root.update(cx, |root, cx| root.hand(cx).open_worktree(&current, window, cx));
             })
             .unwrap_or_else(|e| panic!("open {current}: {e:#}"));
     }

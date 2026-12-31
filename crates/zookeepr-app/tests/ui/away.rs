@@ -260,3 +260,18 @@ fn what_cannot_start_on_this_computer_is_said() {
         assert_eq!(state(&mut app), EnvState::Stopped);
     }
 }
+
+/// AC-SSH-91: the shown server, which has tabs, is removed on the settings page, and the page stays.
+#[test]
+fn removing_the_shown_server_leaves_the_settings_open() {
+    let mut away = away(SignIn::ByKey);
+    away.app.in_project();
+    switch(&mut away.app, BUILD);
+    assert!(act(&mut away.app, "settings.open"));
+    away.app.driver.click("settings.category:Environments");
+    away.app.driver.click(&format!("settings.server.remove:{BUILD}"));
+    away.app.driver.click("dialog.btn:action");
+    away.app
+        .wait("this computer", |a| a.read(|r, _| r.selected_env() == Some("native")));
+    assert!(away.app.read(|r, _| r.settings().is_some()));
+}

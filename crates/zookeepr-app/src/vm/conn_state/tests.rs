@@ -748,3 +748,18 @@ fn a_core_that_is_not_tried_again_is_given_up_at_once() {
     refused.refused(0);
     assert!(refused.given_up(S) && ConnState::new(false).given_up(S));
 }
+
+/// A distro that was connected before and is started again is waited for as long as it starts.
+#[test]
+fn a_distro_that_starts_is_not_given_up() {
+    let mut distro = ConnState::new(true);
+    distro.attempt(0);
+    distro.welcomed(false);
+    distro.lost(S);
+    assert!(distro.given_up(S + FALLBACK_MS));
+    distro.start(S + FALLBACK_MS);
+    distro.attempt(S + FALLBACK_MS);
+    assert!(!distro.given_up(S + FALLBACK_MS * 3));
+    distro.lost(S + FALLBACK_MS * 3);
+    assert!(distro.given_up(S + FALLBACK_MS * 5), "it did not come");
+}

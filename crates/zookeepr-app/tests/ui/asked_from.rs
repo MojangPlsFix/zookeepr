@@ -65,7 +65,7 @@ fn at_home(repo: &mut Repo) {
         repo.app.driver.keys("escape");
     }
     let went = repo.app.driver.cx.update_window(window, |_, window, cx| {
-        root.update(cx, |r, cx| r.open_worktree(&id, window, cx))
+        root.update(cx, |r, cx| r.hand(cx).open_worktree(&id, window, cx))
     });
     went.expect("the window");
     repo.app.driver.cx.run_until_parked();
@@ -543,13 +543,14 @@ fn a_worktree_that_gets_ready_takes_nothing_of_his() {
             if n == 1 {
                 repo.app.new_tab_and_run("echo other", "other");
             }
+            let old = format!("branch:old-{n}");
+            crate::files::live::git(&repo.home, &repo.dir, &["branch", &old["branch:".len()..]]);
             assert!(act(&mut repo.app, "worktree.create"));
-            crate::files::live::git(&repo.home, &repo.dir, &["branch", &format!("old-{n}")]);
             // An Enter before the branches are there waits for them.
             repo.app.wait("the branches", |a| {
                 a.read(|r, cx| {
                     let step = r.palette().expect("the step").read(cx).palette();
-                    step.items().iter().any(|item| item.id == "branch:main") || !r.requests_pending()
+                    step.items().iter().any(|item| item.id == *old)
                 })
             });
             *held.borrow_mut() = Some(Held::new(&mut repo.app));
@@ -613,4 +614,53 @@ fn an_answer_about_tabs_takes_nothing_of_his() {
             });
         },
     );
+}
+
+/// What he does on the settings page he asked from makes it his: the worktree waits in the tree, the page stays.
+#[cfg(unix)]
+#[test]
+fn the_settings_he_goes_on_with_stay() {
+    use crate::answers::told;
+    use crate::begins::Held;
+
+    let uses: [(&str, Goes, bool); 3] = [
+        ("nothing", |_| {}, false),
+        (
+            "a press",
+            |repo| {
+                repo.app.driver.click("settings.category:Terminal");
+            },
+            true,
+        ),
+        (
+            "a key that writes nothing",
+            |repo| {
+                repo.app.driver.keys("tab");
+            },
+            true,
+        ),
+    ];
+    let mut repo = open();
+    crate::files::live::git(&repo.home, &repo.dir, &["branch", "made-old"]);
+    for (n, (what, uses, stays)) in uses.into_iter().enumerate() {
+        at_home(&mut repo);
+        assert!(act(&mut repo.app, "settings.open"));
+        ask(&mut repo, "worktree.create");
+        repo.app.wait("the branches", |a| {
+            a.read(|r, cx| {
+                let step = r.palette().expect("the step").read(cx).palette();
+                step.items().iter().any(|item| item.id == "branch:made-old")
+            })
+        });
+        let held = Held::new(&mut repo.app);
+        repo.app.driver.type_text(&format!("used-{n}")).keys("enter");
+        uses(&mut repo);
+        drop(held);
+        if stays {
+            repo.app.wait(what, |a| told(a) == Some(format!("used-{n} is ready.")));
+        } else {
+            shows(&mut repo.app, what, &format!("used-{n}"));
+        }
+        assert_eq!(repo.app.read(|r, _| r.settings().is_some()), stays, "{what}");
+    }
 }

@@ -174,7 +174,7 @@ impl Tray {
         let ran = self
             .cx
             .update_window(self.window, |_, window, cx| {
-                root.update(cx, |r, cx| r.run_action("config.reload", window, cx))
+                root.update(cx, |r, cx| r.hand(cx).run_action("config.reload", window, cx))
             })
             .expect("window open");
         self.cx.run_until_parked();

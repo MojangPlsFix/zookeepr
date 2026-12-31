@@ -148,7 +148,7 @@ fn ac_panel_51_set_up_all_skips_a_core_that_restarts() {
     app.wait("the guarded restart", |_| !core.requests().is_empty());
     let (root, window) = (app.root.clone(), app.driver.window);
     let ran = app.driver.cx.update_window(window, |_, window, cx| {
-        root.update(cx, |r, cx| r.run_action("agents.install_all", window, cx))
+        root.update(cx, |r, cx| r.hand(cx).run_action("agents.install_all", window, cx))
     });
     assert!(ran.expect("a window"));
     let notice = app.read(|r, _| r.notice().map(|notice| notice.text.clone()));

@@ -105,7 +105,7 @@ fn dispatch(driver: &mut Driver, id: &str, target: Option<&str>, base: Option<&s
             root.update(cx, |root, cx| match (&tab, &key) {
                 (Some(tab), _) => root.edit_thing(tab, window, cx),
                 (None, Some(key)) => root.open_edit(id, key, window, cx),
-                (None, None) => root.run_action(id, window, cx),
+                (None, None) => root.hand(cx).run_action(id, window, cx),
             })
         })
         .expect("window open");

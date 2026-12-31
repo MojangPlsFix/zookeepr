@@ -143,7 +143,7 @@ fn ac_modal_39_it_comes_once_what_covered_it_closes() {
             fn run(d: &mut Driver, action: &str) {
                 let root = crate::tree::root_of(d);
                 d.cx.update_window(d.window, |_, window, cx| {
-                    root.update(cx, |root, cx| root.run_action(action, window, cx))
+                    root.update(cx, |root, cx| root.hand(cx).run_action(action, window, cx))
                 })
                 .expect("the window");
                 d.cx.run_until_parked();

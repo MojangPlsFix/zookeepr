@@ -111,6 +111,9 @@ impl RootView {
             stopped: false,
         };
         let question = question(place, from, who.as_deref());
+        if !self.may_question(window, cx) {
+            return;
+        }
         if from == From::Agent {
             self.open_dialog(question, window, cx);
         } else {

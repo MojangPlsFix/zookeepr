@@ -274,7 +274,7 @@ impl Tray {
         let root = self.root();
         self.cx
             .update_window(window, |_, window, cx| {
-                root.update(cx, |r, cx| r.run_action(id, window, cx))
+                root.update(cx, |r, cx| r.hand(cx).run_action(id, window, cx))
             })
             .expect("action");
     }

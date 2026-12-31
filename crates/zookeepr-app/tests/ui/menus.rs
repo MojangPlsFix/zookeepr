@@ -81,7 +81,7 @@ mod itself {
         let d = &mut app.driver;
         // Nothing the core answers is taken until the test lets the app run on.
         d.cx.update_window(d.window, |_, window, cx| {
-            root.update(cx, |root, cx| root.run_action("tab.new", window, cx))
+            root.update(cx, |root, cx| root.hand(cx).run_action("tab.new", window, cx))
         })
         .expect("a window");
         d.cx.update(|cx| {

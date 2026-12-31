@@ -4,6 +4,7 @@
 
 use gpui::{App, Context, Window};
 
+use super::front::Wants;
 use super::{RootEvent, RootView};
 use crate::vm::agents::Session;
 use crate::vm::attention::click_target;
@@ -79,6 +80,8 @@ impl RootView {
         match errand {
             Errand::Tab(target) => {
                 self.close_pages(cx);
+                // Also what is open over that very tab.
+                self.dismiss_overlays(cx);
                 self.open_session(target, window, cx);
             }
             Errand::Update => self.open_update_card(cx),
@@ -92,6 +95,7 @@ impl RootView {
             // Answered meanwhile, in the menu that was still open: whatever the window shows stays.
             Errand::Question if !self.sessions_wait() || self.asks_update_first(cx) => {}
             Errand::Question => {
+                self.note_asked(Wants::Front, window, cx);
                 self.show_asking_server(window, cx);
                 self.close_pages(cx);
                 // The setup's question closes unanswered: it comes back after this one's answer.

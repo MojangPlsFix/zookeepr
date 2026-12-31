@@ -389,7 +389,7 @@ fn ac_state_05_worktree_without_tabs_offers_new_tab() {
             app.driver
                 .cx
                 .update_window(app.driver.window, |_, window, cx| {
-                    root.update(cx, |r, cx| r.open_worktree(&worktree, window, cx))
+                    root.update(cx, |r, cx| r.hand(cx).open_worktree(&worktree, window, cx))
                 })
                 .expect("window open");
             app.wait("the worktree is current", |a| {

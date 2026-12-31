@@ -122,7 +122,7 @@ fn what_is_open_keeps_the_keys() {
     let (root, window) = (app.root.clone(), app.driver.window);
     let run = |app: &mut App, action: &str| {
         let ran = app.driver.cx.update_window(window, |_, window, cx| {
-            root.update(cx, |r, cx| r.run_action(action, window, cx))
+            root.update(cx, |r, cx| r.hand(cx).run_action(action, window, cx))
         });
         assert!(ran.expect("the window"), "{action}");
         app.driver.capture();

@@ -345,6 +345,7 @@ impl RootView {
         let Some(server) = Self::server(&s.envs[env].spec.id, cx) else {
             return;
         };
+        self.note_connects();
         self.end_server_link(env, true, None, cx);
         let launch = AppConfig::get(cx).server_launch(&server, true);
         self.connect_asking(env, launch, cx);

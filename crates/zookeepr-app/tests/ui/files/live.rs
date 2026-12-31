@@ -393,7 +393,7 @@ fn a_file_is_given_to_the_agent() {
     repo.wait("the file", |a| a.driver.layout().has_id("page.code"));
     let (root, window) = (repo.app.root.clone(), repo.app.driver.window);
     let gave = repo.app.driver.cx.update_window(window, |_, window, cx| {
-        root.update(cx, |r, cx| r.run_action("file.give", window, cx))
+        root.update(cx, |r, cx| r.hand(cx).run_action("file.give", window, cx))
     });
     assert_eq!(gave.ok(), Some(true));
     repo.app

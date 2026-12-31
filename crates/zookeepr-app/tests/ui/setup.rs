@@ -141,7 +141,7 @@ fn run(app: &mut App, action: &'static str) {
         .cx
         .update_window(window, |_, window, cx| {
             root.update(cx, |r: &mut RootView, cx| {
-                assert!(r.run_action(action, window, cx), "{action}")
+                assert!(r.hand(cx).run_action(action, window, cx), "{action}")
             })
         })
         .expect("window");

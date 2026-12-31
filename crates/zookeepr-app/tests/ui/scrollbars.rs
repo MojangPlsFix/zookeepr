@@ -224,7 +224,7 @@ fn ac_panel_44_c_the_palette_list_shows_a_thumb_only_while_overflowing() {
             let mut d = c3();
             let root = root_of(&mut d);
             d.cx.update_window(d.window, |_, window, cx| {
-                root.update(cx, |r, cx| r.run_action("palette.open", window, cx))
+                root.update(cx, |r, cx| r.hand(cx).run_action("palette.open", window, cx))
             })
             .expect("window open");
             let shot = d.capture();

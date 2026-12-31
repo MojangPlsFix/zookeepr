@@ -58,7 +58,7 @@ fn ac_state_29_a_machine_without_git_takes_every_folder() {
     add_project(&mut app, &repo);
     let calm = "app was added as a folder: git is not installed there. Worktrees need it.";
     app.wait("the notice", |a| notice(a).as_deref() == Some(calm));
-    with_root(&mut app, |r, w, cx| r.run_action("worktree.create", w, cx));
+    with_root(&mut app, |r, w, cx| r.hand(cx).run_action("worktree.create", w, cx));
     let why = notice(&mut app).expect("why there is no worktree");
     assert_eq!(why, "No worktrees in app yet: git is not installed there.");
 }
