@@ -87,3 +87,21 @@ fn a_pending_tab_is_in_the_strip_of_its_worktree() {
     p.shown(0, Some("a"), Some("t_1"));
     assert_eq!(front(&p), [other]);
 }
+
+/// Tabs opened one behind the other become terminals in any order, and each stands behind the nearest one that has a terminal.
+#[test]
+fn a_tab_stands_behind_the_terminal_before_it() {
+    let mut p = PendingTabs::default();
+    let a = p.open((0, None), 1, Some("t_a".into()));
+    let b = p.open((0, None), 2, Some(a.clone()));
+    let c = p.open((0, None), 3, Some(b.clone()));
+    // The last one is there first: the two before it have no terminal yet.
+    let last = p.take(0, 3).expect("the last");
+    assert_eq!(p.became(&c, "t_3", last.beside).as_deref(), Some("t_a"));
+    let first = p.take(0, 1).expect("the first");
+    assert_eq!(p.became(&a, "t_1", first.beside).as_deref(), Some("t_a"));
+    let middle = p.take(0, 2).expect("the middle one");
+    assert_eq!(middle.previous.as_deref(), Some("t_1"));
+    assert_eq!(p.became(&b, "t_2", middle.beside).as_deref(), Some("t_1"));
+    assert_eq!(p.became("gone", "t_4", None), None);
+}
