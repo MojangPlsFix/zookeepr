@@ -1,6 +1,7 @@
 //! CONFIG area on the real root: the settings page over `config.toml` (AC-CONFIG-07 to 14); its categories and its
 //! search are in `settings/shown.rs`.
 
+mod hands;
 mod hover;
 mod programs;
 mod servers;

@@ -20,23 +20,32 @@ pub enum ProgramEdit {
     Change { name: String, to: Program },
     /// With its shortcut.
     Remove(String),
+    /// In front of the one of the same name, which counts no more then.
+    Before(Program),
+    /// Without its shortcut, which stood there before it.
+    TakeBack(String),
 }
 
 impl ProgramEdit {
     /// The program of the file that it changes.
     fn of(&self) -> Option<&str> {
         match self {
-            ProgramEdit::Add(_) => None,
-            ProgramEdit::Change { name, .. } | ProgramEdit::Remove(name) => Some(name),
+            ProgramEdit::Add(_) | ProgramEdit::Before(_) => None,
+            ProgramEdit::Change { name, .. } | ProgramEdit::Remove(name) | ProgramEdit::TakeBack(name) => Some(name),
         }
     }
 
     /// What the program is then.
     fn to(&self) -> Option<&Program> {
         match self {
-            ProgramEdit::Add(to) | ProgramEdit::Change { to, .. } => Some(to),
-            ProgramEdit::Remove(_) => None,
+            ProgramEdit::Add(to) | ProgramEdit::Before(to) | ProgramEdit::Change { to, .. } => Some(to),
+            ProgramEdit::Remove(_) | ProgramEdit::TakeBack(_) => None,
         }
+    }
+
+    /// The program whose shortcut goes with it.
+    fn led(&self) -> Option<&str> {
+        self.of().filter(|_| !matches!(self, ProgramEdit::TakeBack(_)))
     }
 
     /// Why it does not go with `programs`, those of the file.
@@ -55,23 +64,29 @@ pub fn change_program(text: &str, edit: &ProgramEdit) -> Result<String, EditErro
     if let Some(rest) = text.strip_prefix('\u{feff}') {
         return Ok(format!("\u{feff}{}", change_program(rest, edit)?));
     }
-    let at = match edit.of() {
-        Some(name) => {
-            let programs = written(text);
-            let named = |program: &Option<Program>| program.as_ref().is_some_and(|program| program.name == name);
-            Some(programs.iter().position(named).ok_or(EditError::ByHand)?)
-        }
-        None => None,
+    let place = |name: &str| {
+        let programs = written(text);
+        let named = |program: &Option<Program>| program.as_ref().is_some_and(|program| program.name == name);
+        programs.iter().position(named).ok_or(EditError::ByHand)
+    };
+    let at = edit.of().map(place).transpose()?;
+    // Where it stands then.
+    let to = match edit {
+        ProgramEdit::Before(to) => Some(place(&to.name)?),
+        _ => at,
     };
     let new = match (at, edit.to()) {
-        (None, Some(to)) => with_file(text, |file| file.add_program(to))?,
+        (None, Some(program)) => with_file(text, |file| match to {
+            Some(to) => file.put_before(to, program),
+            None => file.add_program(program),
+        })?,
         (Some(at), Some(to)) => put(text, at, to)?,
         (Some(at), None) => with_file(text, |file| file.cut_program(at))?,
         (None, None) => None,
     };
     let new = with_shortcut(&new.ok_or(EditError::ByHand)?, edit)?;
     Some(new)
-        .filter(|new| only_program_changed(text, new, at, edit))
+        .filter(|new| only_program_changed(text, new, (at, to), edit))
         .ok_or(EditError::ByHand)
 }
 
@@ -94,7 +109,7 @@ fn put(text: &str, at: usize, to: &Program) -> Result<Option<String>, EditError>
 
 /// `text` with the shortcut of the program of `edit` under its new name, or without it.
 fn with_shortcut(text: &str, edit: &ProgramEdit) -> Result<String, EditError> {
-    let Some(old) = edit.of().map(programs::id) else {
+    let Some(old) = edit.led().map(programs::id) else {
         return Ok(text.to_owned());
     };
     let key = |name| Key { table: KEYS, name };
@@ -115,13 +130,14 @@ fn with_shortcut(text: &str, edit: &ProgramEdit) -> Result<String, EditError> {
     renamed.ok_or(EditError::ByHand)
 }
 
-/// Whether `new` holds what `old` does, but for the entry `at` or a new last one, and the shortcut that goes with it.
-fn only_program_changed(old: &str, new: &str, at: Option<usize>, edit: &ProgramEdit) -> bool {
+/// Whether `new` holds what `old` does, but for the entry that was `at` and is `place` now, or a new last one, and the shortcut
+/// that goes with it.
+fn only_program_changed(old: &str, new: &str, (at, place): (Option<usize>, Option<usize>), edit: &ProgramEdit) -> bool {
     // A new one takes no shortcut, and leaves one that stands there already.
     let names = edit
-        .of()
+        .led()
         .into_iter()
-        .chain(edit.of().and(edit.to()).map(|to| to.name.as_str()));
+        .chain(edit.led().and(edit.to()).map(|to| to.name.as_str()));
     let ids: BTreeSet<String> = names.map(programs::id).collect();
     let read = |text: &str, at: Option<usize>, shortcut: Option<&str>| {
         let mut root: toml::Table = text.parse().ok()?;
@@ -157,7 +173,7 @@ fn only_program_changed(old: &str, new: &str, at: Option<usize>, edit: &ProgramE
     };
     let to = edit.to();
     let last = || written(new).len().checked_sub(1);
-    let now = to.and_then(|_| at.or_else(last));
+    let now = to.and_then(|_| place.or_else(last));
     if now.and_then(|now| written(new).into_iter().nth(now)?).as_ref() != to {
         return false;
     }
@@ -168,6 +184,13 @@ fn only_program_changed(old: &str, new: &str, at: Option<usize>, edit: &ProgramE
     };
     let kept = (&before.0, &before.1) == (&after.0, &after.1);
     kept && (at.is_none() || to.is_none() || (before.2, before.3) == (after.2, after.3))
+}
+
+/// The name and the command of `program` as they are written.
+fn entry_lines(program: &Program) -> (String, String) {
+    let text = |text: &str| Value::String(text.to_owned());
+    let (name, command) = (text(&program.name), text(&line(&program.command)));
+    (format!("{NAME} = {name}"), format!("{COMMAND} = {command}"))
 }
 
 impl<'t> File<'t> {
@@ -182,9 +205,7 @@ impl<'t> File<'t> {
 
     fn add_program(&self, program: &Program) -> Option<String> {
         let nl = self.newline;
-        let text = |text: &str| Value::String(text.to_owned());
-        let (name, command) = (text(&program.name), text(&line(&program.command)));
-        let (name, command) = (format!("{NAME} = {name}"), format!("{COMMAND} = {command}"));
+        let (name, command) = entry_lines(program);
         let section = Section::Programs.name();
         let entry = format!("[[{section}]]{nl}{name}{nl}{command}{nl}");
         let end = match self.root.get(section) {
@@ -206,6 +227,22 @@ impl<'t> File<'t> {
             _ => nl.repeat(2),
         };
         Some(self.splice(end..end, &format!("{gap}{entry}")))
+    }
+
+    /// Entry `at` gets `program` in front of it.
+    fn put_before(&self, at: usize, program: &Program) -> Option<String> {
+        let nl = self.newline;
+        let (name, command) = entry_lines(program);
+        let (at, new) = match self.root.get(Section::Programs.name())? {
+            Item::ArrayOfTables(entries) => {
+                let at = self.line_start(entries.get(at)?.span()?.start);
+                let section = Section::Programs.name();
+                (at, format!("[[{section}]]{nl}{name}{nl}{command}{nl}{nl}"))
+            }
+            Item::Value(Node::Array(entries)) => (entries.get(at)?.span()?.start, format!("{{ {name}, {command} }}, ")),
+            _ => return None,
+        };
+        Some(self.splice(at..at, &new))
     }
 
     fn cut_program(&self, at: usize) -> Option<String> {

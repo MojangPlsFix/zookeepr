@@ -10,32 +10,12 @@ use crate::vm::config::Program;
 use crate::vm::filter;
 use crate::vm::variables::{Spot, dotenv, is_private};
 
+mod copy;
 pub mod steps;
 
-use steps::{BACK, Done, For, Step, Write, pasted};
+pub use copy::{ADD, FIELDS, FIND, GONE, HIDDEN, KEPT, NEW, NO_TEXT, NONE, ODD, OWN, PASTE, SET_FOR, TWINS, UNDO};
 
-/// `copy.variables_hidden`: in the place of a value that is not for everyone's eyes.
-pub const HIDDEN: &str = "hidden";
-/// `copy.variables_paste`, `variables_add`, `variables_own`, `variables_kept`, `variables_fields`, `variables_find`.
-pub const PASTE: &str = "Paste .env";
-pub const ADD: &str = "Add";
-pub const OWN: &str = "Change it here";
-pub const KEPT: &str = "Kept as plain text in config.toml.";
-pub const FIELDS: [&str; 2] = ["Name", "Value"];
-pub const FIND: &str = "Find a variable";
-/// `copy.variables_new` and `copy.variables_none`.
-pub const NEW: &str = "New variable";
-pub const NONE: &str = "No variables yet.";
-/// `copy.variables_set_for`: whose the chosen one of a wider place is.
-pub const SET_FOR: &str = "Set for {whose}.";
-/// `copy.variables_undo`.
-pub const UNDO: &str = "Undo";
-/// `copy.variables_no_text`.
-pub const NO_TEXT: &str = "There is no text to paste.";
-/// `copy.variables_gone`: of one that somebody took out of the file while something was typed for it.
-pub const GONE: &str = "It is no longer in config.toml. Enter adds it again.";
-/// `copy.variables_odd`: instead of [`KEPT`], for one that a field would change.
-pub const ODD: &str = "It has {what}, which cannot be typed here. Change it in config.toml.";
+use steps::{BACK, Done, For, Step, Write, pasted};
 
 /// What it is a list of.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -127,7 +107,7 @@ impl Data {
     }
 
     fn same(&self, a: &str, b: &str) -> bool {
-        a == b || self.spot.windows && a.eq_ignore_ascii_case(b)
+        self.spot.same_name(a, b)
     }
 
     /// The one of this very place called `name`.
@@ -434,6 +414,39 @@ impl Sheet {
         Some(Row::Line(line, draft))
     }
 
+    /// Whether the value of `row` is not for everyone's eyes: by its name, and by the one it had before that was typed.
+    pub fn hides(&self, row: Row<'_>) -> bool {
+        self.data.kind == Kind::Variables
+            && match row {
+                Row::Typed(old, draft) => [old.unwrap_or_default(), &draft.was.0, draft.name()]
+                    .into_iter()
+                    .any(is_private),
+                Row::Line(line, _) => line.hidden,
+            }
+    }
+
+    /// Another one that Windows takes for the chosen one, and whether this one counts there.
+    pub fn twin(&self) -> Option<(&str, bool)> {
+        let line = self
+            .chosen_line()
+            .filter(|_| self.data.kind == Kind::Variables && self.data.spot.windows)?;
+        let twin = |other: &&Line| other.name != line.name && other.name.eq_ignore_ascii_case(&line.name);
+        let mut twins = self
+            .data
+            .lines
+            .iter()
+            .filter(|other| other.whose == line.whose)
+            .filter(twin);
+        // The first one in the order of the file's names, as `Variables::at` has it.
+        let first = twins.clone().all(|other| line.name < other.name);
+        let other = if first {
+            twins.next()
+        } else {
+            twins.min_by(|a, b| a.name.cmp(&b.name))
+        };
+        other.map(|other| (other.name.as_str(), first))
+    }
+
     /// The name the keys find the row by.
     pub fn label(&self, at: usize) -> &str {
         match self.row(at) {
@@ -726,8 +739,12 @@ impl Sheet {
             self.note = Some((NO_TEXT.to_owned(), true));
             return None;
         };
-        let dotenv::Read { set: read, mut left } = dotenv::read(text);
-        let mut set: Vec<(String, Secret)> = Vec::new();
+        let dotenv::Read {
+            set: read,
+            mut left,
+            bare,
+        } = dotenv::read(text);
+        let mut set: Vec<(usize, (String, Secret))> = Vec::new();
         for (line, name, value) in read {
             if too_long(&name, &value, self.data.spot.windows).is_some() {
                 left.push(line);
@@ -737,14 +754,17 @@ impl Sheet {
             let known = self.data.own(&name).map(|line| line.name.clone());
             let name = known.unwrap_or(name);
             let value = Secret::new(value);
-            match set.iter().position(|(known, _)| self.data.same(known, &name)) {
-                Some(at) => set[at].1 = value,
-                None => set.push((name, value)),
+            match set.iter_mut().find(|(_, (known, _))| self.data.same(known, &name)) {
+                // The last one counts.
+                Some(known) if known.0 < line => (known.0, known.1.1) = (line, value),
+                Some(_) => {}
+                None => set.push((line, (name, value))),
             }
         }
         left.sort_unstable();
+        let set = set.into_iter().map(|(_, pair)| pair).collect();
         self.note = None;
-        Some(self.write(For::Paste { set, left }))
+        Some(self.write(For::Paste { set, left, bare }))
     }
 
     /// Takes the step `serial` of this place back, the one whose `Undo` was pressed. Where that press left a field and so
@@ -796,8 +816,9 @@ impl Sheet {
                 done,
             };
             self.steps.entry(place.clone()).or_default().push(step);
-        } else if let For::Paste { left, .. } = &write.of {
-            self.note = Some((pasted(0, 0, left), !left.is_empty()));
+        } else if let For::Paste { left, bare, .. } = &write.of {
+            let error = !left.is_empty() || !bare.is_empty();
+            self.note = Some((pasted(0, 0, left, bare), error));
         }
         match &write.of {
             For::Fields {

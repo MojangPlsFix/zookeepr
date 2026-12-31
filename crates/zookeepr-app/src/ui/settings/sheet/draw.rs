@@ -4,9 +4,9 @@ use gpui::{MouseButton, uniform_list};
 
 use super::*;
 use crate::ui::palette::NO_MATCHES;
+use crate::ui::press;
 use crate::vm::settings::REMOVE;
-use crate::vm::settings::sheet::{ADD, Fields, ODD, OWN, PASTE, Row, SET_FOR, UNDO, spelled_out};
-use crate::vm::variables::is_private;
+use crate::vm::settings::sheet::{ADD, Fields, ODD, OWN, PASTE, Row, SET_FOR, TWINS, UNDO, spelled_out};
 
 impl SettingsView {
     /// Its lines, behind the rows of its category.
@@ -46,7 +46,9 @@ impl SettingsView {
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, _| this.aim(kind)))
             // Enter and Space act on key down; GPUI's key-up click for them is ignored.
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                if !event.is_keyboard() {
+                // What comes under the pointer once one is removed is not removed as well.
+                let again = part == Part::Act && press::is_second(event.click_count());
+                if !event.is_keyboard() && !again {
                     this.press_part(kind, part, window, cx);
                 }
             }));
@@ -92,7 +94,11 @@ impl SettingsView {
             .font(tabular_font(400))
             .text_color(theme::MUTED)
             .child(sheet.count());
-        let open = !sheet.data().locked;
+        let view = &self.sheets[kind];
+        let paste = view.draws(Part::Paste);
+        let paste = paste.then(|| self.sheet_button(kind, Part::Paste, PASTE, window, cx));
+        let add = view.draws(Part::Add);
+        let add = add.then(|| self.sheet_button(kind, Part::Add, ADD, window, cx));
         div()
             .w_full()
             .py(px(COLUMN_GAP))
@@ -102,11 +108,8 @@ impl SettingsView {
             .gap(px(COLUMN_GAP))
             .child(ui_focus_id(find, Part::Find.id(kind), focused))
             .child(ui_id(count, kind.id("count")))
-            .when(open, |d| {
-                let paste = kind == Kind::Variables;
-                d.children(paste.then(|| self.sheet_button(kind, Part::Paste, PASTE, window, cx)))
-                    .child(self.sheet_button(kind, Part::Add, ADD, window, cx))
-            })
+            .children(paste)
+            .children(add)
             .into_any_element()
     }
 
@@ -164,20 +167,19 @@ impl SettingsView {
         let Some(row) = sheet.row(at) else {
             return div().into_any_element();
         };
-        let (name, value, hidden, whose, wrong) = match row {
+        let (name, value, whose, wrong) = match row {
             Row::Typed(gone, draft) => {
                 let wrong = draft.wrong.is_some() || gone.is_some();
-                (draft.name(), draft.value(), false, None, wrong)
+                (draft.name(), draft.value(), None, wrong)
             }
             Row::Line(line, draft) => (
                 line.name.as_str(),
                 &line.value,
-                line.hidden,
                 line.whose.as_deref(),
                 draft.is_some_and(|draft| draft.wrong.is_some()),
             ),
         };
-        let hidden = hidden || kind == Kind::Variables && is_private(name);
+        let hidden = sheet.hides(row);
         // One line, and no more of it than can be seen.
         let shown: SharedString = if hidden && !value.reveal().is_empty() {
             HIDDEN.into()
@@ -256,8 +258,11 @@ impl SettingsView {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
-                    this.go_to_row(kind, at, window, cx);
-                    if event.click_count == 2 && this.sheets[kind].sheet.fields().is_some_and(|fields| fields.open) {
+                    let ours = press::means(&kind.id("rows"), event.click_count, cx);
+                    if !press::is_second(event.click_count) {
+                        this.go_to_row(kind, at, window, cx);
+                    } else if ours && this.sheets[kind].sheet.fields().is_some_and(|fields| fields.open) {
+                        // Of the one the first press chose: its row may be elsewhere by now.
                         this.enter_fields(kind, window, cx);
                         window.prevent_default();
                         cx.stop_propagation();
@@ -286,9 +291,8 @@ impl SettingsView {
             .aria_label(told.text.clone())
             .min_w_0()
             .text_color(if told.error { theme::ERROR.color } else { theme::MUTED })
-            .child(told.text.clone());
-        let undo = told.undo.is_some() && !self.sheets[kind].sheet.data().locked;
-        let undo = undo.then(|| {
+            .child(told.text);
+        let undo = self.sheets[kind].draws(Part::Undo).then(|| {
             let drawn = button::word(Part::Undo.id(kind), UNDO, false, window);
             self.part_button(kind, drawn, Part::Undo, window, cx)
         });
@@ -433,12 +437,14 @@ impl SettingsView {
     ) -> AnyElement {
         let whose = fields.and_then(|fields| fields.whose);
         let odd = fields.and_then(|fields| fields.odd.into_iter().flatten().next());
-        let note = match (whose, odd) {
-            (Some(whose), _) => SET_FOR.replace("{whose}", whose),
-            (None, Some(what)) => ODD.replace("{what}", what),
-            (None, None) => kind.words().note.to_owned(),
+        let twin = self.sheets[kind].sheet.twin();
+        let note = match (whose, odd, twin) {
+            (Some(whose), ..) => SET_FOR.replace("{whose}", whose),
+            (None, Some(what), _) => ODD.replace("{what}", what),
+            (None, None, Some((name, first))) => TWINS[usize::from(first)].replace("{name}", name),
+            (None, None, None) => kind.words().note.to_owned(),
         };
-        let act = (fields.is_some() && !self.sheets[kind].sheet.data().locked).then(|| {
+        let act = self.sheets[kind].draws(Part::Act).then(|| {
             let label = if whose.is_some() { OWN } else { REMOVE };
             self.sheet_button(kind, Part::Act, label, window, cx)
         });

@@ -10,6 +10,7 @@ use super::{
     CLOSE_GROUP, DragGhost, DraggedTab, Tabs, below, keep_focus, peek_tooltip, tab_tooltip, tone_color, tooltip,
 };
 use crate::icons::Icon;
+use crate::ui::press;
 use crate::ui::theme::{self, Hairlines as _};
 use crate::ui::{
     fonts::ui_font,
@@ -57,6 +58,7 @@ impl Tabs {
             Some(_) => format!("{element}.hit"),
             None => element.replacen(':', ".hit:", 1),
         };
+        let pressed = hit.clone();
         let button = div()
             .absolute()
             .top_0()
@@ -75,8 +77,12 @@ impl Tabs {
             .aria_label(tip.split("  ").next().unwrap_or(tip))
             // A press here is none on the tab: it neither drags nor activates it.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+            .on_click(cx.listener(move |_, event: &ClickEvent, _, cx| {
                 cx.stop_propagation();
+                // The next tab comes under the pointer.
+                if !press::means(&pressed, event.click_count(), cx) {
+                    return;
+                }
                 cx.emit(match pinned {
                     true => TabsEvent::Unpin(id.clone()),
                     false => closed(&id),
@@ -201,7 +207,8 @@ impl Tabs {
             }))
             .on_click(cx.listener(move |_, event: &ClickEvent, _, cx| {
                 // Enter and Space activate on key down (`tab_key`); GPUI's key-up click for them is ignored.
-                if event.standard_click() && !event.is_keyboard() {
+                let ours = press::means(&click_id, event.click_count(), cx);
+                if ours && event.standard_click() && !event.is_keyboard() {
                     cx.emit(activated(&click_id));
                 }
             }))

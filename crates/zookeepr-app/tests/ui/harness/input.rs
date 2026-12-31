@@ -4,8 +4,8 @@
 //! press of the same key as more than one keystroke.
 
 use gpui::{
-    KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection,
-    OperatingSystem, PlatformInput, Point, ScrollDelta, ScrollEvent, px,
+    KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    NavigationDirection, OperatingSystem, PlatformInput, Point, ScrollDelta, ScrollEvent, px,
 };
 
 use super::{ids::Rect, render::Driver};
@@ -47,6 +47,46 @@ impl Driver {
                 window.dispatch_event(PlatformInput::KeyUp(KeyUpEvent { keystroke }), cx);
             })
             .unwrap_or_else(|e| panic!("release {what:?}: {e:#}"));
+    }
+
+    /// `chord` goes down, repeats `repeats` times and comes up, as a keyboard's does that is held: a repeat that nothing takes
+    /// types its character where the caret is by then.
+    pub fn hold_key(&mut self, chord: &str, repeats: usize) -> &mut Self {
+        let keystroke =
+            Keystroke::parse_with_os(chord, host_os()).unwrap_or_else(|e| panic!("keystroke {chord:?}: {e}"));
+        let mut to_window = |down: bool| {
+            let keystroke = keystroke.clone().with_simulated_ime();
+            self.cx
+                .update_window(self.window, |_, window, cx| {
+                    if down {
+                        window.dispatch_keystroke(keystroke, cx);
+                        return;
+                    }
+                    let text = keystroke.key_char.clone();
+                    let event = KeyDownEvent {
+                        keystroke,
+                        is_held: true,
+                        prefer_character_input: false,
+                    };
+                    let left = window.dispatch_event(PlatformInput::KeyDown(event), cx).propagate;
+                    if let Some(text) = text.filter(|_| left) {
+                        // GPUI hands a text to the caret only along with a key: with one that means nothing.
+                        let typed = Keystroke {
+                            modifiers: Modifiers::default(),
+                            key: "unidentified".to_owned(),
+                            key_char: Some(text),
+                        };
+                        window.dispatch_keystroke(typed, cx);
+                    }
+                })
+                .unwrap_or_else(|e| panic!("hold {chord:?}: {e:#}"));
+            self.cx.run_until_parked();
+        };
+        to_window(true);
+        (0..repeats).for_each(|_| to_window(false));
+        self.send(PlatformInput::KeyUp(KeyUpEvent { keystroke }));
+        self.cx.run_until_parked();
+        self
     }
 
     /// Types `text` one character at a time as key events carrying the character.
@@ -186,6 +226,11 @@ impl Driver {
 
     pub fn double_click_at(&mut self, (x, y): (f32, f32)) -> &mut Self {
         self.click_at((x, y));
+        self.second_click_at((x, y))
+    }
+
+    /// The second one of a double click at `(x, y)`.
+    pub fn second_click_at(&mut self, (x, y): (f32, f32)) -> &mut Self {
         let (position, button, click_count) = (Point { x: px(x), y: px(y) }, MouseButton::Left, 2);
         self.dispatch(PlatformInput::MouseDown(MouseDownEvent {
             button,
