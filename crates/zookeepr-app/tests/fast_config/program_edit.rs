@@ -183,8 +183,8 @@ fn a_program_is_changed_through_the_loader() {
     for (edit, why) in [
         (add("Dev", "x"), "There is a program called Dev already"),
         (to("Dev", "lazygit", "x"), "There is a program called lazygit already"),
-        (to("gone", "new", "x"), "There is no program called gone"),
-        (remove("gone"), "There is no program called gone"),
+        (to("gone", "new", "x"), "gone is no longer in config.toml"),
+        (remove("gone"), "gone is no longer in config.toml"),
     ] {
         let refused = Err(ChangeError::Refused(why.to_owned()));
         assert_eq!(loader.change_program(&edit), refused, "{edit:?}");

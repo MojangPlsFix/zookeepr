@@ -95,7 +95,9 @@ impl RootView {
             return false;
         }
         let writes = || window.context_stack().iter().any(|at| at.contains(KEY_CONTEXT));
-        if key == "enter" || key == "space" && !writes() {
+        // `Shift+Enter` in a field writes a line, as every key does that types.
+        let types = writes() && (key == "space" || stroke.modifiers.shift);
+        if matches!(key.as_str(), "enter" | "space") && !types {
             let over = self.overlay_focus(cx);
             if over.is_some_and(|over| over.contains_focused(window, cx)) {
                 return true;

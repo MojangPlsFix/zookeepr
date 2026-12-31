@@ -9,7 +9,7 @@ use super::{RootView, programs};
 use crate::conn::env::EnvConn;
 use crate::ui::theme;
 use crate::ui::window::AppConfig;
-use crate::vm::config::{ChangeError, Program};
+use crate::vm::config::{ChangeError, Program, Trigger};
 use crate::vm::edit::{Edit, ProgramSave};
 use crate::vm::keymap::{Chord, Key};
 use crate::vm::palette::PaletteItem;
@@ -236,6 +236,10 @@ impl RootView {
 
     /// Likewise of a program.
     pub(super) fn save_program(&mut self, save: &ProgramSave, window: &mut Window, cx: &mut Context<Self>) {
+        // What he left as it was is as the file has it now, not as it was last read.
+        if AppConfig::reload(cx, Trigger::Focus) {
+            self.push_settings(cx);
+        }
         let edit = save.over(programs::own(cx));
         let (applied, result) = AppConfig::change_program(cx, &edit);
         if applied {

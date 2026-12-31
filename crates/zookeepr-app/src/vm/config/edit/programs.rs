@@ -10,6 +10,7 @@ use super::{EditError, File, KEYS, Key, Place, change, values_end, with_file};
 use crate::vm::config::Section;
 use crate::vm::config::programs::{COMMAND, NAME, Program, line, split, written};
 use crate::vm::config::servers::{COLOR, ICON};
+use crate::vm::config::sheets::gone;
 use crate::vm::env_look::wrong;
 use crate::vm::programs;
 
@@ -47,7 +48,7 @@ impl ProgramEdit {
     pub fn refusal(&self, programs: &[Program]) -> Option<String> {
         let there = |name: &str| programs.iter().any(|program| program.name == name);
         if let Some(name) = self.of().filter(|name| !there(name)) {
-            return Some(format!("There is no program called {name}"));
+            return Some(gone(name));
         }
         let new = self.to().filter(|to| self.of() != Some(&to.name) && there(&to.name));
         new.map(|to| format!("There is a program called {} already", to.name))

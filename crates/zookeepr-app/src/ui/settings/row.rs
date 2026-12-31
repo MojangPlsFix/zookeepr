@@ -6,10 +6,11 @@ use crate::ui::{button, tabs};
 
 impl SettingsView {
     /// The field of `cell` while its value is typed.
-    fn input(&self, cell: &Cell, window: &Window) -> Option<AnyElement> {
-        let edit = self.editing.as_ref().filter(|edit| edit.stop == cell.id)?;
+    fn input(&self, cell: &Cell, window: &Window, cx: &gpui::App) -> Option<AnyElement> {
+        let edit = self.edit_in(&cell.id)?;
         // What was typed was refused, which its row says too.
-        let refused = self.refused.is_some();
+        let refused = edit.wrong.is_some();
+        let focused = edit.input.read(cx).focus_handle(cx).is_focused(window);
         let line = if refused { theme::ERROR.color } else { theme::FG_STRONG };
         let field = div()
             .relative()
@@ -23,11 +24,11 @@ impl SettingsView {
             .rounded(px(theme::RADIUS_MAX))
             .child(edit.input.clone())
             .hairline_frame(line, window);
-        Some(ui_focus_id(field, cell.id.clone(), true).into_any_element())
+        Some(ui_focus_id(field, cell.id.clone(), focused).into_any_element())
     }
 
     pub(super) fn cell(&self, cell: &Cell, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        if let Some(input) = self.input(cell, window) {
+        if let Some(input) = self.input(cell, window, cx) {
             return input;
         }
         let live = cell.act.is_some();
@@ -165,6 +166,7 @@ impl SettingsView {
         let refused = self.refused.as_ref().filter(|(path, _)| row.holds(path));
         let wrong = refused
             .map(|(_, why)| why.clone())
+            .or_else(|| self.wrong_in(row).cloned())
             .or_else(|| row.problem.clone())
             .or_else(|| row.failed.clone());
         let shortcut = row.shortcut();

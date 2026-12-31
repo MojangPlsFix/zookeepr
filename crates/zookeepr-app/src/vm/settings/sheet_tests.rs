@@ -218,7 +218,8 @@ fn nothing_is_written_before_the_button() {
     );
     assert!(!file.save(&mut edit));
     assert!(errors(&edit)[0].is_some_and(|why| why.starts_with("This ")));
-    edit.set_name("NEW");
+    // A blank that nobody sees is none of the name.
+    edit.set_name(" NEW ");
     // Enter goes on to the value that is missing, then it is the button.
     assert_eq!(errors(&edit), [None, None]);
     assert_eq!(edit.handle(ModalKey::Enter), Outcome::Stay);

@@ -24,7 +24,7 @@ fn refuse<T>(why: String) -> Result<T, ChangeError> {
     Err(ChangeError::Refused(why))
 }
 
-fn gone(name: &str) -> String {
+pub(super) fn gone(name: &str) -> String {
     format!("{name} is no longer in {FILE_NAME}")
 }
 

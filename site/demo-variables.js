@@ -69,7 +69,7 @@ Demo.variables = (M) => {
     uncover: did(() => Object.assign(S.edit, { covered: false, opened: S.edit.value })),
     saveVariable: did(() => {
       const e = S.edit;
-      if (e.far) return void Object.assign(e, { id: null, far: null });
+      if (e.far) return void Object.assign(e, { id: null, far: null, opened: e.covered ? undefined : e.value });
       if (!/^[A-Za-z_]\w*$/.test(e.name)) return void (e.wrong = "Type a name.");
       if (e.name !== e.id && e.name in own()) return void (e.wrong = `${e.name} is here already.`);
       if (e.id) delete own()[e.id];
@@ -99,7 +99,7 @@ Demo.variables = (M) => {
       : h("textarea.vi.vbig", { key: "value", "aria-label": say("variables_value"), [e.opened === undefined ? "data-value" : "data-focus"]: e.opened ?? e.value, spellcheck: "false", oninput: (x) => A.valued(x.target.value), onkeydown: keys });
     return h(".dialog.edit", { key: "edit", grow: "f", role: "dialog", "aria-label": title }, h("b", title),
       h(".vsmall", say("variables_name")),
-      e.far ? h(".field", h("span.mut", e.name)) : h(`.field${e.wrong ? ".wrong" : ""}`, h("input", { key: "in", "data-focus": e.name, "aria-label": say("variables_name"), maxlength: 60, oninput: (x) => A.named(x.target.value) })),
+      e.far ? h(".field", h("span.mut", e.name)) : h(`.field${e.wrong ? ".wrong" : ""}`, h("input", { key: "in", [e.opened === undefined ? "data-focus" : "data-value"]: e.name, "aria-label": say("variables_name"), maxlength: 60, oninput: (x) => A.named(x.target.value) })),
       e.wrong && h(".told-wrong", { key: "wrong" }, e.wrong),
       h(".info", say("variables_named", { place: label(at).replace(/^\w/, (c) => c.toLowerCase()) })),
       h(".vsmall", say("variables_value")), value,

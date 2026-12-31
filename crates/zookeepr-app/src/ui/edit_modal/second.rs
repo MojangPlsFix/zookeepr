@@ -1,7 +1,7 @@
 //! The text below the name of a variable or a program: its label, one line or a field of several that wraps and scrolls, what is
 //! wrong with it, and a note.
 
-use gpui::{Div, point, prelude::FluentBuilder as _};
+use gpui::{Div, point};
 
 use super::*;
 use crate::ui::text_input::measure;
