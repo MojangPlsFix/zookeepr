@@ -253,6 +253,9 @@ fn an_overwritten_command_line_is_no_command_without_options() {
         for options in [&[][..], &[RESTRICTION_LOST]] {
             let word = told(s(options));
             assert!(are_told(&word) && !are_told(&s(options)));
+            let some = unknown(word.clone());
+            assert!(are_unknown(&some) && !are_told(&some));
+            assert!(!are_unknown(&word) && !are_unknown(&s(options)));
             assert_eq!(keep(harness, &word, &folders), s(options));
             assert_eq!(unrepeatable(Some(&word)).is_some(), !options.is_empty());
         }
@@ -312,6 +315,12 @@ fn a_reported_command_gets_the_options_it_does_not_name() {
             &["codex", "resume", "u", "-sworkspace-write", "-a", "never"],
             &["--sandbox", "read-only"],
             Some(&["codex", "resume", "u", "--sandbox", "read-only"]),
+        ),
+        (
+            Harness::Codex,
+            &["codex", "resume", "u", "-sworkspace-write", "x"],
+            &["--sandbox", "workspace-write"],
+            Some(&["codex", "resume", "u", "-sworkspace-write", "x"]),
         ),
         // Settings and what adds up are told apart by what they say.
         (
@@ -502,6 +511,13 @@ fn what_a_reported_command_allows_more_does_not_come_back() {
             &["--name", "--approve", "--", "--approve"],
             &[],
             &["--name", "--approve", "--", "--approve"],
+        ),
+        // A switch that allows nothing stays, and so does an option whose value is not there.
+        (
+            Harness::Pi,
+            &["--session", "f", "-a", "--no-tools", "--name"],
+            &[],
+            &["--session", "f", "--no-tools", "--name"],
         ),
     ] {
         let own = |args: &[&str]| s(&[&[harness.key()], args].concat());

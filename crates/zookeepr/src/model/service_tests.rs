@@ -742,6 +742,7 @@ fn an_unread_file_beside_the_workspace_is_kept_and_what_comes_after_too() {
     let [file, tabs, marks] = ["workspace.json", "tabs.json", "marks.json"].map(|name| Path::new("/s").join(name));
     let mut ws = Workspace::new(EnvId::Native, false);
     ws.terminals = vec![rec(1, TermState::Lost)];
+    ws.terminals[0].typed_agent = typed_claude("one", &[]);
     fs.files().insert(file.clone(), to_bytes(&ws).unwrap());
     let newer = |what: &str| format!(r#"{{"version":99,"{what}":[]}}"#).into_bytes();
     fs.files().insert(tabs.clone(), newer("tabs"));
@@ -758,6 +759,11 @@ fn an_unread_file_beside_the_workspace_is_kept_and_what_comes_after_too() {
     let kept = |path: &Path| fs.files().get(&crate::store::quarantine_name(path, 0, 0)).cloned();
 
     let mut svc = open();
+    let typed = svc.workspace().terminals[0].typed_agent.as_ref().unwrap();
+    assert!(
+        crate::agent::options::are_unknown(&typed.options),
+        "nobody knows what `tabs.json` says of them"
+    );
     let id = TermId::from_u32(1);
     svc.update_terminal(&id, |rec| rec.size = (90, 30)).unwrap();
     assert_eq!(

@@ -71,6 +71,20 @@ fn the_newest_unrelated_record_wins_whatever_its_pid() {
     assert_eq!(s.choice().unwrap().owner, id(3, 3));
 }
 
+/// What a program runs with is kept with its own record; one that reported none has nothing to keep it with.
+#[test]
+fn the_options_of_a_program_are_on_its_record() {
+    let mut s = state();
+    set(&mut s, 60, id(1, 1), &[]);
+    set(&mut s, 60, id(2, 2), &[]);
+    s.runs_with(1, |record| Some(vec![record.argv[0].clone(), "-x".into()]));
+    s.runs_with(3, |_| panic!("no record"));
+    assert_eq!(s.choice().unwrap().options, None, "another program's");
+    assert!(s.invalidate(id(2, 2)));
+    let options = s.choice().unwrap().options.as_deref();
+    assert_eq!(options, Some(&["private-command".to_owned(), "-x".to_owned()][..]));
+}
+
 #[test]
 fn a_set_whose_owner_does_not_validate_removes_the_record_but_keeps_the_time() {
     let mut s = state();

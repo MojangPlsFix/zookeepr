@@ -631,6 +631,10 @@ mod tests {
             });
             let many = change_many(text, "variables", &keys).expect(text);
             assert_eq!(many, single, "{text}");
+            // In one pass, but for the forms that are seldom.
+            let pass = with_file(text, |file| file.set_many("variables", &keys)).expect(text);
+            let seldom = text.starts_with("variables");
+            assert_eq!(pass, (!seldom).then_some(single), "{text}");
         }
         let place = "project_variables.wsl:Ubuntu:/a.b";
         let made = change_many("", place, &keys[..1]).expect("made");
@@ -653,6 +657,17 @@ mod tests {
             (old, None, false),
         ] {
             assert_eq!(only_changed(old, new, key, value), right, "{new}");
+        }
+        let old = "x = 1\n[terminal]\nfont_size = 15\nfont = \"a\"\n";
+        let keys = [("font_size", Some(&sixteen)), ("font", None)];
+        for (new, right) in [
+            ("x = 1\n[terminal]\nfont_size = 16\n", true),
+            ("x = 2\n[terminal]\nfont_size = 16\n", false),
+            ("x = 1\n[terminal]\nfont_size = 17\n", false),
+            ("x = 1\n[terminal]\nfont_size = 16\nfont = \"a\"\n", false),
+            ("x = 1\n[terminal\nfont_size = 16\n", false),
+        ] {
+            assert_eq!(only_these_changed(old, new, "terminal", &keys), right, "{new}");
         }
     }
 }
