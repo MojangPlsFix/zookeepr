@@ -314,8 +314,12 @@ impl ChangeList {
         }
     }
 
-    pub fn is_list(&self) -> bool {
-        self.as_list
+    /// Another comparison begins: nothing of the last one stays. How the files stand is his choice for all of them.
+    pub fn clear(&mut self) {
+        *self = ChangeList {
+            as_list: self.as_list,
+            ..ChangeList::default()
+        };
     }
 
     pub fn files(&self) -> &[Change] {
