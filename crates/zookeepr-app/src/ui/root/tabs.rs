@@ -263,7 +263,12 @@ impl RootView {
             self.open_add_project(window, cx);
             return None;
         };
-        self.projects.update(cx, |p, cx| p.select(&id, cx));
+        // A new tab beside the others leaves the list where he has it.
+        self.projects.update(cx, |p, cx| {
+            if p.tree().selected_id() != Some(&id) {
+                p.select(&id, cx);
+            }
+        });
         Some(path)
     }
 

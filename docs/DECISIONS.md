@@ -4363,3 +4363,9 @@ machine), and trusted the folder by the Enter of a message that went into that f
 - **`core serve` started by hand keeps what it was given**, so `nohup zookeepr core serve` outlives its terminal; its programs do not inherit that.
 - **`SIGCHLD` is reset in `zookeepr` itself.** A caller that ignores it kept the core from starting at all ("No child processes").
 - **Terminals that run already stay as they are.** The holder of the release before goes on with them after an update; new ones start in a new holder. Closing such a tab and opening it again is enough.
+
+## The projects list follows what is in front (review, 2026-12-31)
+
+- With more projects than fit, one added, found or gone to by a shortcut stayed out of sight, and nothing named where one was. **Whatever comes to the front from elsewhere has its row in sight now** (AC-TREE-33), also when it was current already and only scrolled away.
+- **One place does it**, `ui/projects/follow.rs`: every way to a worktree makes it current there. What the front door keeps back never gets there, and a changed list of projects (`restore`) moves nothing.
+- **Nothing unfolds**: no click on a row unfolds one by itself, and he folded it. The row of the folded project or group stands for what is in it.

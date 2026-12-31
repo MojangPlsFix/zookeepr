@@ -107,6 +107,7 @@ const PANEL_SEARCH: &str = "panel.search";
 
 mod cells;
 mod drag;
+mod follow;
 mod header;
 mod name_on_top;
 
@@ -159,6 +160,7 @@ pub struct ProjectsView {
     attention: Option<gpui::AnyView>,
     /// The row on its way to another place.
     dragging: Option<drag::Dragging>,
+    follow: follow::Follow,
 }
 
 impl EventEmitter<ProjectsEvent> for ProjectsView {}
@@ -196,6 +198,7 @@ impl ProjectsView {
             status: TreeStatus::default(),
             attention: None,
             dragging: None,
+            follow: follow::Follow::default(),
         }
     }
 
@@ -289,32 +292,6 @@ impl ProjectsView {
             cx.emit(ProjectsEvent::Selected(id.to_owned()));
         }
         cx.notify();
-    }
-
-    /// Makes worktree `id` current.
-    pub fn select(&mut self, id: &str, cx: &mut Context<Self>) {
-        if self.tree.select(id) {
-            cx.emit(ProjectsEvent::Selected(id.to_owned()));
-            cx.notify();
-        }
-    }
-
-    /// Makes the first worktree of project `id` current.
-    pub fn select_project(&mut self, id: &str, cx: &mut Context<Self>) {
-        if self.tree.select_project(id)
-            && let Some(id) = self.tree.selected_id()
-        {
-            cx.emit(ProjectsEvent::Selected(id.to_owned()));
-            cx.notify();
-        }
-    }
-
-    /// `worktree.next` / `worktree.prev`.
-    pub fn step(&mut self, forward: bool, cx: &mut Context<Self>) {
-        if let Some(id) = self.tree.step(forward) {
-            cx.emit(ProjectsEvent::Selected(id));
-            cx.notify();
-        }
     }
 
     /// `sidebar.focus`: keyboard focus with the cursor on the current row (AC-TREE-15).
@@ -727,6 +704,7 @@ impl Render for ProjectsView {
                 "panel.tree.no_matches",
             ));
         } else {
+            self.show_current();
             let landing = self.landing_line(window, cx);
             let list = uniform_list("panel.tree.list", self.tree.rows().len(), cx.processor(Self::rows))
                 .with_decoration(name_on_top::NameOnTop(cx.entity()))
