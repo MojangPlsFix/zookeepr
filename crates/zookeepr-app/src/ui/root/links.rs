@@ -31,6 +31,8 @@ impl RootView {
         if let Err(e) = s.envs[env].connect(&s.inbox, now) {
             tracing::error!(error = e, "a connection did not start");
             self.schedule_retry(env, cx);
+            self.refresh_rail(cx);
+            cx.notify();
         }
     }
 

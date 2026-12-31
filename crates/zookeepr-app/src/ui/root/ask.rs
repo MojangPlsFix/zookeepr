@@ -20,7 +20,7 @@ use crate::vm::keymap::{self, Focus, Route};
 use crate::vm::rail::NATIVE_ID;
 use crate::vm::server::End;
 
-type Then = Box<dyn FnOnce(&mut RootView, &mut Context<RootView>)>;
+type Then = Box<dyn FnOnce(&mut RootView, End, &mut Context<RootView>)>;
 
 /// The sign-ins the user started, by environment id, and the open dialog.
 #[derive(Default)]
@@ -85,8 +85,8 @@ impl RootView {
         self.with_questions(
             env,
             launch,
-            move |root, cx| {
-                root.give_up(&cancel, End::SignIn);
+            move |root, why, cx| {
+                root.give_up(&cancel, why, cx);
                 cx.notify();
             },
             move |root, launch, cx| {
@@ -110,13 +110,13 @@ impl RootView {
     }
 
     /// Gives `ready` the `launch` of one more `ssh` for environment `env`, whose questions show in the window from then on,
-    /// until [`RootView::end_questions`]. `cancelled` runs instead of an answer when the user gives up, or when nothing
-    /// can ask him.
+    /// until [`RootView::end_questions`]. `cancelled` runs instead of an answer, with the reason, when the user gives up,
+    /// or when nothing can ask him.
     pub fn with_questions(
         &mut self,
         env: usize,
         launch: Launch,
-        cancelled: impl FnOnce(&mut RootView, &mut Context<RootView>) + 'static,
+        cancelled: impl FnOnce(&mut RootView, End, &mut Context<RootView>) + 'static,
         ready: impl FnOnce(&mut RootView, Launch, &mut Context<RootView>) + 'static,
         cx: &mut Context<Self>,
     ) {
@@ -205,7 +205,7 @@ impl RootView {
                 let cancelled = connection.cancelled.take();
                 self.asking.connections.remove(id);
                 if let Some(cancelled) = cancelled {
-                    cancelled(self, cx);
+                    cancelled(self, End::CannotAsk(err), cx);
                 }
                 cx.notify();
                 None
@@ -281,13 +281,17 @@ impl RootView {
     }
 
     /// Ends the link of environment `id` as if its `ssh` had ended by `end`; dropping it kills `ssh`.
-    fn give_up(&mut self, id: &str, end: End) {
+    fn give_up(&mut self, id: &str, end: End, cx: &mut Context<Self>) {
+        let now = self.now_ms(cx);
         let (Some(env), Some(s)) = (self.env_at(id), self.session.as_mut()) else {
             return;
         };
         let conn = &mut s.envs[env];
         if conn.wire().is_none() {
             conn.state.ended_by(end);
+            // Its first attempt may not have begun.
+            conn.state.lost(now);
+            self.refresh_rail(cx);
             return;
         }
         let link = conn.link_no();
@@ -407,11 +411,11 @@ impl RootView {
                 match (connection.asks.dismiss(about), connection.link) {
                     (None, _) => {}
                     // The listener stays until the link is gone: without it `ssh` would send an empty password first.
-                    (Some(GivenUp::Host), true) => self.give_up(&id, End::UnknownHost),
-                    (Some(GivenUp::SignIn), true) => self.give_up(&id, End::SignIn),
+                    (Some(GivenUp::Host), true) => self.give_up(&id, End::UnknownHost, cx),
+                    (Some(GivenUp::SignIn), true) => self.give_up(&id, End::SignIn, cx),
                     (Some(_), false) => {
                         if let Some(cancelled) = connection.cancelled.take() {
-                            cancelled(self, cx);
+                            cancelled(self, End::SignIn, cx);
                         }
                     }
                 }

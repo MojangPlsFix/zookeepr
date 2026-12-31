@@ -142,7 +142,9 @@ pub fn banner(link: &Link<'_>) -> Option<ServerBanner> {
     // The connection itself did not come about, or what was to be done over it.
     let sign = match end {
         End::NotSetUp => None,
-        End::Bundle(_) | End::Failed(_) | End::NotInstalled(_) | End::NewerCore => Some(Sign::Failed),
+        End::CannotAsk(_) | End::Bundle(_) | End::Failed(_) | End::NotInstalled(_) | End::NewerCore => {
+            Some(Sign::Failed)
+        }
         _ => Some(Sign::Lost),
     };
     let own = |text| (named(text, server), CONNECT);
@@ -187,6 +189,7 @@ pub fn banner(link: &Link<'_>) -> Option<ServerBanner> {
         End::SignIn => ("server_sign_in", failed(server, end)),
         End::UnknownHost => ("server_unknown", failed(server, end)),
         End::Ssh(_) => ("server_ssh", failed(server, end)),
+        End::CannotAsk(_) => ("server_cannot_ask", failed(server, end)),
         End::StrictHost => ("server_strict", failed(server, end)),
         End::Bundle(_) => ("server_bundle", failed(server, end)),
         End::Failed(_) => ("server_failed", failed(server, end)),
@@ -345,6 +348,7 @@ mod tests {
             End::Unreachable("Could not resolve hostname h: Name or service not known".into()),
             End::Unreachable("connect to host h port 22: Connection refused".into()),
             End::Ssh("This computer has no ssh. Install the OpenSSH client.".into()),
+            End::CannotAsk("No such file or directory".into()),
             End::Bundle("/app/linux/zookeepr: No such file".into()),
             End::Failed("Unable to negotiate with 192.0.2.1 port 22".into()),
             End::Unsupported("Linux aarch64".into()),
@@ -367,7 +371,8 @@ mod tests {
                 assert!(!banner.text.contains('{'), "{}", banner.text);
                 // What is wrong on this computer is about no server.
                 assert!(
-                    banner.text.contains("Build box") || matches!(end, End::Ssh(_) | End::Bundle(_)),
+                    banner.text.contains("Build box")
+                        || matches!(end, End::Ssh(_) | End::CannotAsk(_) | End::Bundle(_)),
                     "{}",
                     banner.text
                 );

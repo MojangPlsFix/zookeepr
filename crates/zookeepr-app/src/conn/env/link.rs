@@ -10,6 +10,8 @@ use zookeepr_proto::msg::EVENTS_SUBSCRIBE;
 use super::{EnvConn, Pending};
 use crate::conn::{Before, Inbox, Incoming, Item, Launch, Link, THREAD_STACK, Wire};
 use crate::vm::conn_state::Phase;
+use crate::vm::server::End;
+use crate::vm::trust::is_server;
 
 /// Whether zookeepr may be put on a server where it is not (`vm/set_up.rs`).
 #[derive(Debug, Default)]
@@ -86,8 +88,12 @@ impl EnvConn {
                 Ok(())
             }
             Err(err) => {
+                let why = format!("cannot start {}: {err}", launch.program.display());
+                if is_server(&self.spec.id) {
+                    self.state.ended_by(End::Ssh(why.clone()));
+                }
                 self.state.lost(now);
-                Err(format!("cannot start {}: {err}", launch.program.display()))
+                Err(why)
             }
         }
     }
