@@ -369,16 +369,31 @@ fn several_lines_are_one_message_or_none() {
 #[test]
 fn a_text_that_begins_with_a_dash_is_explained() {
     let inst = Instance::builder().build();
-    let refused = inst
+    let behind = "-- \"- a\"";
+    for (args, hint) in [
+        (vec!["agent", "send", "t_00000001", "- a"], behind),
+        (vec!["agent", "send", "t_00000001", "--force me"], behind),
+        (vec!["agent", "send", "t_00000001", "--help me"], behind),
+        (vec!["agent", "send", "t_00000001", "--force", "- a"], behind),
+        (vec!["agent", "spawn", "claude", "--prompt", "- a"], "--prompt=\"- a\""),
+        (vec!["terminal", "new", "--title", "- a"], "--title=\"- a\""),
+    ] {
+        let refused = inst.cli().args(args.clone()).run().envelope.unwrap();
+        assert_eq!(refused["error"]["code"], "bad_request", "{args:?}: {refused}");
+        let told = refused["error"]["hint"].as_str().unwrap_or_default();
+        assert!(told.contains(hint), "{args:?}: {refused}");
+    }
+    // What is told works: no core runs that could take it.
+    let taken = inst
         .cli()
-        .args(["agent", "send", "t_00000001", "- a"])
+        .args(["agent", "wait", "t_00000001", "--timeout=- a"])
         .run()
         .envelope
         .unwrap();
-    assert_eq!(refused["error"]["code"], "bad_request", "{refused}");
-    assert!(
-        refused["error"]["hint"].as_str().unwrap().contains("-- \"- a\""),
-        "{refused}"
+    assert_eq!(
+        taken["error"]["hint"],
+        serde_json::Value::Null,
+        "another mistake: {taken}"
     );
 }
 

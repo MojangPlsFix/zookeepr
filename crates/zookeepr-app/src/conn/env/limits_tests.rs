@@ -122,6 +122,7 @@ fn terminals_that_are_not_listed_are_counted() {
     }
     assert_eq!(ids(&c), ["t_own"]);
     c.receive(link, upsert(RecordKind::Terminal, terminal("t_v3")), NOW, UNIX, taken);
+    assert_eq!(c.running(), 2, "both the listed one and this one run");
     c.receive(
         link,
         welcome(zookeepr_proto::handshake::Persistence::Durable),

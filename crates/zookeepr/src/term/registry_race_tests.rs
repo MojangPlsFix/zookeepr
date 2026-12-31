@@ -158,4 +158,6 @@ fn a_terminal_of_a_core_that_goes_away_is_not_called_ended() {
         force: false,
     };
     assert_eq!(f.terms.send(&send).unwrap_err().code, ErrorCode::Unavailable);
+    let state = f.terms.agent_state(&read.id).map(|state| state.running);
+    assert_eq!(state.unwrap_err().code, ErrorCode::Unavailable);
 }

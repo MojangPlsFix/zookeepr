@@ -124,6 +124,15 @@ pub(super) fn reads(info: &Info) -> Reads {
     }
 }
 
+/// The record of terminal `id` says that it runs, and this core has let go of it: the next one takes it over.
+pub(super) fn restarts(id: &TerminalId) -> ErrorBody {
+    ErrorBody::new(
+        ErrorCode::Unavailable,
+        format!("the core restarts, and terminal {id} with it"),
+    )
+    .with_hint("try again in a moment")
+}
+
 /// How long a send waits for what became of its parts, behind other input or a program that reads slowly.
 const FATE: Duration = Duration::from_secs(12);
 
@@ -355,12 +364,7 @@ impl Terminals {
     /// The terminal `id` with its screen, which one that this core did not start has none of.
     pub(super) fn shown_entry(&self, id: &TerminalId) -> Result<Arc<Entry>, ErrorBody> {
         self.find(id).map_err(|err| match self.persisted(id) {
-            // Its program runs on, and the next core takes it over.
-            Some(rec) if rec.state == TermState::Running => ErrorBody::new(
-                ErrorCode::Unavailable,
-                format!("the core restarts, and terminal {id} with it"),
-            )
-            .with_hint("try again in a moment"),
+            Some(rec) if rec.state == TermState::Running => restarts(id),
             Some(_) => not_running(id),
             None => err,
         })

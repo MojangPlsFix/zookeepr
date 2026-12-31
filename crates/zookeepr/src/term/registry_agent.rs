@@ -83,6 +83,7 @@ impl Terminals {
     /// The state of `id` from the record of an earlier run.
     fn dormant_agent(&self, id: &TerminalId) -> Result<AgentState, ErrorBody> {
         match self.persisted(id) {
+            Some(rec) if rec.state == TermState::Running => Err(super::send::restarts(id)),
             Some(TerminalRec {
                 kind: TermKind::Agent { harness, .. },
                 status,

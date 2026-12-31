@@ -20,12 +20,12 @@ const PAINT_MAX: usize = MAX_PAYLOAD - 4;
 /// would be lost. `None` where not even the screen fits: that terminal comes back from its last output.
 pub fn screen(vt: &Terminal, pictures: &Pictures) -> Option<Screen> {
     let paint = vt.repaint_within(PAINT_MAX - STATE_ROOM).ok()??;
-    let mut ordered = Vec::new();
-    write(&mut ordered, &Record::MouseOrder, &[]);
-    let mut bytes = pictures.hand_over(vt, PAINT_MAX - paint.bytes.len() - ordered.len());
-    // Last: a core that does not know it reads no record behind it.
-    bytes.extend(ordered);
-    bytes.extend(paint.bytes);
+    // Last before the paint: a core that does not know this record reads none behind it.
+    let mut painted = Vec::new();
+    write(&mut painted, &Record::MouseOrder, &[]);
+    painted.extend(paint.bytes);
+    let mut bytes = pictures.hand_over(vt, PAINT_MAX - painted.len());
+    bytes.extend(painted);
     Some(Screen {
         cols: paint.cols,
         rows: paint.rows,
