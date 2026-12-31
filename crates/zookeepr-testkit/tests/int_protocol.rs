@@ -105,13 +105,14 @@ fn repeated_overflow_while_output_continues() {
         let before = app.mirror(s).paints.len();
         app.until(&format!("cycle {cycle}: a recovery paint"), |a| {
             let m = a.mirror(s);
-            m.paints.len() > before && m.live_now()
+            m.paints[before..].last().is_some_and(|p| p.recovery) && m.live_now()
         });
-        let m = app.mirror(s);
+        let new = &app.mirror(s).paints[before..];
+        // The history of the last recovery may still be on its way once the credit stops, and only that.
+        let late = usize::from(!new[0].recovery);
         assert!(
-            m.paints[before..].iter().all(|p| p.recovery && p.history_lines == 0),
-            "cycle {cycle}: {:?}",
-            &m.paints[before..]
+            late < new.len() && new[late..].iter().all(|p| p.recovery && p.history_lines == 0),
+            "cycle {cycle}: {new:?}"
         );
         credit_all(&mut app, s);
         let live = app.mirror(s).live;
