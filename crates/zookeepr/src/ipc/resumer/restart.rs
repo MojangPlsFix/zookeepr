@@ -70,7 +70,14 @@ impl Resumer {
             return Err(stays(why).with_hint("close it and start a new one"));
         }
         let back = under(shared, std::slice::from_ref(&rec), Gate::Resume).pop();
+        // Typed by hand, and nothing told its session.
+        let unknown = !matches!(rec.kind, TermKind::Agent { .. }) && rec.typed_agent.is_none();
         let Some((_, harness, _)) = back else {
+            if unknown {
+                return Err(stays("zookeepr does not know which conversation the agent is in").with_hint(
+                    "the user can set up the agent's hook on the Agents page, which tells it for agents started after that",
+                ));
+            }
             return Err(stays("the agent has no conversation to come back to yet")
                 .with_hint("send it a message first, or close it and start a new one"));
         };

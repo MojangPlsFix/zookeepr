@@ -217,7 +217,7 @@ fn send(shared: &Shared, client: ClientId, params: &SendNotes, caller: &Caller) 
     // What goes is what was there at the click: one written while it waits may be meant for someone else.
     let clicked: Vec<String> = drafts().into_iter().map(|note| note.id).collect();
     if clicked.is_empty() {
-        return Err(ErrorBody::bad_request("there are no draft notes to send"));
+        return Err(ErrorBody::bad_request("there are no draft comments to send"));
     }
     let of = (params.terminal.clone(), worktree.clone(), false);
     if !ready(shared, client, &of, params.when)? {
@@ -228,7 +228,7 @@ fn send(shared: &Shared, client: ClientId, params: &SendNotes, caller: &Caller) 
     drafts.retain(|note| clicked.contains(&note.id));
     if drafts.is_empty() {
         return Err(ErrorBody::bad_request(
-            "the notes this was to send were sent or removed while it waited: nothing was sent",
+            "the comments this was to send were sent or removed while it waited: nothing was sent",
         ));
     }
     let (text, has) = message::compose(&mut placed(&view, drafts));

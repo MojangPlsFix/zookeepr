@@ -450,7 +450,7 @@ fn send_refusals_all_or_nothing() {
     let inst = instance(Instance::builder());
     let (blocked, log) = logger(&inst, "\\e]7501;state=blocked\\e\\\\");
     let refused = err(&inst, &["terminal", "send", &blocked, "yes"], "target_blocked");
-    assert!(refused["hint"].as_str().unwrap().contains("--force"));
+    assert!(refused["hint"].as_str().unwrap().contains("only the user"));
     std::thread::sleep(Duration::from_millis(100));
     assert!(chunks(&log).is_empty(), "zero bytes reach a blocked agent");
     ok(&inst, &["terminal", "send", &blocked, "yes", "--force"]);

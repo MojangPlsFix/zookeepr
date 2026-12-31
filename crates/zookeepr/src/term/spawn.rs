@@ -52,6 +52,10 @@ const PICTURES: [(&str, &str); 3] = [
     ("PI_IMAGE_PROTOCOL", "kitty"),
 ];
 
+/// omp would tell the Linux desktop of its turns itself, beside zookeepr and whatever the user chose there. His own value
+/// stands.
+const NOTICES: (&str, &str) = ("PI_NO_DESKTOP_NOTIFY", "1");
+
 /// Which OS's rules apply: shell choice, login flag, `PATH` separator and case of variable names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Os {
@@ -385,7 +389,7 @@ pub fn tool_env(
 /// The child's whole environment: `base` [`cleaned`], then zookeepr's variables.
 pub fn env(base: impl IntoIterator<Item = (OsString, OsString)>, facts: &EnvFacts<'_>) -> Vec<(OsString, OsString)> {
     let mut out = cleaned(base, facts.os, facts.bin_dir);
-    for (key, value) in PICTURES {
+    for (key, value) in PICTURES.into_iter().chain([NOTICES]) {
         if !out
             .iter()
             .any(|(name, _)| name.to_str().is_some_and(|name| facts.os.is(name, key)))
