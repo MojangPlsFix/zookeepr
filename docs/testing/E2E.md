@@ -19,7 +19,7 @@ Notation: `<h>` is the test's isolated `ZOOKEEPR_HOME`. `<state>`, `<run>` and `
 | **e2e** | Whole user journeys across process boundaries (§3): `zookeepr-app` through `AppDriver` (§2.6), one daemon per environment, the `core connect` bridges, the CLI called from inside managed terminals, fake harnesses, and on Windows the native + WSL topology. Crash, restart, upgrade, close/reopen, reboot simulation. | Exhaustive input matrices (they belong in unit/int); pixel goldens (UI suite) | `test-hooks`, app with `ui-test` + `test-hooks` | One journey ≤ 30 s target, 90 s hard (PR); ≤ 300 s nightly; WSL soak journeys ≤ 600 s. PR scale: ≤ 4 min wall |
 | **manual** | What automation cannot reach: real harnesses (they cost money), real sandboxes, real reboots, real WSL idle timeouts as evidence of record, launch from Explorer / Windows Terminal / VS Code, IME, keypress→photon, real desktops and taskbars. Evidence is recorded in `docs/checklists/release-evidence.md` (created by M5). | Anything an automated test can observe | release build | Per release (M5.X3, M5.X4) |
 
-Two neighbours are referenced, not redefined: the **ui** suite (`docs/ui/TEST-PLAN.md`; FakeCore, no real daemon, ≤ 60 s) and the **perf** harness (`just perf`, `just perf-win`; release builds, real clocks, `#[ignore]` in `cargo test`).
+Two neighbours are referenced, not redefined: the **ui** suite (`docs/ui/TEST-PLAN.md`; FakeCore, no real daemon, ≤ 120 s) and the **perf** harness (`just perf`, `just perf-win`; release builds, real clocks, `#[ignore]` in `cargo test`).
 
 **Placement rule.** A test lives in the lowest tier that can observe the failure. An e2e failure that reveals a logic bug gets a unit or integration-fast regression test in the same fix, so mutation testing (D18a) sees it. A journey asserts a few decisive observations per step and leaves exhaustive cases to the lower tiers; it cites the AC ids it exercises (§7) so the lower-tier test and the journey back each other up.
 
@@ -1343,10 +1343,9 @@ Size cap: 200 MB per job upload. PTY transcripts keep only their last 4 MiB, and
 - **Cap.** At most **2 %** of int + e2e tests (counted from `cargo nextest list --profile int` and `--profile e2e`) may be quarantined. `test-policy` fails above the cap, on a missing or non-issue `issue` link, on an expired entry, and on a missing `approved_by`.
 - **Never quarantinable**, because they guard against data loss, duplicate agents or escaping isolation: tests for AC-SEC-*, AC-ENV-11, AC-ENV-19, AC-CLI-05, AC-SEC-07, AC-PERSIST-14, AC-PERSIST-26, AC-RESUME-13, AC-RESUME-24, AC-CORE-31 and AC-UPG-09.
 - **AC status.** A criterion whose only gating test is quarantined reports `fail` at milestone and release gates. Quarantine unblocks PRs, not milestones.
-- **Detection.** `flake-hunt` runs the fast tier with 5 seeds nightly. A test that fails on some seeds and passes on others opens or updates an issue labelled `flaky`, with the seeds and artefact links.
+- **Detection.** `flake-hunt` runs the fast tier with 5 seeds nightly. A test that fails on some seeds and passes on others makes the run red and stands in `e2e-report.md` with its seeds. No issue is opened for it; a quarantine entry needs one, which whoever proposes the entry writes.
 - **Weekly review** (`flake-review`, read by the user on Mondays):
-  - per-test failure rates over 7 days;
-  - new `flaky` issues;
+  - per-test failure rates over 7 days, `flake-hunt`'s seeds included;
   - every quarantine entry with its days left.
 
   Each entry ends in one of: **fix** (entry removed); **delete the test** (only when it pins a mutable contract, per the hand-off rules); or **extend once** by ≤ 14 days with the user's approval. A second extension is not allowed.

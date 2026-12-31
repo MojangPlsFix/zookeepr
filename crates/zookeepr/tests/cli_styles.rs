@@ -3,7 +3,7 @@
 #![cfg(feature = "test-hooks")]
 
 use serde_json::{Value, json};
-use zookeepr_testkit::Instance;
+use zookeepr_testkit::{Instance, TestApp};
 
 #[track_caller]
 fn ok(inst: &Instance, args: &[&str]) -> Value {
@@ -124,4 +124,44 @@ fn a_tab_keeps_its_icon_wherever_it_goes() {
     assert_eq!(style(&tab(&inst, &back)), (json!({"nf": "md-owl"}), Value::Null));
     ok(&inst, &["terminal", "rename", &back, "--icon", "none"]);
     assert_eq!(style(&tab(&inst, &back)), (Value::Null, Value::Null));
+}
+
+/// AC-TABS-49: a terminal started with a look keeps it over a new core, closed and opened again, until the user gives it
+/// another; a picture that is not there keeps no program from its start.
+#[test]
+fn a_tab_keeps_the_look_it_was_started_with() {
+    let inst = repository();
+    let mut app = TestApp::connect(&inst);
+    let argv = if cfg!(windows) {
+        json!(["cmd", "/c", "more"])
+    } else {
+        json!(["cat"])
+    };
+    let cwd = inst.path("src/app").to_string_lossy().into_owned();
+    let started = json!({"argv": argv, "cwd": cwd, "icon": "md-rocket", "color": "teal"});
+    let made = app.ok("terminal.new", started);
+    let teal_rocket = (json!({"nf": "md-rocket"}), json!("teal"));
+    assert_eq!(style(&made), teal_rocket);
+    let gone = inst.path("gone.png").to_string_lossy().into_owned();
+    let bare = app.ok(
+        "terminal.new",
+        json!({"argv": argv, "cwd": cwd, "icon": gone, "color": "clay"}),
+    );
+    assert_eq!(style(&bare), (Value::Null, json!("clay")));
+    drop(app);
+
+    let id = made["id"].as_str().unwrap().to_owned();
+    ok(&inst, &["core", "restart"]);
+    assert_eq!(style(&tab(&inst, &id)), teal_rocket, "its program ran on");
+    ok(&inst, &["core", "stop"]);
+    inst.start_daemon_direct();
+    assert_eq!(style(&tab(&inst, &id)), teal_rocket, "its program ended with the core");
+    ok(&inst, &["terminal", "close", &id, "--force"]);
+    let back = ok(&inst, &["terminal", "reopen", &id])["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(style(&tab(&inst, &back)), teal_rocket, "closed and opened again");
+    ok(&inst, &["terminal", "rename", &back, "--icon", "md-owl"]);
+    assert_eq!(style(&tab(&inst, &back)), (json!({"nf": "md-owl"}), json!("teal")));
 }

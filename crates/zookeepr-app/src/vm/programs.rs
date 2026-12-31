@@ -8,6 +8,8 @@ use std::sync::{Mutex, PoisonError};
 
 use zookeepr_proto::variables::Secret;
 
+use zookeepr_proto::model::Style;
+
 use crate::icons::Icon;
 use crate::vm::config::Program;
 use crate::vm::jump;
@@ -77,7 +79,7 @@ pub fn rows<'a>(programs: &'a [Program], keymap: &'a Keymap) -> impl Iterator<It
     programs.iter().map(|program| {
         PaletteItem::new(format!("{ROW}{}", program.name), program.name.clone())
             .group(Group::Choices)
-            .lead(Lead::Icon(Icon::Shell))
+            .lead(Lead::Own(Icon::Shell, program.style()))
             .chord(keymap.chord_for(action(program)))
     })
 }
@@ -88,7 +90,11 @@ pub fn add_actions(items: &mut Vec<PaletteItem>, programs: &[Program], keymap: &
     let at = built_in.map_or(0, |last| last + 1);
     let actions = programs.iter().map(|program| {
         let id = action(program);
-        PaletteItem::new(id, title(program)).chord(keymap.chord_for(id))
+        let item = PaletteItem::new(id, title(program)).chord(keymap.chord_for(id));
+        match program.style() {
+            none if none == Style::default() => item,
+            style => item.lead(Lead::Own(Icon::Shell, style)),
+        }
     });
     items.splice(at..at, actions);
 }
@@ -96,6 +102,8 @@ pub fn add_actions(items: &mut Vec<PaletteItem>, programs: &[Program], keymap: &
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
+
+    use zookeepr_proto::model::Icon as ChosenIcon;
 
     use super::*;
 
@@ -105,7 +113,7 @@ mod tests {
         let programs = ["lazygit", "Dev server"].map(|name| Program {
             name: name.to_owned(),
             command: vec!["x".to_owned()],
-            icon: None,
+            icon: (name == "lazygit").then(|| "md-git".to_owned()),
             color: None,
         });
         let keys = BTreeMap::from([("program.Dev server".to_owned(), "Ctrl+Shift+6".to_owned())]);
@@ -124,6 +132,13 @@ mod tests {
                 "program:Dev server = Dev server Ctrl+Shift+6"
             ]
         );
+        // The one with a look has its sign in the palette too.
+        let git = Style {
+            icon: Some(ChosenIcon::Nf("md-git".to_owned())),
+            color: None,
+        };
+        assert_eq!(menu[0].lead, Lead::Own(Icon::Shell, git.clone()));
+        assert_eq!(menu[1].lead, Lead::Own(Icon::Shell, Style::default()));
         let item = |id: &'static str| PaletteItem::new(id, id);
         let mut items = vec![
             item("tab.new"),
@@ -140,6 +155,10 @@ mod tests {
                 "program.Dev server = New Dev server tab Ctrl+Shift+6",
                 "tab.close = tab.close"
             ]
+        );
+        assert_eq!(
+            (&items[3].lead, &items[4].lead),
+            (&Lead::Own(Icon::Shell, git), &Lead::None)
         );
         assert_eq!(of_action("program.Dev server"), Some("Dev server"));
         assert_eq!(of_row(&menu[1].id), Some("Dev server"));

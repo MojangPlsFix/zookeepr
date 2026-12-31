@@ -78,7 +78,23 @@ impl EnvConn {
     /// `terminal.new` of `argv` (empty: the default shell) in `cwd`, started at `grid` (cols, rows: the area it will
     /// show in, so it is not resized at once); the request id its answer names, `None` when nothing was sent.
     pub fn new_terminal(&mut self, cwd: Option<&str>, argv: &[String], grid: Option<(u16, u16)>) -> Option<u64> {
+        self.new_styled_terminal(cwd, argv, (None, None), grid)
+    }
+
+    /// [`Self::new_terminal`] whose tab has this icon and colour.
+    pub fn new_styled_terminal(
+        &mut self,
+        cwd: Option<&str>,
+        argv: &[String],
+        look: (Option<String>, Option<String>),
+        grid: Option<(u16, u16)>,
+    ) -> Option<u64> {
         let mut params = json!({});
+        for (key, chosen) in [("icon", look.0), ("color", look.1)] {
+            if let Some(chosen) = chosen {
+                params[key] = json!(chosen);
+            }
+        }
         if let Some(cwd) = cwd {
             params["cwd"] = json!(cwd);
         }

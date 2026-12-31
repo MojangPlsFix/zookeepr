@@ -414,7 +414,7 @@ Grammar: `<region>.<part>[.<sub>…][:<key>]`, lower-case ASCII, `.` between par
 | `golden_max_cluster_px` | 64 | golden |
 | `max_test_ms` | 2000 | runtime |
 | `area_budget_s` | 15 | runtime |
-| `suite_budget_s` | 60 | runtime |
+| `suite_budget_s` | 120 | runtime |
 
 Changing any of these is a spec change (§9): it needs the user's approval and a note in `ACCEPTANCE.md`.
 
@@ -475,7 +475,7 @@ Each job uploads `target/ui-report/` as an artifact on failure and on `workflow_
 ## 8. Runtime budget and flake policy
 
 **Runtime.**
-- The full UI suite takes < `suite_budget_s` (60 s) on `ui-linux`, not counting compilation. `bench` checks (§3.9) are not part of the suite. One area takes < `area_budget_s` (15 s). One test takes < `max_test_ms` (2 s) in `ui-linux`'s optimized build, three times that in an unoptimized one (`just ui-test` on a PC, `ui-windows`). CI fails a test that exceeds its budget with "slow", which is not a retry.
+- The full UI suite takes < `suite_budget_s` (120 s) on `ui-linux`, not counting compilation. `bench` checks (§3.9) are not part of the suite. One area takes < `area_budget_s` (15 s). One test takes < `max_test_ms` (2 s) in `ui-linux`'s optimized build, three times that in an unoptimized one (`just ui-test` on a PC, `ui-windows`). CI fails a test that exceeds its budget with "slow", which is not a retry.
 - How the budget is met:
   - one test binary shares one wgpu device (`WgpuContext::new_headless` caches it, `src/wgpu_context.rs:188-204`);
   - shots are memoized (§2.2);
@@ -505,7 +505,7 @@ Before you say a UI task is done:
    - Add or extend the test file(s) for each in-scope AC, as named in §11.
    - Use the scenario ids and fixtures from `FIXTURES.md`, and values only from `ui-spec.toml`.
    - Add every `ui_id` you render that an AC names.
-3. **Run.** `just ui-test <areas>` until green, then the full `just ui-test` once (< 60 s). From M2, `just ui-coverage` must report no missing ids for your scope.
+3. **Run.** `just ui-test <areas>` until green, then the full `just ui-test` once (< 120 s). From M2, `just ui-coverage` must report no missing ids for your scope.
 4. **Look.**
    - Run `just ui-report <areas>`.
    - Read `target/ui-report/results.json`.

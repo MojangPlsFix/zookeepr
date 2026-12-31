@@ -964,12 +964,14 @@ From the user's request for commit rules "so things like lint do not fail on Git
   When CI lint requires actionlint, it also requires shellcheck so `run:` scripts are checked locally and on CI.
 - **Acceptance ids** (agent; AC-BUILD-28): `just ac-next AREA` suggests an id above the highest one in the checkout
   and local and remote-tracking branches. A duplicate fails at commit, merge, or CI.
-- **Recurring failures** (agent; AC-BUILD-29): `ci-failures.yml` runs weekly and on failed `ci.yml` pushes to `main`.
-  Two distinct runs with the same uncovered failure class open or update a tracked issue. A shard or rerun is not a
-  separate occurrence, and hosting infrastructure failures are not actionable. A class that stopped (15 green runs since
-  its last failure) is not flagged, and its issue closes: the first run opened 14 issues for failures already fixed. Issues link to the original jobs
-  instead of republishing their logs. Only the automation's own issue is updated. Whoever hits a recurring class
-  adds its enforcer and a ledger row in the same PR.
+- **Recurring failures** (agent; AC-BUILD-29): `just ci-failures` flags an uncovered failure class that came back after
+  a green run. A pull request that stays red until its mistake is fixed made it once; hosting infrastructure failures
+  are not actionable, and a class with 15 green runs since its last failure has stopped. The agent that prepares a
+  release runs it. Whoever hits a recurring class adds its enforcer and a ledger row in the same PR.
+- **No workflow opens or comments on an issue** (user, 2026-12-31: "make sure we don't spam my issues so much"). Until
+  then `ci-failures.yml` filed one for each class seen in two runs (14 on 2026-12-21, 45 on 2026-12-28, all for failures
+  already fixed), and the nightly run would have for each flaky test. What fails is in the run's summary and reports; an
+  issue is for what a person has to decide.
 - **Test policy** (agent): unit tests that expect a permission failure need to account for root. Test code may not
   add a literal or constant sleep over 100 ms; existing deliberate exceptions carry a reason beside the code.
 
@@ -4322,3 +4324,18 @@ machine), and trusted the folder by the Enter of a message that went into that f
 - **The choice is the user's look, not a setting**: `⋯` at the right of `Against main`, or the palette; kept in `ui.json` for all worktrees. `⋯` keeps its place: a long name of a branch is cut before it.
 - **(agent)** A folder row has the menu of a folder now, with `Stage` or `Unstage` for all of its files in that group. Files under the row of the line endings have their folder behind them in the tree too: no folder row is above them.
 - **(review)** The bar over the changes gives up the number of files first, then the lines, never a button. The second press of a double click on `+` or `−` does nothing, however slow: it took back what the first did.
+## The time the UI suite may take (user, 2026-12-31)
+
+- **`suite_budget_s` is 120, it was 60**: 1,300 tests instead of 1,000 take about 70 s on a desktop and 100 s on GitHub's four cores. The limit of a single test stays.
+## An own program has a look (user and agent, 2026-12-31)
+
+(The user chose the picture of a window with name, command, icon and colour. What follows is the agent's.)
+
+- **`icon` and `color` stand beside the command** in the entry of `[[programs]]`, with the values, checks and words of an environment's look. This amends "Own programs in the new-tab menu": an entry had a name and a command only.
+- **A tab keeps the look it was started with**, and does not follow the entry. A project's look stands with the project and a tab's with the tab: the core of its environment writes it down, so it is there after a restart, on another computer that shows
+  the same server, and after the entry is gone. A tab that followed would lose the look the user gave it by hand, or need to know which of the two is his. Who changes the entry sees it in the menu at once and on the next tab.
+- **After a restart of the computer the tab is a shell with that look**, as a tab the user dressed himself is one with his.
+- **The palette shows a sign only where there is a look.** The built-in actions there have none.
+- **A picture is a file of this computer.** A distro reads it over its mounted drives; a server cannot, so its tab has the sign of a shell in the colour.
+- **A look never stops a program**: a picture that was deleted is left out when the tab opens.
+- **The user reads that an agent changed the look**, not from what to what: he sees it in the menu.

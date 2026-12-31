@@ -25,6 +25,15 @@ pub struct SendArgs {
 /// The selector naming the caller's own terminal.
 pub const CURRENT: &str = "current";
 
+/// `--icon` / `--color` (`none` clears).
+#[derive(Debug, Args)]
+pub struct Style {
+    #[arg(long)]
+    pub icon: Option<String>,
+    #[arg(long)]
+    pub color: Option<String>,
+}
+
 /// Methods whose `id` param is a `<terminal>` selector.
 const TARGETED: [&str; 10] = [
     "terminal.send",

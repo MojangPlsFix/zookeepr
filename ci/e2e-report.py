@@ -5,7 +5,6 @@ into e2e-report.md.
   python3 ci/e2e-report.py report <junit-dir> <out-dir>   reads every <junit-dir>/**/<label>.xml (ci/nightly-run.sh)
                                                           and NEEDS (the `needs` context as JSON); writes
                                                           <out-dir>/e2e-report.md and <out-dir>/e2e-results.json
-  python3 ci/e2e-report.py issues <out-dir>               opens or updates a `flaky` issue per flake (`gh`)
   python3 ci/e2e-report.py --selftest
 
 The report: the job results; per run its counts; every failure with its test name; per journey its result in every run;
@@ -16,7 +15,6 @@ seeds and passed on others); and the quarantined runs.
 import json
 import os
 import re
-import subprocess
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
@@ -204,34 +202,6 @@ def main_report(junit_dir: str, out_dir: str) -> int:
     return 0
 
 
-def gh(*args: str) -> str:
-    return subprocess.run(["gh", *args], check=True, capture_output=True, text=True).stdout
-
-
-def main_issues(out_dir: str) -> int:
-    results = json.loads((Path(out_dir) / "e2e-results.json").read_text())
-    if not results["flakes"]:
-        print("e2e-report: no flake")
-        return 0
-    server, repo, run = (os.environ.get(k, "") for k in ("GITHUB_SERVER_URL", "GITHUB_REPOSITORY", "GITHUB_RUN_ID"))
-    link = f"{server}/{repo}/actions/runs/{run}"
-    gh("label", "create", "flaky", "--force", "--color", "d93f0b", "--description", "fails on some seeds (flake-hunt)")
-    for f in results["flakes"]:
-        title = f"flaky: {f['test']}"
-        body = (f"`flake-hunt` in {link}: failed on seeds {f['failed_seeds']}, passed on seeds {f['passed_seeds']}.\n"
-                f"Reproduce: `just e2e <id> --seed <s> --repeat 20` (testing/E2E.md §5.6); artefacts: the run's "
-                f"`e2e-artifacts-flake-hunt-<seed>` uploads.")
-        found = json.loads(gh("issue", "list", "--label", "flaky", "--state", "open", "--search", f"in:title \"{title}\"",
-                              "--json", "number,title"))
-        number = next((i["number"] for i in found if i["title"] == title), None)
-        if number:
-            gh("issue", "comment", str(number), "--body", body)
-        else:
-            gh("issue", "create", "--title", title, "--label", "flaky", "--body", body)
-        print(f"e2e-report: {title} ({'updated #' + str(number) if number else 'opened'})")
-    return 0
-
-
 def selftest() -> int:
     failures = []
 
@@ -300,8 +270,6 @@ def main() -> int:
         return selftest()
     if len(args) == 3 and args[0] == "report":
         return main_report(args[1], args[2])
-    if len(args) == 2 and args[0] == "issues":
-        return main_issues(args[1])
     print(__doc__, file=sys.stderr)
     return 64
 

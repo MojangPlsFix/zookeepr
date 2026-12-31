@@ -406,7 +406,8 @@ impl Terminals {
         let now = self.host.wall_ms();
         let mut marks = Marks::default();
         // The record's as it is now, not as it was when the resume was decided on.
-        let (mut pinned, mut style) = Default::default();
+        let mut pinned = false;
+        let mut style = records::chosen(params.icon, params.color);
         let mut title = params.title;
         let (worktree, note) = match origin {
             Origin::New { by, quiet, .. } => {
@@ -436,7 +437,7 @@ impl Terminals {
                     pinned: false,
                     pinned_here: false,
                     folders: Some(folders),
-                    style: Style::default(),
+                    style: style.clone(),
                     typed_agent: None,
                     input_left: None,
                 })?;
