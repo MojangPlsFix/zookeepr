@@ -65,6 +65,7 @@ pub fn data(programs: &[Program], locked: bool) -> Data {
         value: Secret::new(program.line()),
         hidden: false,
         whose: None,
+        style: Some(program.style()),
     };
     Data {
         kind: Kind::Programs,

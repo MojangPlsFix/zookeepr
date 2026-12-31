@@ -2309,7 +2309,7 @@ new-tab menu and the palette; small and simple; no harness and no resume command
 - **A wrong entry is left out alone** and named in the banner with its line; of two with one name the first counts. What a
   command says is not repeated there or in the log, since it may hold a token.
 - **A page of the settings** **[user, 2026-12-31]**, with the same parts as that of the environment variables, so that nobody has to write TOML for a menu entry. The rest is by the agent: the list has the order of the
-  file and so of the menu; it is changed in the file, as dragging would need a move of whole entries with their comments. `Undo` brings a removed one back with its shortcut, but at the end.
+  file and so of the menu; it is changed in the file, as dragging would need a move of whole entries with their comments. `Undo` brings a removed one back with its icon, colour and shortcut, but at the end. Added and edited in the window the variables have, with its icon and colour **[user]**.
 
 ## A Windows terminal that grows (agent, 2026-12-24)
 
@@ -3804,16 +3804,17 @@ top???"). Amends "Files and changes in a sidebar", "Pinned tabs" and "Tabs out o
   and nothing else comes to the front.
 - **A page of the settings instead of a list in the palette** **[user, 2026-12-31]**, from a picture: choose the place, find, read, change and paste a whole `.env` in one place. The palette list and its steps are gone;
   its entry and the menu open the page. The rest is by the agent:
-  - **The file changes only by something he typed, pasted, added, removed or undid, only in the variable and the place he saw at that moment, and each of these can be taken back until the page closes** **[Main, after review round 6]**.
-    What a field does to a text, loading it, and going to another row, place, environment, page or window are never a change. So: a value a field cannot hold as it is (a tab, an escape character, a carriage return) is only read, with
-    where to change it; a write carries its place and is made against the file as it is then; when the variable under the caret is no longer there, the caret leaves the field; a held key is one press. Random walks against a plain model of the file prove it.
-  - **Nothing asks to be saved.** A field is written when it is left, as every setting is. What cannot be written stays as it was typed, with the reason, until it can or is taken back with `Escape`: for another row, another place and the next page too, until the app ends.
-    What somebody else took out of the file meanwhile comes back only with Enter.
-  - **`Undo` goes back step by step** and says what it takes back next. It leaves alone what somebody else has changed since. A paste is one step, so it does not ask before it replaces. A line that was not understood is told by its number only, as it may be a secret.
+  - **Added and edited in a window** **[user, 2026-12-31]**: "Completely unintuitive since it auto adds it". The first version had the fields below the list and wrote each when it was left, as every setting is; a new one stood in the
+    list before it had a value. Now nothing exists before `Add` and nothing changes before `Save`. It is the Edit window that names and colours a project already has, so keys, buttons and the way back are the same.
+    What was typed is not kept anywhere: `Cancel` and `Escape` drop it.
+  - **The file changes only by `Add`, `Save`, `Remove`, `Paste .env` and `Undo`**, by one press each, only the variable and the place it is for. A window that is open while the file changes writes to the one it was opened for or
+    says that it is gone. What he left as it was follows the file: a new name alone does not bring an old value back. A value a field cannot hold as it is (a tab, an escape character, a carriage return) is only read, with where to
+    change it. Random walks against a plain model of the file prove it.
+  - **`Undo` is one step** **[user]**, for `Remove` and a paste, which happen without a window. It leaves alone what somebody else has changed since. A line that was not understood is told by its number only, as it may be a secret.
     `$NAME` in a pasted value stays as it is: what it stood for in the project's own tools is not ours to guess.
     Nor is `PASS=#abc`: some readers take it as a comment, others as the value. It is left out and named as a line that needs quotes **[Main, after review round 8]**.
   - **For all terminals `HTTP_PROXY` and `http_proxy` are two** **[Main, after review round 8]**, also when the page is seen from Windows, which knows only one: WSL and servers get both. The page says which one Windows uses.
-  - **`Change it here` copies a wider one.** To type into a grey one could mean either place, so it says which.
+  - **`Change it here` copies a wider one** into a new one of this place, which counts from `Add` on. To type into a grey one could mean either place, so it says which.
   - **A secret opens by a click into its field**, not by a button: he who can click there can read `config.toml` too. The search does not look into it, or it would tell the value letter by letter.
 - **No command for agents:** they see their own variables, and the others are none of their business.
 
@@ -3823,7 +3824,6 @@ top???"). Amends "Files and changes in a sidebar", "Pinned tabs" and "Tabs out o
 - **Only where rows move under the pointer by themselves** once one is chosen, the second press of a double click belongs to the row the first one chose (`ui/press.rs`): the lists of the settings, Attention, Pinned, Agents and the tree
   below them, the palette with its steps, found files. When the first press chose nothing there, a shaky one that became a drag for instance, the second one counts.
 - **Every press on the cross of a tab closes one**, as in every browser. Only the cross that takes the place of a pin does nothing at the second press.
-- **`Remove` on the settings page does nothing at the second press** of a double click, also for the same one.
 - **The repeats of a held key do nothing in a field or a terminal into which its own press moved the keyboard**, until the next press (`RootView::strays`). Keys that go from one thing to the next (`Tab`, arrows, `Home`, `End`, pages) repeat as before,
   and so does a key whose press an input method took.
 - **The keyboard is never on a part that is not drawn.** The page draws and focuses by the same question (`SheetView::draws`).

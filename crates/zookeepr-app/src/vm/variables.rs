@@ -23,6 +23,8 @@ pub const FOR: [&str; 3] = [
 ];
 /// `copy.variables_places`.
 pub const PLACE_NAMES: [&str; 3] = ["All terminals", "Project {name}", "Worktree {project} › {name}"];
+/// `copy.variables_named`.
+pub const NAMED: &str = "For {place}";
 /// The place of all terminals.
 pub const ALL: &str = "";
 
@@ -72,6 +74,14 @@ impl Spot {
         a == b || self.folds() && a.eq_ignore_ascii_case(b)
     }
 
+    /// `copy.variables_named`: for which place the Edit window is.
+    pub fn named(&self) -> String {
+        let label = self.label();
+        let mut rest = label.chars();
+        let first = rest.next().map(|c| c.to_ascii_lowercase());
+        NAMED.replace("{place}", &first.into_iter().chain(rest).collect::<String>())
+    }
+
     fn folder(&self) -> &str {
         let folder = match self.scope() {
             Scope::Everywhere => None,
@@ -117,6 +127,7 @@ impl Spot {
                 value: entry.value.clone(),
                 hidden: is_private(entry.name),
                 whose: (entry.scope != own).then(|| self.whose(entry.scope)),
+                style: None,
             })
             .collect();
         lines.sort_by_cached_key(|line| line.name.to_ascii_uppercase());

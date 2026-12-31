@@ -72,8 +72,7 @@ impl RootView {
         let Some(page) = self.build_settings(cx) else { return };
         let invoker = self.chrome_focus(window, cx);
         let last = self.settings_category;
-        let drafts = std::mem::take(&mut self.variables.drafts);
-        let view = cx.new(|cx| SettingsView::new(page, last, drafts, cx));
+        let view = cx.new(|cx| SettingsView::new(page, last, cx));
         cx.subscribe_in(
             &view,
             window,
@@ -97,6 +96,8 @@ impl RootView {
                 SettingsEvent::Sound(ask) => this.sound_asked(ask, cx),
                 SettingsEvent::Place(id) => this.show_variables_of(id, cx),
                 SettingsEvent::Write(write) => this.write_sheet(write, cx),
+                SettingsEvent::EditEntry(kind, name) => this.edit_entry(*kind, name.as_deref(), window, cx),
+                SettingsEvent::EntryMenu(kind, name) => this.open_entry_menu(*kind, name, window, cx),
                 SettingsEvent::Update(action) => this.run_update(*action, cx),
                 SettingsEvent::Server { id, what } => this.page_server_act(id, *what, window, cx),
                 SettingsEvent::Distro { id, add: true } => this.choose_distro(id, true, window, cx),
@@ -114,7 +115,6 @@ impl RootView {
             if let Some((path, value)) = view.typed(cx) {
                 this.change_setting(&path, value.as_ref(), cx);
             }
-            this.keep_sheets(view, cx);
         })
         .detach();
         view.update(cx, |view, cx| view.focus_first(window, cx));
@@ -128,11 +128,6 @@ impl RootView {
         let typed = self.settings.as_ref().and_then(|open| open.view.read(cx).typed(cx));
         if let Some((path, value)) = typed {
             self.change_setting(&path, value.as_ref(), cx);
-        }
-        let view = self.settings.as_ref().map(|open| open.view.clone());
-        let writes = view.map(|view| view.update(cx, |view, _| view.unwritten()));
-        for write in writes.into_iter().flatten() {
-            self.write_sheet(&write, cx);
         }
         self.flush(cx);
         Self::withdraw_every_toast(cx);

@@ -95,7 +95,7 @@ impl RootView {
     fn menu_has_own(&self, moved: bool) -> bool {
         let tab = self.menu_tab.as_ref().is_some_and(|(_, tab)| tab != PAGE || !moved);
         let file = self.files.menu.is_some() && !moved;
-        tab || file || self.menu_row.is_some() || self.menu_env.is_some()
+        tab || file || self.menu_row.is_some() || self.menu_env.is_some() || self.menu_entry.is_some()
     }
 
     /// Nothing is chosen for a thing of its own: what is in front is meant.
@@ -103,6 +103,7 @@ impl RootView {
         self.menu_env = None;
         self.menu_row = None;
         self.menu_tab = None;
+        self.menu_entry = None;
         self.files.set_menu(None);
     }
 
@@ -127,16 +128,17 @@ impl RootView {
         let Some(open) = &self.menu else { return };
         let owner = open.view.read(cx).owner().cloned();
         let (env, row, tab) = (self.menu_env.take(), self.menu_row.take(), self.menu_tab.take());
-        let file = self.files.take_menu();
+        let (file, entry) = (self.files.take_menu(), self.menu_entry.take());
         self.close_menu(window, cx);
+        self.menu_entry = entry;
         (self.menu_env, self.menu_row, self.menu_tab) = (env, row, tab);
         self.files.set_menu(file);
         menu::again(owner, cx);
-        if !(self.pick(id, window, cx) || self.run_noted(id, window, cx)) {
+        if !(self.pick_entry(id, window, cx) || self.pick(id, window, cx) || self.run_noted(id, window, cx)) {
             tracing::warn!("menu row {id} has no handler");
         }
         menu::take(cx);
-        (self.menu_env, self.menu_row, self.menu_tab) = (None, None, None);
+        (self.menu_env, self.menu_row, self.menu_tab, self.menu_entry) = (None, None, None, None);
         // The list of agents for that file may be open now.
         if self.menu.is_none() && self.palette.is_none() {
             self.files.set_menu(None);

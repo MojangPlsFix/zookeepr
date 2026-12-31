@@ -295,6 +295,7 @@ Demo.menus = (M) => {
       Demo.changed();
     },
     saveEdit: did(() => {
+      if (S.edit.of === "variable") return A.saveVariable();
       const { of, id, icon, color } = S.edit;
       const name = S.edit.name.trim();
       const it = of === "tab" ? S.tabs[id] : of === "worktree" ? S.wt[id] : S.projects[id];
