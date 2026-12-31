@@ -1,12 +1,14 @@
 //! He goes to a tab of a server that is away (AC-PAL-18): the app connects the server, asks what its `ssh` asks, and takes him
 //! there, unless it does not come.
 
-use zookeepr_app::conn::Item;
+use zookeepr_app::conn::{Item, Launch};
 use zookeepr_app::ui::root::RootView;
 use zookeepr_app::vm::conn_state::Banner;
 use zookeepr_app::vm::rail::EnvState;
-use zookeepr_app::vm::server::End;
+use zookeepr_app::vm::server::{Destination, End, Server};
 use zookeepr_app::vm::tray::menu::Action;
+
+use zookeepr_proto::model::ServerKey;
 
 use crate::conn::{App, Home};
 use crate::env_switch::switch;
@@ -33,8 +35,22 @@ enum SignIn {
     ByKey,
     /// The first time it only stands there, until the test ends it.
     Never,
+    /// This computer has no `ssh`.
+    NoSsh,
     #[cfg(unix)]
     ByPassword,
+}
+
+/// The app's own launch of the server, where its `ssh` is not there.
+fn without_ssh() -> Launch {
+    let server = Server {
+        key: ServerKey::new("build").expect("a key"),
+        destination: Destination::new("dev@build").expect("a destination"),
+        name: Some("Build box".into()),
+    };
+    let mut launch = Launch::server(&server, true);
+    launch.program = std::env::temp_dir().join("zookeepr-has-no-ssh");
+    launch
 }
 
 /// A server with two tabs that is away, and he is on this computer.
@@ -53,6 +69,9 @@ fn away(sign_in: SignIn) -> Away {
     config.set_server_launch(Box::new(move |_, asking| {
         if asking && sign_in == SignIn::Never && tries.replace(1) == 0 {
             return silent("Build box", None);
+        }
+        if asking && sign_in == SignIn::NoSsh {
+            return without_ssh();
         }
         #[cfg_attr(windows, expect(unused_mut))]
         let mut launch = launch.clone();
@@ -82,13 +101,7 @@ exec "$0" "$@""#;
     // None that is tried again starts.
     bridge.cut();
     ends(&mut app);
-    app.wait("it to be away", |a| {
-        a.read(|r, cx| {
-            r.rail_envs(cx)
-                .iter()
-                .any(|env| env.id == BUILD && env.state == EnvState::Away)
-        })
-    });
+    app.wait("it to be away", is_off);
     switch(&mut app, "native");
     Away {
         app,
@@ -96,6 +109,24 @@ exec "$0" "$@""#;
         first,
         goal,
         _homes: (native, server),
+    }
+}
+
+fn is_off(app: &mut App) -> bool {
+    state(app) != EnvState::Starting && state(app) != EnvState::Connected
+}
+
+fn state(app: &mut App) -> EnvState {
+    let envs = app.read(|r, cx| r.rail_envs(cx));
+    envs.iter().find(|env| env.id == BUILD).expect("the server").state
+}
+
+/// The key and the words of the banner that stands there.
+fn why(app: &mut App) -> Option<(&'static str, String)> {
+    let root = app.root.clone();
+    match app.driver.cx.update(|cx| root.update(cx, |r, cx| r.banner(cx))) {
+        Some(Banner::Server(banner)) => Some((banner.key, banner.text)),
+        _ => None,
     }
 }
 
@@ -158,32 +189,14 @@ fn a_sign_in_on_the_way_leads_to_the_tab() {
 fn a_server_that_fails_ends_the_way() {
     let mut away = away(SignIn::Never);
     go(&mut away);
-    let root = away.app.root.clone();
     away.app.wait("the attempt", |a| {
         a.read(|r, _| r.bridge_pids().iter().any(|(id, _)| id == BUILD))
     });
     ends(&mut away.app);
     // A loss of a moment is not told.
     away.app.driver.advance(std::time::Duration::from_secs(5));
-    away.app.wait("why", |a| {
-        let banner: Option<Banner> = a.driver.cx.update(|cx| root.update(cx, |r, cx| r.banner(cx)));
-        eprintln!(
-            "B {banner:?} {:?}",
-            a.read(|r, cx| (
-                r.rail_envs(cx).into_iter().map(|e| (e.id, e.state)).collect::<Vec<_>>(),
-                r.bridge_pids(),
-                r.is_asked()
-            ))
-        );
-        matches!(banner, Some(Banner::Server(_)))
-    });
-    away.app.wait("its state", |a| {
-        a.read(|r, cx| {
-            r.rail_envs(cx)
-                .iter()
-                .any(|env| env.id == BUILD && env.state == EnvState::Away)
-        })
-    });
+    away.app.wait("why", |a| why(a).is_some());
+    away.app.wait("its state", is_off);
     away.bridge.restore();
     assert!(act(&mut away.app, "server.connect"));
     away.app.wait("the connection", |a| {
@@ -193,4 +206,57 @@ fn a_server_that_fails_ends_the_way() {
         a.read(|r, _| !r.requests_pending() && !r.inbox_pending())
     });
     assert_eq!(active(&mut away.app).as_ref(), Some(&away.first));
+}
+
+/// AC-SSH-20, AC-PAL-18: an `ssh` that is not there is said, not waited for.
+#[test]
+fn a_computer_without_ssh_says_so() {
+    let mut away = away(SignIn::NoSsh);
+    go(&mut away);
+    away.app
+        .wait("why", |a| why(a).is_some_and(|(key, _)| key == "server_ssh"));
+    let (_, text) = why(&mut away.app).expect("a banner");
+    assert!(
+        text.contains("This computer has no ssh. Install the OpenSSH client."),
+        "{text}"
+    );
+    // Not "away", which is tried again by itself.
+    assert_eq!(state(&mut away.app), EnvState::Stopped);
+}
+
+/// AC-SSH-22: neither a program that does not start nor a missing part of zookeepr leaves the server at "connecting", and
+/// neither looks like a password that was refused.
+#[test]
+fn what_cannot_start_on_this_computer_is_said() {
+    let home = Home::new();
+    let missing = std::env::temp_dir().join("zookeepr-is-not-here");
+    for (asker, key, words) in [
+        (
+            home.spec().launch.expect("a launch").program,
+            "server_ssh",
+            "cannot start",
+        ),
+        (missing.clone(), "server_cannot_ask", "cannot ask what ssh needs"),
+    ] {
+        let mut native = home.spec();
+        native.launch.as_mut().expect("a launch").program = asker;
+        let mut server = home.spec();
+        (server.id, server.name) = (BUILD.into(), "Build box".into());
+        let mut launch = Launch::native(missing.clone());
+        launch.label = BUILD.into();
+        server.launch = Some(launch.clone());
+        let mut config = config_with(
+            "[servers.build]\ndestination = \"dev@build\"\nname = \"Build box\"\n",
+            Vec::new(),
+        );
+        config.set_server_launch(Box::new(move |_, _| launch.clone()));
+        let mut app = App::open_envs(vec![native, server], Some(config));
+        switch(&mut app, BUILD);
+        assert!(act(&mut app, "server.connect"));
+        app.driver.advance(std::time::Duration::from_secs(5));
+        app.wait("why", |a| {
+            why(a).is_some_and(|(is, text)| is == key && text.contains(words))
+        });
+        assert_eq!(state(&mut app), EnvState::Stopped);
+    }
 }

@@ -89,6 +89,10 @@ pub fn failure(server: &Server, end: &End) -> String {
             format!("{name} does not answer. Check the address, your network and that the server is on.")
         }
         End::Ssh(words) => format!("ssh on this computer reports: {}.", part(words)),
+        End::CannotAsk(words) => format!(
+            "zookeepr on this computer cannot ask what ssh needs: {}. Install zookeepr again.",
+            part(words)
+        ),
         End::Bundle(words) => format!(
             "zookeepr on this computer has no program for a server: {}.",
             part(words)
@@ -180,6 +184,10 @@ mod tests {
             (
                 End::Ssh("This computer has no ssh. Install the OpenSSH client.".into()),
                 ["has no ssh.", "Install the OpenSSH client."],
+            ),
+            (
+                End::CannotAsk("No such file or directory (os error 2)".into()),
+                ["cannot ask what ssh needs: No such file", "Install zookeepr again"],
             ),
             (End::StrictHost, ["allow only known servers", "Add its key"]),
             (

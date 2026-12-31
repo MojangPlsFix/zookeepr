@@ -99,7 +99,7 @@ impl Job {
             root.with_questions(
                 env,
                 asking(""),
-                move |_, _| cancelled.set(true),
+                move |_, _, _| cancelled.set(true),
                 move |_, ready, _| *launch.borrow_mut() = Some(ready),
                 cx,
             )
