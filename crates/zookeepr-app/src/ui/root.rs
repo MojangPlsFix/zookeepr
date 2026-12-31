@@ -615,6 +615,11 @@ impl RootView {
         self.session.as_ref().is_some_and(|s| s.env().listed())
     }
 
+    /// Whether the selected environment's core told all agents it has ([`EnvConn::harnesses_known`]).
+    pub fn lists_programs(&self) -> bool {
+        self.session.as_ref().is_some_and(|s| s.env().harnesses_known())
+    }
+
     /// Whether the selected environment's tab close still waits for the foreground read that decides it.
     pub fn close_checking(&self) -> bool {
         self.session.as_ref().is_some_and(|s| s.env().close_checking())
