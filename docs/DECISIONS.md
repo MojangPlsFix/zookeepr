@@ -3303,7 +3303,7 @@ must not wait, the whole night through:
   typing, at two window sizes, 56 messages to Claude, Codex, omp and Pi, at rest and at work: each went in within half a
   second. omp shows its next suggestion for half a second before that can be told from text: so long one can wait.
 - Where a composer never looked as expected (a new version, one of an extension's), a message goes in once the agent has
-  started: it took a turn, or was still for 5 s.
+  started: it took a turn, or shows text and was still for 5 s.
 - What a command typed is not the user's until the agent took it: a message to an agent that is still starting may stay in
   its input, and the next one does not wait for it.
 - omp's suggestion is known by its colour, that of omp's mark (`π`) in the status line. Without that mark or without
@@ -3317,7 +3317,7 @@ Keys that answer an agent's question begin none.
 **Held though empty is harmless.** The app says that a message waits, also for a tab that is not shown, and one click
 ("My line is empty: send it") lets it in. An agent has no command for that: only the user knows.
 
-**`ok` means that it went in.** Behind a message into an empty composer, `terminal send` and `agent send` watch it for up
+**`ok` means that it went in.** (For an agent's first message see "A message answers no question that is the user's".) Behind a message into an empty composer, `terminal send` and `agent send` watch it for up
 to 3 s: `taken:true` when the agent took it, the error `not_taken` when text still stands there, and neither where the
 screen does not say.
 
@@ -4213,7 +4213,8 @@ The third review: with `CLAUDE_CONFIG_DIR` among the user's own variables every 
 ## A message answers no question that is the user's (Main and agent, 2026-12-30)
 
 Found by the third review: `agent send` typed into Copilot's question whether it may trust the folder, and the Enter behind it picked "1. Yes". Tried then with the real programs, in a throwaway home without a sign-in. What was typed before the
-question came was as bad: Pi trusted the folder and Claude ended. Codex shows its composer first and keeps the text there as a draft; its question stays.
+question came was as bad: Pi trusted the folder and Claude ended. Codex shows its composer first, asks 50 ms later (seconds later on a loaded
+machine), and trusted the folder by the Enter of a message that went into that first frame (round 5).
 
 | | Its first question | What it reports there |
 |---|---|---|
@@ -4225,8 +4226,16 @@ question came was as bad: Pi trusted the folder and Claude ended. Codex shows it
 | OpenCode 2.7.0 | none | |
 
 - **An agent that shows a question before its first composer takes no message**, whatever it reports: `busy`, at once, and it says that the agent asks something first. zookeepr reads that from the screen: a mark before one of the answers, and below it which keys pick it. All of them draw
-  it so. `--force` types all the same, and `send-key` stays, which is for menus.
-- **A message waits until the agent has started.** That is when it shows its composer, or took a turn. Where zookeepr does not know the composer it is when it wrote nothing for 5 s. Before, it went in at once.
+  it so, or number the answers (Claude's sign-in), or say that Enter goes on. `--force` answers it no more than another; `send-key` stays, which is for menus.
+- **Each key is looked at right before it goes**: the text, and 100 ms later its Enter. A question there, the agent `blocked`, or its composer gone for a second: nothing more is typed. Before the text the sender hears `busy`; behind it `not_taken`, that the text was typed and not sent off.
+  The Enter also waits up to a second for the text to show. This second look is what keeps the promise; the waiting below only makes it rare.
+- **A message waits until the agent has started**: it took a turn (`working`; that it asks something is none), or its composer has stood for a second. Where zookeepr does not know the composer, it is when text stands there and nothing was written for 5 s. With `--force` too. A blank screen is
+  no start, however long: under load a program needs longer than that for its first text.
+- **After its first turn, or his click that the line is empty, nothing on the screen counts as such a question.** Text of a conversation can look like one.
+- **`!…` is refused as a message of a command** (`prompt_unencodable`): Claude, Codex, omp, Pi and Copilot run it in a shell without a question. `--force` has it run; what the user sends from the app is his own.
+- **Proven with the real programs**, in throwaway homes, each sent to at 0 to 2 s after its start, on a free and on a loaded machine (300 messages to Claude, Codex, Copilot, omp and Pi):
+  no folder trusted, and every sender told. In trusted folders each of 98 arrived.
+- **The first message is followed for 8 s, not 3**, until the agent works or asks: Codex under load takes one, asks, and has the text back in its composer. The sender hears `not_taken` then, as for a message of which nothing is to be seen.
 - **A menu he opened later holds as before**: the message waits up to a minute and goes in when he closes it.
 - **Known gap**: the status of Copilot and omp stays `idle` there, so nothing notifies.
 ## Smaller things of the third review of alpha 8 (agent, 2026-12-30)

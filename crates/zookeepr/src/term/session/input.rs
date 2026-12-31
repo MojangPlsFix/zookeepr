@@ -5,7 +5,10 @@ use std::time::{Duration, Instant};
 
 use zookeepr_proto::msg::RejectReason;
 
-use crate::term::queue::{Next, Queue};
+use crate::term::queue::{Guard, May, Next, Queue};
+
+/// How soon a guarded part is asked for again that could not be told ([`May::Later`]).
+const AGAIN: Duration = Duration::from_millis(10);
 
 /// The input queue and the writer's wakeup.
 #[derive(Default)]
@@ -40,6 +43,12 @@ impl Input {
         Ok(())
     }
 
+    pub(super) fn admit_guarded(&self, parts: Vec<Vec<u8>>, delay: Duration, guard: Guard) -> Result<(), RejectReason> {
+        self.lock().admit_guarded(parts, delay, guard)?;
+        self.ready.notify_one();
+        Ok(())
+    }
+
     pub(super) fn reply(&self, bytes: &[u8]) {
         if self.lock().reply(bytes) {
             self.ready.notify_one();
@@ -67,6 +76,17 @@ impl Iterator for Writer {
             let now = Instant::now();
             match queue.take_next(now) {
                 Next::Write(item) => return Some(item),
+                Next::Ask(guard, part) => {
+                    // It looks at the screen, whose lock is taken before the queue's.
+                    drop(queue);
+                    let may = guard.may(part);
+                    queue = self.0.lock();
+                    queue.told(may);
+                    if may == May::Later {
+                        let waited = self.0.ready.wait_timeout(queue, AGAIN);
+                        queue = waited.unwrap_or_else(PoisonError::into_inner).0;
+                    }
+                }
                 Next::End => return None,
                 Next::Wait => queue = self.0.ready.wait(queue).unwrap_or_else(PoisonError::into_inner),
                 Next::Until(at) => {

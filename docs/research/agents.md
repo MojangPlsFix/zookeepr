@@ -330,6 +330,8 @@ Each program was started with the prompt as its launch passes it, in a folder it
 | `/exit`, `/help` | its own commands, where it has them | the same, `/allow-all` too |
 | `@file`, `#note`, `$x`, `&x` | text, or the file for the model; Pi attaches `@file` | text, or the file for the model |
 
+Typed into its composer (pasted, then Enter) `!touch x` runs at once in Claude Code, Codex, omp, Pi and Copilot; in OpenCode it is text (checked 2026-12-31).
+
 ### 3. Agent launch
 
 `HarnessSpec` is a static table in code, not user config in v1:

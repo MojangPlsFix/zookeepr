@@ -154,7 +154,7 @@ fn a_longer_text_is_one_input() {
 fn the_first_questions_of_the_real_programs_are_seen() {
     let recorded = include_str!("../../tests/fixtures/questions.json");
     let recorded: std::collections::BTreeMap<String, serde_json::Value> = serde_json::from_str(recorded).unwrap();
-    assert!(recorded.len() >= 13);
+    assert!(recorded.len() >= 16);
     let shown = |screen: &str, cols: &serde_json::Value, rows: &serde_json::Value| {
         let size = |n: &serde_json::Value| u16::try_from(n.as_u64().unwrap()).unwrap();
         let mut vt = Terminal::new(size(cols), size(rows), zookeepr_vt::Hooks::new()).unwrap();
@@ -177,6 +177,10 @@ fn the_first_questions_of_the_real_programs_are_seen() {
         "\u{276f} hello\r\npress enter",
         "enter to select, esc to cancel\r\n\u{276f} hello",
         "> hello\r\nenter to send, esc to stop",
+        // Whole words only.
+        "\u{276f} hello\r\nthe center of the description",
+        "\u{276f} 1. first\r\nand 2. second",
+        "press entering to",
     ] {
         assert!(!asks(&shown(screen, &64.into(), &24.into())), "{screen}");
     }

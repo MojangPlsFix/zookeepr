@@ -30,24 +30,41 @@ pub fn drawing(vt: &Terminal) -> bool {
     vt.mode(SYNCHRONIZED_OUTPUT).unwrap_or(false)
 }
 
-/// Whether a program asks the user to pick something before it shows any composer: whether to trust a folder, how to sign in.
-/// A row with a mark before one of its answers, and below it which keys pick it. Every agent draws these alike
-/// (`tests/fixtures/questions/`), and Enter takes the marked answer whatever text came before it.
+/// Whether a program asks the user something before it shows any composer: whether to trust a folder, how to sign in. Every
+/// agent draws these alike (`tests/fixtures/questions.json`): a mark before one of the answers, and below it which keys pick
+/// it, or the next number; or that Enter goes on, or a code to paste. Enter takes the marked answer whatever text came before it.
 pub fn asks(vt: &Terminal) -> bool {
     let rows = vt.size().map_or(0, |(_, rows)| u32::from(rows));
-    let row = |y| text(&cells(vt, y)).to_lowercase();
-    let picked = |row: &String| {
-        let row = row.trim_start_matches([' ', '│', '┃', '|']);
-        ["❯ ", "› ", "→ "].iter().any(|mark| row.starts_with(mark))
-            || row.strip_prefix("> ").is_some_and(|answer| answer.starts_with("1."))
+    let rows: Vec<String> = (0..rows).map(|y| text(&cells(vt, y)).to_lowercase()).collect();
+    let words = |rows: &[String]| {
+        let words = rows.iter().flat_map(|row| row.split(|c: char| !c.is_alphanumeric()));
+        words
+            .filter(|word| !word.is_empty())
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
     };
-    let mut rows = (0..rows).map(row);
-    if !rows.any(|row| picked(&row)) {
-        return false;
+    let bare = |row: &str| row.trim_start_matches([' ', '│', '┃', '|']).to_owned();
+    let answer = |row: &String| {
+        let row = bare(row);
+        let marked = ["❯ ", "› ", "→ "].iter().find_map(|mark| row.strip_prefix(mark));
+        // Quoted text begins so too.
+        let numbered = || row.strip_prefix("> ").filter(|answer| answer.starts_with("1."));
+        marked.or_else(numbered).map(|answer| answer.trim_start().to_owned())
+    };
+    let Some((at, answer)) = rows.iter().enumerate().find_map(|(at, row)| Some((at, answer(row)?))) else {
+        let asked = [["press", "enter", "to"], ["paste", "code", "here"]];
+        return words(&rows)
+            .windows(3)
+            .any(|words| asked.iter().any(|asked| words == asked));
+    };
+    let below = &rows[at + 1..];
+    if answer.starts_with("1.") && below.iter().any(|row| bare(row).starts_with("2.")) {
+        return true;
     }
     // In a narrow window they stand in two rows.
-    let keys = rows.collect::<Vec<_>>().join(" ");
-    keys.contains("enter") && ["esc", "cancel", "to continue"].iter().any(|key| keys.contains(key))
+    let keys = words(below);
+    let has = |key: &str| keys.iter().any(|word| word == key);
+    has("enter") && ["esc", "escape", "cancel", "continue"].iter().any(|key| has(key))
 }
 
 /// How a composer looks, from the rows around the cursor: [`Look::Text`] wherever the cursor stands in one that is not

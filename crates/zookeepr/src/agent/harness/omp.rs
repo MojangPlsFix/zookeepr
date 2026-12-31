@@ -113,6 +113,7 @@ pub(super) const SPEC: Spec = Spec {
     shared_daemon: false,
     operand_commands: &[],
     prompt_signs: &[],
+    shell_sign: Some('!'),
     updates: Some(Updates {
         source: published,
         settings: None,

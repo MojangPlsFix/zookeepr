@@ -122,7 +122,8 @@ A message (`terminal send`, `agent send`, or `send-key … enter`) waits while t
 terminal, and goes in once the screen shows that he sent or cleared it. Where that cannot be told (a program that shows
 no prompt, an open menu or draft in an agent) it waits too: the app shows him that it does, and he can let it in with a click. After 60
 seconds it fails with `busy` and nothing was sent: try later, or tell him. `--force` would glue it to his line: not
-yours to use unless he said so.
+yours to use unless he said so. An agent that asks something first, as whether it may trust the folder, takes no message:
+`busy` before the text, `not_taken` when the question came before the Enter. Tell the user to answer it.
 
 `taken:true` in the answer says that the agent there took your message. Without it, it went in, and nothing said more.
 The error `not_taken` says that it still stands in the agent's input: do not send it again, look with `agent output`.

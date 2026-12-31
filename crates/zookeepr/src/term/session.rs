@@ -46,6 +46,7 @@ use super::attach::{Key, OnWritten, Outlet, Streams};
 use super::coalesce::Change;
 use super::pictures::{self, Pictures};
 use super::program::Program;
+use super::queue::Guard;
 use super::ran::Ran;
 use super::signals::{Reads, Signals};
 use super::{flow, owner};
@@ -135,21 +136,6 @@ pub struct SystemClock;
 impl Clock for SystemClock {
     fn now(&self) -> Instant {
         Instant::now()
-    }
-}
-
-/// What a session's sink may do to its own session, also from the reader thread (it takes no session lock): type
-/// into it. It never keeps the session alive.
-pub struct Handle {
-    input: Weak<Input>,
-}
-
-impl Handle {
-    /// [`Session::send_then`]; `false` when the input was refused or the session is gone.
-    pub fn send_then(&self, bytes: Vec<u8>, tail: &[u8], delay: Duration) -> bool {
-        self.input
-            .upgrade()
-            .is_some_and(|input| input.admit_then(bytes, tail.to_vec(), delay).is_ok())
     }
 }
 
@@ -526,13 +512,6 @@ impl Session {
         self.shared.exit.get().copied()
     }
 
-    /// A [`Handle`] on this session for its sink.
-    pub fn handle(&self) -> Handle {
-        Handle {
-            input: Arc::downgrade(&self.shared.input),
-        }
-    }
-
     /// Logical input (`terminal.send`, `agent.send`): admitted whole, or refused with nothing written. The caller
     /// answers a refusal with [`super::queue::send_error`].
     pub fn send(&self, bytes: Vec<u8>) -> Result<(), RejectReason> {
@@ -550,6 +529,11 @@ impl Session {
     /// ([`Session::send_then`]).
     pub fn send_parts(&self, parts: Vec<Vec<u8>>, delay: Duration) -> Result<(), RejectReason> {
         self.shared.input.admit_parts(parts, delay)
+    }
+
+    /// [`Session::send_parts`], each part only when `guard` says so right before it is written.
+    pub fn send_guarded(&self, parts: Vec<Vec<u8>>, delay: Duration, guard: Guard) -> Result<(), RejectReason> {
+        self.shared.input.admit_guarded(parts, delay, guard)
     }
 
     /// The user's line, the commands and the end of this terminal.

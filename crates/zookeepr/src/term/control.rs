@@ -52,6 +52,47 @@ pub fn starting_refusal() -> ErrorBody {
         .with_hint("nothing was sent: try again when it shows its input")
 }
 
+const STOPPED_HINT: &str = "do not send it again before you looked at the agent's screen (`agent output`): its text may \
+                            stand in the agent's input; or tell the user";
+
+/// The text was typed, and then something else took the place of its input: the Enter would have answered that.
+pub fn stopped() -> ErrorBody {
+    ErrorBody::new(
+        ErrorCode::NotTaken,
+        "the message was typed but not sent off: before the Enter the agent put something else in front of its input, for \
+         example a question to the user",
+    )
+    .with_hint(STOPPED_HINT)
+}
+
+/// The agent asks its first question behind a message that went in before.
+pub fn asked_since() -> ErrorBody {
+    ErrorBody::new(
+        ErrorCode::NotTaken,
+        "the message was typed, but then the agent put something else in front of its input, for example a question whether \
+         it may trust this folder: it may not have taken the message",
+    )
+    .with_hint(STOPPED_HINT)
+}
+
+/// The agent shows nothing of a message that was typed.
+pub fn unseen() -> ErrorBody {
+    ErrorBody::new(
+        ErrorCode::NotTaken,
+        "the message was typed, but the agent shows nothing of it: it may still take it, or it is lost",
+    )
+    .with_hint(STOPPED_HINT)
+}
+
+/// The first character of a message runs it in a shell.
+pub fn runs_refusal() -> ErrorBody {
+    ErrorBody::new(
+        ErrorCode::PromptUnencodable,
+        "the agent would run this in a shell without asking anyone, not read it as a message",
+    )
+    .with_hint("nothing was sent: begin it with another character than !, or pass --force to have it run")
+}
+
 /// A message that was typed into an agent's input and still stands there.
 pub fn not_taken() -> ErrorBody {
     ErrorBody::new(

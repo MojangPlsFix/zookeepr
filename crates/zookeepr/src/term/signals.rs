@@ -12,6 +12,7 @@ use zookeepr_vt::Terminal;
 
 use super::line::{Line, Typed};
 use super::look::{self, Around, Composer, Look, Place};
+use super::queue::May;
 use super::ran::{Ran, Runs};
 use super::session::Mark;
 use super::waiting::{Commands, Finder};
@@ -21,10 +22,18 @@ use crate::pty::Exit;
 /// empty is believed.
 pub const QUIET_MS: u64 = 2_000;
 /// How long an agent whose composer zookeepr does not know must have been still until it counts as started: before that it
-/// may be about to ask something. The slowest needs 2 s for its first screen.
+/// may be about to ask something. What it writes before its first text, as queries to the terminal, does not count: on a
+/// loaded machine it can be longer than this on its way to that.
 const START_MS: u64 = 5_000;
+/// How long the first composer must have stood until its agent counts as started. Codex shows one and asks whether it may
+/// trust the folder 50 ms later, on a loaded machine up to 3 s later. No time is long enough for all, so this only makes it
+/// rare that a message has to be stopped on its way ([`State::may`]); a second is what one that spawns an agent hardly minds.
+pub const STOOD_MS: u64 = 1_000;
 /// How soon after Enter an agent's turn has to begin to be taken for its answer to it.
 const TURN_MS: u64 = 5_000;
+
+/// By how many of its first characters a message is looked for on the screen.
+const SEEN: usize = 24;
 
 /// Who reads what is typed.
 #[derive(Clone, Copy, Debug, Default)]
@@ -58,6 +67,23 @@ pub enum Message {
     Taken,
 }
 
+/// What can be said of a [`Message`] by the screen of its agent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fate {
+    /// The agent took it.
+    Taken,
+    /// Its text stands in the composer.
+    Stands,
+    /// It was in the composer, which is not there any more.
+    Gone,
+    /// It is nowhere to be seen.
+    Unseen,
+    /// It is on the screen, and was never seen in the composer.
+    Elsewhere,
+    /// The agent asks its first question: one that queued the message before that may have it back in its composer after.
+    Asked,
+}
+
 /// See the module's doc.
 #[derive(Default)]
 pub struct State {
@@ -76,10 +102,15 @@ pub struct State {
     reads: Reads,
     /// The agent there was seen to show its composer as zookeepr knows it: where it shows none, something else reads.
     known: bool,
-    /// It is past its start: it showed its composer, took a turn, or was there before this core.
+    /// It is past its start: its composer stood for a while, it took a turn, or was there before this core.
     started: bool,
-    /// When a message came first while it had drawn nothing.
-    awaited_ms: Option<u64>,
+    /// Since when its first composer stands.
+    stood_ms: Option<u64>,
+    /// What looks like a question on its screen is none that a message could answer: it took a turn, or the user said that a
+    /// message may go there.
+    past_questions: bool,
+    /// A message to it was followed for as long as one is.
+    pub followed: bool,
     /// The prompt that stands marked where its input starts (`OSC 133;B`), so the screen shows what is in the line. A
     /// screen rebuilt from history does not.
     input_marked: bool,
@@ -142,10 +173,14 @@ impl State {
         }
         match self.reads {
             Reads::Agent(composer) => {
-                let look = composer.and_then(|composer| Some(composer(&Around::of(vt)?)));
-                let look = look.unwrap_or_default();
-                self.known |= look != Look::Unknown;
-                self.started |= self.known;
+                let look = Self::composer(composer, vt);
+                if look == Look::Unknown {
+                    self.stood_ms = None;
+                } else if self.started {
+                    self.known = true;
+                } else {
+                    self.stood_ms.get_or_insert(self.output_ms);
+                }
                 look
             }
             Reads::Program => match (self.marked(vt), self.at_place(vt)) {
@@ -154,6 +189,11 @@ impl State {
                 (_, look) => look,
             },
         }
+    }
+
+    fn composer(composer: Option<Composer>, vt: &Terminal) -> Look {
+        let look = composer.and_then(|composer| Some(composer(&Around::of(vt)?)));
+        look.unwrap_or_default()
     }
 
     fn at_place(&self, vt: &Terminal) -> Look {
@@ -215,37 +255,76 @@ impl State {
         !over
     }
 
-    /// Whether the agent has a question for the user on `vt` before it ever showed its composer: a message would answer it.
+    /// Whether the agent has a question for the user on `vt` before its first turn: a message would answer it. A menu that he
+    /// opened from its composer is none.
     pub fn asks(&mut self, vt: &Terminal) -> bool {
-        matches!(self.reads, Reads::Agent(_)) && self.look(vt) == Look::Unknown && !self.known && look::asks(vt)
+        matches!(self.reads, Reads::Agent(_))
+            && !(self.past_questions || self.known && self.line.begun() || look::drawing(vt))
+            && self.look(vt) == Look::Unknown
+            && look::asks(vt)
     }
 
     /// Whether the agent is still starting at `now`: what is typed may answer a question it has yet to draw, as whether it
     /// may trust the folder.
     pub fn starts(&mut self, vt: &Terminal, now: u64) -> bool {
-        if !matches!(self.reads, Reads::Agent(Some(_))) || self.look(vt) != Look::Unknown {
+        if self.started || !matches!(self.reads, Reads::Agent(Some(_))) {
             return false;
         }
-        if self.output_ms == 0 {
-            self.awaited_ms.get_or_insert(now);
+        self.started = self.started_at(vt).is_some_and(|at| now >= at);
+        if self.started {
+            // Known from now on, when it is.
+            self.look(vt);
         }
-        self.started |= self.started_at().is_some_and(|at| now >= at);
         !self.started
     }
 
-    /// When an agent that is still from its last output on counts as started.
-    fn started_at(&self) -> Option<u64> {
-        let still = (self.output_ms > 0).then_some(self.output_ms).or(self.awaited_ms)?;
-        Some(still.saturating_add(START_MS))
+    /// When an agent counts as started if nothing on `vt` changes.
+    fn started_at(&mut self, vt: &Terminal) -> Option<u64> {
+        if self.look(vt) != Look::Unknown {
+            return self.stood_ms.map(|since| since.saturating_add(STOOD_MS));
+        }
+        let text = vt.size().and_then(|(_, rows)| vt.read_text(usize::from(rows)));
+        let drawn = text.is_ok_and(|text| !text.trim().is_empty());
+        drawn.then(|| self.output_ms.saturating_add(START_MS))
     }
 
     /// When a line that stands in the way may be found gone, or an agent started, without another key or output. It may be
     /// past: then what was asked a moment ago is to be asked again.
     pub fn line_due(&mut self, vt: &Terminal) -> Option<u64> {
         if !self.started && matches!(self.reads, Reads::Agent(Some(_))) {
-            return self.started_at();
+            return self.started_at(vt);
         }
         self.line.begun().then(|| self.over_at(vt)).flatten()
+    }
+
+    /// Whether the next part of a message may be written to the agent whose screen is `vt`: the text at first, with `typed`
+    /// what follows it. It was looked at when the message was sent, but a question may have come since, and an Enter would
+    /// answer that. `late`: it has been asked for so long that something has to be said.
+    pub fn may(&mut self, vt: &Terminal, typed: bool, late: bool) -> May {
+        let Reads::Agent(composer) = self.reads else {
+            return May::Go;
+        };
+        if look::drawing(vt) && !late {
+            return May::Later;
+        }
+        match Self::composer(composer, vt) {
+            // The agent reads slowly: once the text is there the Enter is sure to go with it. An empty composer takes an Enter
+            // for nothing.
+            Look::Empty if typed && !late && !self.sent.trim().is_empty() => May::Later,
+            Look::Empty | Look::Text | Look::Hint => May::Go,
+            Look::Unknown if !self.past_questions && look::asks(vt) => May::Stop,
+            // It may be drawing it anew.
+            Look::Unknown if self.known && !late => May::Later,
+            Look::Unknown if self.known => May::Stop,
+            Look::Unknown => May::Go,
+        }
+    }
+
+    /// The agent is at work: it is past its start and its first questions. That it only asks something says nothing of this:
+    /// one question may follow another.
+    pub fn works(&mut self) {
+        self.started = true;
+        self.past_questions = true;
     }
 
     /// What to follow of a message that is typed now: only one into an empty composer can be told from what was there.
@@ -253,9 +332,32 @@ impl State {
         (matches!(self.reads, Reads::Agent(_)) && self.look(vt) == Look::Empty).then_some(Message::Typed)
     }
 
-    /// Whether the message followed last still stands in the agent's input, as `vt` shows it.
-    pub fn stands(&mut self, vt: &Terminal) -> bool {
-        self.message == Some(Message::Shown) && self.look(vt) == Look::Text
+    /// Whether the agent has taken no turn yet and no message was followed to its end: it may still ask its first question.
+    pub fn is_first(&self) -> bool {
+        !(self.past_questions || self.followed)
+    }
+
+    /// What became of the message followed last, as `vt` shows it; `blocked`: the agent says that it asks something.
+    pub fn fate(&mut self, vt: &Terminal, blocked: bool) -> Option<Fate> {
+        let message = self.message?;
+        if !self.past_questions && (blocked || self.asks(vt)) {
+            return Some(Fate::Asked);
+        }
+        Some(match message {
+            Message::Taken => Fate::Taken,
+            Message::Shown if self.look(vt) == Look::Text => Fate::Stands,
+            Message::Shown => Fate::Gone,
+            Message::Typed => {
+                let squeezed = |text: &str| text.split_whitespace().collect::<String>();
+                let start: String = squeezed(&self.sent).chars().take(SEEN).collect();
+                let shown = vt.size().and_then(|(_, rows)| vt.read_text(usize::from(rows)));
+                if shown.is_ok_and(|shown| !start.is_empty() && !squeezed(&shown).contains(&start)) {
+                    Fate::Unseen
+                } else {
+                    Fate::Elsewhere
+                }
+            }
+        })
     }
 
     /// The program at the screen `vt` gets `text` with Enter.
@@ -306,6 +408,7 @@ impl State {
         // Also where a menu stands: he says that a message may go there.
         self.known = false;
         self.started = true;
+        self.past_questions = true;
         Some(b"")
     }
 
@@ -381,6 +484,9 @@ impl Signals {
                 state.line.sent();
                 state.known = false;
                 state.started = false;
+                state.stood_ms = None;
+                state.past_questions = false;
+                state.followed = false;
             }
             Mark::CommandEnd { .. } => {}
         }
@@ -414,7 +520,6 @@ impl Signals {
         let mut state = self.lock();
         let message = state.message.as_mut().map(|message| *message = Message::Taken);
         state.typed_for = false;
-        state.started = true;
         let line = state.line.entered(now, TURN_MS);
         if line {
             state.line.clear();
@@ -424,7 +529,7 @@ impl Signals {
 
     /// `bytes` were parsed into `vt`, which the caller holds. Returns whether a waited text appeared.
     pub(crate) fn output(&self, vt: &Terminal, bytes: &[u8], now: u64) -> bool {
-        let (taken, entering) = {
+        let (told, entering) = {
             let mut state = self.lock();
             state.output_ms = now;
             if state.anchored {
@@ -433,6 +538,10 @@ impl Signals {
             }
             if let Some(runs) = &mut state.runs {
                 runs.look(vt);
+            }
+            if !state.started && matches!(state.reads, Reads::Agent(Some(_))) {
+                // Since when its composer stands.
+                state.look(vt);
             }
             let entering = state.commands.entering(now).is_some();
             let prompted = std::mem::take(&mut state.prompted);
@@ -450,15 +559,17 @@ impl Signals {
                     _ => {}
                 }
             }
+            // Behind the first message a question may come.
+            let first = state.message.is_some() && state.is_first();
             let taken = message.is_some() && state.message == Some(Message::Taken);
-            (taken, entering)
+            (taken || first, entering)
         };
         if !self.waited() {
             return false;
         }
         let finders = self.lock().finders.clone();
         let mut screen = None;
-        let mut found = taken || self.holding.load(Ordering::SeqCst) > 0;
+        let mut found = told || self.holding.load(Ordering::SeqCst) > 0;
         for finder in &finders {
             let mut finder = lock(finder);
             if finder.found() {

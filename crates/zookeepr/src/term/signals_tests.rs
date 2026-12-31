@@ -45,6 +45,7 @@ const AGENT: Reads = Reads::Agent(Some(composer));
 #[test]
 fn an_agents_line_ends_once_its_composer_was_empty_for_a_while() {
     let (signals, mut vt) = (Signals::default(), screen("> "));
+    signals.lock().works();
     assert!(!held(&signals, &vt, T0), "nothing was typed");
     types(&signals, AGENT, &vt, b"hi", T0);
     // It is slow: the composer still shows nothing of what he typed.
@@ -120,6 +121,7 @@ fn what_a_command_typed_is_not_the_users_until_it_was_taken() {
     let sent = |vt: &Terminal| {
         let signals = Signals::default();
         signals.lock().reads(AGENT);
+        signals.lock().works();
         assert!(!held(&signals, vt, T0));
         let message = signals.lock().message(vt);
         signals.lock().message = message;
@@ -151,6 +153,7 @@ fn what_a_command_typed_is_not_the_users_until_it_was_taken() {
 fn what_took_the_place_of_a_known_composer_holds() {
     let (signals, mut vt) = (Signals::default(), screen("Pick one:"));
     signals.lock().reads(AGENT);
+    signals.lock().works();
     assert!(!held(&signals, &vt, T0), "never seen");
     draws(&signals, &mut vt, "\r\n> ", T0);
     assert!(!held(&signals, &vt, T0));
@@ -179,8 +182,11 @@ fn a_question_of_a_starting_agent_takes_no_message() {
     signals.lock().reads(AGENT);
     draws(&signals, &mut vt, "\x1b[2J\x1b[H> ", T0);
     assert!(!signals.lock().asks(&vt));
+    assert!(!signals.lock().starts(&vt, T0 + STOOD_MS));
     draws(&signals, &mut vt, &format!("\x1b[2J\x1b[H{question}"), T0);
-    assert!(!signals.lock().asks(&vt) && held(&signals, &vt, T0));
+    assert!(signals.lock().asks(&vt), "it still took no turn");
+    types(&signals, AGENT, &vt, b"/model\r", T0);
+    assert!(!signals.lock().asks(&vt) && held(&signals, &vt, T0), "a menu of his");
 }
 
 /// Pi trusted a folder by what was typed before it asked, and Claude ended (tried, 2026-12-30).
@@ -189,13 +195,23 @@ fn a_message_waits_until_the_agent_has_started() {
     let starts = |signals: &Signals, vt: &Terminal, now| signals.lock().starts(vt, now);
     let (signals, mut vt) = (Signals::default(), screen(""));
     signals.lock().reads(AGENT);
-    assert!(starts(&signals, &vt, T0), "it has drawn nothing yet");
-    assert_eq!(signals.lock().line_due(&vt), Some(T0 + START_MS));
+    draws(&signals, &mut vt, "\x1b[c", T0);
+    assert!(starts(&signals, &vt, T0 + 60_000), "it has drawn nothing yet");
+    assert_eq!(signals.lock().line_due(&vt), None);
     draws(&signals, &mut vt, "Loading", T0);
     assert!(starts(&signals, &vt, T0 + START_MS - 1));
     assert_eq!(signals.lock().line_due(&vt), Some(T0 + START_MS));
+    // Codex draws its composer first, and 50 ms later its question.
     draws(&signals, &mut vt, "\r\n> ", T0 + 10);
-    assert!(!starts(&signals, &vt, T0 + 10), "its composer");
+    assert!(starts(&signals, &vt, T0 + 10));
+    draws(&signals, &mut vt, "\r\n\u{276f} 1. Yes\r\n  2. No\r\n", T0 + 60);
+    assert!(signals.lock().asks(&vt) && starts(&signals, &vt, T0 + 60 + STOOD_MS));
+    // It counts once it has stood, though the agent writes something else meanwhile.
+    let stands = T0 + 7_000;
+    draws(&signals, &mut vt, "\x1b[2J\x1b[H> ", stands);
+    draws(&signals, &mut vt, "\x1b7\x1b[5;1Htip\x1b8", stands + 500);
+    assert_eq!(signals.lock().line_due(&vt), Some(stands + STOOD_MS));
+    assert!(starts(&signals, &vt, stands + STOOD_MS - 1) && !starts(&signals, &vt, stands + STOOD_MS));
     // Of one with a composer that zookeepr does not know, that it is still, or takes a turn.
     let (signals, mut vt) = (Signals::default(), screen(""));
     signals.lock().reads(AGENT);
@@ -205,13 +221,69 @@ fn a_message_waits_until_the_agent_has_started() {
     assert!(!starts(&signals, &vt, T0 + START_MS), "it stays started");
     signals.mark(Mark::OutputStart, T0 + START_MS);
     assert!(starts(&signals, &vt, T0 + START_MS), "another one");
+    // One question may follow another: that it asks is no turn.
     signals.turn_began(T0 + START_MS);
+    assert!(starts(&signals, &vt, T0 + START_MS));
+    signals.lock().works();
     assert!(!starts(&signals, &vt, T0 + START_MS));
     // Those before this core, and programs that are none.
     let signals = Signals::default();
     signals.restore(&vt, AGENT, Some(false), false);
     assert!(!starts(&signals, &vt, T0));
     assert!(!starts(&Signals::default(), &vt, T0));
+}
+
+/// The text of a message and its Enter are two keys, and each is looked at right before it goes.
+#[test]
+fn no_part_of_a_message_goes_to_a_question() {
+    const QUESTION: &str = "\x1b[2J\x1b[HTrust this folder?\r\n\u{276f} 1. Yes\r\n  2. No\r\n";
+    let may = |signals: &Signals, vt: &Terminal, late| {
+        let mut state = signals.lock();
+        (state.may(vt, false, late), state.may(vt, true, late))
+    };
+    let known = |bytes: &str| {
+        let (signals, vt) = (Signals::default(), screen(bytes));
+        signals.lock().reads(AGENT);
+        signals.lock().works();
+        signals.lock().enters(&vt, "hello");
+        assert!(!held(&signals, &vt, T0));
+        (signals, vt)
+    };
+    let (signals, mut vt) = known("> ");
+    // Its text is not there yet: the Enter waits for it, for a while.
+    assert_eq!(may(&signals, &vt, false), (May::Go, May::Later));
+    assert_eq!(may(&signals, &vt, true), (May::Go, May::Go));
+    draws(&signals, &mut vt, "hello", T0);
+    assert_eq!(may(&signals, &vt, false), (May::Go, May::Go));
+    // Half a frame, or none of the composer, may be followed by the rest.
+    draws(&signals, &mut vt, "\x1b[?2026h\x1b[2J", T0);
+    assert_eq!(may(&signals, &vt, false), (May::Later, May::Later));
+    draws(&signals, &mut vt, "\x1b[?2026l", T0);
+    assert_eq!(may(&signals, &vt, false), (May::Later, May::Later));
+    assert_eq!(may(&signals, &vt, true), (May::Stop, May::Stop));
+    // Before its first turn, a question stops it at once.
+    let signals = Signals::default();
+    signals.lock().reads(AGENT);
+    draws(&signals, &mut vt, "\x1b[H> ", T0);
+    assert!(!signals.lock().starts(&vt, T0 + STOOD_MS));
+    draws(&signals, &mut vt, QUESTION, T0 + STOOD_MS);
+    assert_eq!(may(&signals, &vt, false), (May::Stop, May::Stop));
+    // Where the composer is not known only a question does, and none after a turn or his word.
+    for past in [false, true] {
+        let signals = Signals::default();
+        signals.lock().reads(Reads::Agent(None));
+        draws(&signals, &mut vt, "\x1b[2J\x1b[HAsk me", T0);
+        assert_eq!(may(&signals, &vt, false), (May::Go, May::Go));
+        if past {
+            signals.lock().line_empty(&vt, T0);
+        }
+        draws(&signals, &mut vt, QUESTION, T0);
+        let want = if past { May::Go } else { May::Stop };
+        assert_eq!(may(&signals, &vt, false), (want, want));
+        assert_eq!(signals.lock().asks(&vt), !past);
+    }
+    // What is no agent has no composer.
+    assert_eq!(may(&Signals::default(), &vt, false), (May::Go, May::Go));
 }
 
 /// Between the start and the end of a frame the screen shows neither the last one nor the next.
@@ -249,12 +321,34 @@ fn a_message_stands_only_where_text_is_seen() {
     let (signals, mut vt) = (Signals::default(), screen("> "));
     signals.lock().reads(AGENT);
     signals.lock().message = Some(Message::Typed);
-    assert!(!signals.lock().stands(&vt));
-    draws(&signals, &mut vt, "hello", T0);
-    assert!(signals.lock().stands(&vt));
+    signals.lock().works();
+    let fate = |vt: &Terminal| signals.lock().fate(vt, false);
+    signals.lock().enters(&vt, "hello you");
+    assert_eq!(fate(&vt), Some(Fate::Unseen));
+    assert_eq!(fate(&screen("said: hello\r\n you\r\n> ")), Some(Fate::Elsewhere));
+    draws(&signals, &mut vt, "hello you", T0);
+    assert_eq!(fate(&vt), Some(Fate::Stands));
     draws(&signals, &mut vt, "\r\nUpdating…", T0);
     assert_eq!(signals.lock().message, Some(Message::Shown));
-    assert!(!signals.lock().stands(&vt));
+    assert_eq!(fate(&vt), Some(Fate::Gone));
+}
+
+/// Codex takes a message while it still starts, asks whether it may trust the folder, and has the text back in its composer
+/// after that.
+#[test]
+fn a_first_question_behind_a_message_is_told() {
+    let (signals, vt) = (Signals::default(), screen("> "));
+    signals.lock().reads(AGENT);
+    assert_eq!(signals.lock().fate(&vt, true), None, "none is followed");
+    signals.lock().message = Some(Message::Taken);
+    assert!(signals.lock().is_first());
+    assert_eq!(signals.lock().fate(&vt, false), Some(Fate::Taken));
+    assert_eq!(signals.lock().fate(&vt, true), Some(Fate::Asked));
+    let question = screen("\u{276f} 1. Yes\r\n  2. No\r\n");
+    assert_eq!(signals.lock().fate(&question, false), Some(Fate::Asked));
+    signals.lock().works();
+    assert!(!signals.lock().is_first());
+    assert_eq!(signals.lock().fate(&vt, true), Some(Fate::Taken));
 }
 
 /// A shell reads what comes behind a bare Esc as the rest of one key.

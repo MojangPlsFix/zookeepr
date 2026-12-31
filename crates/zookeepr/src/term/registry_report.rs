@@ -86,12 +86,13 @@ impl Report {
         let turns = |status: &AgentStatus| matches!(status.word, Some(Word::Working | Word::Blocked));
         let resting = !turns(status);
         let applied = attention::apply(status, event, reports_done, || self.host.watched(terminal), marks, now);
-        if resting
-            && turns(status)
-            && let Some(signals) = self.signals.get()
-            && signals.turn_began(now)
-        {
-            self.host.wake();
+        if let Some(signals) = self.signals.get() {
+            if status.word == Some(Word::Working) {
+                signals.lock().works();
+            }
+            if resting && turns(status) && signals.turn_began(now) {
+                self.host.wake();
+            }
         }
         if held && !marks.unread_hold {
             store_release(&*self.records, terminal);
