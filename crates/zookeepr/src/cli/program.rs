@@ -107,7 +107,7 @@ mod tests {
             ),
             (
                 "add x --color teal --icon a.png -- y --icon z",
-                json!({"do": "program_add", "name": "x", "command": ["y", "--icon", "z"], "icon": "/w/a.png", "color": "teal"}),
+                json!({"do": "program_add", "name": "x", "command": ["y", "--icon", "z"], "icon": Path::new("/w").join("a.png"), "color": "teal"}),
             ),
             ("remove lazygit", json!({"do": "program_remove", "name": "lazygit"})),
         ] {
