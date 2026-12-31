@@ -64,7 +64,7 @@
 # command = ["npm", "run", "dev"]
 
 # Environment variables that new terminals and agents get: here in every project, below in one project or worktree, where the
-# nearest one wins. The app's "Edit variables…" writes them for you. They lie here as plain text, passwords and keys too: keep this
+# nearest one wins. The settings page writes them for you. They lie here as plain text, passwords and keys too: keep this
 # file to yourself. What zookeepr sets itself (TERM, PATH, ZOOKEEPR_…) cannot be set.
 # [variables]
 # EDITOR = "nvim"

@@ -231,13 +231,13 @@ impl Element for LinesElement {
         } else {
             input.display()
         };
-        let color = if empty {
+        let color = if empty || input.covered().is_some() {
             input.style.placeholder
         } else {
             input.style.text
         };
         let mut runs = vec![run(text.len(), &font, color)];
-        if let Some(marked) = input.edit.marked().filter(|_| !empty) {
+        if let Some(marked) = input.edit.marked().filter(|_| !empty && input.covered().is_none()) {
             let underline = Some(UnderlineStyle {
                 color: Some(color),
                 thickness: px(1.0),

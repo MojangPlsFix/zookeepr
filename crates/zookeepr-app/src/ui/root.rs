@@ -538,7 +538,7 @@ pub struct RootView {
     /// The open Edit modal (M2.U5).
     editing: editing::Editing,
     /// The row whose variables the open list has; `None`: the current worktree's.
-    variables_of: Option<variables::Of>,
+    variables: variables::Shown,
     /// The create/remove notice above the terminal (M2.U3, `term.notice`).
     notice: Option<crate::vm::notice::Notice>,
     /// What was taken off a list last, for `Undo last removal`.

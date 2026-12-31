@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use super::check::{Problem, check};
-use super::edit::{Edit, EditError, Key, change};
+use super::edit::{Edit, EditError, Key, change, change_many};
 use super::keys;
 use super::servers::{self, Listed, Step};
 use super::{Config, ConfigDiff, FILE_NAME, TEMPLATE};
@@ -395,8 +395,10 @@ impl<F: ConfigFs> ConfigLoader<F> {
     pub fn change_keys(&self, keys: &[(Key<'_>, Option<toml::Value>)]) -> Result<bool, ChangeError> {
         self.rewrite(|text, _| {
             let mut made = text.to_owned();
-            for (key, value) in keys {
-                made = change(&made, *key, value.as_ref()).map_err(not_edited)?;
+            for keys in keys.chunk_by(|a, b| a.0.table == b.0.table) {
+                let named = keys.iter().map(|(key, value)| (key.name, value.as_ref()));
+                let named: Vec<_> = named.collect();
+                made = change_many(&made, keys[0].0.table, &named).map_err(not_edited)?;
             }
             Ok(Some(made))
         })

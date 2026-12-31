@@ -84,7 +84,7 @@ NVDA), AT-SPI on Linux (Orca). zookeepr gives its controls roles and names:
 | Tree rows | TreeItem (level, expanded, selected) | project, group or worktree name |
 | Attention and Agents rows | Button / ListItem | `Open <worktree> · <harness>`; the agent message as description |
 | Palette rows | ListBoxOption (selected) | row title; detail as description; chord as shortcut |
-| Filter, palette query, settings search, `Name`, `Hex colour`, `Glyph name or codepoint` | TextInput | its label or placeholder; the text as value |
+| Filter, palette query, settings search, `Find a variable`, `Name`, `Value`, `Hex colour`, `Glyph name or codepoint` | TextInput | its label or placeholder; the text as value, `hidden` for a secret variable without the focus |
 | Settings page | Switch, RadioButton (toggled = chosen), Button, Heading | the setting and its whole value; `Reset <setting>` |
 | Settings categories | ListBox, ListBoxOption (selected) | `Categories`; the category |
 | Icon and colour cells, rows of the custom icons | Button (selected = current) | icon or colour name |

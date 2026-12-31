@@ -479,21 +479,6 @@ impl Render for PaletteView {
             )
         });
 
-        // Wrapped, not cut: it is to be read.
-        let note = self.palette.note().map(|note| {
-            ui_id(
-                div()
-                    .flex_none()
-                    .px(px(ROW_PADDING_X))
-                    .pt(px(ROW_GAP))
-                    .text_size(px(SMALL_SIZE))
-                    .line_height(px(LINE))
-                    .text_color(theme::MUTED)
-                    .child(note),
-                "palette.note",
-            )
-        });
-
         let results = self.palette.results();
         let text_step = self.palette.mode().path().is_some();
         let mut list = div().flex().flex_col();
@@ -570,7 +555,6 @@ impl Render for PaletteView {
             .occlude()
             .child(ui_id(query, "palette.query"))
             .children(error)
-            .children(note)
             .children(list)
             .child(scrollbar("palette.scrollbar", &self.scroll))
             .hairline_frame(theme::LINE_STRONG, window);

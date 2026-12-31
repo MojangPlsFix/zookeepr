@@ -3,7 +3,7 @@
 
 use gpui::{
     AnyElement, ClickEvent, Context, Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, point, prelude::FluentBuilder as _, px,
 };
 
 use super::{BODY_SIZE, CELL_HEIGHT, COLUMN_GAP, CONTENT_WIDTH, FILL_INSET, PADDING, SIDE_WIDTH, SettingsView};
@@ -27,7 +27,6 @@ pub(super) const SEARCH_HEIGHT: f32 = 28.0;
 const SEARCH_MARGIN: f32 = 8.0;
 /// The column's parts: the search field, the categories and the version.
 pub(super) const SEARCH: usize = 0;
-pub(super) const LIST: usize = 1;
 pub(super) const FOOT: usize = 2;
 
 impl SettingsView {
@@ -66,6 +65,18 @@ impl SettingsView {
             .child(column)
             .child(scrollbar("settings.side.scrollbar", &self.side_scroll))
             .into_any_element()
+    }
+
+    /// The category with the focus comes into view: a low window does not have room for all of them.
+    pub(super) fn show_category(&self) {
+        let titles = self.page().sections.iter().map(|section| section.title);
+        let at = titles.take_while(|title| *title != self.shown().category()).count();
+        let top = SEARCH_HEIGHT + SEARCH_MARGIN + at as f32 * CELL_HEIGHT;
+        let scroll = &self.side_scroll;
+        let height = f32::from(scroll.bounds().size.height);
+        let offset = -f32::from(scroll.offset().y);
+        let to = offset.min(top).max(top + CELL_HEIGHT - height).max(0.0);
+        scroll.set_offset(point(px(0.0), px(-to)));
     }
 
     fn search_field(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {

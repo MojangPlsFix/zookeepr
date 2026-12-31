@@ -137,7 +137,7 @@ mod itself {
                     titles(&mut d),
                     [
                         "Edit…",
-                        "Variables…",
+                        "Environment variables…",
                         "Move to group…",
                         if cfg!(windows) {
                             "Show in Explorer"
