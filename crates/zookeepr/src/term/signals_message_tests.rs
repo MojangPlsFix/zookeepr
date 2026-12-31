@@ -184,3 +184,22 @@ fn what_stands_is_told_by_its_beginning() {
     assert!(told(&"ab".repeat(40)).ends_with(&format!(": \"{}…\"", "ab".repeat(30))));
     assert!(told("").ends_with("as one"));
 }
+
+/// The turn of the message before is reported behind the one that got no Enter: its text is still a command's, and Enter sends
+/// it off.
+#[test]
+fn a_late_turn_is_not_that_of_a_message_without_enter() {
+    let (signals, mut vt) = (Signals::default(), screen("> "));
+    signals.lock().reads(AGENT);
+    signals.lock().works();
+    signals.lock().enters(&vt, "second", T0);
+    signals.lock().stopped(true);
+    signals.turn_began(T0);
+    draws(&signals, &mut vt, "second", T0);
+    let refused = |signals: &Signals, sender| signals.lock().refuses(&vt, T0, true, Some(sender));
+    assert_eq!(
+        refused(&signals, Sender::Message),
+        Some(control::standing_refusal("second"))
+    );
+    assert_eq!(refused(&signals, Sender::Keys), None);
+}
