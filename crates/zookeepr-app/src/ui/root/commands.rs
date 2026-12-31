@@ -130,6 +130,8 @@ impl RootView {
                 if AppConfig::reload(cx, Trigger::Action) {
                     self.push_settings(cx);
                 }
+                // He asked for it: at once, also under a held press.
+                self.take_config(cx);
             }
             SIDEBAR_TOGGLE => self.toggle_panel(cx),
             SIDEBAR_FOCUS => self.focus_tree(window, cx),

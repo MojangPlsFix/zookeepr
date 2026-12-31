@@ -521,7 +521,7 @@ fn servers_follow_a_file_edited_by_hand() {
             app.run("config.reload");
             assert_eq!(app.rail(), [starting("native"), starting("ssh:new")]);
             assert_eq!(app.selected(), "native");
-            let problem = app.read(|root, cx| root.config_problem(cx)).expect("a banner");
+            let problem = app.read(|root, _| root.config_problem()).expect("a banner");
             assert!(
                 problem.starts_with("config.toml, line 1: [servers.b] has a wrong destination"),
                 "{problem}"

@@ -3835,6 +3835,7 @@ top???"). Amends "Files and changes in a sidebar", "Pinned tabs" and "Tabs out o
 - **Every press on the cross of a tab closes one**, as in every browser. Only the cross that takes the place of a pin does nothing at the second press.
 - **The repeats of a held key do nothing in a field or a terminal into which its own press moved the keyboard**, until the next press (`RootView::strays`). Keys that go from one thing to the next (`Tab`, arrows, `Home`, `End`, pages) repeat as before,
   and so does a key whose press an input method took.
+- **No row of the settings moves while the button is down on one** (review round 11): the reason under a field and under a shortcut, and what others change in `config.toml`, wait for the release (`press::postponed`). A click on a control ends the typing first, then does what it does.
 - **The keyboard is never on a part that is not drawn.** The page draws and focuses by the same question (`SheetView::draws`).
 
 ## A thing has a window, a setting applies at once (user, 2026-12-31)

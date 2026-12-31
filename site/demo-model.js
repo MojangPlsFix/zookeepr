@@ -445,6 +445,6 @@ Demo.model = () => {
 
   const M = { S, A, W, NAMES, did, look, close, addWorktree, put, pump, terminals, title, folder, here, agents, shown, attention, label, count, drafts, text, paths, go, reveal, page, askNext, tests, spawn, life, small, narrow, fresh: () => ++serial };
   Demo.menus(M);
-  M.page = Demo.variables(M);
+  M.variablesPage = Demo.variables(M);
   return M;
 };

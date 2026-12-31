@@ -20,7 +20,7 @@ use super::tray_life;
 use super::{DEFAULT_GRID, RootView, Session, TabUpdates, UiZoom, bind_text_keys, discovered};
 use crate::conn::Inbox;
 use crate::conn::env::{EnvConn, EnvSpec, TAB_UPDATE_IDS};
-use crate::ui::press::released;
+use crate::ui::press::{self, released};
 use crate::ui::projects::ProjectsView;
 use crate::ui::rail::Rail;
 use crate::ui::tabs::Tabs;
@@ -117,6 +117,7 @@ impl RootView {
             invoker: None,
             config_generation,
             config_notice: Default::default(),
+            config_told: super::config::told(cx),
             _config: observer,
             _key_layout: key_layout,
             font,
@@ -349,11 +350,20 @@ impl RootView {
     /// A reload put new settings in force: the keymap follows `[keys]` (AC-PAL-07, AC-STATE-26) and the rail
     /// `[environments] hidden`. Reload checks that changed nothing leave both alone.
     fn config_changed(&mut self, cx: &mut Context<Self>) {
+        // Its banner moves all below it.
+        if !press::postponed(cx, Self::take_config) {
+            self.take_config(cx);
+        }
+    }
+
+    /// The window follows the file as it was read last.
+    pub(super) fn take_config(&mut self, cx: &mut Context<Self>) {
         let Some(config) = cx.try_global::<AppConfig>() else {
             return;
         };
         let generation = config.generation();
         self.config_notice.read_again(config.problems());
+        self.config_told = super::config::told(cx);
         if self.config_generation == Some(generation) {
             // The file may have gone wrong, or right again without a new setting.
             self.sync_settings(cx);

@@ -523,6 +523,7 @@ pub struct RootView {
     config_generation: Option<u64>,
     /// The banner about problems in `config.toml`.
     config_notice: crate::vm::config::Notice,
+    config_told: config::Told,
     _config: Option<Subscription>,
     /// Follows the keyboard layout (PLAN §Keybindings, layout rule).
     _key_layout: Subscription,

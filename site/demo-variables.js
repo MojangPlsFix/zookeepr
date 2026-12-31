@@ -69,13 +69,14 @@ Demo.variables = (M) => {
     uncover: did(() => Object.assign(S.edit, { covered: false, opened: S.edit.value })),
     saveVariable: did(() => {
       const e = S.edit;
-      if (e.far) return void Object.assign(e, { id: null, far: null, opened: e.covered ? undefined : e.value });
-      if (!/^[A-Za-z_]\w*$/.test(e.name)) return void (e.wrong = "Type a name.");
-      if (e.name !== e.id && e.name in own()) return void (e.wrong = `${e.name} is here already.`);
+      if (e.far) return void Object.assign(e, { id: null, far: null, covered: false, opened: e.value });
+      const name = e.name.trim();
+      if (!/^[A-Za-z_]\w*$/.test(name)) return void (e.wrong = "Type a name.");
+      if (name !== e.id && name in own()) return void (e.wrong = `${name} is here already.`);
       if (e.id) delete own()[e.id];
-      own()[e.name] = e.value;
+      own()[name] = e.value;
       S.vars.text = "";
-      choose(e.name);
+      choose(name);
       S.edit = null;
     }),
   });

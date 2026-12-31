@@ -24,7 +24,7 @@ pub(crate) fn edit(d: &mut Driver, text: &str) {
 
 fn banner(d: &mut Driver) -> Option<String> {
     let root = crate::tree::root_of(d);
-    let text = d.cx.update(|cx| root.read(cx).config_problem(cx));
+    let text = d.cx.update(|cx| root.read(cx).config_problem());
     assert_eq!(d.capture().has_id(BANNER), text.is_some());
     text
 }

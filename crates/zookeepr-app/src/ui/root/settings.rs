@@ -12,7 +12,7 @@ use super::servers::SERVER_ADD;
 use crate::conn::env::EnvConn;
 use crate::ui::settings::{SettingsEvent, SettingsView};
 use crate::ui::window::{AppConfig, dev_mark};
-use crate::ui::{about, actions, notices};
+use crate::ui::{about, actions, notices, press};
 use crate::vm::about::{About, Core, Place};
 use crate::vm::config::{ChangeError, Config, Edit, keys_path};
 use crate::vm::keymap::{Chord, Key};
@@ -277,6 +277,10 @@ impl RootView {
     /// The file was read again, or the environments changed: the open page shows them.
     pub(super) fn sync_settings(&mut self, cx: &mut Context<Self>) {
         let Some(view) = self.settings().cloned() else { return };
+        // Rows come and go with what others change.
+        if press::postponed(cx, Self::sync_settings) {
+            return;
+        }
         self.settle_variables(cx);
         if let Some(page) = self.build_settings(cx) {
             view.update(cx, |view, cx| view.set_page(page, cx));
