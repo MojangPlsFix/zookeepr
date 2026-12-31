@@ -7,6 +7,96 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.1.0-alpha.8] - 2026-12-31
+
+### In short
+
+- Click Update now, then Restart core. Your terminals and agents keep running.
+- zookeepr no longer starts when you log in, unless you turn on "Start at login" in the settings.
+- zookeepr now shows its own notifications, with sounds. In Settings, choose which come, or leave them to the system.
+- Markdown, PDFs, pictures and diagrams open in the app, and Ctrl+click on a file name in a terminal opens it.
+- Right-click a tab or project for its menu. Pin the tabs you want to keep in front.
+
+### New
+
+- zookeepr shows notifications itself, where you work, with its own look and sounds. In Settings leave them to the system or turn them off.
+- Choose which notifications come: an agent waits for you, is done or failed, or a long command you started ended in a tab you are not looking at.
+- Sixteen sounds for them, or a WAV file of your own. Settings can also leave you the sound alone.
+- A notification goes away once you looked at the agent or it goes on, and the taskbar button shows how many agents wait for you.
+- The file viewer opens Markdown and SVG rendered (`v` switches to the code), PDFs page by page, CSV as a table, GIFs that move, and Mermaid diagrams.
+- Changed pictures show old beside new, and logs keep their colours.
+- Ctrl+click on a file name in a terminal opens the file at its line; a right click on a link opens or copies it.
+- Ctrl+F finds text in a file, a rendered text and the changes. Find a file lists the last ones first, and `main.rs:42` opens at that line.
+- Changed files stand as a tree under their folders, or as a list: the `⋯` over them switches. A folder is staged with all below it.
+- Changes fold, each worktree shows how many lines changed in it, and you are told when the branch you compare with is old.
+- GitHub Copilot CLI is an agent like the others, with its status, updates, and its session after a restart.
+- `Restart agent` in an agent's tab menu starts it again in the same conversation.
+- Where the panel has room, Agents shows the last words of an agent under its name; a folded project shows when one inside is done, and Ctrl+Shift+J goes to the next that needs you.
+- Pin a tab: it stays first and under Pinned at the top of the panel.
+- Right-click a tab to close the others, copy its path or move it to another worktree. Its program goes on.
+- A tab shows whether its command runs, worked or failed, and when something was written there since you looked.
+- Rest the mouse on a tab to see its last lines. When not all tabs fit, a number at the edge says how many are out of sight.
+- Arrows before the tabs, and the mouse's side buttons, go back and forward through what you were at.
+- In a terminal: bold text is bold, scrolling is smooth, a button brings you back to the newest line, and the scrollbar can be dragged.
+- A double click selects a whole path or address, three clicks a command's whole output. Ctrl+Shift+L clears the terminal and its history.
+- "Copied" tells you a copy arrived; "Copy when selecting" in the settings copies what you select at once.
+- Add project… takes a Git address too and clones it. Undo brings back a project, worktree or group you removed from the list, or that an agent took off it.
+- Drag projects and worktrees into your order, give worktrees and tabs their own icon and colour, and drag a file into a terminal to type its path.
+- Your own environment variables, for all or per project or worktree; "Paste .env" takes a whole file.
+- Your own programs for the + menu have a page in the settings, with an icon and a colour for each. An agent can add one too (`zookeepr program`), and you are shown what it runs.
+- The `zookeepr` command works in every terminal, not only inside zookeepr. In zookeepr's own terminals Tab completes it in bash, zsh, fish and PowerShell.
+- A worktree's menu copies its path or branch, a project's name stays on top while you scroll, and branch counts are green and red.
+- F11 fills the screen, and the palette starts with what you used last. A button marks everything as read.
+
+### Changed
+
+- zookeepr no longer starts when you log in, unless you turn on "Start at login" in the settings.
+- A right click, `⋯` and `+` open a small menu at the pointer instead of the command palette.
+- New tabs open beside the one in front. The projects and files panels open and close smoothly.
+- One word and one look for one thing: an agent "waits for you", only that is yellow, and disabled buttons are clearly darker.
+- zookeepr asks once before it sets itself up on a server, and goes into a WSL distro only when you add it with +.
+- The setup that makes a Windows PC reachable from another is in Settings, under Environments.
+- On Windows a tab is named after its program, pwsh and not C:\Program Files\PowerShell\7\pwsh.exe, also after a command ran in it.
+- Closing the tab of your own program, such as btop or a dev server, asks first, as for any running program.
+- A wrong value in the settings stays in its field with the reason, instead of going away without a word.
+- The projects list scrolls to what comes to the front.
+- Agents comment on your changes with `zookeepr changes comment` (`changes note` still works).
+- A tab of an agent this version does not support says so instead of offering a resume that fails.
+
+### Fixed
+
+- An agent comes back with the options and limits it was started with, without what you allowed for one session, or its tab says what it cannot keep. Pi typed by hand too.
+- A message from another agent no longer answers a starting agent's question, such as whether to trust a folder.
+- What you do while something loads stays: a new tab no longer takes the front, menus and names you type stay open, and words go into the tab you see.
+- Nothing that finishes by itself closes the settings or takes the keyboard from a field you are writing in.
+- The shortcuts for agents work right after a start too, and what you type then goes to that agent.
+- An agent that writes to another one which waits for your answer is no longer told how to answer it for you.
+- After the core crashed, an agent no longer draws over itself.
+- Choosing a tab of a server that is not connected connects it and then opens that tab.
+- Actions in menus and the palette act on what you see, and closing, staging or saving a comment finishes, or says why not, wherever you are by then.
+- Your unsaved comments and what you type in the Edit window are no longer lost. No comment is saved twice.
+- Staging works again after a lost connection, and `+` puts a line in the right place when the file's last newline changed too.
+- A project you add comes to the front, and a dragged tab drops where the pointer is. A tab keeps its name under the pointer.
+- The tab of a file or of the changes is a tab like the others, and the front tab keeps its close button in a narrow window.
+- Without a connection only old content is dim. A stopped WSL starts with one button and is connected again when you return.
+- The mouse works in btop and similar programs, also when added as a program. After a restart or a lost connection a terminal keeps the shape of its cursor.
+- A key that is held down does one thing, and a double click no longer presses what comes up under the pointer.
+- After a very fast flood of output you can scroll back again, and selecting while a command prints no longer jumps.
+- Very long commands in fish count as running.
+- On Windows, the clipboard history, emoji panel and voice typing open at the text cursor, and a copy that failed is tried again or reported.
+- On Windows, opening a project no longer asks another computer because of a link in it or a folder a printed file names.
+- Copilot's usage shows for each account wherever its CLI is signed in, without gh.
+- Icons given by name, and your own pictures on WSL and servers, show.
+- A tab that came back as a shell no longer counts as a command you would lose by quitting.
+- The usage window no longer reopens after the tray, no false crash is listed after a new build, and unchanged lines open without touching other files.
+- With the files sidebar open, the terminal's scrollbar can be dragged where it is drawn.
+- With many environments in a low window the settings button stays in reach, and a screen reader reads more names.
+- A shortcut of yours that takes a default one's keys is no longer reported as a problem.
+- Cancel on a server's sign-in no longer reads as if the server had refused it.
+- On Linux Ctrl+C works in bash when zookeepr was started from a script, and programs in the background end with their tab.
+- On Linux the tray icon also appears when the panel starts after zookeepr.
+- On Linux, one huge message from another program can no longer fill the memory through the tray or notifications.
+
 ## [0.1.0-alpha.7] - 2026-12-28
 
 ### In short

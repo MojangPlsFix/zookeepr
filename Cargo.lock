@@ -2030,7 +2030,7 @@ dependencies = [
 
 [[package]]
 name = "ghostty-vt-sys"
-version = "0.1.0-alpha.7"
+version = "0.1.0-alpha.8"
 
 [[package]]
 name = "gif"
@@ -5820,9 +5820,9 @@ dependencies = [
 
 [[package]]
 name = "siphasher"
-version = "1.0.5"
+version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "54b968a05db2b6e4775083dace666558c5ebb5fce602385006c48dfe8d68454e"
+checksum = "cec46f711611ccc34f2e73b2c8a1ae785dc993c84467a374c7f9f70cc30acfb5"
 
 [[package]]
 name = "skrifa"
@@ -8101,7 +8101,7 @@ dependencies = [
 
 [[package]]
 name = "zookeepr"
-version = "0.1.0-alpha.7"
+version = "0.1.0-alpha.8"
 dependencies = [
  "clap",
  "getrandom 0.4.4",
@@ -8129,7 +8129,7 @@ dependencies = [
 
 [[package]]
 name = "zookeepr-app"
-version = "0.1.0-alpha.7"
+version = "0.1.0-alpha.8"
 dependencies = [
  "accesskit",
  "embed-resource",
@@ -8176,7 +8176,7 @@ dependencies = [
 
 [[package]]
 name = "zookeepr-proto"
-version = "0.1.0-alpha.7"
+version = "0.1.0-alpha.8"
 dependencies = [
  "proptest",
  "serde",
@@ -8187,7 +8187,7 @@ dependencies = [
 
 [[package]]
 name = "zookeepr-testkit"
-version = "0.1.0-alpha.7"
+version = "0.1.0-alpha.8"
 dependencies = [
  "rustix",
  "serde",
@@ -8204,7 +8204,7 @@ dependencies = [
 
 [[package]]
 name = "zookeepr-vt"
-version = "0.1.0-alpha.7"
+version = "0.1.0-alpha.8"
 dependencies = [
  "ghostty-vt-sys",
  "zookeepr-proto",

@@ -364,7 +364,7 @@ Used by:
 - multiversion_no_op 1.0.0 <https://github.com/hsivonen/multiversion_no_op>
 - polycool 0.4.0 <https://github.com/linebender/kurbo>
 - raw-window-metal 1.1.0 <https://github.com/rust-windowing/raw-window-metal>
-- siphasher 1.0.5 <https://github.com/jedisct1/rust-siphash>
+- siphasher 1.0.6 <https://github.com/jedisct1/rust-siphash>
 - static_assertions 1.1.0 <https://github.com/nvzqz/static-assertions-rs>
 - target-features 0.1.6 <https://github.com/calebzulawski/target-features>
 - tinyvec 1.13.3 <https://github.com/Lokathor/tinyvec>

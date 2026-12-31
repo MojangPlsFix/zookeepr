@@ -164,7 +164,7 @@ that folder to your user's `PATH`, so `zookeepr` is a command in every new termi
 For a specific version, or to leave your `PATH` as it is (`-NoPath`):
 
 ```powershell
-& ([scriptblock]::Create((irm https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.ps1))) -Version 0.1.0-alpha.7 -NoPath
+& ([scriptblock]::Create((irm https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.ps1))) -Version 0.1.0-alpha.8 -NoPath
 ```
 
 Going back to an earlier version keeps your projects, tabs and settings. Alpha 7, run after alpha 8, lists a few errors that a file is from a newer version, and does not save how its window looked until you update again; it leaves those files alone. It also shows a notice about settings it does not know, such as `[worktree_variables]`: it ignores them, and they count again after the update.
