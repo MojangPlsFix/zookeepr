@@ -6,7 +6,8 @@ use clap::builder::RangedU64ValueParser;
 use clap::{ArgGroup, Args, Subcommand};
 use zookeepr_proto::app_ask::{APP_ASK, ASK_TIMEOUT_MAX_S, AppAsk, AppOp};
 
-use super::args::{Call, Plan, Style, WAIT_TIMEOUT_S, icon_path, to_value};
+use super::args::{Call, Plan, WAIT_TIMEOUT_S, icon_path, to_value};
+use super::terminal::Style;
 
 /// `--timeout`, for what waits for a server.
 #[derive(Debug, Args)]

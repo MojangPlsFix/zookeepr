@@ -269,6 +269,8 @@ fn terminal_methods_decode_their_params_for_the_registry() {
                     title: Some("t".to_owned()),
                     argv: vec!["sh".to_owned(), "-c".to_owned(), "exit 3".to_owned()],
                     focus: false,
+                    icon: None,
+                    color: None,
                     cols: None,
                     rows: None,
                 },
