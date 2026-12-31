@@ -211,7 +211,6 @@ fn kept_tabs(tabs: &[TerminalInfo]) -> Vec<TerminalInfo> {
     tabs.iter()
         .map(|t| TerminalInfo {
             foreground: None,
-            program: None,
             jobs: Vec::new(),
             resumable: false,
             held: Vec::new(),

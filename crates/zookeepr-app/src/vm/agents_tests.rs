@@ -553,8 +553,16 @@ fn next_waiting_goes_round_while_results_are_seen() {
         (current, last) = (Some(to), Some(jumped));
     }
     assert_eq!(went, ["t_waits", "t_1", "t_2", "t_3", "t_waits"]);
+    // One that finished in the same moment is not passed over.
+    ub.terminals.push(at("t_both", 5, "done"));
+    ub.terminals.push(at("t_4", 5, "done"));
+    let all = sessions(&[ub.lists()]);
+    let (_, both) = next_waiting(&all, Some((UB, "t_waits")), last.as_ref()).expect("two are done");
+    ub.terminals.retain(|t| t.id.as_str() != "t_both");
+    let all = sessions(&[ub.lists()]);
+    let then = next_waiting(&all, Some((UB, "t_both")), Some(&both)).map(|(s, _)| s.tab.as_str());
+    assert_eq!(then, Some("t_4"));
     // From elsewhere it begins with who waits first again.
-    ub.terminals.push(at("t_4", 1, "done"));
     let all = sessions(&[ub.lists()]);
     let from = next_waiting(&all, Some((UB, "t_1")), last.as_ref()).map(|(s, _)| s.tab.as_str());
     assert_eq!(from, Some("t_waits"));

@@ -9,7 +9,7 @@ use std::{cell::Cell, cell::RefCell, rc::Rc};
 
 use gpui::{
     AppContext as _, Context, Entity, FocusHandle, Focusable as _, InteractiveElement as _, IntoElement,
-    ParentElement as _, PlatformInput, Render, Styled as _, Window, div,
+    ParentElement as _, Render, Styled as _, Window, div,
 };
 use zookeepr_app::{
     ui::{
@@ -407,16 +407,6 @@ impl Opened {
 
     fn dialog_open(&mut self) -> bool {
         self.read(|h, _| h.dialog.is_some())
-    }
-
-    fn dispatch(&mut self, event: PlatformInput) {
-        self.driver
-            .cx
-            .update_window(self.driver.window, |_, window, cx| {
-                window.dispatch_event(event, cx);
-            })
-            .unwrap_or_else(|e| panic!("dispatch: {e:#}"));
-        self.driver.cx.run_until_parked();
     }
 
     fn middle_click(&mut self, id: &str) {
