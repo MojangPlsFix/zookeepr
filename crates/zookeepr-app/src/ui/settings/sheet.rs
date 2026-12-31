@@ -182,13 +182,26 @@ impl SheetView {
         }
     }
 
-    /// The handle of the stop `id`, while there is one to go to.
+    /// Whether `part` is there, as a stop for the keyboard. The page draws it by this, and nothing goes to one that is not.
+    fn draws(&self, part: Part) -> bool {
+        let open = !self.sheet.data().locked;
+        let fields = self.sheet.fields();
+        match part {
+            Part::Find | Part::List => true,
+            Part::Paste => open && self.sheet.data().kind == Kind::Variables,
+            Part::Add => open,
+            Part::Undo => open && self.sheet.told().is_some_and(|told| told.undo.is_some()),
+            Part::Name => fields.is_some_and(|fields| fields.takes(Field::Name)),
+            Part::Value => fields.is_some_and(|fields| fields.takes(Field::Value)),
+            Part::Act => open && fields.is_some(),
+        }
+    }
+
+    /// The handle of the stop `id`, while it is there.
     fn handle_of(&self, id: &str, cx: &gpui::App) -> Option<FocusHandle> {
-        let part = Part::ALL
-            .into_iter()
-            .find(|part| part.id(self.sheet.data().kind) == id)?;
-        let takes = |field| self.sheet.fields().is_some_and(|fields| fields.takes(field));
-        part.field().is_none_or(takes).then(|| self.handle(part, cx))
+        let mut parts = Part::ALL.into_iter();
+        let part = parts.find(|part| part.id(self.sheet.data().kind) == id && self.draws(*part))?;
+        Some(self.handle(part, cx))
     }
 
     fn focused(&self, window: &Window, cx: &gpui::App) -> Option<Part> {
@@ -285,7 +298,13 @@ impl SettingsView {
         self.show_chosen_row(kind);
     }
 
+    /// The keyboard to `part`, or to the list while that is not there.
     pub(super) fn focus_part(&self, kind: Kind, part: Part, window: &mut Window, cx: &mut Context<Self>) {
+        let part = if self.sheets[kind].draws(part) {
+            part
+        } else {
+            Part::List
+        };
         window.focus(&self.sheets[kind].handle(part, cx), cx);
     }
 
@@ -381,13 +400,18 @@ impl SettingsView {
                     .sheet
                     .fields()
                     .is_some_and(|fields| fields.odd[1].is_some());
-                self.focus_part(kind, if own && !odd { Part::Value } else { Part::List }, window, cx);
+                if own && !odd {
+                    window.focus(&self.sheets[kind].handle(Part::Value, cx), cx);
+                } else {
+                    self.focus_part(kind, Part::List, window, cx);
+                }
             }
             Part::Find | Part::List | Part::Name | Part::Value => {}
         }
     }
 
-    /// The caret into the value, or into the name where the value is only read; without either the button has the focus.
+    /// The caret into the value, or into the name where the value is only read; without either the button has the focus, and
+    /// without that the list.
     pub(super) fn enter_fields(&self, kind: Kind, window: &mut Window, cx: &mut Context<Self>) {
         let Some(fields) = self.sheets[kind].sheet.fields() else {
             return;
@@ -542,13 +566,19 @@ impl SettingsView {
     ) -> Option<usize> {
         let now = self.sheets[kind].focused(window, cx);
         let field = now.and_then(Part::field);
-        if std::mem::take(&mut self.sheets[kind].leave) && field.is_some() {
-            // Not to the list, where a key that was meant for the field would do something.
+        let gone = now.is_some_and(|part| !self.sheets[kind].draws(part));
+        // Until it has left: more than one frame may come before that.
+        self.sheets[kind].leave &= field.is_some();
+        let leaves = self.sheets[kind].leave || gone;
+        if leaves {
+            // Not to the list, where a key that was meant for a field or a button would do something.
             cx.defer_in(window, move |this, window, cx| {
                 this.sheets[kind].load(Some(window), cx);
                 window.focus(&this.categories, cx);
             });
         }
+        // Of another one the value stays covered, also in the frames until the caret has gone.
+        let field = field.filter(|_| !leaves);
         let before = std::mem::replace(&mut self.sheets[kind].typing, field);
         let identity = self.sheets[kind].sheet.identity();
         let about = std::mem::replace(&mut self.sheets[kind].about, identity);

@@ -3809,9 +3809,20 @@ top???"). Amends "Files and changes in a sidebar", "Pinned tabs" and "Tabs out o
     What somebody else took out of the file meanwhile comes back only with Enter.
   - **`Undo` goes back step by step** and says what it takes back next. It leaves alone what somebody else has changed since. A paste is one step, so it does not ask before it replaces. A line that was not understood is told by its number only, as it may be a secret.
     `$NAME` in a pasted value stays as it is: what it stood for in the project's own tools is not ours to guess.
+    Nor is `PASS=#abc`: some readers take it as a comment, others as the value. It is left out and named as a line that needs quotes **[Main, after review round 8]**.
+  - **For all terminals `HTTP_PROXY` and `http_proxy` are two** **[Main, after review round 8]**, also when the page is seen from Windows, which knows only one: WSL and servers get both. The page says which one Windows uses.
   - **`Change it here` copies a wider one.** To type into a grey one could mean either place, so it says which.
   - **A secret opens by a click into its field**, not by a button: he who can click there can read `config.toml` too. The search does not look into it, or it would tell the value letter by letter.
 - **No command for agents:** they see their own variables, and the others are none of their business.
+
+## One press, one thing (Main, after review round 8, 2026-12-31)
+
+- **A held key goes on only where it was pressed.** Once its press has moved the keyboard, into a field, a step or a new terminal, the repeats do nothing until the next press (`RootView::strays`, one place for the whole
+  window). Keys that go from one thing to the next (`Tab`, arrows, `Home`, `End`, pages) repeat as before.
+- **The second press of a double click belongs to what the first one was on** (`ui/press.rs`). When the first one opened, closed or replaced something over the window, the second does nothing. Rows and buttons that can come under a pointer
+  that stands still ask it: the tree, Pinned, Attention, Agents, tabs and their crosses, the palette, found files, comments, notifications, the lists of the settings. A third press begins anew, so tabs are still closed one after another by clicking on, every other click.
+- **`Remove` on the settings page does nothing at the second press** of a double click, also for the same one.
+- **The keyboard is never on a part that is not drawn.** The page draws and focuses by the same question (`SheetView::draws`).
 
 ## `Tab` completes zookeepr's commands (user, 2026-12-29)
 

@@ -22,7 +22,6 @@ use crate::ui::button::MORE;
 use crate::ui::clock::WallClock;
 use crate::ui::fonts::{tabular_font, ui_font};
 use crate::ui::icons::icon;
-use crate::ui::menu;
 use crate::ui::root::{HEAD_HEIGHT, UiZoom};
 use crate::ui::scrollbar::scrollbar;
 use crate::ui::tabs::{keep_focus, note_tooltip, tooltip};
@@ -30,6 +29,7 @@ use crate::ui::test_ids::{ui_focus_id, ui_id};
 use crate::ui::text_input::{TextInput, TextInputEvent, TextInputStyle};
 use crate::ui::theme::{self, Hairlines as _, RowState};
 use crate::ui::titlebar::CaptionDrag;
+use crate::ui::{menu, press};
 use crate::vm::a11y::activates;
 use crate::vm::files::state::{Page, Side};
 use crate::vm::files::tree::{Kind, Outcome, Row, parent};
@@ -609,7 +609,7 @@ impl FilesList {
                 ..RowState::default()
             };
             let id = format!("files.found:{path}");
-            let (open, menu, owner) = (path.clone(), path.clone(), id.clone());
+            let (open, menu, owner, pressed) = (path.clone(), path.clone(), id.clone(), id.clone());
             // The line it opens at, else when it was opened last.
             let told = to.map(|line| format!("line {line}"));
             let told = told.or_else(|| at_ms.map(|at| recent::told(now, at)));
@@ -633,7 +633,11 @@ impl FilesList {
                     told.font(tabular_font(400))
                 }))
                 .children(cursor(state, window))
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                    // The one opened last comes to the top.
+                    if !press::means(&pressed, event.click_count(), cx) {
+                        return;
+                    }
                     this.hub
                         .update(cx, |_, cx| cx.emit(HubEvent::OpenFile(open.clone(), to)));
                 }))

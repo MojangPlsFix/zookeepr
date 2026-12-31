@@ -62,6 +62,16 @@ impl Spot {
         }
     }
 
+    /// Names are the same in capitals and small letters: those of a folder on Windows. Those of all terminals are for every
+    /// system.
+    fn folds(&self) -> bool {
+        self.windows && self.scope() != Scope::Everywhere
+    }
+
+    pub fn same_name(&self, a: &str, b: &str) -> bool {
+        a == b || self.folds() && a.eq_ignore_ascii_case(b)
+    }
+
     fn folder(&self) -> &str {
         let folder = match self.scope() {
             Scope::Everywhere => None,
@@ -99,7 +109,7 @@ impl Spot {
     /// What is in force there, by name.
     pub fn data(&self, variables: &Variables, locked: bool) -> Data {
         let own = self.scope();
-        let set = variables.at(&self.place, self.windows).into_iter();
+        let set = variables.at(&self.place, self.folds()).into_iter();
         let mut lines: Vec<Line> = set
             .filter(|entry| !entry.covered)
             .map(|entry| Line {

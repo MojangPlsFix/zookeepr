@@ -2,16 +2,20 @@
 //! so a row that appears by itself between the two (a distro connects, an agent asks) would lose it. While the left
 //! button is down on the chrome, what changes the window on its own waits in [`released`]; it shows at the release, once
 //! the click is handled. A drag, a long press and a press in a terminal hold nothing back.
+//!
+//! Likewise the second press of a double click belongs to what the first one was on: another row that has come under the
+//! pointer by then does not get it ([`means`]).
 
 use std::future::poll_fn;
 use std::task::{Poll, Waker};
 use std::time::Duration;
 
 use gpui::{
-    App, AsyncApp, DispatchPhase, Global, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, Point, Styled as _, Task, canvas,
+    App, AsyncApp, DispatchPhase, FocusHandle, Global, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, Point, SharedString, Styled as _, Task, canvas,
 };
 
+use crate::vm::palette::Mode;
 use crate::vm::press::{LIMIT_MS, may_click};
 
 struct Press {
@@ -20,10 +24,17 @@ struct Press {
     _limit: Task<()>,
 }
 
+/// What is open over the window: by its focus, with the step of the palette.
+pub type Over = Option<(FocusHandle, Option<Mode>)>;
+
 #[derive(Default)]
 struct Presses {
     held: Option<Press>,
     waiting: Vec<Waker>,
+    /// What the first press of a double click was on, as that says it: a button, and the row it is in.
+    first: Vec<SharedString>,
+    /// What was open over the window then.
+    over: Over,
 }
 
 impl Global for Presses {}
@@ -56,6 +67,34 @@ pub fn end(cx: &mut App) {
     presses.waiting.drain(..).for_each(Waker::wake);
 }
 
+/// Whether a press is the second one of a double click. The third begins anew.
+pub fn is_second(clicks: usize) -> bool {
+    clicks > 0 && clicks.is_multiple_of(2)
+}
+
+/// Whether the press number `clicks` at one place is for `id`, which is there now: a second one is only where the first one
+/// was. Asked by whatever can come under a pointer that stands still: the rows of a list, the crosses of the tabs.
+pub fn means(id: &str, clicks: usize, cx: &mut App) -> bool {
+    let first = &mut cx.default_global::<Presses>().first;
+    if is_second(clicks) {
+        return first.iter().any(|known| known == id);
+    }
+    first.push(SharedString::from(id.to_owned()));
+    true
+}
+
+/// The left button went down with `over` open over the window. False for the second press of a double click when the first one
+/// opened, closed or replaced that: what is there now was not there to be pressed.
+pub fn went_down(clicks: usize, over: Over, cx: &mut App) -> bool {
+    let presses = cx.default_global::<Presses>();
+    if is_second(clicks) {
+        return presses.over == over;
+    }
+    presses.first.clear();
+    presses.over = over;
+    true
+}
+
 /// The text of the field with the keyboard changes by him, and no key tells: an input method writes, or a chord of the field
 /// itself pastes, cuts or deletes.
 #[derive(Default)]
@@ -81,14 +120,19 @@ pub async fn released(cx: &AsyncApp) {
 }
 
 /// Follows the left button all over the window, under overlays too. The root's first child, so it hears every event
-/// before a control that stops it.
-pub fn watch() -> impl IntoElement {
+/// before a control that stops it. `over` tells what is open over the window.
+pub fn watch(over: impl Fn(&App) -> Over + 'static) -> impl IntoElement {
     canvas(
         |_, _, _| {},
         |_, (), window, _| {
-            window.on_mouse_event(|event: &MouseDownEvent, phase, _, cx| {
+            window.on_mouse_event(move |event: &MouseDownEvent, phase, _, cx| {
                 if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
-                    begin(event.position, cx);
+                    let over = over(cx);
+                    if went_down(event.click_count, over, cx) {
+                        begin(event.position, cx);
+                    } else {
+                        cx.stop_propagation();
+                    }
                 }
             });
             window.on_mouse_event(|event: &MouseMoveEvent, phase, _, cx| {

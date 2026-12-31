@@ -21,6 +21,9 @@ mod screen;
 mod screen;
 
 #[cfg(target_os = "linux")]
+#[path = "notify_window/held.rs"]
+mod held;
+#[cfg(target_os = "linux")]
 #[path = "notify_window/loss.rs"]
 mod loss;
 #[cfg(target_os = "linux")]

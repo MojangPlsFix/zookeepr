@@ -10,6 +10,8 @@ pub struct Read {
     pub set: Vec<(usize, String, String)>,
     /// The numbers of the lines that were left out, from 1.
     pub left: Vec<usize>,
+    /// Those of `NAME=#text`: some readers take it as the value, others as a comment behind none.
+    pub bare: Vec<usize>,
 }
 
 /// Whether `text` begins with a byte order mark is nobody's business: it is left away.
@@ -33,6 +35,10 @@ pub fn read(text: &str) -> Read {
                 line += rest[..rest.len() - after.len()].matches('\n').count();
                 rest = after;
             }
+            None if is_bare(first) => {
+                read.bare.push(line);
+                (rest, line) = (behind, line + 1);
+            }
             _ => {
                 read.left.push(line);
                 (rest, line) = (behind, line + 1);
@@ -42,9 +48,18 @@ pub fn read(text: &str) -> Read {
     read
 }
 
+/// Whether the value of `line` begins with a `#` and a text right behind it.
+fn is_bare(line: &str) -> bool {
+    let hash = line.split_once('=').and_then(|(_, value)| value.strip_prefix('#'));
+    hash.is_some_and(|text| text.starts_with(|c: char| !c.is_whitespace()))
+}
+
 /// The name and value `text` begins with, and what follows their line.
 fn entry(text: &str) -> Option<(&str, String, &str)> {
     let (first, behind) = text.split_once('\n').unwrap_or((text, ""));
+    if is_bare(first) {
+        return None;
+    }
     let (name, value) = first.split_once('=')?;
     let name = name.trim();
     let name = match name.strip_prefix("export") {
@@ -101,7 +116,7 @@ mod tests {
 
     fn set(text: &str) -> Vec<(String, String)> {
         let read = read(text);
-        assert_eq!(read.left, [] as [usize; 0], "{text}");
+        assert_eq!((&read.left[..], &read.bare[..]), (&[][..], &[][..]), "{text}");
         read.set.into_iter().map(|(_, name, value)| (name, value)).collect()
     }
 
@@ -152,5 +167,10 @@ mod tests {
         // `C` has the quote that opens `D`, and more behind it.
         assert_eq!(names, ["A", "E", "F"]);
         assert_eq!(read.left, [2, 4, 5, 6, 7, 8, 10, 13]);
+        // What a `#` right behind the `=` begins is not guessed.
+        let read = super::read("PASS=#abc\nA=1\nexport B=#1\nC=#\nD= #no\nE='#abc'");
+        let names: Vec<&str> = read.set.iter().map(|(_, name, _)| name.as_str()).collect();
+        assert_eq!((names, read.bare), (vec!["A", "C", "D", "E"], vec![1, 3]));
+        assert_eq!(read.left, [] as [usize; 0]);
     }
 }

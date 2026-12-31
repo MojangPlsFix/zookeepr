@@ -6,6 +6,7 @@ use zookeepr_proto::variables::{Named, Secret};
 
 use super::edit::{Key, ProgramEdit, change, change_many, change_program};
 use super::load::{ChangeError, not_edited};
+use super::programs::written;
 use super::{Config, FILE_NAME, Program};
 use crate::vm::programs;
 use crate::vm::settings::sheet::Kind;
@@ -46,11 +47,10 @@ fn variables(text: &str, now: &Config, write: &Write) -> Result<(String, Done), 
     let spot = &write.spot;
     let (table, empty) = (spot.table(now), Named::new());
     let own = spot.own(now).unwrap_or(&empty);
-    let same = |a: &str, b: &str| a == b || spot.windows && a.eq_ignore_ascii_case(b);
     // On Windows one variable can stand there in two spellings, of which one is in force.
     let spelled = |name: &str| {
         own.keys()
-            .filter(|known| same(known, name))
+            .filter(|known| spot.same_name(known, name))
             .cloned()
             .collect::<Vec<_>>()
     };
@@ -63,7 +63,7 @@ fn variables(text: &str, now: &Config, write: &Write) -> Result<(String, Done), 
             let was = was.transpose()?;
             if spelled(name)
                 .iter()
-                .any(|known| of.as_ref().is_none_or(|of| !same(known, of)))
+                .any(|known| of.as_ref().is_none_or(|of| !spot.same_name(known, of)))
             {
                 return refuse(there(name));
             }
@@ -112,8 +112,8 @@ fn variables(text: &str, now: &Config, write: &Write) -> Result<(String, Done), 
             .map(|(name, _)| (name.clone(), own.get(name).cloned()))
             .collect(),
         now: wanted,
-        shortcut: None,
         stay,
+        ..Done::default()
     };
     Ok((made, done))
 }
@@ -125,6 +125,13 @@ fn in_table(file: &toml::Table, path: &str, name: &str) -> bool {
         table = table.and_then(|table| table.get(part)?.as_table());
     }
     table.is_some_and(|table| table.contains_key(name))
+}
+
+/// `text` with `chord` as the shortcut of the program `name`.
+fn set_shortcut(text: &str, name: &str, chord: &str) -> Result<String, ChangeError> {
+    let (table, value) = ("keys", Value::String(chord.to_owned()));
+    let name = &programs::id(name);
+    change(text, Key { table, name }, Some(&value)).map_err(not_edited)
 }
 
 fn of_programs(text: &str, now: &Config, write: &Write) -> Result<(String, Done), ChangeError> {
@@ -160,12 +167,14 @@ fn of_programs(text: &str, now: &Config, write: &Write) -> Result<(String, Done)
                     to: typed(old, value)?,
                 }),
                 (Some((old, value)), None) => Some(match line(old) {
+                    Some(_) if step.done.second => ProgramEdit::Before(typed(old, value)?),
                     Some(_) => ProgramEdit::Change {
                         name: old.clone(),
                         to: typed(old, value)?,
                     },
                     None => ProgramEdit::Add(typed(old, value)?),
                 }),
+                (None, Some((name, _))) if step.done.kept => Some(ProgramEdit::TakeBack(name.clone())),
                 (None, Some((name, _))) => Some(ProgramEdit::Remove(name.clone())),
                 (None, None) => None,
             }
@@ -179,37 +188,72 @@ fn of_programs(text: &str, now: &Config, write: &Write) -> Result<(String, Done)
         };
         return Ok((text.to_owned(), done));
     };
-    if let Some(why) = edit.refusal(&now.programs) {
+    // One that came into force by the step gives way again.
+    let back = matches!(&write.of, For::Undo(step) if step.done.second);
+    if let Some(why) = edit.refusal(&now.programs).filter(|_| !back) {
         return refuse(why);
     }
-    let mut made = change_program(text, &edit).map_err(not_edited)?;
+    let place = |name: &str| now.programs.iter().position(|program| program.name == name);
+    let mut made = match &edit {
+        // Behind the other one of its old name it would not count: it goes in front of that.
+        ProgramEdit::Change { name, to } if back && place(name) > place(&to.name) => {
+            let moved = change_program(text, &ProgramEdit::Before(to.clone())).map_err(not_edited)?;
+            let moved = change_program(&moved, &ProgramEdit::Remove(name.clone())).map_err(not_edited)?;
+            match now.keys.get(&programs::id(name)) {
+                Some(chord) => set_shortcut(&moved, &to.name, chord)?,
+                None => moved,
+            }
+        }
+        _ => change_program(text, &edit).map_err(not_edited)?,
+    };
+    let then = written(&made).into_iter().flatten().collect::<Vec<_>>();
+    let lines = |name: &str| {
+        let program = then.iter().find(|program| program.name == name);
+        program.map(|program| Secret::new(program.line()))
+    };
     let names = match &edit {
-        ProgramEdit::Add(to) => vec![(to.name.clone(), Some(to))],
-        ProgramEdit::Change { name, to } if *name == to.name => vec![(name.clone(), Some(to))],
-        ProgramEdit::Change { name, to } => vec![(name.clone(), None), (to.name.clone(), Some(to))],
-        ProgramEdit::Remove(name) => vec![(name.clone(), None)],
+        ProgramEdit::Add(to) | ProgramEdit::Before(to) => vec![&to.name],
+        ProgramEdit::Change { name, to } if *name == to.name => vec![name],
+        ProgramEdit::Change { name, to } => vec![name, &to.name],
+        ProgramEdit::Remove(name) | ProgramEdit::TakeBack(name) => vec![name],
     };
     let after: Changes = names
         .into_iter()
-        .map(|(name, to)| (name, to.map(|to| Secret::new(to.line()))))
+        .map(|name| (name.clone(), lines(name)))
         .filter(|(name, to)| line(name) != *to)
         .collect();
-    if let (ProgramEdit::Add(to), Some(chord)) = (&edit, &shortcut) {
+    let left = match &edit {
+        ProgramEdit::Change { name, to } if *name != to.name => Some(name),
+        ProgramEdit::Remove(name) => Some(name),
+        _ => None,
+    };
+    let second = left.is_some_and(|name| lines(name).is_some());
+    // The one whose shortcut comes back: it is there again, or the other one has its old name.
+    let of = match &edit {
+        ProgramEdit::Add(to) | ProgramEdit::Before(to) => Some(&to.name),
+        ProgramEdit::Change { name, .. } => Some(name),
+        ProgramEdit::Remove(_) | ProgramEdit::TakeBack(_) => None,
+    };
+    if let (Some(name), Some(chord)) = (of, &shortcut) {
         // Its shortcut may have found another use.
-        let id = programs::id(&to.name);
-        if !now.keys.contains_key(&id) && !now.keys.values().any(|used| used == chord) {
-            let (table, value) = ("keys", Value::String(chord.clone()));
-            made = change(&made, Key { table, name: &id }, Some(&value)).map_err(not_edited)?;
+        let id = programs::id(name);
+        let free = matches!(edit, ProgramEdit::Change { .. }) || !now.keys.contains_key(&id);
+        if free && !now.keys.values().any(|used| used == chord) {
+            made = set_shortcut(&made, name, chord)?;
         }
     }
+    let chord = |name: &str| now.keys.get(&programs::id(name)).cloned();
     let lost = match &edit {
-        ProgramEdit::Remove(name) => now.keys.get(&programs::id(name)).cloned(),
+        ProgramEdit::Remove(name) => chord(name),
+        ProgramEdit::Change { name, to } if *name != to.name => chord(&to.name),
         _ => None,
     };
     let done = Done {
         before: after.iter().map(|(name, _)| (name.clone(), line(name))).collect(),
         now: after,
         shortcut: lost,
+        kept: matches!(&edit, ProgramEdit::Add(to) if chord(&to.name).is_some()),
+        second,
         stay,
     };
     Ok((made, done))

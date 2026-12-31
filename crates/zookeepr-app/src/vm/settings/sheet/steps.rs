@@ -29,8 +29,9 @@ pub enum For {
     Remove(String),
     Paste {
         set: Vec<(String, Secret)>,
-        /// The lines that were not understood.
+        /// The lines that were not understood, and those whose value needs quotes.
         left: Vec<usize>,
+        bare: Vec<usize>,
     },
     /// The step `serial` is taken back.
     Undo(Step),
@@ -51,8 +52,12 @@ pub struct Done {
     /// What it changed: as it is now, and as it was.
     pub now: Changes,
     pub before: Changes,
-    /// The shortcut that went with a program.
+    /// The shortcut that went with a program, or that stood there for its new name.
     pub shortcut: Option<String>,
+    /// A shortcut stood there already for one that was added, and stays when that goes again.
+    pub kept: bool,
+    /// Another program of the same name came into force by it.
+    pub second: bool,
     /// Those an [`For::Undo`] left alone, as somebody else has changed them since.
     pub stay: Vec<String>,
 }
@@ -92,9 +97,9 @@ impl Write {
             For::Fields { of: Some(_), name, .. } => changed.replace("{name}", name),
             For::Fields { name, .. } | For::Own(name, _) => added.replace("{name}", name),
             For::Remove(name) => removed.replace("{name}", name),
-            For::Paste { left, .. } => {
+            For::Paste { left, bare, .. } => {
                 let replaced = done.before.iter().filter(|(_, value)| value.is_some()).count();
-                pasted(done.now.len() - replaced, replaced, left)
+                pasted(done.now.len() - replaced, replaced, left, bare)
             }
             For::Undo(_) => BACK[0].to_owned(),
         }
@@ -113,8 +118,13 @@ impl Write {
     }
 }
 
+/// `line 3`, `lines 3 and 5`, `lines 1, 2, … and 4 more`: the first ones lead to the rest.
 fn numbers(lines: &[usize]) -> String {
-    let all: Vec<String> = lines.iter().map(ToString::to_string).collect();
+    let shown = &lines[..lines.len().min(8)];
+    let mut all: Vec<String> = shown.iter().map(ToString::to_string).collect();
+    if lines.len() > shown.len() {
+        all.push(format!("{} more", lines.len() - shown.len()));
+    }
     match &all[..] {
         [one] => format!("line {one}"),
         [first @ .., last] => format!("lines {} and {last}", first.join(", ")),
@@ -123,7 +133,7 @@ fn numbers(lines: &[usize]) -> String {
 }
 
 /// `copy.variables_pasted`: what a paste did.
-pub(super) fn pasted(added: usize, replaced: usize, left: &[usize]) -> String {
+pub(super) fn pasted(added: usize, replaced: usize, left: &[usize], bare: &[usize]) -> String {
     let mut said = Vec::new();
     match (added, replaced) {
         (0, 0) => said.push("Nothing new.".to_owned()),
@@ -132,16 +142,11 @@ pub(super) fn pasted(added: usize, replaced: usize, left: &[usize]) -> String {
         (added, replaced) => said.push(format!("{added} added, {replaced} replaced.")),
     }
     if !left.is_empty() {
-        // The first ones lead to the rest.
-        let shown = &left[..left.len().min(8)];
-        let list = match left.len() - shown.len() {
-            0 => numbers(shown),
-            more => {
-                let all: Vec<String> = shown.iter().map(ToString::to_string).collect();
-                format!("lines {} and {more} more", all.join(", "))
-            }
-        };
-        said.push(format!("Left out: {list}."));
+        said.push(format!("Left out: {}.", numbers(left)));
+    }
+    if !bare.is_empty() {
+        let quotes = if bare.len() == 1 { "needs quotes" } else { "need quotes" };
+        said.push(format!("Left out, {quotes}: {}.", numbers(bare)));
     }
     said.join(" ")
 }

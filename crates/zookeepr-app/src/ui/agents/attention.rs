@@ -112,7 +112,7 @@ impl AttentionView {
         });
         let model = self.model.clone();
         let keyed = self.model.clone();
-        let name = tip.title.clone();
+        let (name, pressed) = (tip.title.clone(), id.clone());
         let body = div()
             .id(SharedString::from(id.clone()))
             .role(Role::Button)
@@ -136,7 +136,12 @@ impl AttentionView {
             .child(more)
             .when(cursor, |d| d.child(outline(window)))
             .tooltip(move |_, cx| note_tooltip(tip.clone(), cx))
-            .on_click(move |_: &ClickEvent, _, cx| model.update(cx, |_, cx| cx.emit(click.clone())))
+            .on_click(move |event: &ClickEvent, _, cx| {
+                // It leaves the list once it is seen, and the next one takes its place.
+                if press::means(&pressed, event.click_count(), cx) {
+                    model.update(cx, |_, cx| cx.emit(click.clone()));
+                }
+            })
             .on_mouse_down(MouseButton::Right, move |_, _, cx| {
                 menu::from(&owner, cx);
                 menu_model.update(cx, |_, cx| cx.emit(press.clone()));
@@ -238,7 +243,7 @@ impl Render for AttentionView {
                     .when(ring, |d| d.child(outline(window)))
                     .on_click(move |event: &ClickEvent, _, cx| {
                         // Enter and Space act on key down; GPUI's key-up click for them is ignored.
-                        if !event.is_keyboard() {
+                        if !event.is_keyboard() && press::means("panel.attention.more", event.click_count(), cx) {
                             model.update(cx, |_, cx| cx.emit(PanelEvent::MoreAttention));
                         }
                     })
