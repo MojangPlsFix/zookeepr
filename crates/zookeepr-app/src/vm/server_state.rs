@@ -359,6 +359,16 @@ mod tests {
         ]
     }
 
+    /// AC-SSH-48: a question is no fault, and what the network did is not what this computer or the server lacks.
+    #[test]
+    fn a_reason_has_the_sign_of_its_kind() {
+        let server = server();
+        let sign = |end: End| banner(&link(&server, Some(&end), false)).expect("a banner").sign;
+        assert_eq!(sign(End::NotSetUp), None);
+        assert_eq!(sign(End::Lost), Some(Sign::Lost));
+        assert_eq!(sign(End::CannotAsk("gone".into())), Some(Sign::Failed));
+    }
+
     /// AC-SSH-48: each reason has its own words with the server's name, and at least one button.
     #[test]
     fn every_reason_has_its_text_and_one_next_step() {
