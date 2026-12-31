@@ -175,3 +175,12 @@ fn a_text_that_stands_blocks_nobody_for_long() {
     draws(&signals, &mut vt, "x", T0);
     assert!(!signals.lock().stands_alone(&vt));
 }
+
+/// The next sender hears how the text that stands begins; one that is told whole has no `…` behind it.
+#[test]
+fn what_stands_is_told_by_its_beginning() {
+    let told = |text: &str| control::standing_refusal(text).message;
+    assert!(told("read\n @it").ends_with(": \"read @it\""), "{}", told("read\n @it"));
+    assert!(told(&"ab".repeat(40)).ends_with(&format!(": \"{}…\"", "ab".repeat(30))));
+    assert!(told("").ends_with("as one"));
+}
