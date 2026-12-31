@@ -1,10 +1,15 @@
-//! The user's own programs (`[[programs]]` of `config.toml`): their rows in the new-tab menu and their tabs.
+//! The user's own programs (`[[programs]]` of `config.toml`): their rows in the new-tab menu, their tabs, and what an
+//! agent does with them (`zookeepr program …`).
 
 use gpui::{Context, Window};
+use zookeepr_proto::app_ask::{ProgramRemoved, ProgramRow};
+use zookeepr_proto::error::ErrorBody;
 
 use super::RootView;
+use super::app_asks::refused;
 use crate::ui::window::AppConfig;
-use crate::vm::config::Program;
+use crate::vm::app_asks;
+use crate::vm::config::{ChangeError, Program, ProgramEdit, Trigger};
 use crate::vm::palette::PaletteItem;
 use crate::vm::{jump, programs, tabs as tabs_vm};
 
@@ -12,6 +17,28 @@ use crate::vm::{jump, programs, tabs as tabs_vm};
 pub(super) fn own(cx: &gpui::App) -> &[Program] {
     cx.try_global::<AppConfig>()
         .map_or(&[], |config| &config.config().programs)
+}
+
+/// The programs for an agent.
+pub(super) fn rows(cx: &gpui::App) -> Vec<ProgramRow> {
+    let row = |program: &Program| ProgramRow {
+        name: program.name.clone(),
+    };
+    own(cx).iter().map(row).collect()
+}
+
+/// The program an agent calls `name`.
+pub(super) fn named(name: &str, cx: &gpui::App) -> Result<Program, ErrorBody> {
+    let own = own(cx);
+    let program = own.iter().find(|program| program.name == name);
+    program.cloned().ok_or_else(|| {
+        let names: Vec<&str> = own.iter().map(|program| program.name.as_str()).collect();
+        app_asks::no_program(name, &names)
+    })
+}
+
+fn typed(name: &str, command: Vec<String>) -> Result<Program, ErrorBody> {
+    Program::new(name, command).map_err(|why| refused(ChangeError::Refused(why)))
 }
 
 impl RootView {
@@ -41,5 +68,76 @@ impl RootView {
             self.open_tab(Some(&path), &command, window, cx);
         }
         true
+    }
+
+    fn change_program(&mut self, edit: &ProgramEdit, cx: &mut Context<Self>) -> Result<(), ErrorBody> {
+        let (applied, result) = AppConfig::change_program(cx, edit);
+        if applied {
+            self.push_settings(cx);
+        }
+        result.map_err(refused)
+    }
+
+    /// The program called `name` in the file as it is now: the user reads what an agent changed about it.
+    fn program_now(&mut self, name: &str, cx: &mut Context<Self>) -> Result<Program, ErrorBody> {
+        if AppConfig::reload(cx, Trigger::Focus) {
+            self.push_settings(cx);
+        }
+        named(name, cx)
+    }
+
+    /// Adds a program for `who`. It starts nothing.
+    pub(super) fn add_program_for_agent(
+        &mut self,
+        name: &str,
+        command: Vec<String>,
+        who: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<ProgramRow, ErrorBody> {
+        let program = typed(name, command)?;
+        self.change_program(&ProgramEdit::Add(program.clone()), cx)?;
+        self.tell_change(app_asks::program_added(who, &program.name, &program.line()));
+        Ok(ProgramRow { name: program.name })
+    }
+
+    /// Gives the program `name` the new name and command of `to`, as far as it has them.
+    pub(super) fn edit_program_for_agent(
+        &mut self,
+        name: &str,
+        to: (Option<String>, Option<Vec<String>>),
+        who: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<ProgramRow, ErrorBody> {
+        let old = self.program_now(name, cx)?;
+        let (name, command) = to;
+        let new = typed(
+            name.as_deref().unwrap_or(&old.name),
+            command.unwrap_or_else(|| old.command.clone()),
+        )?;
+        let edit = ProgramEdit::Change {
+            name: old.name.clone(),
+            to: new.clone(),
+        };
+        self.change_program(&edit, cx)?;
+        if new.name != old.name {
+            self.tell_change(app_asks::program_renamed(who, &old.name, &new.name));
+        }
+        if new.command != old.command {
+            let lines = (&*old.line(), &*new.line());
+            self.tell_change(app_asks::program_changed(who, &new.name, lines));
+        }
+        Ok(ProgramRow { name: new.name })
+    }
+
+    pub(super) fn remove_program_for_agent(
+        &mut self,
+        name: &str,
+        who: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<ProgramRemoved, ErrorBody> {
+        let old = self.program_now(name, cx)?;
+        self.change_program(&ProgramEdit::Remove(old.name.clone()), cx)?;
+        self.tell_change(app_asks::program_removed(who, &old.name, &old.line()));
+        Ok(ProgramRemoved { removed: old.name })
     }
 }

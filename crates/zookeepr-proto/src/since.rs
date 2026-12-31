@@ -6,6 +6,7 @@
 use serde_json::Value;
 
 use crate::agent::AGENT_RESTART;
+use crate::app_ask::{APP_ASK, APP_PROGRAMS};
 use crate::clone::{PROJECT_CLONE, PROJECT_CLONE_CANCEL, PROJECT_CLONE_PLAN};
 use crate::closed::{TERMINAL_CLOSED, TERMINAL_REOPEN};
 use crate::files::{
@@ -67,11 +68,25 @@ pub const PARAMS: &[(&str, &str, &str)] = &[
     (CHANGES_BASES, "against", CHANGES_COMPARED),
 ];
 
+/// The questions for the app (`do` of `app.ask`) that came later than `app.ask` itself, and the feature each needs: an older
+/// core does not know them and does not pass them on.
+pub const ASKS: &[(&str, &str)] = &[
+    ("program_list", APP_PROGRAMS),
+    ("program_add", APP_PROGRAMS),
+    ("program_edit", APP_PROGRAMS),
+    ("program_remove", APP_PROGRAMS),
+];
+
 /// The first feature a core with `features` lacks for `method` with `params`.
 pub fn lacks(features: &[String], method: &str, params: &Value) -> Option<&'static str> {
     let given = |name: &str| params.get(name).is_some_and(|value| !value.is_null());
     let later = PARAMS.iter().filter(|(of, name, _)| *of == method && given(name));
-    let mut needs = feature(method).into_iter().chain(later.map(|(_, _, feature)| *feature));
+    let asked = params["op"]["do"].as_str().filter(|_| method == APP_ASK);
+    let asked = ASKS.iter().filter(|(op, _)| asked == Some(*op));
+    let mut needs = feature(method)
+        .into_iter()
+        .chain(later.map(|(_, _, feature)| *feature))
+        .chain(asked.map(|(_, feature)| *feature));
     needs.find(|feature| !features.iter().any(|listed| listed == feature))
 }
 
@@ -100,6 +115,8 @@ mod tests {
         assert_eq!(lacks(&has(&[TERMINAL_PIN]), TERMINAL_UPDATE, &update), Some(OWN_STYLES));
         assert_eq!(lacks(&has(&[OWN_STYLES]), TERMINAL_UPDATE, &update), None);
         assert_eq!(lacks(&[], AGENT_RESTART, &json!({})), Some(AGENT_RESTART));
+        let asks = |op: &str| lacks(&[], APP_ASK, &json!({"op": {"do": op}}));
+        assert_eq!((asks("program_add"), asks("program")), (Some(APP_PROGRAMS), None));
         // One the method itself needs comes first.
         let bases = json!({"against": "main"});
         assert_eq!(lacks(&[], CHANGES_BASES, &bases), Some(FILES_LIST));

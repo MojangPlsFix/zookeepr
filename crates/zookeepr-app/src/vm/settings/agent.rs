@@ -136,7 +136,7 @@ fn named(path: &str, shortcuts: &Shortcuts<'_>) -> Result<Named, ErrorBody> {
             "zookeepr env list, add, edit, hide and remove are about environments and servers"
         }
         Some(first) if first == Section::Programs.name() => {
-            "the user's own programs are his to change, in config.toml; zookeepr terminal new --program NAME starts one"
+            "zookeepr program list, add, edit and remove are about the user's own programs"
         }
         _ => "zookeepr config list has them all",
     };

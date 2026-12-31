@@ -6,6 +6,7 @@
 mod harness;
 
 mod a11y;
+mod agent_programs;
 mod agents;
 mod answers;
 mod app_asks;

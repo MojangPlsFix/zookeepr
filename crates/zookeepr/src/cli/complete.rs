@@ -117,10 +117,13 @@ mod tests {
         assert!(words("").contains(&"terminal".to_owned()));
         assert_eq!(words("terminal re"), ["read", "rename", "reopen"]);
         assert_eq!(words("terminal move x --work"), ["--worktree"]);
+        assert_eq!(words("program "), ["list", "add", "edit", "remove"]);
+        assert_eq!(words("program edit x --n"), ["--name"]);
         // A name of the user's, a program: the shell offers what it knows.
         for line in [
             "terminal move x --worktree ",
             "terminal new -- ",
+            "program add x -- ",
             "project add ",
             "nope ",
         ] {

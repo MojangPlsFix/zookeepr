@@ -2298,7 +2298,8 @@ new-tab menu and the palette; small and simple; no harness and no resume command
 - **With an entry `+` always opens the menu**, also where the shell was the only choice and opened at once. The program started
   last from the menu is chosen the next time, like a built-in one.
 - **Its action is `program.<name>`**, so `[keys]` gives it a shortcut as it does any action, and it has its row under Keyboard
-  shortcuts on the settings page. There is no default one. The entries themselves are changed in the file only.
+  shortcuts on the settings page. There is no default one. The entries themselves are changed on the settings
+  page, in the file, or by an agent ("An agent may change the own programs").
 - **A tab is called what every command's tab is**: the title the program sets, else the program's name, not the entry's, which
   would hide a title for good.
 - **After a restart it is a command like any other** (D41): a fresh shell that says the command was not run again, unless the
@@ -2444,13 +2445,14 @@ agent's.)
   stay, an open page and the cores follow. A value is written as in the file, a word also without quotes.
 - **Whose a setting is stands in one table** (`vm/settings/agent.rs`). An agent changes looks and amounts: font, line height,
   scrollback, shell integration, how many agents resume at once, system notifications, used or left, reduced motion and the log's
-  detail. The user's alone is what starts programs or says how (`shell.*`, start at login, resuming, Codex's daemon), what is
+  detail. The user's alone is what makes zookeepr start programs by itself or says how (`shell.*`, start at login, resuming, Codex's daemon), what is
   written into agent programs' settings (hooks, status line), what uses a login (`usage.*.enabled`, `usage.claude.poll`), what
   goes to the internet (both `check_updates`) and what answers a question for him (`update_before_resume`). That is `needs_user`,
   with where he changes it. `reset` is a change too.
 - **A key without a class is the user's**, and a test fails until it has one.
-- **`environments.hidden` is refused** and names `zookeepr env hide`, which looks after the terminals that would end. `[[programs]]`,
-  servers and looks are no settings here; the command of a program, which may hold a token, is not shown.
+- **`environments.hidden` is refused** and names `zookeepr env hide`, which looks after the terminals that would end. Servers and
+  looks are no settings here, and neither is `[[programs]]`, which has `zookeepr program`; the command of a program, which may hold a
+  token, is not shown.
 - **Shortcuts are an agent's to change** (`keys.<action>`), as on the page: no chord another action has, only those D29 allows. Not
   the shortcut of one of the user's own programs, which would start it. They are listed only with `config list keys`.
 - **The user reads each change** with the old value, in the notice of `zookeepr env`, which stays until he dismisses it. Undoing it
@@ -4235,3 +4237,16 @@ question came was as bad: Pi trusted the folder and Claude ended. Codex shows it
 - **`terminal move --worktree` names a worktree as every other command does**, from where the caller is: `current` and `.` too. Until now it was read as from the tab that moves, so `current` answered ok and moved nothing.
 - **A worktree is not removed under an agent at work whose tab was moved away**: its program stays in the folder that goes, so the removal is refused as if the tab were there still. With `--force` the worktree goes and the agent is left alone: it is not that
   worktree's any more. Taking a worktree or project off the list deletes no folder and asks nothing of it.
+
+## An agent may change the own programs (user and agent, 2026-12-31)
+
+(The user wants his own programs as a page in the settings, and "also make sure an agent can do it on their own". What follows is the agent's.)
+
+- **`zookeepr program list|add|edit|remove`** asks the app (`app.ask`), as `zookeepr env` and `config` do: only this computer's cores. This amends "Agents and the settings": the entries of `[[programs]]` are an agent's to change, though they say what runs.
+- **Adding starts nothing.** The program stands in the `+` menu and the palette, and runs when the user picks it or somebody calls `terminal new --program`. An agent can run any command with `terminal new -- …` already, so it gains no way to run something; what it
+  gains is a place in the user's menu. So the user reads the whole change: who, the name and the command, for a changed one what it was. It stands in quotes that nothing in it can end. Of a long one he reads the first 200 characters and how many more there are.
+- **An answer never holds a command**, `list` has the names alone: a command may hold a token. The one way to get it stays `terminal new --program`, inside the command line. The notice shows it to the user, also the old one, so that he can put it back.
+- **The shortcut stays the user's.** It goes along with a new name and is taken away with the program, or `config.toml` would have a mistake. An agent can change what stands behind a key he gave; the notice is what tells him.
+- **The command comes behind `--`, word for word**, as for `terminal new`. No shell reads it.
+- **Variables stay without a command** (user, 2026-12-31).
+- **An older core** does not know the questions and would answer `bad_request`: it lists `app.programs`, and the command asks no core without it (`zookeepr_proto::since::ASKS`).

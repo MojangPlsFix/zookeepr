@@ -222,7 +222,9 @@ fn this_core_lists_what_is_asked_of_it() {
     let features = TestApp::connect(&inst).welcome["features"].clone();
     let features: Vec<String> = serde_json::from_value(features).expect("features");
     let of_params = since::PARAMS.iter().map(|(_, _, feature)| feature);
-    for feature in since::METHODS.iter().map(|(_, feature)| feature).chain(of_params) {
+    let of_asks = since::ASKS.iter().map(|(_, feature)| feature);
+    let of_methods = since::METHODS.iter().map(|(_, feature)| feature);
+    for feature in of_methods.chain(of_params).chain(of_asks) {
         assert!(features.iter().any(|listed| listed == feature), "{feature}");
     }
 }
@@ -263,6 +265,7 @@ fn a_command_the_released_core_cannot_do_says_so() {
             json!({"color": ""}),
         ),
         (&["agent", "restart", t], "agent.restart", json!({})),
+        (&["program", "list"], "app.ask", json!({"op": {"do": "program_list"}})),
         (
             &["project", "clone", "https://zk.invalid/a/b"],
             "project.clone",
