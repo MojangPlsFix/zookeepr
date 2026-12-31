@@ -99,6 +99,9 @@ fn a_program_is_changed_at_its_place() {
     let left = "[[programs]]\nname = \"a\"\ncommand = \"a\"\n[keys]\n\"program.b\" = \"F5\"\n\"program.a\" = \"F6\"\n";
     let now = "[[programs]]\nname = \"b\"\ncommand = \"a\"\n[keys]\n\"program.b\" = \"F6\"\n";
     edits(left, &to("a", "b", "a"), now);
+    let gone = |text: &str, line: &str| text.replace(line, "");
+    let alone = gone(left, "\"program.a\" = \"F6\"\n");
+    edits(&alone, &to("a", "b", "a"), &gone(now, "\"program.b\" = \"F6\"\n"));
 }
 
 #[test]
@@ -110,6 +113,8 @@ fn a_program_goes_with_its_shortcut() {
     edits(TWO, &remove("Dev"), &cut);
     let one = "{ name = \"a\", command = \"a\" }";
     edits(&format!("programs = [{one}]\n"), &remove("a"), "programs = []\n");
+    let last = "[[programs]]\nname = \"a\"\ncommand = \"a\"\n\n[keys]\n\"program.a\" = \"F6\"\n";
+    edits(last, &remove("a"), "[keys]\n");
 }
 
 /// A wrong entry above is stepped over, and one of the same name is not the one meant.
