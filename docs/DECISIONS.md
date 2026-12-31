@@ -4371,3 +4371,8 @@ machine), and trusted the folder by the Enter of a message that went into that f
   started with the rest of the sentence. The core itself waits for the `PATH` before it starts an agent, so the tab opens at once and holds what is typed.
 - **The app asks for the list again** once the core has told what is set up: it looked for the agents with the full `PATH` for that. Only an answer to that second question counts as the whole list.
 - **An agent that is not installed says so in the notice** in that time, and not with the menu, since the user is typing already.
+## The projects list follows what is in front (review, 2026-12-31)
+
+- With more projects than fit, one added, found or gone to by a shortcut stayed out of sight, and nothing named where one was. **Whatever comes to the front from elsewhere has its row in sight now** (AC-TREE-33), also when it was current already and only scrolled away.
+- **One place does it**, `ui/projects/follow.rs`: every way to a worktree makes it current there. What the front door keeps back never gets there, and a changed list of projects (`restore`) moves nothing.
+- **Nothing unfolds**: no click on a row unfolds one by itself, and he folded it. The row of the folded project or group stands for what is in it.

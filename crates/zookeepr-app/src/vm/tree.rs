@@ -461,27 +461,29 @@ impl Tree {
         self.select(&first)
     }
 
-    /// The tree gains keyboard focus (`sidebar.focus`): the cursor goes to the current row, or to its nearest
-    /// visible ancestor while it is folded away, else to the first row. Returns the cursor's index.
+    /// The row of the current worktree, or of its nearest visible ancestor while it is folded away.
+    pub fn current_index(&self) -> Option<usize> {
+        let current = self.selected()?;
+        let project = self.projects.iter().find(|p| p.project.id == current.project);
+        let group = project.and_then(|p| group_of(p, current));
+        let id = current.project.as_str();
+        [
+            Some(RowKey::Worktree(current.id.as_str().to_owned())),
+            group.map(|name| RowKey::Group {
+                project: id.to_owned(),
+                name: name.to_owned(),
+            }),
+            Some(RowKey::Project(id.to_owned())),
+        ]
+        .into_iter()
+        .flatten()
+        .find_map(|key| self.index_of(&key))
+    }
+
+    /// The tree gains keyboard focus (`sidebar.focus`): the cursor goes to the current row ([`Self::current_index`]), else to
+    /// the first row. Returns the cursor's index.
     pub fn focus(&mut self) -> Option<usize> {
-        let current = self.selected().map(|w| {
-            let project = self.projects.iter().find(|p| p.project.id == w.project);
-            let group = project.and_then(|p| group_of(p, w));
-            [
-                Some(RowKey::Worktree(w.id.as_str().to_owned())),
-                group.map(|name| RowKey::Group {
-                    project: w.project.as_str().to_owned(),
-                    name: name.to_owned(),
-                }),
-                Some(RowKey::Project(w.project.as_str().to_owned())),
-            ]
-        });
-        let index = current
-            .into_iter()
-            .flatten()
-            .flatten()
-            .find_map(|key| self.index_of(&key))
-            .or_else(|| (!self.rows.is_empty()).then_some(0));
+        let index = self.current_index().or_else(|| (!self.rows.is_empty()).then_some(0));
         self.cursor = index.map(|i| self.rows[i].key.clone());
         index
     }
