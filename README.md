@@ -334,6 +334,8 @@ The settings under Programs, or `[[programs]]` entries in `config.toml`, add pro
 [[programs]]
 name = "lazygit"
 command = "lazygit"
+icon = "md-git"
+color = "teal"
 
 [[programs]]
 name = "Dev server"
@@ -343,6 +345,8 @@ command = ["npm", "run", "dev"]
 An agent can do it too when you ask for it (`zookeepr program add lazygit -- lazygit`); zookeepr shows you what it changed.
 
 For a shortcut, search for the program's name in the settings under Keyboard shortcuts, or put `"program.lazygit" = "Ctrl+Shift+6"` into the `[keys]` table that the file already has.
+
+`icon` and `color` are what the menu and the program's tabs show; leave them out for the usual sign. An icon is a glyph (`md-git`, `U+F02A2`) or the full path of a `.png` or `.svg`, a colour a name such as `teal` or `#7fb4ca`.
 
 The command is a list, or a line that is split at spaces (quotes keep a part together). No shell reads it; for pipes or variables use one, such as `["sh", "-c", "…"]`. It runs in the current worktree of the environment you are in, and where the program is not installed, zookeepr says so. After a restart such a tab comes back as a shell, like any other command.
 

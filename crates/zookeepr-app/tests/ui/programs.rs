@@ -2,6 +2,7 @@
 
 use zookeepr_app::ui::window::AppConfig;
 use zookeepr_app::vm::config::Trigger;
+use zookeepr_proto::model::{Icon, Style};
 
 use crate::conn::{App, Home};
 use crate::harness::{Scenario, case, config::MemConfig, report::untimed};
@@ -114,6 +115,36 @@ fn ac_tabs_29_the_shortcut_starts_an_own_program_and_a_missing_one_says_so() {
             assert_eq!(app.read(|r, _| r.active_tab().map(str::to_owned)), active);
         },
     );
+}
+
+/// AC-TABS-49: the tab of a program has its look from the first frame on, and keeps it when the entry goes.
+#[test]
+fn a_tab_looks_as_its_program_did_when_it_started() {
+    let (mut app, file, _home) = with_own_programs();
+    let looked = file.text().replacen(
+        "name = \"Mine\"",
+        "name = \"Mine\"\nicon = \"md-rocket\"\ncolor = \"teal\"",
+        1,
+    );
+    file.put(&looked);
+    app.driver.cx.update(|cx| AppConfig::reload(cx, Trigger::Focus));
+    app.driver.cx.run_until_parked();
+    let teal = Style {
+        icon: Some(Icon::Nf("md-rocket".to_owned())),
+        color: Some("teal".to_owned()),
+    };
+    let strip = |app: &mut App| {
+        let tabs = app.read(|r, cx| r.strip_tabs(cx));
+        tabs.into_iter().map(|tab| tab.style).collect::<Vec<_>>()
+    };
+    app.driver.keys("ctrl-shift-6");
+    assert_eq!(strip(&mut app), std::slice::from_ref(&teal), "before the core answered");
+    runs(&mut app, 1);
+    file.put("");
+    app.driver.cx.update(|cx| AppConfig::reload(cx, Trigger::Focus));
+    app.driver.cx.run_until_parked();
+    app.driver.frame();
+    assert_eq!(strip(&mut app), [teal]);
 }
 
 #[test]

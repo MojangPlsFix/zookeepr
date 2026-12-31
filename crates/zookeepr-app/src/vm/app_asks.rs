@@ -321,6 +321,10 @@ pub fn program_changed(who: &str, name: &str, (old, new): (&str, &str)) -> Strin
     format!("{who} changed the program “{name}” from “{old}” to “{new}”.")
 }
 
+pub fn program_looks(who: &str, name: &str) -> String {
+    format!("{who} changed the icon or colour of the program “{}”.", quoted(name))
+}
+
 /// `command`, which an agent may have chosen, on one line inside the quotes of a sentence.
 fn line(command: &str) -> String {
     let command = &command.replace(['“', '”', '„', '‟'], "\"");

@@ -2,6 +2,7 @@
 //! close (behind the close dialog), cycle and move, and the `Exited with code N` bar's Restart.
 
 use gpui::{AppContext as _, Context, Focusable as _, Window};
+use zookeepr_proto::model::Style;
 use zookeepr_proto::msg::TerminalInfo;
 
 use super::front::Wants;
@@ -14,7 +15,7 @@ use crate::ui::files::hub::Place as FilesPlace;
 use crate::ui::tabs::TabsEvent;
 use crate::ui::titlebar;
 use crate::vm::close::{ACTION_CLOSE_TAB, ACTION_RESTART, Action, Dialog, Subject};
-use crate::vm::config::CoreOs;
+use crate::vm::config::{CoreOs, Program};
 use crate::vm::projects::tab_worktree;
 use crate::vm::resume::{self, ACTION_RESUME, ACTION_SHELL, ACTION_START_FRESH};
 use crate::vm::session::Target;
@@ -68,12 +69,14 @@ impl RootView {
         // The worktree's pending tabs stand where their terminals will appear.
         let of_worktree = || s.pending.of_worktree(s.selected, s.strip_worktree.as_deref());
         let begins = of_worktree().find(|p| p.front).map(|p| p.key.clone());
-        let pending: Vec<(String, Option<String>)> = of_worktree().map(|p| (p.key.clone(), p.beside.clone())).collect();
+        let pending: Vec<_> = of_worktree()
+            .map(|p| (p.key.clone(), p.beside.clone(), p.style.clone()))
+            .collect();
         let keep = s
             .active
             .as_deref()
             .filter(|a| {
-                pending.iter().any(|(key, _)| key == a)
+                pending.iter().any(|(key, ..)| key == a)
                     || (!first_worktree && terminals.iter().any(|t| t.id.as_str() == *a))
             })
             .map(str::to_owned);
@@ -140,7 +143,7 @@ impl RootView {
             })
             .collect();
         let pinned = input.tabs.iter().filter(|tab| tab.pinned).count();
-        for (key, beside) in pending {
+        for (key, beside, style) in pending {
             let at = beside.and_then(|of| input.tabs.iter().position(|t| t.id == of));
             let tab = TabInput {
                 id: key,
@@ -151,7 +154,7 @@ impl RootView {
                 status: None,
                 msg: None,
                 pinned: false,
-                style: Default::default(),
+                style,
             };
             input
                 .tabs
@@ -273,16 +276,36 @@ impl RootView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.open_program_tab(cwd, argv, None, window, cx)
+    }
+
+    /// [`Self::open_tab`] that looks as `program` does.
+    pub(super) fn open_program_tab(
+        &mut self,
+        cwd: Option<&str>,
+        argv: &[String],
+        program: Option<&Program>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let zoom = self.ui.zoom_state().terminal;
         let worktree = self.projects.read(cx).tree().selected_id().map(str::to_owned);
         let Some(s) = self.session.as_mut() else { return false };
         let grid = s.area_grid(self.font, zoom);
         let env = s.selected;
-        let Some(request) = s.envs[env].new_terminal(cwd, argv, grid) else {
+        let look = program.map(|program| programs::look_in(program, &s.envs[env]));
+        let look = look.unwrap_or_default();
+        // Drawn from this computer's file until the core has told about the tab.
+        let style = Style {
+            icon: program.and_then(|p| p.style().icon).filter(|_| look.0.is_some()),
+            color: look.1.clone(),
+        };
+        let Some(request) = s.envs[env].new_styled_terminal(cwd, argv, look, grid) else {
             self.tell_unsent(env, false, "open the terminal", cx);
             return false;
         };
         let key = s.pending.open((env, worktree), request, s.active.clone());
+        s.pending.dress(style);
         self.select_tab(Some(key), window, cx);
         self.note_asked(Wants::Front, window, cx);
         self.refresh_tabs(window, cx);

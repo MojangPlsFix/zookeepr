@@ -1,6 +1,6 @@
 //! The wire records of the registry's terminals: live (`record`), from an earlier run (`dormant`), and their `upsert` event.
 
-use zookeepr_proto::model::HARNESS_UNSUPPORTED;
+use zookeepr_proto::model::{Choice, HARNESS_UNSUPPORTED, parse_color, parse_icon};
 use zookeepr_proto::msg::Lost;
 use zookeepr_proto::terminal::Detached;
 
@@ -54,6 +54,20 @@ impl Terminals {
         }
         names.extend(self.detached_among(&seen).programs);
         names
+    }
+}
+
+/// The look a new terminal is given, once [`crate::ipc::term_ops::placed`] has checked it.
+pub(super) fn chosen(icon: Option<String>, color: Option<String>) -> Style {
+    fn set<T>(choice: Result<Choice<T>, String>) -> Option<T> {
+        match choice {
+            Ok(Choice::Set(chosen)) => Some(chosen),
+            Ok(Choice::Clear) | Err(_) => None,
+        }
+    }
+    Style {
+        icon: icon.and_then(|text| set(parse_icon(&text))),
+        color: color.and_then(|text| set(parse_color(&text))),
     }
 }
 

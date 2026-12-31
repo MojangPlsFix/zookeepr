@@ -1,30 +1,37 @@
 //! `zookeepr program …`: the user's own programs, the `[[programs]]` of `config.toml`, asked of the app through the
 //! caller's core (`app.ask`). Pure.
 
+use std::path::Path;
+
 use clap::Subcommand;
 use zookeepr_proto::app_ask::AppOp;
 
-use super::args::{Call, Plan};
+use super::args::{Call, Plan, icon_path};
 use super::env::ask;
+use super::terminal::Style;
 
 #[derive(Debug, Subcommand)]
 pub enum ProgramCmd {
-    /// Their names, in the order of the menu; a command may hold a token and is not shown.
+    /// Their names and looks, in the order of the menu; a command may hold a token and is not shown.
     List,
     /// Add one below the others; the user reads its command in the window.
     Add {
         /// As the menu shows it; `terminal new --program` takes it.
         name: String,
+        #[command(flatten)]
+        style: Style,
         /// The program and its arguments, after `--`. No shell reads them.
         #[arg(last = true, required = true)]
         command: Vec<String>,
     },
-    /// Change the name or the command of one; the user reads what it was.
+    /// Change the name, the command or the look of one; the user reads what it was.
     Edit {
         name: String,
         /// Its new name; a shortcut it has stays.
-        #[arg(long = "name", value_name = "NEW", required_unless_present = "command")]
+        #[arg(long = "name", value_name = "NEW", required_unless_present_any = ["icon", "color", "command"])]
         new_name: Option<String>,
+        #[command(flatten)]
+        style: Style,
         /// The new program and its arguments, after `--`.
         #[arg(last = true)]
         command: Option<Vec<String>>,
@@ -38,18 +45,27 @@ pub(super) fn command_of(name: String) -> Call {
     ask(AppOp::Program { name }, None)
 }
 
-pub(super) fn plan(cmd: ProgramCmd) -> Plan {
+pub(super) fn plan(cmd: ProgramCmd, cwd: &Path) -> Plan {
+    let icon = |icon: Option<String>| icon.map(|icon| icon_path(icon, cwd));
     let op = match cmd {
         ProgramCmd::List => AppOp::ProgramList,
-        ProgramCmd::Add { name, command } => AppOp::ProgramAdd { name, command },
+        ProgramCmd::Add { name, style, command } => AppOp::ProgramAdd {
+            name,
+            command,
+            icon: icon(style.icon),
+            color: style.color,
+        },
         ProgramCmd::Edit {
             name,
             new_name,
+            style,
             command,
         } => AppOp::ProgramEdit {
             name,
             new_name,
             command,
+            icon: icon(style.icon),
+            color: style.color,
         },
         ProgramCmd::Remove { name } => AppOp::ProgramRemove { name },
     };
@@ -58,8 +74,6 @@ pub(super) fn plan(cmd: ProgramCmd) -> Plan {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use clap::Parser;
     use serde_json::json;
 
@@ -86,6 +100,14 @@ mod tests {
             (
                 "edit lazygit -- tig",
                 json!({"do": "program_edit", "name": "lazygit", "command": ["tig"]}),
+            ),
+            (
+                "edit lazygit --icon md-git --color none",
+                json!({"do": "program_edit", "name": "lazygit", "icon": "md-git", "color": "none"}),
+            ),
+            (
+                "add x --color teal --icon a.png -- y --icon z",
+                json!({"do": "program_add", "name": "x", "command": ["y", "--icon", "z"], "icon": "/w/a.png", "color": "teal"}),
             ),
             ("remove lazygit", json!({"do": "program_remove", "name": "lazygit"})),
         ] {
