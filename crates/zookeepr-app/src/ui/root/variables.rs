@@ -3,16 +3,16 @@
 //! `vm/settings/sheet.rs`).
 
 use gpui::{Context, Window};
-use toml::Value;
 use zookeepr_proto::variables::{Place, VARIABLES};
 
 use super::RootView;
+use crate::conn::env::EnvConn;
 use crate::ui::settings::SettingsView;
 use crate::ui::window::AppConfig;
-use crate::vm::config::{ChangeError, Key, ProgramEdit, keys_path};
+use crate::vm::config::ChangeError;
 use crate::vm::notice::{Notice, NoticeKind};
-use crate::vm::programs;
-use crate::vm::settings::sheet::{Data, Drafts, Kind, Write};
+use crate::vm::settings::sheet::steps::{Done, Write};
+use crate::vm::settings::sheet::{Data, Drafts};
 use crate::vm::tree::RowKey;
 use crate::vm::variables::{ALL, Spot};
 
@@ -23,8 +23,6 @@ pub(super) struct Shown {
     pub(super) at: String,
     /// What was typed and could not be written.
     pub(super) drafts: [Drafts; 2],
-    /// The shortcut that went with the program removed last: `Undo` brings both back.
-    shortcut: Option<(String, String)>,
 }
 
 fn not_saved(err: ChangeError) -> String {
@@ -45,9 +43,12 @@ impl RootView {
 
     /// All terminals, then the projects of the environment as the tree has them, each with its worktrees.
     pub(super) fn variable_places(&self, cx: &gpui::App) -> Vec<Spot> {
-        let mut spots = vec![Spot::default()];
-        let Some(s) = self.session.as_ref() else { return spots };
-        let env = s.env();
+        let env = self.session.as_ref().map(|s| s.env());
+        let mut spots = vec![Spot {
+            windows: env.is_some_and(EnvConn::on_windows),
+            ..Spot::default()
+        }];
+        let Some(env) = env else { return spots };
         let tree = self.projects.read(cx).tree();
         for project in tree.projects().iter().map(|p| &p.project) {
             let own = Spot {
@@ -59,7 +60,7 @@ impl RootView {
                     project: Some(project.root.as_str().to_owned()),
                     worktree: None,
                 },
-                windows: env.windows_server(),
+                windows: env.on_windows(),
             };
             let worktrees = tree.worktrees().iter().filter(|w| w.project == project.id);
             let worktrees = worktrees.map(|w| Spot {
@@ -90,6 +91,7 @@ impl RootView {
         let config = AppConfig::get(cx);
         let locked = config.loader().broken().is_some();
         let spot = places.iter().find(|spot| spot.id == self.variables.at);
+        debug_assert!(spot.is_some(), "the place was settled");
         spot.map_or_else(Data::default, |spot| {
             spot.data(&config.config().variables_of(&spot.env), locked)
         })
@@ -134,61 +136,25 @@ impl RootView {
         }
     }
 
-    /// Writes them; the cores get them at once.
-    fn save_variables(&mut self, write: &Write, cx: &mut Context<Self>) -> Result<(), String> {
-        let places = self.variable_places(cx);
-        let Some(spot) = places.iter().find(|spot| spot.id == write.place) else {
-            return Err("Not saved: it is no longer there.".to_owned());
-        };
-        let table = spot.table();
-        let keys = write.changes.iter().map(|(name, value)| {
-            let value = value.as_ref().map(|value| Value::String(value.reveal().to_owned()));
-            (Key { table: &table, name }, value)
-        });
-        let (applied, result) = AppConfig::change_keys(cx, &keys.collect::<Vec<_>>());
+    /// Makes the change; the cores have it at once.
+    fn save_sheet(&mut self, write: &Write, cx: &mut Context<Self>) -> Result<Done, String> {
+        let (applied, result) = AppConfig::change_sheet(cx, write);
         if applied {
             self.push_settings(cx);
         }
         result.map_err(not_saved)
     }
 
-    /// Writes them into `[[programs]]`.
-    fn save_programs(&mut self, write: &Write, cx: &mut Context<Self>) -> Result<(), String> {
-        for edit in write.programs()? {
-            if let ProgramEdit::Remove(name) = &edit {
-                let keys = &AppConfig::get(cx).config().keys;
-                let shortcut = keys.get(&programs::id(name)).cloned();
-                self.variables.shortcut = shortcut.map(|keys| (name.clone(), keys));
-            }
-            let (applied, result) = AppConfig::change_program(cx, &edit);
-            if applied {
-                self.push_settings(cx);
-            }
-            result.map_err(not_saved)?;
-            if let ProgramEdit::Add(program) = &edit
-                && write.is_undo()
-                && let Some((_, keys)) = self.variables.shortcut.take_if(|(name, _)| *name == program.name)
-            {
-                let path = keys_path(&programs::id(&program.name));
-                self.change_setting(&path, Some(&Value::String(keys)), cx);
-            }
-        }
-        Ok(())
-    }
-
-    fn save_sheet(&mut self, write: &Write, cx: &mut Context<Self>) -> Result<(), String> {
-        match write.kind {
-            Kind::Variables => self.save_variables(write, cx),
-            Kind::Programs => self.save_programs(write, cx),
-        }
-    }
-
     /// What the page asks for; it says at the field why something was not written, a notice once the page is gone.
     pub(super) fn write_sheet(&mut self, write: &Write, cx: &mut Context<Self>) {
+        let view = self.settings().cloned();
+        if let Some(view) = &view {
+            view.update(cx, |view, _| view.writes(write.kind));
+        }
         let result = self.save_sheet(write, cx);
-        if let Some(view) = self.settings().cloned() {
+        if let Some(view) = view {
             self.sync_settings(cx);
-            view.update(cx, |view, cx| view.written(write.clone(), result, cx));
+            view.update(cx, |view, cx| view.written(write, result, cx));
         } else if let Err(why) = result {
             self.say_not_saved(why, cx);
         }
@@ -206,7 +172,7 @@ impl RootView {
             if let Err(why) = &result {
                 self.say_not_saved(why.clone(), cx);
             }
-            view.kept(write, result);
+            view.kept(&write, result);
         }
         self.variables.drafts = view.drafts();
     }

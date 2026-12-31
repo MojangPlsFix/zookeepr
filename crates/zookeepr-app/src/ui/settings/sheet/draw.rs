@@ -5,7 +5,7 @@ use gpui::{MouseButton, uniform_list};
 use super::*;
 use crate::ui::palette::NO_MATCHES;
 use crate::vm::settings::REMOVE;
-use crate::vm::settings::sheet::{ADD, Fields, OWN, PASTE, Row, SET_FOR, UNDO};
+use crate::vm::settings::sheet::{ADD, Fields, ODD, OWN, PASTE, Row, SET_FOR, UNDO, spelled_out};
 use crate::vm::variables::is_private;
 
 impl SettingsView {
@@ -43,6 +43,7 @@ impl SettingsView {
             .when(focused && window.last_input_was_keyboard(), |d| {
                 d.child(theme::focus_ring(window))
             })
+            .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, _| this.aim(kind)))
             // Enter and Space act on key down; GPUI's key-up click for them is ignored.
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 if !event.is_keyboard() {
@@ -164,7 +165,10 @@ impl SettingsView {
             return div().into_any_element();
         };
         let (name, value, hidden, whose, wrong) = match row {
-            Row::New(draft) => (draft.name.as_str(), &draft.value, false, None, draft.wrong.is_some()),
+            Row::Typed(gone, draft) => {
+                let wrong = draft.wrong.is_some() || gone.is_some();
+                (draft.name(), draft.value(), false, None, wrong)
+            }
             Row::Line(line, draft) => (
                 line.name.as_str(),
                 &line.value,
@@ -194,7 +198,8 @@ impl SettingsView {
         let title = if name.is_empty() { kind.words().new } else { name };
         let width = NAME_WIDTH.min((self.field_width() + LABEL_WIDTH) * NAME_PART);
         let id = match row {
-            Row::New(_) => kind.id("new"),
+            Row::Typed(None, _) => kind.id("new"),
+            Row::Typed(Some(gone), _) => kind.id(&format!("gone:{gone}")),
             Row::Line(line, _) => kind.id(&format!("row:{}", line.name)),
         };
         let drawn = div()
@@ -253,7 +258,7 @@ impl SettingsView {
                 cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
                     this.go_to_row(kind, at, window, cx);
                     if event.click_count == 2 && this.sheets[kind].sheet.fields().is_some_and(|fields| fields.open) {
-                        this.focus_part(kind, Part::Value, window, cx);
+                        this.enter_fields(kind, window, cx);
                         window.prevent_default();
                         cx.stop_propagation();
                     }
@@ -282,7 +287,7 @@ impl SettingsView {
             .min_w_0()
             .text_color(if told.error { theme::ERROR.color } else { theme::MUTED })
             .child(told.text.clone());
-        let undo = told.can_undo() && !self.sheets[kind].sheet.data().locked;
+        let undo = told.undo.is_some() && !self.sheets[kind].sheet.data().locked;
         let undo = undo.then(|| {
             let drawn = button::word(Part::Undo.id(kind), UNDO, false, window);
             self.part_button(kind, drawn, Part::Undo, window, cx)
@@ -340,13 +345,18 @@ impl SettingsView {
         let line = match () {
             () if wrong.is_some() => theme::ERROR.color,
             () if focused => theme::FG_STRONG,
-            () if fields.open => theme::LINE_STRONG,
+            () if fields.takes(Field::Name) => theme::LINE_STRONG,
             () => theme::LINE,
         };
-        let inside = if fields.open {
+        let inside = if fields.takes(Field::Name) {
             ui_focus_id(self.sheets[kind].name.clone(), Part::Name.id(kind), focused).into_any_element()
         } else {
-            Self::read_only(kind, Part::Name, kind.words().fields[0], fields.name.to_owned())
+            Self::read_only(
+                kind,
+                Part::Name,
+                kind.words().fields[0],
+                spelled_out(fields.name, false),
+            )
         };
         let field = div()
             .relative()
@@ -372,13 +382,17 @@ impl SettingsView {
         let line = match () {
             () if wrong.is_some() => theme::ERROR.color,
             () if focused => theme::FG_STRONG,
-            () if fields.open => theme::LINE_STRONG,
+            () if fields.takes(Field::Value) => theme::LINE_STRONG,
             () => theme::LINE,
         };
         let covered = fields.hidden && !focused && !fields.value.is_empty();
-        let text = if covered { HIDDEN } else { fields.value };
-        let height = self.value_rows(text, window).max(VALUE_LINES) * LINE_HEIGHT;
-        let inside = if fields.open {
+        let text = if covered {
+            HIDDEN.to_owned()
+        } else {
+            spelled_out(fields.value, true)
+        };
+        let height = self.value_rows(&text, window).max(VALUE_LINES) * LINE_HEIGHT;
+        let inside = if fields.takes(Field::Value) {
             ui_focus_id(
                 div().size_full().child(self.sheets[kind].value.clone()),
                 Part::Value.id(kind),
@@ -386,7 +400,7 @@ impl SettingsView {
             )
             .into_any_element()
         } else {
-            Self::read_only(kind, Part::Value, kind.words().fields[1], text.to_owned())
+            Self::read_only(kind, Part::Value, kind.words().fields[1], text)
         };
         let scrolled = div()
             .id(SharedString::from(kind.id("value.scroll")))
@@ -418,7 +432,12 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let whose = fields.and_then(|fields| fields.whose);
-        let note = whose.map_or(kind.words().note.to_owned(), |whose| SET_FOR.replace("{whose}", whose));
+        let odd = fields.and_then(|fields| fields.odd.into_iter().flatten().next());
+        let note = match (whose, odd) {
+            (Some(whose), _) => SET_FOR.replace("{whose}", whose),
+            (None, Some(what)) => ODD.replace("{what}", what),
+            (None, None) => kind.words().note.to_owned(),
+        };
         let act = (fields.is_some() && !self.sheets[kind].sheet.data().locked).then(|| {
             let label = if whose.is_some() { OWN } else { REMOVE };
             self.sheet_button(kind, Part::Act, label, window, cx)

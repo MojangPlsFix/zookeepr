@@ -61,7 +61,7 @@ fn ac_config_28_a_program_is_added_changed_and_removed() {
             assert_eq!(fields(&mut d), ("Git".to_owned(), "lazygit \"my repo\"".to_owned()));
 
             d.click("programs.act");
-            let told = sheet(&mut d, |s| s.told().map(|t| t.text.clone()));
+            let told = sheet(&mut d, |s| s.told().map(|t| t.text));
             assert_eq!(told.as_deref(), Some("Git removed."));
             assert!(
                 !config.text().contains("Git") && !config.text().contains("Ctrl+Shift+6"),

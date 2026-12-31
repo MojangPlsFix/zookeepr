@@ -1,5 +1,6 @@
 //! The environment variables of the settings page against a real core (AC-PAL-29, AC-CONFIG-24, AC-CONFIG-27).
 
+use zookeepr_app::vm::conn_state::Phase;
 use zookeepr_app::vm::settings::sheet::Kind;
 use zookeepr_app::vm::tree::RowKey;
 
@@ -192,4 +193,64 @@ fn ac_pal_29_the_menu_of_a_row_leads_to_its_variables() {
         app.driver.click(&row(&at));
         app.new_tab_and_run(&format!("echo \"[{greeting}]\""), said);
     }
+}
+
+/// AC-CONFIG-27: the worktree goes and the core starts anew while he types a variable of it: what he typed is that worktree's,
+/// and what he goes on typing is nobody's.
+#[test]
+fn ac_config_27_a_worktree_that_goes_takes_nothing_along() {
+    let start = format!("[variables]\nAPI = \"global\"\nHUGE = \"{}\"\n", "x".repeat(200_000));
+    let file = MemConfig::new(&start);
+    let mut home = Home::new();
+    let shop = home.root.join("shop");
+    std::fs::create_dir_all(&shop).expect("a folder");
+    let mut app = App::open_with_config(&home, Some(config(&file, Vec::new())));
+    let trees = |app: &mut App| app.read(|r, cx| r.projects().read(cx).tree().worktrees().len());
+    let mut first = 0;
+    untimed(|| {
+        first = app.connected(&mut home);
+        app.in_project();
+        git(&shop, &["init", "-q", "-b", "main"]);
+        git(&shop, &["commit", "-q", "--allow-empty", "-m", "one"]);
+        home.cli(&["project", "add", &shop.to_string_lossy()], &[]);
+        home.cli(
+            &["worktree", "create", "login", "--project", "shop", "--from", "main"],
+            &[],
+        );
+        app.driver.keys("ctrl-shift-e");
+        app.wait("the project and its two worktrees", |a| trees(a) == 3);
+    });
+    app.driver.keys("end shift-f10 down enter");
+    assert_eq!(shown(&mut app).0, "Worktree shop › login");
+    app.driver
+        .click("variables.add")
+        .type_text("OWN")
+        .keys("enter")
+        .type_text("sec");
+    untimed(|| {
+        home.restart_core();
+        app.wait("the new core", |a| {
+            a.phase() == Some(Phase::Connected) && a.read(|r, _| r.core_pid()).is_some_and(|p| p != first)
+        });
+        home.pids.extend(app.read(|r, _| r.core_pid()));
+    });
+    app.driver.type_text("ret");
+    assert_eq!(shown(&mut app).1.as_deref(), Some("OWN"));
+    untimed(|| {
+        home.cli(&["worktree", "remove", "shop/login", "--force"], &[]);
+        app.wait("the worktree gone", |a| trees(a) == 2);
+    });
+    app.driver.type_text("more").keys("delete");
+    let text = file.text();
+    assert_eq!(shown(&mut app).0, "All terminals");
+    let rest = text.strip_prefix(&start).expect("nothing else changed");
+    assert!(
+        rest.contains("[worktree_variables.") && rest.ends_with("OWN = \"secret\"\n"),
+        "{rest}"
+    );
+    app.driver.keys("escape");
+
+    // Too long for a program to start with, written past the page: terminals open without it.
+    let (api, long) = (has("API"), has("HUGE"));
+    app.new_tab_and_run(&format!("echo \"[{api} {long}]\""), "[global ]");
 }

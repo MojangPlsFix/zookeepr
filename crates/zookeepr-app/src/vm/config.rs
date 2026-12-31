@@ -30,6 +30,7 @@ mod load;
 mod notice;
 pub(crate) mod programs;
 pub mod servers;
+pub mod sheets;
 pub mod variables;
 
 pub use check::{Checked, Problem, Unparsable, check, keys_path};
