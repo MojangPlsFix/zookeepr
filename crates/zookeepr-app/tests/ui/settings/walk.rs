@@ -355,40 +355,57 @@ fn walk(kind: Kind, seed: u64, steps: usize, others: bool) {
     }
 }
 
-fn walks(kind: Kind) {
-    let more = env_var("ZOOKEEPR_TEST_WALKS").and_then(|walks| walks.parse().ok());
-    let walks: u64 = more.unwrap_or(2);
-    for seed in 1..=walks {
-        walk(kind, seed, 30, seed % 2 == 0);
+/// The walks with `others` or those without, each a case of its own: the even seeds and the odd ones.
+fn walks(name: &str, ac: &str, kind: Kind, others: bool) {
+    let more = env_var("ZOOKEEPR_TEST_WALKS");
+    let walks: u64 = more.as_ref().and_then(|walks| walks.parse().ok()).unwrap_or(2);
+    let run = || {
+        for seed in (1..=walks).filter(|seed| (seed % 2 == 0) == others) {
+            walk(kind, seed, 30, others);
+        }
+    };
+    if more.is_some() {
+        return run();
     }
+    case(name, Some(ac), "s-rail-settings", "interact, probe", run);
 }
 
 #[test]
 fn ac_config_27_a_walk_changes_only_what_he_changes() {
-    let run = || walks(Kind::Variables);
-    if env_var("ZOOKEEPR_TEST_WALKS").is_some() {
-        return run();
-    }
-    case(
+    walks(
         "ac_config_27_a_walk_changes_only_what_he_changes",
-        Some("AC-CONFIG-27"),
-        "s-rail-settings",
-        "interact, probe",
-        run,
+        "AC-CONFIG-27",
+        Kind::Variables,
+        false,
+    );
+}
+
+#[test]
+fn ac_config_27_a_walk_beside_others_changes_only_what_he_changes() {
+    walks(
+        "ac_config_27_a_walk_beside_others_changes_only_what_he_changes",
+        "AC-CONFIG-27",
+        Kind::Variables,
+        true,
     );
 }
 
 #[test]
 fn ac_config_28_a_walk_changes_only_what_he_changes() {
-    let run = || walks(Kind::Programs);
-    if env_var("ZOOKEEPR_TEST_WALKS").is_some() {
-        return run();
-    }
-    case(
+    walks(
         "ac_config_28_a_walk_changes_only_what_he_changes",
-        Some("AC-CONFIG-28"),
-        "s-rail-settings",
-        "interact, probe",
-        run,
+        "AC-CONFIG-28",
+        Kind::Programs,
+        false,
+    );
+}
+
+#[test]
+fn ac_config_28_a_walk_beside_others_changes_only_what_he_changes() {
+    walks(
+        "ac_config_28_a_walk_beside_others_changes_only_what_he_changes",
+        "AC-CONFIG-28",
+        Kind::Programs,
+        true,
     );
 }
