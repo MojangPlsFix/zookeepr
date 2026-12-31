@@ -14,7 +14,7 @@ fn ac_pal_18_go_to_session_in_a_stopped_distro_jumps_once_started() {
 #[cfg(unix)]
 #[test]
 fn what_he_does_while_a_distro_starts_stays() {
-    let (mut driver, root) = go_to_stopped(Some(("the palette", |d| {
+    let (mut driver, root, home) = go_to_stopped(Some(("the palette", |d| {
         d.keys("ctrl-shift-p").type_text("wo");
     })));
     let open = driver.cx.update(|cx| {
@@ -27,10 +27,15 @@ fn what_he_does_while_a_distro_starts_stays() {
     };
     assert!(told(&mut driver).is_some_and(|text| text.contains("It was not opened")));
 
-    let (mut driver, root) = go_to_stopped(Some(("the settings", |d| {
+    // Its core has its turn again.
+    drop((driver, root, home));
+
+    let (mut driver, root, home) = go_to_stopped(Some(("the settings", |d| {
         d.click("rail.config");
     })));
     assert!(driver.cx.update(|cx| root.read(cx).settings().is_some()));
+
+    drop((driver, root, home));
 
     // He goes to another tab and back: that is where he wants to be.
     go_to_stopped(Some(("a tab he chose", |d| {
@@ -41,13 +46,13 @@ fn what_he_does_while_a_distro_starts_stays() {
 type Meanwhile = (&'static str, fn(&mut Driver));
 
 /// The jump of the search to a tab of a stopped distro that is started; `meanwhile` he does something else.
-fn go_to_stopped(meanwhile: Option<Meanwhile>) -> (Driver, gpui::Entity<zookeepr_app::ui::root::RootView>) {
+fn go_to_stopped(meanwhile: Option<Meanwhile>) -> (Driver, Entity<RootView>, crate::conn::Home) {
     use std::process::{Command, Stdio};
 
     use crate::conn::Home;
     use crate::harness::{fake_core::Client, zookeepr_bin};
 
-    let home = Box::leak(Box::new(Home::new()));
+    let mut home = Home::new();
     let env = home.env();
     let cli = |args: &[&str]| -> serde_json::Value {
         let out = Command::new(zookeepr_bin())
@@ -163,7 +168,7 @@ fn go_to_stopped(meanwhile: Option<Meanwhile>) -> (Driver, gpui::Entity<zookeepr
             Some(target.as_str()),
             "{what}"
         );
-        return (driver, root);
+        return (driver, root, home);
     }
     while active_tab(&mut driver, &root).as_deref() != Some(target.as_str()) {
         assert!(
@@ -174,5 +179,5 @@ fn go_to_stopped(meanwhile: Option<Meanwhile>) -> (Driver, gpui::Entity<zookeepr
         driver.frame();
         std::thread::sleep(Duration::from_millis(10));
     }
-    (driver, root)
+    (driver, root, home)
 }
