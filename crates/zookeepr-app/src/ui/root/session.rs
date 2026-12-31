@@ -219,6 +219,13 @@ impl RootView {
             .is_some_and(|s| s.envs.iter().any(EnvConn::requests_pending))
     }
 
+    /// From here on no core gets anything; what they would have been asked since the last call ([`crate::conn::Wire::keep`]).
+    #[cfg(feature = "ui-test")]
+    pub fn keep_requests(&self) -> Vec<String> {
+        let envs = self.session.iter().flat_map(|s| &s.envs);
+        envs.filter_map(|env| Some(env.wire()?.keep())).flatten().collect()
+    }
+
     /// A read on the link of the environment shown ([`EnvConn::sync`]): once [`Self::requests_pending`] is false
     /// again, the app has read everything its core queued for it before, and what its git refreshes in flight
     /// published. Only that core hears of the window's focus and selection (`app.view`); the others keep the

@@ -109,6 +109,7 @@ mod update;
 mod update_first;
 mod usage;
 mod variables;
+mod ways;
 mod words;
 mod wt;
 mod zoom;

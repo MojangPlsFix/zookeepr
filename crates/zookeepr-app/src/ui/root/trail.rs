@@ -2,8 +2,8 @@
 //! places are noted where the cores are told what the user sees (`view.rs`), once going somewhere is done.
 
 use gpui::{
-    Context, DispatchPhase, IntoElement, MouseButton, MouseDownEvent, MouseUpEvent, NavigationDirection, Styled as _,
-    Window, canvas,
+    Context, DispatchPhase, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    NavigationDirection, PlatformInput, Styled as _, Window, canvas,
 };
 
 use zookeepr_proto::ids::TerminalId;
@@ -166,6 +166,16 @@ impl RootView {
         canvas(
             |_, _, _| {},
             move |_, (), window, _| {
+                // Files dragged in from another program bring no move of the pointer. GPUI hovers nothing after a key, and
+                // what is not hovered takes no drop: so they are followed by one.
+                window.on_mouse_event(|event: &MouseMoveEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Capture && cx.has_active_drag() && window.last_input_was_keyboard() {
+                        let moved = PlatformInput::MouseMove(event.clone());
+                        window.defer(cx, |window, cx| {
+                            window.dispatch_event(moved, cx);
+                        });
+                    }
+                });
                 let released = root.clone();
                 window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
                     if phase == DispatchPhase::Capture {

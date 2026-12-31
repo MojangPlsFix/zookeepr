@@ -304,7 +304,7 @@ impl RootView {
 
     /// The server whose question is to be shown, and what it asks: the selected one; over the settings page, where the user
     /// connects servers without selecting them, the one that asks already, else any.
-    fn asks_now(&self) -> Option<(String, About, Sheet)> {
+    pub(super) fn asks_now(&self) -> Option<(String, About, Sheet)> {
         let of = |id: &str| {
             let (about, sheet) = self.asking.connections.get(id)?.asks.sheet()?;
             Some((id.to_owned(), about, sheet))
