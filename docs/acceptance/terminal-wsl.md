@@ -312,6 +312,13 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 - **Source:** DECISIONS "Ignored signals stop at the core"
 - **Milestone:** M5
 
+#### AC-PTY-41 · A background program ends with its closed tab
+- **Statement:** `sleep 3203 &` in a bash or zsh that waits at its prompt is gone within 1 s after its tab was closed, 40 times of 40. The program of a closed tab is hung up once, and its terminal stays open until it has exited or 500 ms are over. What was taken off the terminal (`nohup`, `disown`, `setsid`, tmux) goes on.
+- **Verify:** integration
+- **Test:** `crates/zookeepr/tests/pty_unix.rs::a_background_program_ends_with_the_closed_tab`
+- **Source:** DECISIONS "A closed tab hangs its program up once"
+- **Milestone:** M5
+
 ---
 
 ## VT

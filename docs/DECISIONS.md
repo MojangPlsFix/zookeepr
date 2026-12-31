@@ -4369,10 +4369,16 @@ machine), and trusted the folder by the Enter of a message that went into that f
 ## Ignored signals stop at the core (agent, 2026-12-31)
 
 - **A child gets the signals of a fresh login.** An ignored signal stays ignored in everything a process starts. With `nohup`, a script's `&` or some autostarts at the beginning, `Ctrl+C` ended nothing in a terminal, and a program outlived its closed tab.
-- **They are reset in three places**: when a core or PTY holder is started apart from its caller, for each program of a terminal, and for what the core runs itself (git, the login shell). Rust's standard library resets `SIGPIPE` and the blocked signals.
+- **They are reset in three places**: when a core or PTY holder is started apart from its caller, for each program of a terminal, and for what the core runs itself (git, the login shell). Blocked signals are let through again there too. Rust's standard library resets `SIGPIPE`.
 - **`core serve` started by hand keeps what it was given**, so `nohup zookeepr core serve` outlives its terminal; its programs do not inherit that.
 - **`SIGCHLD` is reset in `zookeepr` itself.** A caller that ignores it kept the core from starting at all ("No child processes").
 - **Terminals that run already stay as they are.** The holder of the release before goes on with them after an update; new ones start in a new holder. Closing such a tab and opening it again is enough.
+- **The app resets `SIGCHLD` too.** Started by a caller that ignores it, it took every played sound for a failure and played it again with the next player.
+
+## A closed tab hangs its program up once (review and agent, 2026-12-31)
+
+- **A shell ends its own background programs**, as it knows which of them were taken off it with `disown` or `nohup`. zookeepr does not hang up the whole session for that reason.
+- **It gets one hangup and its terminal for as long as it takes, up to the 500 ms after which it is killed.** Closing sent the hangup up to three times within a millisecond and closed the terminal at once. bash ends on the spot at a second signal, and `sleep 1000 &` then went on without a tab.
 
 ## A shortcut for an agent never opens a menu that nobody asked for (Main and agent, 2026-12-31)
 
