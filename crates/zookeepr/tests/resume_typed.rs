@@ -576,8 +576,11 @@ fn an_agent_no_longer_supported_leaves_its_shell_with_a_word() {
 
 /// Whether the terminal says that nobody knows the options of its agent.
 fn says_unknown(inst: &Instance, t: &str) -> bool {
-    let read = ok(inst, &["terminal", "read", t]);
-    let text = read["text"].as_str().unwrap().replace('\n', " ");
+    // Its program may run before the core has its screen.
+    let text = wait_for("its screen", PATIENCE, || {
+        let read = inst.cli().args(["terminal", "read", t]).run();
+        Some(read.envelope.as_ref()?["result"]["text"].as_str()?.replace('\n', " "))
+    });
     text.contains("could not read which ones")
 }
 
