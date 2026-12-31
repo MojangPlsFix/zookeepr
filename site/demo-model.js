@@ -283,7 +283,7 @@ Demo.model = () => {
       const names = { harness: t.kind === "shell" ? title(t) : NAMES[t.kind], worktree: S.wt[t.wt].name };
       const asks = t.status === "blocked";
       if (!asks && t.status !== "working") return close(id);
-      const what = asks ? `${names.harness} waits for you in ${names.worktree}. Closing the tab stops it.` : say("confirm_body_working", names);
+      const what = asks ? `${names.harness} waits for you in ${names.worktree}. Closing the tab stops it.` : t.kind === "shell" ? `${names.harness} is still running in ${names.worktree}. Closing the tab stops it.` : say("confirm_body_working", names);
       S.menu = { kind: "confirm", title: say(t.kind === "shell" ? "confirm_title_running" : asks ? "confirm_title_blocked" : "confirm_title_working"), body: what, does: [[say("confirm_action_close_tab"), () => close(id), true]] };
     }),
     confirm: did((does) => {
@@ -299,6 +299,14 @@ Demo.model = () => {
       const first = { claude: [...W.claude(dir), "> █"], codex: [`>_ OpenAI Codex · ~/src/${dir}`, "", "› █"], opencode: ["█▀▀ opencode", `  ~/src/${dir}`, "", "> █"] }[kind] || [`${NAMES[kind]} · ~/src/${dir}`, "", "> █"];
       const t = addTab(wt.id, kind === "shell" ? [`t${++serial}`, "shell", shell[0], "", "", "", shell[1]] : [`t${++serial}`, kind, NAMES[kind], "idle", "0m", "", first], wt.tab);
       S.kind = kind;
+      wt.tab = t.id;
+      S.menu = null;
+    }),
+    // It runs in the tab, so that closing it asks.
+    newProgram: did(({ name, icon, color, lines }) => {
+      const wt = here();
+      const t = addTab(wt.id, [`t${++serial}`, "shell", name, "working", "", "", lines], wt.tab);
+      Object.assign(t, { icon, color });
       wt.tab = t.id;
       S.menu = null;
     }),

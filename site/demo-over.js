@@ -14,7 +14,7 @@ Demo.over = (M) => {
     h(".menu", { key: "menu", role: "menu", "aria-label": name }, rows),
   ];
   const item = (row, g) =>
-    named(row.id, row.does ? press(`mi${row.first ? ".first" : ""}`, row.label, () => A.pick(row), row.icon && icon(row.icon, "harness"), h("span.name", row.label), row.keys && h("span.end", row.keys), row.end && h("span.end", row.end), row.on && h("span.end", icon("check"))) : h(".mi.off", icon(row.icon, "harness"), h("span.name", row.label), h("span.end", row.end)), { "data-g": g || `mi-${row.id}`, role: row.on === undefined ? "menuitem" : "menuitemradio", "aria-checked": row.on === undefined ? null : String(row.on), tabindex: row.does ? -1 : null });
+    named(row.id, row.does ? press(`mi${row.first ? ".first" : ""}`, row.label, () => A.pick(row), row.icon && icon(row.icon, `harness ${row.color || ""}`), h("span.name", row.label), row.keys && h("span.end", row.keys), row.end && h("span.end", row.end), row.on && h("span.end", icon("check"))) : h(".mi.off", icon(row.icon, "harness"), h("span.name", row.label), h("span.end", row.end)), { "data-g": g || `mi-${row.id}`, role: row.on === undefined ? "menuitem" : "menuitemradio", "aria-checked": row.on === undefined ? null : String(row.on), tabindex: row.does ? -1 : null });
 
   const scrim = (box) => [h(".scrim", { key: "scrim", "data-g": "dismiss", onclick: A.dismiss }, ""), box];
   const buttons = (all) => h(".two", named("no", press("btn", say("modal_cancel"), A.dismiss, say("modal_cancel")), { "data-g": "cancel" }), all);
@@ -67,7 +67,7 @@ Demo.over = (M) => {
     if (m?.kind === "small") return menu(m.name, m.rows.map((r) => item(r)));
     if (m?.kind === "new") {
       const first = S.kind || "shell";
-      return menu("New tab", Object.entries(M.NAMES).map(([kind, name], i) => item({ id: kind, label: name, icon: kindIcon(kind), keys: CHORDS[i], does: () => A.newTab(kind), first: kind === first }, `new-${kind}`)));
+      return menu("New tab", Object.entries(M.NAMES).map(([kind, name], i) => item({ id: kind, label: name, icon: kindIcon(kind), keys: CHORDS[i], does: () => A.newTab(kind), first: kind === first }, `new-${kind}`)).concat(W.PROGRAMS.map((p) => item({ id: `own-${p.name}`, label: p.name, icon: p.icon, color: p.color, does: () => A.newProgram(p) }))));
     }
     if (m?.kind === "send") return send();
     if (m?.kind === "palette") return palette(m);
