@@ -70,8 +70,12 @@ fn usage(args: &[OsString], err: &clap::Error) -> i32 {
         .unwrap_or_default()
         .trim_start_matches("error: ");
     let mut told = ErrorBody::bad_request(first);
+    let unknown = match err.get(clap::error::ContextKind::InvalidArg) {
+        Some(clap::error::ContextValue::String(arg)) if err.kind() == clap::error::ErrorKind::UnknownArgument => arg,
+        _ => "",
+    };
     if err.kind() != clap::error::ErrorKind::InvalidSubcommand
-        && let Some(hint) = dashed(args, rendered.contains("as a value, use '--"))
+        && let Some(hint) = dashed(args, unknown, rendered.contains("as a value, use '--"))
     {
         told = told.with_hint(hint);
     }
@@ -79,9 +83,9 @@ fn usage(args: &[OsString], err: &clap::Error) -> i32 {
     EXIT_USAGE
 }
 
-/// How to give the text in `args` that begins with `-` and was taken for an option. `tip`: clap says that there is one, which
-/// it does not of every.
-fn dashed(args: &[OsString], tip: bool) -> Option<String> {
+/// How to give the text in `args` that begins with `-` and was taken for an option. `unknown`: the argument clap does not know;
+/// one that was given a value is a wrong option, no text. `tip`: clap says that there is a text, which it does not of every.
+fn dashed(args: &[OsString], unknown: &str, tip: bool) -> Option<String> {
     let args: Vec<&str> = args.iter().map(|arg| arg.to_str().unwrap_or_default()).collect();
     let end = args.iter().position(|arg| *arg == "--").unwrap_or(args.len());
     let args = &args[..end];
@@ -98,6 +102,17 @@ fn dashed(args: &[OsString], tip: bool) -> Option<String> {
     let given = args.windows(2).find(|two| two[1].starts_with('-') && takes(two[0]));
     if let Some([option, ..]) = given {
         return Some(format!("a value that begins with - goes behind a =: {option}=\"- a\""));
+    }
+    let known = |arg: &str| {
+        command
+            .get_arguments()
+            .any(|a| a.get_long().is_some() && a.get_long() == arg.strip_prefix("--"))
+    };
+    let named = unknown.starts_with("--") && !unknown.contains(char::is_whitespace);
+    let valued = |two: &[&str]| two[0] == unknown && !known(two[1]);
+    let with_value = |arg: &&str| arg.strip_prefix(unknown).is_some_and(|rest| rest.starts_with('='));
+    if named && (args.windows(2).any(valued) || args.iter().any(with_value)) {
+        return None;
     }
     // No option has a blank in its name.
     let is_text = |arg: &&str| {
