@@ -34,11 +34,7 @@ fn rows(repo: &mut Repo) -> Vec<String> {
     let mut rows = shot.ids_matching("changes.row:");
     rows.retain(|row| !row.id.ends_with(".stage") && !row.id.ends_with(".unstage") && !row.id.ends_with(".more"));
     rows.sort_by(|a, b| a.bounds.y.total_cmp(&b.bounds.y));
-    let name = |id: &str| {
-        id.trim_start_matches("changes.row:")
-            .replace("unstaged/", "")
-            .to_owned()
-    };
+    let name = |id: &str| id.trim_start_matches("changes.row:").replace("unstaged/", "");
     rows.iter().map(|row| name(&row.id)).collect()
 }
 
