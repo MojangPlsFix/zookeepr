@@ -155,6 +155,7 @@ fn a_reset_in_the_past_does_not_hide_the_numbers_of_now() {
 
 #[test]
 fn gh_api_path() {
+    const LIMITED: &str = "gh: API rate limit exceeded for user ID 1. (HTTP 403)";
     let fake = || Fake {
         copilot: Err(RunError::Timeout),
         cache: Some(cache("octo", 99)),
@@ -186,9 +187,17 @@ fn gh_api_path() {
         answer(0, "not json", ""),
         answer(1, "", "gh: Bad credentials (HTTP 401)"),
         answer(1, "", "boom"),
+        answer(1, "", LIMITED),
     ] {
         assert_eq!(premium(Fake { gh, ..fake() }), (99.0, Source::CopilotCache));
     }
+    // Without a cache its limit is why there are no numbers, not that Copilot itself told none.
+    let limited = Fake {
+        gh: answer(1, "", LIMITED),
+        cache: None,
+        ..fake()
+    };
+    assert_eq!(why(limited), (Failure::RateLimited, None));
     // What GitHub says for good stands.
     let gone = answer(1, "", "gh: Not Found (HTTP 404)");
     assert_eq!(why(Fake { gh: gone, ..fake() }).0, Failure::NoSubscription);
