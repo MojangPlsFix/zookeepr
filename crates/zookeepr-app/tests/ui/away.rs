@@ -208,7 +208,7 @@ fn a_server_that_fails_ends_the_way() {
     assert_eq!(active(&mut away.app).as_ref(), Some(&away.first));
 }
 
-/// AC-SSH-29, AC-PAL-18: an `ssh` that is not there is said, not waited for.
+/// AC-SSH-20, AC-PAL-18: an `ssh` that is not there is said, not waited for.
 #[test]
 fn a_computer_without_ssh_says_so() {
     let mut away = away(SignIn::NoSsh);
@@ -224,7 +224,7 @@ fn a_computer_without_ssh_says_so() {
     assert_eq!(state(&mut away.app), EnvState::Stopped);
 }
 
-/// AC-SSH-29: neither a program that does not start nor a missing part of zookeepr leaves the server at "connecting", and
+/// AC-SSH-22: neither a program that does not start nor a missing part of zookeepr leaves the server at "connecting", and
 /// neither looks like a password that was refused.
 #[test]
 fn what_cannot_start_on_this_computer_is_said() {

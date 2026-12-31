@@ -337,7 +337,7 @@ mod tests {
         }
     }
 
-    fn every_end() -> [End; 16] {
+    fn every_end() -> [End; 17] {
         [
             End::NotSetUp,
             End::SignIn,
