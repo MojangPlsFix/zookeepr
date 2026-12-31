@@ -190,6 +190,9 @@ pub fn sanitize_text(text: &str, bracketed: bool) -> String {
     out.replace('\n', "\r")
 }
 
+/// What he reads where [`confirm_dialog`] would open over something else.
+pub const NOT_ASKED: &str = "The lines you pasted into another tab were not sent. Paste them there again.";
+
 /// The confirmation of a paste the safety check refused (line breaks into a program without bracketed paste,
 /// which would run each line as it arrives): Windows Terminal's multi-line warning, sent as is once confirmed.
 pub fn confirm_dialog(terminal: &str, text: String) -> Dialog {

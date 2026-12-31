@@ -94,7 +94,7 @@ impl RootView {
             TerminalEvent::Copied(done) => self.tell_copied(*done, cx),
             TerminalEvent::SendFiles(paths) => self.send_files(tab, paths.clone(), cx),
             TerminalEvent::PasteRefused(text) => {
-                self.open_dialog(paste::confirm_dialog(tab, text.clone()), window, cx);
+                self.ask_paste(tab, text, window, cx);
             }
             TerminalEvent::DropFile(path) => self.file_dropped(tab, path, cx),
             TerminalEvent::Refused(text) => self.paste_notice(NoticeKind::Error, text.clone(), cx),
@@ -106,6 +106,19 @@ impl RootView {
                     self.put_image(tab, image.clone(), cx);
                 }
             }
+        }
+    }
+
+    /// Asks whether the lines `text` go into tab `tab`, which would run each of them; where he is at something else by now, a
+    /// notice says that they did not.
+    fn ask_paste(&mut self, tab: &str, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(s) = self.session.as_ref() else { return };
+        let env = s.mirrors.env_of(tab).unwrap_or(s.selected);
+        let in_front = env == s.selected && s.active.as_deref() == Some(tab);
+        if in_front && !self.has_his(window, cx) {
+            self.open_dialog(paste::confirm_dialog(tab, text.to_owned()), window, cx);
+        } else {
+            self.tell_of(env, Notice::new(NoticeKind::Info, paste::NOT_ASKED.to_owned()), cx);
         }
     }
 

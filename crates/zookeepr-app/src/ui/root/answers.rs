@@ -221,9 +221,15 @@ impl RootView {
 
     /// The keys that wait to go into a tab of environment `env`, or of any, go nowhere: he reads that they were not used.
     pub(super) fn tell_keys_lost(&mut self, env: Option<usize>, cx: &mut Context<Self>) {
-        let waiting = self.session.as_ref().map(|s| s.mirrors.waiting_envs(cx));
-        let mut waiting = waiting.into_iter().flatten();
-        if let Some(of) = waiting.find(|of| env.is_none_or(|env| env == *of)) {
+        let Some(s) = self.session.as_ref() else { return };
+        // A program that ended takes no keys: what he presses there was for nobody.
+        let ended = |of: usize, tab: &str| s.envs[of].terminals.iter().any(|t| t.id.as_str() == tab && !t.running);
+        let lost = s
+            .mirrors
+            .all_waiting(cx)
+            .find(|(of, tab)| env.is_none_or(|env| env == *of) && !ended(*of, tab))
+            .map(|(of, _)| of);
+        if let Some(of) = lost {
             self.tell_of(of, Notice::new(NoticeKind::Info, KEYS_LOST.to_owned()), cx);
         }
     }

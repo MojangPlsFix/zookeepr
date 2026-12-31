@@ -52,22 +52,26 @@ fn dismiss(app: &mut App) {
     app.driver.keys("escape escape");
 }
 
-/// Adds `dir` through the palette, until its row and its checkout's are listed: they come in separate events, and the
-/// steps after it act on the current worktree.
+/// Adds `dir` through the palette, until it is current with its checkout listed: the steps after it act on the current
+/// worktree.
 fn add_project(app: &mut App, dir: &std::path::Path) {
-    let listed = |a: &mut App| {
+    let current = |a: &mut App| {
         a.read(|r, cx| {
-            let tree = r.projects().read(cx).tree();
-            (tree.projects().len(), tree.worktrees().len())
+            let project = r.projects().read(cx).tree().selected_project();
+            project.map(|p| p.project.id.as_str().to_owned())
         })
     };
-    let before = listed(app);
+    let projects = |a: &mut App| {
+        a.read(|r, cx| {
+            let all = r.projects().read(cx).tree().projects().iter();
+            all.map(|p| p.project.id.as_str().to_owned()).collect::<Vec<_>>()
+        })
+    };
+    let before = projects(app);
     assert!(with_root(app, |r, w, cx| r.run_action("project.add", w, cx)));
     app.driver.type_text(&dir.to_string_lossy()).keys("enter");
-    app.wait("the project", |a| {
-        let now = listed(a);
-        now.0 > before.0 && now.1 > before.1 && a.read(crate::conn::has_worktree)
-    });
+    // The core's list may come before its answer, which brings the project to the front.
+    app.wait("the project", |a| current(a).is_some_and(|id| !before.contains(&id)));
 }
 
 /// Main's rule for M2.U2: a palette lists an action exactly when the root runs it, so every listed row runs.
