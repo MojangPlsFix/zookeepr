@@ -124,6 +124,15 @@ impl State {
         self.told = true;
     }
 
+    /// A command pressed keys at `now`. Where a text stands, they are to send it off or take it away: the next message waits for
+    /// that as for a message.
+    pub fn keyed(&mut self, now: u64) {
+        if matches!(self.message, Some(Message::Shown | Message::Left)) {
+            self.told = false;
+            self.typed_ms = now;
+        }
+    }
+
     /// Whether the text at the cursor is the end of what was sent.
     fn ends_at_cursor(&self, vt: &Terminal) -> bool {
         let sent = squeezed(&self.sent);

@@ -675,7 +675,7 @@ impl Terminals {
 
     /// `terminal.read`: the last lines of the daemon VT, its size, screen and cursor. Never resizes.
     pub fn read(&self, params: &TerminalRead) -> Result<TerminalText, ErrorBody> {
-        let entry = self.find(&params.id)?;
+        let entry = self.shown_entry(&params.id)?;
         let vt = entry.session.vt();
         let internal = |err: zookeepr_vt::Error| ErrorBody::new(ErrorCode::Internal, err.to_string());
         let (cols, rows) = vt.size().map_err(internal)?;
