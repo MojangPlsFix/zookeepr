@@ -103,7 +103,8 @@ fn a_message_that_stays_in_the_composer_was_not_taken() {
         ("\\e[2JUpdating…\\r\\ndrawn".to_owned(), None),
     ] {
         // Its terminal shows what is typed, and nobody reads it.
-        let script = format!("emit raw \"{empty}\"\nwait ctl\nemit raw \"{after}\"\nwait ctl\n");
+        let turn = "emit 7501 state=working app=claude-code\nemit 7501 state=done app=claude-code\n";
+        let script = format!("{turn}emit raw \"{empty}\"\nwait ctl\nemit raw \"{after}\"\nwait ctl\n");
         let (inst, t, _app, _) = agent("claude", &script, &recorded);
         shows(&inst, &t, "❯");
         let cli = inst.cli().args(["agent", "send", &t, "hello"]);
@@ -203,6 +204,93 @@ fn a_message_answers_no_question_of_a_starting_agent() {
     assert!(!screen(&inst, &t).contains("MSG"));
     answer(&inst, &["agent", "send", &t, "MSG"]);
     shows(&inst, &t, "MSG");
+}
+
+/// Codex shows its composer and asks 50 ms later, on a loaded machine seconds later: no part of a message goes in then, and
+/// its sender hears how far it came. With `--force` too.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_question_behind_the_first_composer_gets_no_key() {
+    let recorded = Recording::parse(include_str!("../fixtures/composers/codex.json")).unwrap();
+    let raw = |text: &str| text.replace('\x1b', "\\e").replace('"', "\\x22");
+    let empty = raw(&String::from_utf8(recorded.empty()).unwrap());
+    let questions: serde_json::Value = serde_json::from_str(include_str!("../fixtures/questions.json")).unwrap();
+    let question = raw(questions["Codex 0.180.0, 64 columns"]["screen"].as_str().unwrap());
+    let asks = format!("emit raw \"\\e[2J{question}\"\nwait input \\r\nprint ENTERED\nwait ctl\n");
+    for force in [false, true] {
+        let args = |t: &str| {
+            let args = ["agent", "send", t, "MSG", "--force"].map(str::to_owned);
+            args[..if force { 5 } else { 4 }].to_vec()
+        };
+        let sends = |inst: &Instance, t: &str| {
+            let args = args(t);
+            waiting(inst, &args.iter().map(String::as_str).collect::<Vec<_>>(), HELD)
+        };
+        for after_ms in [50, 800] {
+            let script = format!("emit raw \"{empty}\"\nwait ctl\n{asks}");
+            let (inst, t, _app, _) = agent("codex", &script, &recorded);
+            shows(&inst, &t, "›");
+            let call = sends(&inst, &t);
+            advance(&inst, after_ms);
+            // The core may have asked it for its options before.
+            let pid = inst.fake().launches().last().unwrap()["pid"].as_u64().unwrap();
+            inst.fake().ctl(pid).next();
+            let out = call.join().unwrap();
+            assert_eq!(out["error"]["code"], "busy", "{after_ms} ms, force {force}: {out}");
+            assert!(!screen(&inst, &t).contains("ENTERED"));
+        }
+        // It comes between the text and its Enter.
+        let script = format!("emit raw \"{empty}\"\nwait input MSG\n{asks}");
+        let (inst, t, _app, _) = agent("codex", &script, &recorded);
+        shows(&inst, &t, "›");
+        let call = sends(&inst, &t);
+        stood(&inst);
+        let out = call.join().unwrap();
+        assert_eq!(out["error"]["code"], "not_taken", "force {force}: {out}");
+        assert!(
+            out["error"]["message"].as_str().unwrap().contains("not sent off"),
+            "{out}"
+        );
+        assert!(!screen(&inst, &t).contains("ENTERED"));
+        // It comes behind the Enter: Codex has the text back in its composer after it.
+        let script = format!("emit raw \"{empty}\"\nwait input MSG\nwait input \\r\nprint GONE\nwait ctl\n{asks}");
+        let (inst, t, _app, _) = agent("codex", &script, &recorded);
+        shows(&inst, &t, "›");
+        let call = sends(&inst, &t);
+        stood(&inst);
+        shows(&inst, &t, "GONE");
+        advance(&inst, 4_000);
+        let pid = inst.fake().launches().last().unwrap()["pid"].as_u64().unwrap();
+        inst.fake().ctl(pid).next();
+        let out = call.join().unwrap();
+        assert_eq!(out["error"]["code"], "not_taken", "force {force}: {out}");
+        let why = out["error"]["message"].as_str().unwrap();
+        assert!(why.contains("may not have taken"), "{out}");
+    }
+}
+
+/// What an agent would run in a shell without a question is no message of another's; `--force` has it run.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_message_that_a_shell_would_run_is_refused() {
+    let recorded = Recording::parse(include_str!("../fixtures/composers/claude.json")).unwrap();
+    let (inst, t, _app, _) = agent(
+        "claude",
+        "emit 7501 state=working app=claude-code\nwait ctl\n",
+        &recorded,
+    );
+    wait_for("its turn", PATIENCE, || {
+        let agents = ok(&inst, &["agent", "list"]);
+        (agents[0]["state"] == "working").then_some(())
+    });
+    for verb in ["agent", "terminal"] {
+        let refused = inst.cli().args([verb, "send", &t, "!touch x"]).run();
+        refused.assert_err("prompt_unencodable");
+        assert!(!screen(&inst, &t).contains("touch"));
+    }
+    ok(&inst, &["agent", "send", &t, "look !here"]);
+    ok(&inst, &["agent", "send", &t, "!touch x", "--force"]);
+    shows(&inst, &t, "!touch x");
 }
 
 /// A core that crashed says nothing of the user's lines: a draft in a composer is his, and an agent nobody typed in gets

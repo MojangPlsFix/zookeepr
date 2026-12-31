@@ -1,7 +1,8 @@
 //! `terminal.send`, `terminal.send_key`, `terminal.wait` and the guarded `terminal.close` (M3.C2): the registry's
 //! side; the decisions are `term::control`'s, `term::keys`' and `term::waiting`'s.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::{Duration, Instant};
 
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::ids::TerminalId;
@@ -13,8 +14,8 @@ use super::{Entry, Info, Terminals, lock, not_running, report};
 use crate::agent::harness::Harness;
 use crate::pty::Exit;
 use crate::status;
-use crate::term::queue::send_error;
-use crate::term::signals::{Message, Reads, Sender, Signals, Watching};
+use crate::term::queue::{Guard, May, send_error};
+use crate::term::signals::{Fate, Reads, Sender, Signals, Watching};
 use crate::term::waiting::{self, Over};
 use crate::term::{Drawer, control, keys};
 
@@ -82,6 +83,13 @@ fn shown_agent(entry: &Entry) -> (Option<Shown>, Reads) {
     (status::shown(&info.status), reads(&info))
 }
 
+/// Whether the agent of `entry` would run `text` in a shell.
+fn runs(entry: &Entry, text: &str) -> bool {
+    let harness = lock(&entry.info).harness.as_deref().and_then(Harness::from_key);
+    let sign = harness.and_then(|harness| harness.spec().shell_sign);
+    sign.is_some_and(|sign| text.starts_with(sign))
+}
+
 fn refused_input(entry: &Entry, reason: RejectReason) -> ErrorBody {
     ErrorBody::new(send_error(reason), format!("terminal {} refused the input", entry.id))
 }
@@ -94,13 +102,66 @@ pub(super) fn reads(info: &Info) -> Reads {
     }
 }
 
+/// How long a part of a message waits for a screen that says whether it may go.
+const LATE: Duration = Duration::from_secs(1);
+/// How long a send waits for what became of its parts, behind other input or a program that reads slowly.
+const FATE: Duration = Duration::from_secs(10);
+
+/// Looks at the screen of agent `entry` once more before each of the `parts` of a message ([`State::may`]), and what tells
+/// the sender why it was stopped, or that all of it went.
+///
+/// [`State::may`]: crate::term::signals::State::may
+fn watched(entry: &Arc<Entry>, parts: usize) -> (Guard, mpsc::Receiver<Option<ErrorBody>>) {
+    let (tell, told) = mpsc::channel();
+    let entry = Arc::downgrade(entry);
+    let asked = Mutex::new((0, None));
+    let guard = Guard::new(move |part| {
+        let Some(entry) = entry.upgrade() else {
+            return May::Stop;
+        };
+        let late = {
+            let mut asked = lock(&asked);
+            if asked.0 != part {
+                *asked = (part, None);
+            }
+            asked.1.get_or_insert_with(Instant::now).elapsed() >= LATE
+        };
+        let vt = entry.session.vt();
+        let blocked = shown_agent(&entry).0 == Some(Shown::Blocked);
+        let mut state = entry.session.signals().lock();
+        let may = if blocked {
+            May::Stop
+        } else {
+            state.may(&vt, part > 0, late)
+        };
+        match may {
+            May::Go if part + 1 == parts => _ = tell.send(None),
+            May::Go | May::Later => {}
+            May::Stop => {
+                state.message = None;
+                state.typed_for = part > 0;
+                let why = if part > 0 {
+                    control::stopped()
+                } else {
+                    control::question_refusal()
+                };
+                _ = tell.send(Some(why));
+            }
+        }
+        may
+    });
+    (guard, told)
+}
+
 impl Terminals {
     /// `terminal.send` by command: refused for a terminal that is not running and (unless `force`) a program
     /// (agent) displaying `blocked` or a question before its first composer ([`control::question_refusal`]), or, with `enter`, while the user has an unfinished line there
     /// ([`control::held_refusal`]); else the text is typed (a bracketed paste in mode 2004) as one logical input,
     /// admitted whole or refused whole (`input_overflow`). With `enter`, Enter follows [`control::ENTER_DELAY`]
     /// after the text reached the PTY, in the same admission: the terminal's writer writes both in order with no
-    /// other input (send, keystroke) between them. Returns once admitted, with the bytes it writes.
+    /// other input (send, keystroke) between them. Returns once admitted, with the bytes it writes; for an agent once the
+    /// Enter went too, since that is not pressed when something else than its input is there by then
+    /// ([`control::stopped`]).
     pub fn send(&self, params: &TerminalSend) -> Result<usize, ErrorBody> {
         self.send_from(params, false)
     }
@@ -152,13 +213,21 @@ impl Terminals {
         state.reads(reads);
         // What the app itself types is the user's own, but a message of his must not join what he is writing.
         let sender = if app { Sender::User } else { Sender::Message };
-        if !params.force && (params.enter || !app) {
+        // An agent that writes to another may not know that this is no text there. The user does.
+        if !app && !params.force && runs(&entry, &params.text) {
+            return Err(control::runs_refusal());
+        }
+        // Not even `force` answers the first question of an agent: `send-key` is for menus.
+        let mut guarded = matches!(reads, Reads::Agent(_)) && (params.enter || !app);
+        if guarded {
             if state.asks(&vt) {
                 return Err(control::question_refusal());
             }
             if state.starts(&vt, now) {
                 return Err(control::starting_refusal());
             }
+            // A later question of its is answered by `force`.
+            guarded = shown != Some(Shown::Blocked);
         }
         if params.enter && !params.force && (!app || whole) && state.line_in_the_way(&vt, sender, now) {
             return Err(if app {
@@ -168,10 +237,15 @@ impl Terminals {
             });
         }
         let message = (params.enter && !app).then(|| state.message(&vt)).flatten();
-        let sent = if params.enter {
-            entry.session.send_then(bytes, control::ENTER, control::ENTER_DELAY)
+        let mut parts = vec![bytes];
+        parts.extend(params.enter.then(|| control::ENTER.to_vec()));
+        let mut fate = None;
+        let sent = if guarded {
+            let (guard, told) = watched(&entry, parts.len());
+            fate = Some(told);
+            entry.session.send_guarded(parts, control::ENTER_DELAY, guard)
         } else {
-            entry.session.send(bytes)
+            entry.session.send_parts(parts, control::ENTER_DELAY)
         };
         if sent.is_ok() {
             state.message = message;
@@ -194,7 +268,11 @@ impl Terminals {
         if params.enter {
             entry.session.poke();
         }
-        Ok(len)
+        match fate.map(|fate| fate.recv_timeout(FATE)) {
+            Some(Ok(Some(refused))) => Err(refused),
+            // It went, the program ended, or it reads nothing: then it stands in line.
+            _ => Ok(len),
+        }
     }
 
     /// `terminal.send_key`: the named keys as the terminal's modes encode them. Refused like [`Terminals::send`];
@@ -305,17 +383,22 @@ impl Terminals {
         entry.session.clear(drawer)
     }
 
-    /// What became of the message sent into terminal `id` last ([`Message`]).
-    pub fn message(&self, id: &TerminalId) -> Option<Message> {
-        self.running_entry(id).ok()?.session.signals().lock().message
+    /// What became of the message sent into terminal `id` last ([`Fate`]), and whether its agent may still ask its first
+    /// question.
+    pub fn fate(&self, id: &TerminalId) -> Option<(Fate, bool)> {
+        let entry = self.running_entry(id).ok()?;
+        let vt = entry.session.vt();
+        let blocked = shown_agent(&entry).0 == Some(Shown::Blocked);
+        let mut state = entry.session.signals().lock();
+        let first = state.is_first();
+        state.fate(&vt, blocked).map(|fate| (fate, first))
     }
 
-    /// Whether the message sent into terminal `id` last still stands in its agent's input.
-    pub fn message_stands(&self, id: &TerminalId) -> bool {
-        self.running_entry(id).is_ok_and(|entry| {
-            let vt = entry.session.vt();
-            entry.session.signals().lock().stands(&vt)
-        })
+    /// The message sent into terminal `id` last was followed to its end.
+    pub fn followed(&self, id: &TerminalId) {
+        if let Ok(entry) = self.running_entry(id) {
+            entry.session.signals().lock().followed = true;
+        }
     }
 
     /// Whether the user has begun a line in terminal `id`; `false` when it does not run.

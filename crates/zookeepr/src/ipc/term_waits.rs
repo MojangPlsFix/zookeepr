@@ -14,7 +14,7 @@ use zookeepr_proto::terminal::{SEND_HOLD_S, TerminalWait, TerminalWaited, Waited
 use super::hub::{ClientId, Waiter};
 use super::server::Shared;
 use crate::term::control;
-use crate::term::signals::Message;
+use crate::term::signals::Fate;
 use crate::term::waiting::Over;
 
 /// Logged (debug) once a message waits for the user's line: tests wait for it before they type on.
@@ -27,6 +27,9 @@ const WAIT_DEFAULT_S: u64 = 110;
 
 /// How long, in seconds, an agent has to take a message that was typed into its input.
 const TAKEN_S: u64 = 3;
+/// How long, in seconds, an agent has to show anything of it, and one that has just started to begin its first turn or to
+/// ask something: on a loaded machine that takes long.
+const SEEN_S: u64 = 8;
 
 /// Asks `check` after every change until it answers, at the latest when `timeout_s` passed on the daemon clock
 /// (`check(true)` must answer). Without an answer it may name the wall time at which to ask again though nothing
@@ -107,28 +110,46 @@ pub fn deliver<T>(
 }
 
 /// What is known of the message `sent` says was typed into terminal `id`: an agent that took it adds `taken`. One whose
-/// text still stands in the agent's input after [`TAKEN_S`] was not sent.
+/// text still stands in the agent's input after [`TAKEN_S`], of which nothing was seen after [`SEEN_S`], or that the agent's
+/// first question overtook, was not sent off.
 pub fn taken(shared: &Shared, client: ClientId, id: &TerminalId, mut sent: Value) -> Result<Value, ErrorBody> {
-    if shared.terminals.message(id).is_none() {
+    if shared.terminals.fate(id).is_none() {
         return Ok(sent);
     }
     let signals = shared.terminals.signals(id)?;
     let _watching = signals.watch();
-    let message = until(shared, client, id, TAKEN_S, |timed_out| {
-        match shared.terminals.message(id) {
-            Some(message @ (Message::Typed | Message::Shown)) if timed_out => Ok(Some(message)),
-            Some(Message::Typed | Message::Shown) => Err(None),
-            over => Ok(over),
+    let clock = &shared.clock;
+    let soon = TAKEN_S * 1000;
+    let (since, wall) = (clock.mono_ms(), clock.wall_ms());
+    let fate = until(shared, client, id, SEEN_S, |timed_out| {
+        let (fate, first) = shared.terminals.fate(id).unzip();
+        let over = match fate {
+            None | Some(Fate::Asked) => true,
+            Some(Fate::Unseen) => false,
+            // An agent that never took a turn may have queued it while it still starts, and ask something yet.
+            Some(_) if first == Some(true) => false,
+            Some(Fate::Taken) => true,
+            Some(Fate::Stands | Fate::Gone | Fate::Elsewhere) => clock.mono_ms().saturating_sub(since) >= soon,
+        };
+        if timed_out || over {
+            Ok((fate, first == Some(true)))
+        } else {
+            Err(Some(wall.saturating_add(soon)).filter(|at| *at > clock.wall_ms()))
         }
     })?;
-    match message {
-        Some(Message::Shown) if shared.terminals.message_stands(id) => Err(control::not_taken()),
-        Some(Message::Taken) => {
+    let (fate, first) = fate;
+    shared.terminals.followed(id);
+    match fate {
+        Some(Fate::Gone) if first => Err(control::asked_since()),
+        Some(Fate::Stands) => Err(control::not_taken()),
+        Some(Fate::Asked) => Err(control::asked_since()),
+        Some(Fate::Unseen) => Err(control::unseen()),
+        Some(Fate::Taken) => {
             sent["taken"] = true.into();
             Ok(sent)
         }
-        // Never seen in the input, or gone from the screen with it: nobody can say.
-        Some(Message::Typed | Message::Shown) | None => Ok(sent),
+        // Gone from the screen with the composer, or never seen in it: nobody can say.
+        Some(Fate::Gone | Fate::Elsewhere) | None => Ok(sent),
     }
 }
 
