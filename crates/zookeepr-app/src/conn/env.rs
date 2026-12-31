@@ -28,6 +28,7 @@ use zookeepr_proto::picture::{PictureKey, PicturePart};
 use zookeepr_proto::setup::SetupStatus;
 use zookeepr_proto::terminal::LocatedFile;
 use zookeepr_proto::usage::USAGE_REFRESH;
+use zookeepr_proto::workspace::TakenOff;
 use zookeepr_proto::worktree::{Branches, WorktreeRemoved};
 
 use super::{Item, Launch, Link, StreamFrame, Wire};
@@ -375,6 +376,11 @@ pub enum Update {
     OffList {
         id: String,
         name: String,
+    },
+    /// A command did that: the terminal called `by`, or one that ran in none.
+    TakenOff {
+        taken: TakenOff,
+        by: Option<String>,
     },
     UndoFailed {
         name: String,

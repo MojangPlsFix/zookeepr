@@ -96,6 +96,7 @@ impl RootView {
             | Update::WorktreeRemoveFailed { .. }
             | Update::ProjectRemoveFailed { .. }
             | Update::OffList { .. }
+            | Update::TakenOff { .. }
             | Update::UndoFailed { .. }
             | Update::RemovalChecked(_)
             | Update::WorktreeShown(_)

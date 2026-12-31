@@ -221,10 +221,16 @@ fn project_methods_decode_their_params_for_the_model() {
         h.request(4, "project.remove", json!({"id":"p_1"})),
         Action::Project {
             id: 4,
-            op: ProjectOp::Remove(ProjectRemove {
-                id: "p_1".to_owned(),
-                force: false,
-            }),
+            op: ProjectOp::Remove(
+                ProjectRemove {
+                    id: "p_1".to_owned(),
+                    force: false,
+                },
+                Caller {
+                    terminal: Some("t_9f2c1a00".parse().expect("an id")),
+                    cwd: Some("/w".to_owned()),
+                }
+            ),
         }
     );
     assert_eq!(

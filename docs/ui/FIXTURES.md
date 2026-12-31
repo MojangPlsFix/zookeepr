@@ -1431,9 +1431,9 @@ The `[[setup]]` rows are the harnesses of the page's environments and the state 
 | `wsl:Ubuntu` | `codex` | Edited by you | Remove (the session hook) | Edited by you |
 | `wsl:Arch` | — | section shows only "Start Arch to set up its agents" | opens the palette start confirmation | unchanged |
 
-Keyboard walk on `s4-skills` (AC-PANEL-39): focus starts on `skills.row.action:native:claude`; `keys "down"` ×5 gives `skills.row.action:native:codex`, `skills.row.action:wsl:Ubuntu:claude`, `skills.row.action:wsl:Ubuntu:codex`, `skills.notice:wsl:Arch`, `skills.install_all`; one more `keys "down"` wraps to `skills.row.action:native:claude`; `Tab` visits the same stops in the same order; `keys "escape"` returns focus to `term`. `expect.focus_ids` is those six ids.
+Keyboard walk on `s4-skills` (AC-PANEL-39): focus starts on `skills.close`; `keys "down"` ×6 gives `skills.row.action:native:claude`, `skills.row.action:native:codex`, `skills.row.action:wsl:Ubuntu:claude`, `skills.row.action:wsl:Ubuntu:codex`, `skills.notice:wsl:Arch`, `skills.install_all`; one more `keys "down"` wraps to `skills.close`; `Tab` visits the same stops in the same order; `keys "escape"` returns focus to `term`. `expect.focus_ids` is those seven ids.
 
-`s4-skills-installed` = `s4-skills` + `keys "down"`, `keys "enter"` (Set up on `native`/`codex`), `keys "down"`, `keys "enter"` (Update setup on `wsl:Ubuntu`/`claude`): exactly two write requests, `setup.install {harnesses:["codex"]}` to `native` and `setup.install {harnesses:["claude"]}` to `wsl:Ubuntu`; none to `wsl:Arch`; one read each of `native` and `wsl:Ubuntu` on opening; FakePlatform records no `wsl.exe`.
+`s4-skills-installed` = `s4-skills` + `keys "down"` ×2, `keys "enter"` (Set up on `native`/`codex`), `keys "down"`, `keys "enter"` (Update setup on `wsl:Ubuntu`/`claude`): exactly two write requests, `setup.install {harnesses:["codex"]}` to `native` and `setup.install {harnesses:["claude"]}` to `wsl:Ubuntu`; none to `wsl:Arch`; one read each of `native` and `wsl:Ubuntu` on opening; FakePlatform records no `wsl.exe`.
 
 ```toml
 id = "s4-skills"
@@ -1482,7 +1482,7 @@ keys = "enter"
 [expect]
 focus = "skills.row.action:native:claude"
 overlay = "none"
-focus_ids = ["skills.row.action:native:claude", "skills.row.action:native:codex", "skills.row.action:wsl:Ubuntu:claude", "skills.row.action:wsl:Ubuntu:codex", "skills.notice:wsl:Arch", "skills.install_all"]
+focus_ids = ["skills.close", "skills.row.action:native:claude", "skills.row.action:native:codex", "skills.row.action:wsl:Ubuntu:claude", "skills.row.action:wsl:Ubuntu:codex", "skills.notice:wsl:Arch", "skills.install_all"]
 ```
 
 **Versions and updates** (AC-PANEL-53 to 56). A `[[setup]]` row may also carry `version` (what the fake harness says it is), `latest` (what its fake publisher answers; its updater installs it) and `updater = "waits"` (its updater never ends).

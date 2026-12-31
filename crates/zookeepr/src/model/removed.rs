@@ -1,11 +1,14 @@
 //! What was taken off the list lately (`project.remove`, `worktree.hide`, `group.remove`), so that `project.undo_remove` can
 //! put it back (AC-PROJ-42). Kept while the core runs, never written: it is for a slip that is noticed at once.
 
+use std::collections::HashSet;
+
 use zookeepr_proto::closed::{ClosedLimits, ClosedRec};
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::ids::WorktreeId;
 use zookeepr_proto::model::{EnvPath, Group, Project, ProjectEvent, ProjectKind, TermId, WorktreeMeta, worktree_id};
 use zookeepr_proto::notes::Note;
+use zookeepr_proto::workspace::{Taken, TakenOff};
 
 use super::{Workspace, closed, unique_name};
 
@@ -115,11 +118,65 @@ impl Workspace {
         });
     }
 
-    /// `comments` go with the project removed last.
-    pub fn keep_comments(&mut self, comments: Vec<Comments>) {
+    /// The removal just made was at `now_ms`, and `comments` go with it.
+    pub fn settle_removal(&mut self, now_ms: u64, comments: Vec<Comments>) {
         if let Some(removed) = self.removed.last_mut() {
             removed.comments = comments;
+            for note in &mut removed.tabs {
+                note.closed_ms = now_ms;
+            }
         }
+    }
+
+    /// The removal just made, as the user is told what a command `by` did.
+    pub fn taken_off(&self, by: Option<TermId>) -> Option<TakenOff> {
+        let removed = self.removed.last()?;
+        let (what, name) = match &removed.what {
+            What::Project(project) => (Taken::Project, project.alias.as_deref().unwrap_or(&project.name)),
+            What::Worktree(path) => {
+                let mut metas = self.projects.iter().flat_map(|project| &project.worktrees);
+                let alias = metas.find(|meta| meta.path == *path)?.alias.as_deref();
+                (
+                    Taken::Worktree,
+                    alias.unwrap_or_else(|| closed::last_part(path.as_str())),
+                )
+            }
+            What::Group { group, .. } => (Taken::Group, group.name.as_str()),
+        };
+        Some(TakenOff {
+            id: removed.id.clone(),
+            what,
+            name: name.to_owned(),
+            tabs: u32::try_from(removed.tabs.len()).unwrap_or(u32::MAX),
+            by,
+        })
+    }
+
+    /// The notes of the closed tabs at `now_ms`, the last closed last: as many as `limits` keep, and those that went with what
+    /// was taken off the list.
+    pub fn closed_notes(&self, now_ms: u64, limits: ClosedLimits) -> Vec<ClosedRec> {
+        let mut notes = self.closed.clone();
+        closed::prune(&mut notes, now_ms, limits);
+        notes.extend(self.removed.iter().flat_map(|removed| &removed.tabs).cloned());
+        notes.sort_by_key(|note| note.closed_ms);
+        notes
+    }
+
+    /// The closed tab `id` was opened again.
+    pub(super) fn forget_note(&mut self, id: &TermId) {
+        self.closed.retain(|note| note.terminal.id != *id);
+        for removed in &mut self.removed {
+            removed.tabs.retain(|note| note.terminal.id != *id);
+        }
+    }
+
+    /// The worktrees in the list.
+    pub fn listed(&self) -> HashSet<EnvPath> {
+        let metas = self.projects.iter().flat_map(|project| &project.worktrees);
+        metas
+            .filter(|meta| !meta.hidden)
+            .map(|meta| meta.path.clone())
+            .collect()
     }
 
     /// The tabs of an undone removal were opened again but for `left`, which stay among the closed ones as far as `limits`

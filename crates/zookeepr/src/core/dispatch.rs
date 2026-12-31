@@ -706,7 +706,7 @@ fn on_request(conn: &mut Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
             id: req.id,
             op: ProjectOp::List,
         },
-        Method::ProjectRemove => project(req, ProjectOp::Remove),
+        Method::ProjectRemove => project(req, |p| ProjectOp::Remove(p, caller(conn))),
         Method::ProjectUndoRemove => project(req, ProjectOp::UndoRemove),
         Method::ProjectUpdate => project(req, ProjectOp::Update),
         Method::WorktreeList => project(req, ProjectOp::WorktreeList),

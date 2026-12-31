@@ -203,6 +203,25 @@ fn copy_matches_the_spec() {
     ];
     assert_eq!(spec["copy"]["agent_programs"], toml::Value::from(programs.to_vec()));
     assert_eq!(spec["copy"]["agent_servers"], toml::Value::from(ours.to_vec()));
+    let taken = |what, tabs| {
+        let (id, name) = ("p_1".into(), "{name}".into());
+        let by = None;
+        taken_off(
+            "{who}",
+            &TakenOff {
+                id,
+                what,
+                name,
+                tabs,
+                by,
+            },
+        )
+    };
+    let ours = [Taken::Project, Taken::Worktree, Taken::Group].map(|what| taken(what, 0));
+    assert_eq!(spec["copy"]["agent_taken_off"], toml::Value::from(ours.to_vec()));
+    let tabs = [1, 7].map(|tabs| taken(Taken::Group, tabs).replacen(&ours[2], "", 1).replace('7', "{n}"));
+    assert_eq!(spec["copy"]["agent_tabs_closed"], toml::Value::from(tabs.to_vec()));
+    assert_eq!(taken(Taken::Unknown, 0), "{who} removed “{name}” from the list.");
     let ours = distro_removed("{who}", "{name}");
     assert_eq!(spec["copy"]["agent_distro_removed"], toml::Value::from(ours));
     let ours = [who(Some("{title}")), who(None)];

@@ -97,7 +97,7 @@ pub(super) fn perform(
             id: request,
             op: ProjectOp::List,
         } => shared.hub.reply_list(id, List::Projects, || {
-            let listed = project(request, ProjectOp::List, shared);
+            let listed = project(request, ProjectOp::List, role, shared);
             shared.holds.listed(PROJECT_LIST);
             listed
         }),
@@ -113,20 +113,20 @@ pub(super) fn perform(
                 role == Some(Role::App),
             );
             shared.hub.reply_list(id, List::Worktrees, || {
-                project(request, ProjectOp::WorktreeList(params.clone()), shared)
+                project(request, ProjectOp::WorktreeList(params.clone()), role, shared)
             });
         }),
         Action::Project { id: request, op } if op.blocks() => {
             worker((id, request), queue, shared, move |shared, queue| {
                 let record = RecordReply::of(&op);
-                let response = project(request, op, shared);
+                let response = project(request, op, role, shared);
                 drop(work);
                 answer(shared, id, queue, record, response);
             })
         }
         Action::Project { id: request, op } => {
             let record = RecordReply::of(&op);
-            answer(shared, id, queue, record, project(request, op, shared))
+            answer(shared, id, queue, record, project(request, op, role, shared))
         }
         Action::Long { id: request, op } => shared.git.start_long((id, request), op, work, queue),
         Action::OpResult { id: request, op } => {

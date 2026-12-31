@@ -72,6 +72,7 @@ mod tests {
             worktree: "/w".into(),
             harness: harness.map(str::to_owned),
             closed_ms: 1_000,
+            off_list: false,
             style: Style::default(),
         };
         let rows = items(&[tab(1, Some("claude")), tab(2, None)], 1_000 + 7_200_000);

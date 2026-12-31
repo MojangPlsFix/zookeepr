@@ -175,6 +175,10 @@ impl Host {
 
     fn run_command(&mut self, command: Command, cx: &mut Context<Self>) {
         match command {
+            Command::Close => {
+                let page = self.page.clone().expect("a page");
+                page.update(cx, |_, cx| cx.emit(SkillsEvent::Close));
+            }
             Command::Send { env, key, action } => {
                 let call = action.call(&key);
                 let at = self.states.iter().position(|(e, k, _)| *e == env && *k == key);

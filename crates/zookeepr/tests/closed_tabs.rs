@@ -8,6 +8,7 @@ mod git_fixture;
 use std::path::Path;
 
 use serde_json::{Value, json};
+use zookeepr_proto::msg::EventBody;
 use zookeepr_testkit::{Instance, PATIENCE, TestApp, wait_for};
 
 #[track_caller]
@@ -115,6 +116,63 @@ fn a_removed_project_comes_back_with_its_tabs() {
     );
     assert_ne!(back[0]["id"], tab.as_str(), "a tab of its own");
     assert_eq!(closed_ids(&inst), Vec::<String>::new());
+}
+
+/// AC-PROJ-42: the app hears who took it off the list; its tabs are among the closed ones, open again once it is back, and
+/// `terminal reopen` alone passes them by.
+#[test]
+fn the_tabs_of_a_removed_project_are_told() {
+    let inst = Instance::builder().build();
+    inst.start_daemon_direct();
+    let mut app = TestApp::connect(&inst);
+    app.subscribe();
+    let (gone, stays) = (inst.path("src/shop"), inst.path("src/stays"));
+    inst.add_folder(&gone);
+    inst.add_folder(&stays);
+    let new_in = |dir: &Path| id(&ok(&inst, &["terminal", "new", "--cwd", dir.to_str().unwrap()]));
+    let mine = new_in(&stays);
+    ok(&inst, &["terminal", "close", &mine]);
+    let (one, two) = (new_in(&gone), new_in(&gone));
+    let listed = ok(&inst, &["project", "list"]);
+    let project = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == "shop")
+        .map(id)
+        .unwrap();
+    let remove = ["project", "remove", project.as_str()];
+    inst.cli()
+        .env("ZOOKEEPR_TERMINAL_ID", &one)
+        .args(remove)
+        .run()
+        .assert_ok();
+    let told = |app: &TestApp| {
+        let mut events = app.events.iter();
+        events.find_map(|event| match &event.body {
+            EventBody::TakenOff(taken) => Some(serde_json::to_value(taken).unwrap()),
+            _ => None,
+        })
+    };
+    app.until("the removal", |app| told(app).is_some());
+    let want = json!({"id": project, "what": "project", "name": "shop", "tabs": 2, "by": one});
+    assert_eq!(told(&app), Some(want));
+
+    let closed = ok(&inst, &["terminal", "closed"]);
+    let off = |tab: &Value| (id(tab), tab["off_list"] == true);
+    let rows: Vec<_> = closed.as_array().unwrap().iter().map(off).collect();
+    assert_eq!(rows, [(two.clone(), true), (one.clone(), true), (mine, false)]);
+    let refused = inst.cli().args(["terminal", "reopen", &one]).run();
+    let why = refused.assert_err("worktree_not_found").to_string();
+    assert!(why.contains("not in the list"), "{why}");
+    // Without a name it is the last one that has a place.
+    let back = ok(&inst, &["terminal", "reopen"]);
+    assert_eq!(back["cwd"].as_str().map(Path::new), Some(stays.as_path()));
+
+    // Added again they open one by one, each once.
+    inst.add_folder(&gone);
+    ok(&inst, &["terminal", "reopen", &one]);
+    assert_eq!(closed_ids(&inst), [two]);
 }
 
 /// AC-PROJ-42: every tab of it is opened again, however few closed ones are kept, and the user's other closed tabs stay; its

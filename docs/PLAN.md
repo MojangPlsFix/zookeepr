@@ -546,6 +546,7 @@ List replies (`terminal.list`, `agent.list`, `project.list`, `worktree.list`, `u
 | `focus_requested` | `{env, project?, worktree?, terminal?}` | sent only to the current app connection; dropped (result `shown:false`) when no app is attached, never queued for later |
 | `app.activate` | `{project?, worktree?, terminal?}` | native core → attached app: raise and focus the window |
 | `core.stopped` | `{removed?}` | another app ended everything here on purpose (`core.stop {for_good}`): sent to the apps that did not ask, before the connection ends; they connect again only when the user says so. `removed`: zookeepr was taken off this computer |
+| `taken_off` | `{id, what:"project"\|"worktree"\|"group", name, tabs, by?}` | a command, and no app, took it off the list; sent to every app before the records go; `project.undo_remove {id}` puts it back |
 | `app.asked` | `{ask, by?, op}` | a terminal asks the app (`app.ask`); to one app connection. The app refuses it by the link when the core is on a server |
 | `input_rejected` | `{terminal, stream, bytes, reason}` | raw input refused whole (D46) |
 | `op.done` | `{op, ok\|err}` | final result of a long operation |

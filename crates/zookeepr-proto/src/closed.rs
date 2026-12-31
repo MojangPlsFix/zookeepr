@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::ids::TerminalId;
 use crate::model::{Style, TerminalRec};
 
-/// `terminal.closed` → the closed tabs that can be opened again, the last closed first ([`ClosedTab`]).
+/// `terminal.closed` → the closed tabs whose folder is there, the last closed first ([`ClosedTab`]).
 pub const TERMINAL_CLOSED: &str = "terminal.closed";
 /// `terminal.reopen` [`TerminalReopen`] → the terminal (`terminal.new`'s result).
 pub const TERMINAL_REOPEN: &str = "terminal.reopen";
@@ -46,6 +46,9 @@ pub struct ClosedTab {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub harness: Option<String>,
     pub closed_ms: u64,
+    /// Its project or worktree is not in the list: it can be opened once that is back.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub off_list: bool,
     #[serde(flatten)]
     pub style: Style,
 }

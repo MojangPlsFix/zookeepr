@@ -138,6 +138,10 @@ fn table() -> Vec<Message> {
             &[("RecordKind", "/kind")],
         ),
         event(
+            json!({"ev":"taken_off","seq":1,"id":"p_1","what":"project","name":"shop"}),
+            &[("Taken", "/what")],
+        ),
+        event(
             json!({"ev":"input_rejected","seq":1,"terminal":"t_1","stream":1,"bytes":1,"reason":"overflow"}),
             &[("RejectReason", "/reason")],
         ),

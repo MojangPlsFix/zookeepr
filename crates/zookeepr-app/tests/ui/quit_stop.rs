@@ -75,7 +75,8 @@ fn ac_modal_40_it_says_what_is_at_stake_and_follows_the_cores() {
             // base-c3: five agents, zsh and nvim in Ubuntu, pwsh in Windows; Arch is not connected.
             assert_eq!(
                 body(&mut d),
-                "5 agents and 3 programs (pwsh, zsh, nvim) end and do not come back by themselves."
+                "5 agents (Update UI plan, pi, codex and 2 more) and 3 programs (pwsh, zsh, nvim) end and do not come \
+                 back by themselves."
             );
             spawned(&mut d);
             let interrupted = |n: usize| {

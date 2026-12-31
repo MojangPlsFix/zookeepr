@@ -807,10 +807,13 @@ fn only_git_and_waiting_project_ops_leave_the_reader_thread() {
     assert!(add(false).blocks(), "git resolution");
     assert!(!add(true).blocks(), "a folder never runs git");
     assert!(
-        ProjectOp::Remove(ProjectRemove {
-            id: "p".to_owned(),
-            force: false
-        })
+        ProjectOp::Remove(
+            ProjectRemove {
+                id: "p".to_owned(),
+                force: false
+            },
+            Caller::default()
+        )
         .blocks()
     );
     assert!(ProjectOp::WorktreeList(WorktreeList::default()).blocks());

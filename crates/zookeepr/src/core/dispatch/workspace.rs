@@ -13,7 +13,7 @@ use zookeepr_proto::worktree::WorktreeBranches;
 pub enum ProjectOp {
     Add(ProjectAdd),
     List,
-    Remove(ProjectRemove),
+    Remove(ProjectRemove, Caller),
     UndoRemove(ProjectUndoRemove),
     Update(ProjectUpdate),
     WorktreeList(WorktreeList),
@@ -40,7 +40,7 @@ impl ProjectOp {
     pub fn blocks(&self) -> bool {
         match self {
             ProjectOp::Add(params) => !params.folder,
-            ProjectOp::Remove(_)
+            ProjectOp::Remove(..)
             | ProjectOp::UndoRemove(_)
             | ProjectOp::WorktreeList(_)
             | ProjectOp::WorktreeBranches(_)
