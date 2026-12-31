@@ -1,15 +1,17 @@
 //! Random walks through the window over the lists of the settings (AC-CONFIG-27, AC-CONFIG-28): the mouse, keys pressed and held,
-//! other places, environments and pages, a file that somebody else changes or that cannot be written. After each step every
-//! change of `config.toml` must come from what was typed, pasted, added, removed or undone, in the variable and place that were
-//! on the screen, the focus must be on something that is drawn, and no frame may have shown a secret whose field he was not in. What exactly a change is, is walked in `vm/settings/sheet_walk_tests.rs`. `ZOOKEEPR_TEST_WALKS=<walks>` runs longer.
+//! other places, environments and pages, a file that somebody else changes or that cannot be written, with the Edit window open
+//! or not. The file changes only by the button of the window, `Remove`, `Paste .env` and `Undo`, in the place they are for; after
+//! each step the focus is on something that is drawn, and no frame has shown a secret whose field he was not in. What exactly a
+//! change is, is walked in `vm/settings/sheet_walk_tests.rs`. `ZOOKEEPR_TEST_WALKS=<walks>` runs longer.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use gpui::ClipboardItem;
 use zookeepr_app::ui::window::AppConfig;
-use zookeepr_app::vm::config::{Config, Program, check};
-use zookeepr_app::vm::settings::sheet::{Identity, Kind, Sheet};
+use zookeepr_app::vm::config::{Config, check};
+use zookeepr_app::vm::settings::sheet::{Kind, Sheet};
 
+use super::variables::{ADD, CANCEL, window};
 use super::{open, read, scene};
 use crate::config::{edit, file};
 use crate::harness::{case, env_var, render::Driver};
@@ -95,39 +97,18 @@ fn held(text: &str) -> Held {
     held
 }
 
-/// What he sees.
-#[derive(Clone, Debug, PartialEq)]
-struct Seen {
-    about: Identity,
-    /// The table of the place shown, in the file.
-    table: String,
-    name: String,
-    value: String,
-    typed: bool,
-}
-
 fn sheet<R>(d: &mut Driver, kind: Kind, f: impl FnOnce(&Sheet, &AppConfig) -> R) -> R {
     read(d, |root, cx| {
-        f(
-            root.settings().expect("the page").read(cx).sheet(kind),
-            cx.global::<AppConfig>(),
-        )
+        let page = root.settings().expect("the page").read(cx);
+        f(page.sheet(kind), cx.global::<AppConfig>())
     })
 }
 
-fn see(d: &mut Driver, kind: Kind) -> Seen {
-    sheet(d, kind, |sheet, config| {
-        let fields = sheet.fields();
-        Seen {
-            about: sheet.identity(),
-            table: match kind {
-                Kind::Variables => sheet.data().spot.table(config.config()),
-                Kind::Programs => "programs".to_owned(),
-            },
-            name: fields.map(|fields| fields.name.to_owned()).unwrap_or_default(),
-            value: fields.map(|fields| fields.value.to_owned()).unwrap_or_default(),
-            typed: sheet.is_typed(),
-        }
+/// The table of the place shown, in the file.
+fn shown_table(d: &mut Driver, kind: Kind) -> String {
+    sheet(d, kind, |sheet, config| match kind {
+        Kind::Variables => sheet.data().spot.table(config.config()),
+        Kind::Programs => "programs".to_owned(),
     })
 }
 
@@ -151,6 +132,12 @@ fn assert_stands(d: &mut Driver, log: &[String]) {
     );
 }
 
+/// The names that differ between two files, with their tables.
+fn changed(was: &Held, now: &Held) -> Vec<(String, String)> {
+    let keys = was.keys().chain(now.keys().filter(|key| !was.contains_key(*key)));
+    keys.filter(|key| was.get(*key) != now.get(*key)).cloned().collect()
+}
+
 /// `others`: somebody else changes the file, and the page is closed and opened.
 fn walk(kind: Kind, seed: u64, steps: usize, others: bool) {
     let mut dice = Dice(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
@@ -162,108 +149,113 @@ fn walk(kind: Kind, seed: u64, steps: usize, others: bool) {
         main.expect("a project").project.root.as_str().replace('\\', "\\\\")
     });
     let config_text = CONFIG.replace("{root}", &root);
-    let odd = seed % 4 < 2;
-    edit(&mut d, &if odd { by_hand(&config_text) } else { config_text });
+    edit(
+        &mut d,
+        &if seed % 4 < 2 {
+            by_hand(&config_text)
+        } else {
+            config_text
+        },
+    );
     page(&mut d, kind);
     let id = |part: &str| kind.id(part);
-    let start = held(&config.text());
-    let first_keys = shortcuts(&config.text());
-    // Every value each one had, for `Undo`.
-    let mut had: BTreeMap<(String, String), BTreeSet<Option<String>>> = BTreeMap::new();
-    for (key, value) in &start {
-        had.entry(key.clone()).or_default().insert(Some(value.clone()));
-    }
-    // What was typed for each, by the last look at it.
-    let mut drafts: BTreeMap<(String, Option<String>), (String, String)> = BTreeMap::new();
+    // The file and the shortcuts before the last `Remove` or paste, while that can be taken back.
+    let mut step: Option<(String, Held, BTreeMap<String, String>)> = None;
+    let mut of: Option<(String, Option<String>)> = None;
     let mut log: Vec<String> = Vec::new();
     for _ in 0..steps {
-        let was = held(&config.text());
-        let seen = see(&mut d, kind);
+        let text = config.text();
+        let (was, keys) = (held(&text), shortcuts(&text));
+        let table = shown_table(&mut d, kind);
         let shot = d.layout();
         let focus = shot.focus().unwrap_or_default().to_owned();
-        let focus_before = focus.clone();
-        let in_field = focus == id("name") || focus == id("value");
         let has = |part: &str| shot.has_id(&id(part));
-        let mut pasted: Vec<(String, String)> = Vec::new();
-        let (mut typing, mut outside, mut undoing, mut removing) = (false, false, false, false);
-        let step = match dice.roll(if others { 34 } else { 27 }) {
-            0..=2 if in_field => {
-                let text = dice.one(&["x", "NEW", "a b", "\"", "7", "hunter3"]);
-                d.type_text(text);
-                typing = true;
-                format!("type {text}")
-            }
-            3 if in_field => {
-                d.keys("ctrl-a");
-                let text = dice.one(&["NEW", "URL", "ALPHA", "PATH", "npm start"]);
-                d.type_text(text);
-                typing = true;
-                format!("type over {text}")
-            }
-            4 if in_field => {
-                d.keys("backspace");
-                typing = true;
-                "backspace".to_owned()
-            }
-            0..=2 | 5..=8 => {
-                let part = if dice.roll(2) == 0 { "name" } else { "value" };
-                if has(part) {
-                    let id = id(part);
-                    d.click(&id);
+        let rows: Vec<String> = shot
+            .ids_matching(&id("row:"))
+            .iter()
+            .map(|row| row.id.clone())
+            .collect();
+        let is_open = window(&mut d);
+        let (mut saves, mut writes, mut undoes, mut outside) = (false, false, false, false);
+        log.push(match dice.roll(if others { 19 } else { 15 }) {
+            at @ 0..=9 if is_open.is_some() => match at {
+                0..=2 => {
+                    let part = dice.one(&["modal.name", "modal.second"]);
+                    d.click(part);
+                    format!("click {part}")
                 }
-                format!("click {part}")
-            }
-            3 | 4 | 9..=11 => {
-                let rows = shot.ids_matching(&id("row:"));
-                if rows.is_empty() {
-                    continue;
+                3..=5 if focus.starts_with("modal.name") || focus == "modal.second" => {
+                    d.keys(dice.one(&["ctrl-a", "end"]));
+                    let text = dice.one(&["x", "NEW", "a b", "\"", "ALPHA", "hunter3", "PATH"]);
+                    d.type_text(text);
+                    format!("type {text}")
                 }
-                let row = rows[dice.roll(rows.len())].id.clone();
-                if dice.roll(3) > 0 {
-                    d.click(&row);
-                    format!("click {row}")
-                } else {
-                    d.double_click(&row);
-                    // It opens the one that was there as he pressed, wherever the first press moved it.
-                    let about = see(&mut d, kind).about.and_then(|(_, name, _)| name);
-                    let focus = d.layout().focus().unwrap_or_default().to_owned();
-                    // Its name as he typed it, if that was the one he left.
-                    let was_in = seen.about.as_ref().and_then(|(_, name, _)| name.as_deref());
-                    let renamed = seen.typed && was_in.is_some_and(|name| row == id(&format!("row:{name}")));
-                    if (focus == id("name") || focus == id("value")) && !renamed {
-                        let about = about.map(|name| id(&format!("row:{name}")));
-                        assert_eq!(about, Some(row.clone()), "seed {seed}: {log:?}");
+                6 => {
+                    let key = dice.one(&["tab", "shift-tab", "down", "backspace"]);
+                    d.keys(key);
+                    format!("key {key} in the window")
+                }
+                7 | 8 => {
+                    saves = true;
+                    match dice.roll(4) {
+                        0 => drop(d.keys("ctrl-enter")),
+                        1 => drop(d.hold_key("ctrl-enter", 3)),
+                        2 => drop(d.double_click(ADD)),
+                        _ => drop(d.click(ADD)),
                     }
-                    format!("double click {row}")
+                    "save".to_owned()
                 }
+                _ => {
+                    let how = dice.one(&[CANCEL, "escape"]);
+                    if how == CANCEL {
+                        d.click(CANCEL)
+                    } else {
+                        d.keys(how)
+                    };
+                    format!("closed by {how}")
+                }
+            },
+            0..=3 if is_open.is_none() && !rows.is_empty() => {
+                let row = rows[dice.roll(rows.len())].clone();
+                match dice.roll(4) {
+                    0 => drop(d.click(&row)),
+                    1 => drop(d.click(&row).hold_key("enter", 3)),
+                    2 => {
+                        d.right_click(&row);
+                        crate::menus::choose(&mut d, "entry.edit");
+                    }
+                    _ => drop(d.double_click(&row)),
+                }
+                if let Some([_, shown, _]) = window(&mut d) {
+                    assert_eq!(row, id(&format!("row:{shown}")), "seed {seed}: {}", log.join("; "));
+                    of = Some((table.clone(), Some(shown)));
+                }
+                format!("open {row}")
             }
-            12 | 13 if has("add") => {
+            4 if is_open.is_none() => {
                 let id = id("add");
                 d.click(&id);
+                of = Some((table.clone(), None));
                 "add".to_owned()
             }
-            14 | 15 if has("act") => {
-                removing = true;
-                let id = id("act");
-                if dice.roll(2) == 0 {
-                    d.click(&id);
-                } else {
-                    d.double_click(&id);
-                }
-                "act".to_owned()
+            5 | 6 if is_open.is_none() && !rows.is_empty() => {
+                writes = true;
+                let row = rows[dice.roll(rows.len())].clone();
+                d.click(&row).hold_key("delete", 3);
+                format!("remove {row}")
             }
-            16 | 17 if has("undo") => {
-                undoing = true;
+            7 | 8 if is_open.is_none() && has("undo") => {
+                undoes = true;
                 let id = id("undo");
-                d.click(&id);
+                d.double_click(&id);
                 "undo".to_owned()
             }
-            18 if has("paste") => {
+            9 if is_open.is_none() && has("paste") => {
+                writes = true;
                 let mut text = String::new();
                 for _ in 0..dice.roll(4) {
                     let (name, value) = (dice.one(&["ALPHA", "URL", "PORT"]), dice.one(&["p", "q\\tr", "s t"]));
                     text += &format!("{name}=\"{value}\"\r\n");
-                    pasted.push((name.to_owned(), value.replace("\\t", "\t")));
                 }
                 let item = ClipboardItem::new_string(text.clone());
                 d.cx.update(|cx| cx.write_to_clipboard(item));
@@ -271,209 +263,97 @@ fn walk(kind: Kind, seed: u64, steps: usize, others: bool) {
                 d.click(&id);
                 format!("paste {text:?}")
             }
-            19..=22 if focus.starts_with(&id("")) => {
-                let keys: &[&str] = &[
-                    "enter",
-                    "escape",
-                    "up",
-                    "down",
-                    "home",
-                    "end",
-                    "delete",
-                    "tab",
-                    "shift-tab",
-                ];
-                let key = dice.one(keys);
-                removing = key == "delete" && !in_field || key == "enter" && focus == id("act");
-                undoing = key == "enter" && focus == id("undo");
-                typing = key == "delete" && in_field;
-                // Not a key for the rest of the page, and not the one that closes it and takes every `Undo` along.
-                if !in_field && (matches!(key, "tab" | "shift-tab") || key == "escape" && !others) {
-                    continue;
-                }
-                d.keys(key);
-                format!("key {key} on {focus}")
-            }
-            23 | 24 if focus.starts_with(&id("")) && !in_field => {
-                let key = dice.one(&["enter", "delete", "space", "down"]);
-                // The repeats of a press that led into a field do nothing there.
-                removing = key == "delete" && focus == id("list") || key != "down" && focus == id("act");
-                undoing = matches!(key, "enter" | "space") && focus == id("undo");
-                let repeats = 1 + dice.roll(4);
-                d.hold_key(key, repeats);
-                format!("held {key} on {focus}")
-            }
-            25 if kind == Kind::Variables => {
-                d.click("settings.control:variables");
+            10 | 11 if is_open.is_none() && kind == Kind::Variables => {
                 let to = dice.roll(3);
-                d.click(&format!("settings.option:{to}"));
+                super::variables::choose_place(&mut d, to);
                 format!("place {to}")
             }
-            26 => {
+            12 if is_open.is_none() => {
                 let text = dice.one(&["a", "hunter", "zz", ""]);
                 let id = id("find");
                 d.click(&id).keys("ctrl-a backspace");
                 d.type_text(text);
                 format!("search {text}")
             }
-            27 | 28 => {
+            13 | 14 if is_open.is_none() && focus.starts_with(&id("")) => {
+                let key = dice.one(&["up", "down", "home", "end"]);
+                d.hold_key(key, 2);
+                format!("key {key}")
+            }
+            15 | 16 => {
                 outside = true;
                 let texts = [
                     ("ALPHA = \"1\"\n", ""),
-                    ("[variables]\n", "[variables]\nBETA = \"agent\"\n"),
                     ("PORT = \"3000\"", "PORT = \"agent\\t\""),
                     ("command = \"one\"", "command = \"agent\""),
+                    ("MY_TOKEN = \"hunter2\"\n", ""),
                 ];
                 let (from, to) = texts[dice.roll(texts.len())];
-                let text = config.text();
-                let twice = to.contains("BETA") && was.contains_key(&("variables".to_owned(), "BETA".to_owned()));
-                if !twice {
-                    let text = text.replacen(from, to, 1);
-                    // Seen at once, or only once something else happens.
-                    if dice.roll(3) == 0 {
-                        config.put(&text)
-                    } else {
-                        edit(&mut d, &text)
-                    }
+                let new = text.replacen(from, to, 1);
+                // Seen at once, or only once something else happens.
+                if dice.roll(3) == 0 {
+                    config.put(&new)
+                } else {
+                    edit(&mut d, &new)
                 }
-                if dice.roll(4) == 0 {
+                if dice.roll(3) == 0 {
                     // A mistake in the file for a while: nothing can be changed, and the keyboard still goes somewhere.
-                    let text = config.text();
-                    edit(&mut d, &format!("{text}\n[[["));
+                    edit(&mut d, &format!("{new}\n[[["));
                     assert_stands(&mut d, &log);
-                    d.keys(dice.one(&["enter", "space", "delete", "down"]));
+                    d.keys(dice.one(&["enter", "delete", "down"]));
                     assert_stands(&mut d, &log);
-                    edit(&mut d, &text);
-                    // That key may have been one for the categories.
-                    page(&mut d, kind);
+                    assert_eq!(config.text(), format!("{new}\n[[["));
+                    edit(&mut d, &new);
                 }
                 format!("outside {to:?}")
             }
-            29 => {
+            17 if is_open.is_some() => {
                 config.set_read_only(true);
-                let part = dice.one(&["add", "act", "undo", "find"]);
-                if has(part) {
-                    let id = id(part);
-                    d.click(&id);
-                }
+                d.keys("ctrl-enter");
                 config.set_read_only(false);
-                assert_eq!(held(&config.text()), was);
-                format!("read-only {part}")
+                "read-only save".to_owned()
             }
-            30 => {
-                d.click("rail.config");
-                assert!(!open(&mut d));
+            18 if is_open.is_none() => {
+                d.click(dice.one(&["rail.env:native", "rail.env:wsl:Ubuntu", "rail.config"]));
                 page(&mut d, kind);
-                "closed and opened".to_owned()
-            }
-            31 | 32 => {
-                let to = dice.one(&["rail.env:native", "rail.env:wsl:Ubuntu"]);
-                d.click(to);
-                page(&mut d, kind);
-                format!("click {to}")
-            }
-            33 => {
-                // A worktree that is not in front goes, or comes back.
-                let gone = dice.roll(2) == 0;
-                let root = crate::tree::root_of(&mut d);
-                d.cx.update(|cx| {
-                    let projects = root.read(cx).projects().clone();
-                    projects.update(cx, |view, cx| {
-                        let all = view.tree().projects().to_vec();
-                        let mut left = view.tree().worktrees().to_vec();
-                        if gone && left.len() > 2 {
-                            left.pop();
-                        }
-                        view.refresh(&all, &left, cx);
-                    });
-                });
-                let text = config.text();
-                edit(&mut d, &text);
-                "a worktree went".to_owned()
+                step = None;
+                "another environment or page".to_owned()
             }
             _ => continue,
-        };
-        log.push(step);
-        if !open(&mut d) {
-            page(&mut d, kind);
-        }
-        d.frame();
-        let trace = || format!("seed {seed}: {}", log[log.len().saturating_sub(14)..].join("; "));
-        let now = held(&config.text());
-        let next = see(&mut d, kind);
-        if seen.typed {
-            // Written by leaving the field, and removed or replaced again by the same press.
-            let value = match Program::typed(&seen.name, &seen.value) {
-                Ok(program) if kind == Kind::Programs => program.line(),
-                _ => seen.value.clone(),
-            };
-            if let Some((_, Some(old), _)) = &seen.about {
-                let key = (seen.table.clone(), old.clone());
-                had.entry(key).or_default().insert(None);
-            }
-            let key = (seen.table.clone(), seen.name.trim().to_owned());
-            had.entry(key).or_default().extend([None, Some(value)]);
-        }
-        if typing {
-            assert_eq!(was, now, "typing writes nothing: {}", trace());
-            assert_eq!(seen.about, next.about, "{}", trace());
-        }
-        for key in was.keys().chain(now.keys()).collect::<BTreeSet<_>>() {
-            let (old, new) = (was.get(key), now.get(key));
-            if old == new {
-                continue;
-            }
-            let (table, name) = key;
-            let say = || format!("{key:?} {old:?} {new:?} {seen:?} {drafts:?}: {}", trace());
-            if !outside {
-                assert_eq!(*table, seen.table, "in the place he saw: {}", say());
-                let of = seen.about.as_ref().and_then(|(_, name, _)| name.clone());
-                let typed = seen.typed && drafts.contains_key(&(table.clone(), of.clone()));
-                let renamed = typed && seen.name.trim() != of.as_deref().unwrap_or_default();
-                let had_it = |value: &Option<String>| had.get(key).is_some_and(|had| had.contains(value));
-                let mine = match new {
-                    // One that had it behind it in the file comes into force.
-                    Some(new) if kind == Kind::Programs && renamed && of.as_ref() == Some(name) => new == "second",
-                    None => (removing || renamed) && of.as_ref() == Some(name) || undoing && had_it(&None),
-                    Some(new) => {
-                        let value = |value: &str| kind == Kind::Programs || value == new;
-                        typed && seen.name.trim() == name && value(&seen.value)
-                            || pasted.contains(&(name.clone(), new.clone()))
-                            || removing && of.as_ref() == Some(name) && value(&seen.value)
-                            || undoing && had_it(&Some(new.clone()))
-                    }
-                };
-                assert!(mine, "{}", say());
-            }
-            had.entry(key.clone()).or_default().extend([old.cloned(), new.cloned()]);
-        }
-        // Only typing makes something typed.
-        if next.typed {
-            let key = (next.table.clone(), next.about.clone().and_then(|(_, name, _)| name));
-            let fields = (next.name.clone(), next.value.clone());
-            if typing {
-                drafts.insert(key, fields);
-            } else {
-                assert!(drafts.contains_key(&key), "{next:?}: {}", trace());
-            }
-        }
-        let focus = d.layout().focus().unwrap_or_default().to_owned();
+        });
+        let trace = || format!("seed {seed}: {}", log[log.len().saturating_sub(16)..].join("; "));
         assert_stands(&mut d, &log);
-        let in_value = |focus: &str, seen: &Seen| focus == id("value") && seen.value.contains("hunter2");
-        // What he typed over it may give way to it once more as the page goes.
-        let of = seen.about.as_ref().and_then(|(_, name, _)| name.clone());
-        let over = of.and_then(|name| was.get(&(seen.table.clone(), name)));
-        let left = focus_before == id("value") && over.is_some_and(|value| value.contains("hunter2"));
-        // `Change it here` puts the caret into the new one, also when a second press goes back to the button.
-        let own = removing && seen.about.as_ref().is_some_and(|(.., wider)| *wider) && seen.value.contains("hunter2");
-        let entered = own || left || in_value(&focus_before, &seen) || in_value(&focus, &next);
-        // Under a name that says nothing it is no secret any more.
-        let known = was
-            .iter()
-            .chain(&now)
-            .any(|((_, name), value)| value.contains("hunter2") && !name.contains("TOKEN"));
-        // Nor while it has such a name between two steps of one press: written as its field was left, and then removed.
-        let known = known || seen.typed && seen.value.contains("hunter2") && !seen.name.contains("TOKEN");
+        let now_text = config.text();
+        let now = held(&now_text);
+        let differ = changed(&was, &now);
+        if saves {
+            let (table, old) = of.clone().unwrap_or_default();
+            let [_, new, _] = is_open.expect("the window");
+            for (at, name) in &differ {
+                let mine = *at == table && (Some(name) == old.as_ref() || *name == new.trim());
+                assert!(mine, "{at} {name}: {}", trace());
+            }
+        } else if writes {
+            assert!(differ.iter().all(|(at, _)| *at == table), "{differ:?}: {}", trace());
+            if !differ.is_empty() {
+                step = Some((table, was.clone(), keys));
+            }
+        } else if undoes {
+            let (at, before, before_keys) = step.take().unwrap_or_else(|| panic!("{}", trace()));
+            assert_eq!(at, table, "{}", trace());
+            if !others && !log.iter().any(|step| step == "save") {
+                assert_eq!((now, shortcuts(&now_text)), (before, before_keys), "{}", trace());
+            }
+        } else if !outside {
+            assert_eq!(text, now_text, "{}", trace());
+        }
+        // The value of a secret is only where he is in its field; one of the pasted or renamed is none.
+        let plain = |held: &Held| {
+            held.iter()
+                .any(|((_, name), value)| value.contains("hunter2") && !name.contains("TOKEN"))
+        };
+        let entered = focus == "modal.second" || d.layout().focus() == Some("modal.second");
+        let known = plain(&was) || plain(&held(&now_text));
         assert!(
             entered || known || !d.was_drawn("hunter2"),
             "a secret was drawn: {}",
@@ -482,30 +362,10 @@ fn walk(kind: Kind, seed: u64, steps: usize, others: bool) {
         // This begins the log anew for the next step.
         let seen_now = d.text_dump().has("hunter2");
         assert!(
-            focus == id("value") || known || !seen_now,
+            d.layout().focus() == Some("modal.second") || known || !seen_now,
             "a secret is seen: {}",
             trace()
         );
-        assert!(config.text().starts_with("# mine\n"));
-    }
-    if !others {
-        // Nobody else was at it, and the page is still the same: everything can be taken back.
-        for at in 0..if kind == Kind::Variables { 3 } else { 1 } {
-            if kind == Kind::Variables {
-                d.click("settings.control:variables");
-                d.click(&format!("settings.option:{at}"));
-            }
-            d.click(&id("find"));
-            for _ in 0..steps {
-                if !d.layout().has_id(&id("undo")) {
-                    break;
-                }
-                d.click(&id("undo"));
-            }
-            assert!(!d.layout().has_id(&id("undo")), "seed {seed}");
-        }
-        assert_eq!(held(&config.text()), start, "seed {seed}: {log:?}");
-        assert_eq!(shortcuts(&config.text()), first_keys, "seed {seed}: {log:?}");
     }
 }
 

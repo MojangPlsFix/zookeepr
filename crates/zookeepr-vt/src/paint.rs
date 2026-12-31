@@ -17,6 +17,8 @@
 // bindgen names C enum values `<Enum>_<VARIANT>`.
 #![allow(non_upper_case_globals)]
 
+mod state;
+
 use std::ptr;
 
 use crate::graphics::{self, Placed, STAMPS_MAX};
@@ -114,7 +116,11 @@ impl Terminal {
     }
 
     fn assemble(&self, history: impl Into<History>, continuation: &[u8]) -> Result<Paint, Error> {
-        let (mut bytes, history_lines) = paint(View(self.raw_terminal()), history.into())?;
+        let view = View(self.raw_terminal());
+        let mut bytes = Vec::new();
+        view.put_saved_modes(&mut bytes)?;
+        let (painted, history_lines) = paint(view, history.into(), false)?;
+        bytes.extend(painted);
         self.put_mouse(&mut bytes)?;
         let win32 = self.mode(Mode::WIN32_INPUT)?;
         bytes.extend_from_slice(if win32 { b"\x1b[?9001h" } else { b"\x1b[?9001l" });
@@ -173,18 +179,21 @@ impl Terminal {
     }
 }
 
-/// The paint of `t` and the number of history rows it includes.
-fn paint(t: View, history: History) -> Result<(Vec<u8>, u32), Error> {
+/// The paint of `t` and the number of history rows it includes. `under`: `t` is the main screen that the alternate one hides.
+fn paint(t: View, history: History, under: bool) -> Result<(Vec<u8>, u32), Error> {
     let (cols, rows) = t.size()?;
     let last = (cols.saturating_sub(1), u32::from(rows.saturating_sub(1)));
     let alt = t.alt_screen()?;
     let mut out = RESET.to_vec();
     out.extend_from_slice(b"\x1b[?7h");
+    if !alt && !under {
+        t.put_left_alternate(&mut out)?;
+    }
     let mut history_lines = 0;
     // The formatter only sees the active screen. A snapshot left on its main screen gives the viewer the hidden
     // main screen too, without touching this terminal or its unfinished input.
     if alt && let Some(primary) = t.primary() {
-        (out, history_lines) = paint(primary.view(), history)?;
+        (out, history_lines) = paint(primary.view(), history, true)?;
     }
     let available = t.history_rows()?;
     let grid = Rows { terminal: t.0, cols };
@@ -260,8 +269,9 @@ fn paint(t: View, history: History) -> Result<(Vec<u8>, u32), Error> {
         }
     }
     if alt {
+        t.put_alternate(&mut out)?;
         // The main screen's pen, margins and charsets must not leak into this one.
-        out.extend_from_slice(b"\x1b[?1049h\x1b[!p");
+        out.extend_from_slice(b"\x1b[!p");
         out.extend_from_slice(b"\x1b[?7h");
     }
     let stamps = match stamps {
@@ -275,6 +285,7 @@ fn paint(t: View, history: History) -> Result<(Vec<u8>, u32), Error> {
         out.extend_from_slice(mark);
         out.extend_from_slice(b"\x1b8");
     }
+    t.put_kept(&mut out)?;
     let top = t.grid_ref(0, available);
     if let Some((start, end)) = top.zip(t.grid_ref(last.0, available + last.1)) {
         let screen = if grid.parts(available, available + last.1).len() == 1 {
@@ -293,6 +304,8 @@ fn paint(t: View, history: History) -> Result<(Vec<u8>, u32), Error> {
             b"\x1b[?47h",
             b"\x1b[?1047h",
             b"\x1b[?1049h",
+            // It would save the cursor from where the formatter has it.
+            b"\x1b[?1048h",
             b"\x1b[?7l",
             b"\x1b[4h",
         ];
@@ -618,36 +631,42 @@ impl View {
             unsafe { ghostty_snapshot_encode_alloc(self.0, ptr::null(), out, len) }
         })
         .ok()?;
-        let stamps = STAMPS_MAX;
-        let mut decoder = ptr::null_mut();
-        // SAFETY: NULL selects the default allocator; `snapshot` outlives the decoder, which is freed below.
-        let rc =
-            unsafe { ghostty_snapshot_decoder_new_buf(ptr::null(), &mut decoder, snapshot.as_ptr(), snapshot.len()) };
-        if rc != GhosttyResult_GHOSTTY_SUCCESS || decoder.is_null() {
-            return None;
-        }
-        // SAFETY: the decoder is live and not yet decoding; the option takes a uint64_t pointer to a local. Failing
-        // to set it leaves libghostty's own limit.
-        let _ = unsafe {
-            ghostty_snapshot_decoder_set(
-                decoder,
-                GhosttySnapshotDecoderOption_GHOSTTY_SNAPSHOT_DECODER_OPT_KITTY_IMAGE_STORAGE_LIMIT,
-                (&raw const stamps).cast(),
-            )
-        };
-        let mut raw = ptr::null_mut();
-        // SAFETY: the decoder is live and `raw` is a valid out pointer; on success `raw` is caller-owned.
-        let rc = unsafe { ghostty_snapshot_decoder_decode(decoder, &mut raw) };
-        // SAFETY: the decoder is live and freed exactly once; the decoded terminal does not borrow it.
-        unsafe { ghostty_snapshot_decoder_free(decoder) };
-        if rc != GhosttyResult_GHOSTTY_SUCCESS || raw.is_null() {
-            return None;
-        }
-        let primary = Restored(raw);
-        // SAFETY: `raw` is live and registers no callbacks; the bytes are readable for their length.
-        unsafe { ghostty_terminal_vt_write(raw, TO_PRIMARY.as_ptr(), TO_PRIMARY.len()) };
+        let primary = decode(&snapshot, |decoder, raw| {
+            // SAFETY: the decoder is live and `raw` is a valid out pointer.
+            unsafe { ghostty_snapshot_decoder_decode(decoder, raw) }
+        })?;
+        primary.write(TO_PRIMARY);
         (!primary.view().alt_screen().ok()?).then_some(primary)
     }
+}
+
+/// A terminal from `snapshot`, with as much of it as `read` takes from the decoder.
+fn decode(
+    snapshot: &[u8],
+    read: impl FnOnce(GhosttySnapshotDecoder, *mut GhosttyTerminal) -> GhosttyResult,
+) -> Option<Restored> {
+    let stamps = STAMPS_MAX;
+    let mut decoder = ptr::null_mut();
+    // SAFETY: NULL selects the default allocator; `snapshot` outlives the decoder, which is freed below.
+    let rc = unsafe { ghostty_snapshot_decoder_new_buf(ptr::null(), &mut decoder, snapshot.as_ptr(), snapshot.len()) };
+    if rc != GhosttyResult_GHOSTTY_SUCCESS || decoder.is_null() {
+        return None;
+    }
+    // SAFETY: the decoder is live and not yet decoding; the option takes a uint64_t pointer to a local. Failing
+    // to set it leaves libghostty's own limit.
+    let _ = unsafe {
+        ghostty_snapshot_decoder_set(
+            decoder,
+            GhosttySnapshotDecoderOption_GHOSTTY_SNAPSHOT_DECODER_OPT_KITTY_IMAGE_STORAGE_LIMIT,
+            (&raw const stamps).cast(),
+        )
+    };
+    let mut raw = ptr::null_mut();
+    // On success `raw` is caller-owned.
+    let rc = read(decoder, &mut raw);
+    // SAFETY: the decoder is live and freed exactly once; the decoded terminal does not borrow it.
+    unsafe { ghostty_snapshot_decoder_free(decoder) };
+    (rc == GhosttyResult_GHOSTTY_SUCCESS && !raw.is_null()).then_some(Restored(raw))
 }
 
 /// A libghostty formatter, freed on drop.

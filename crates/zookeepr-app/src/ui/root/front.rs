@@ -4,7 +4,7 @@
 
 use std::time::Instant;
 
-use gpui::{AppContext, AsyncWindowContext, Context, FocusHandle, KeyDownEvent, Task, WeakEntity, Window};
+use gpui::{AppContext, AsyncWindowContext, Context, FocusHandle, KeyDownEvent, Keystroke, Task, WeakEntity, Window};
 
 use super::RootView;
 use super::focus::Focus;
@@ -27,7 +27,7 @@ pub(super) struct Front {
     timer: Option<Task<()>>,
     pub(super) hands: Hands,
     /// The key that went down last, until one comes up, and where the keyboard was then ([`RootView::strays`]).
-    pub(super) pressed: Option<(String, Option<FocusHandle>)>,
+    pub(super) pressed: Option<(Keystroke, Option<FocusHandle>)>,
     /// What he did since he asked a core for something that comes to the front.
     since: Since<FocusHandle>,
     /// Likewise since he asked for anything: a question about it may open where he is still at that.

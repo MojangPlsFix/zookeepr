@@ -1,5 +1,5 @@
 # docs/ui/FIXTURES.md `s-settings-variables`: the settings page over c3-main at `Environment variables`, for the project
-# zookeepr, with the caret in a long value. `{home}` is that of the core.
+# zookeepr, with a long value chosen. `{home}` is that of the core.
 id = "s-settings-variables"
 available = "M5"
 base = "c3-main"
@@ -30,9 +30,3 @@ click = "settings.option:1"
 
 [[step]]
 click = "variables.row:DATABASE_URL"
-
-[[step]]
-click = "variables.value"
-
-[[step]]
-keys = "ctrl-a right"

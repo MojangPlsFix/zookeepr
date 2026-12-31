@@ -442,7 +442,8 @@ impl Updates {
         }
     }
 
-    fn busy(&self) -> bool {
+    /// Whether an update is under way.
+    pub fn busy(&self) -> bool {
         matches!(self.stage, Stage::Downloading | Stage::Installing)
     }
 

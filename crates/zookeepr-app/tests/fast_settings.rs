@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use toml::Value;
 use zookeepr_app::vm::about::{About, COPIED, COPY, Core, NEWS, OLD_CORE, OTHER_CORE, Own, Place, windows};
 use zookeepr_app::vm::config::{Config, Edit, Environments, Unparsable, check, keys::SETTINGS};
+use zookeepr_app::vm::edit;
 use zookeepr_app::vm::keymap::{Chord, DEFAULT_KEYS, Key, KeyLayout, Keymap};
 use zookeepr_app::vm::rail::NativeOs;
 use zookeepr_app::vm::settings::catalog::{Item, SECTIONS};
@@ -184,7 +185,6 @@ fn the_page_says_what_the_spec_says() {
         ("variables_find", sheet::FIND),
         ("variables_paste", sheet::PASTE),
         ("variables_add", sheet::ADD),
-        ("variables_new", sheet::NEW),
         ("variables_none", sheet::NONE),
         ("variables_hidden", sheet::HIDDEN),
         ("variables_kept", sheet::KEPT),
@@ -192,7 +192,13 @@ fn the_page_says_what_the_spec_says() {
         ("variables_own", sheet::OWN),
         ("variables_undo", sheet::UNDO),
         ("variables_no_text", sheet::NO_TEXT),
-        ("variables_gone", sheet::GONE),
+        ("variables_name", sheet::NAME),
+        ("variables_value", sheet::VALUE),
+        ("variables_named", variables::NAMED),
+        ("variables_removed", sheet::steps::REMOVED),
+        ("variables_back", sheet::steps::TAKEN_BACK),
+        ("variables_stays", sheet::steps::STAYS),
+        ("programs_command", sheet::COMMAND),
         ("variables_odd", sheet::ODD),
     ] {
         assert_eq!(copy(key), Value::from(text), "{key}");
@@ -202,18 +208,21 @@ fn the_page_says_what_the_spec_says() {
         ("programs_title", programs.title),
         ("programs_about", sheet::PROGRAMS_ABOUT),
         ("programs_find", programs.find),
-        ("programs_new", programs.new),
         ("programs_none", programs.none),
         ("programs_note", programs.note),
     ] {
         assert_eq!(copy(key), Value::from(text), "{key}");
     }
-    assert_eq!(copy("programs_fields"), Value::from(programs.fields.to_vec()));
     assert_eq!(copy("variables_for"), Value::from(variables::FOR.to_vec()));
-    assert_eq!(copy("variables_steps"), Value::from(sheet::steps::STEPS.to_vec()));
+    assert_eq!(copy("variables_gone"), Value::from(sheet::GONE.to_vec()));
     assert_eq!(copy("variables_twins"), Value::from(sheet::TWINS.to_vec()));
-    assert_eq!(copy("variables_back"), Value::from(sheet::steps::BACK.to_vec()));
-    assert_eq!(copy("variables_fields"), Value::from(sheet::FIELDS.to_vec()));
+    let own = [
+        edit::ADD_VARIABLE,
+        edit::EDIT_VARIABLE,
+        edit::ADD_PROGRAM,
+        edit::EDIT_PROGRAM,
+    ];
+    assert_eq!(copy("modal_own"), Value::from(own.to_vec()));
     assert_eq!(copy("variables_places"), Value::from(variables::PLACE_NAMES.to_vec()));
     assert_eq!(copy("settings_sound_own"), Value::from(OWN_TITLE));
     assert_eq!(copy("settings_sound_wrong"), Value::from(NOT_WAV));

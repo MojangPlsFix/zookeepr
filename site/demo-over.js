@@ -42,6 +42,7 @@ Demo.over = (M) => {
   // One window to edit a project, a worktree or a tab. The first icon of the last two is how they look by themselves.
   const edit = () => {
     const e = S.edit;
+    if (e.of === "variable") return scrim(M.variableEdit());
     const tab = e.of === "tab" && S.tabs[e.id];
     const self = tab ? kindIcon(tab.kind) : e.of === "worktree" ? "none" : null;
     const shown = e.icon || (e.of === "worktree" ? null : self || "folder");

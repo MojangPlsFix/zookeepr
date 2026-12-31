@@ -12,8 +12,8 @@ use std::task::{Poll, Waker};
 use std::time::Duration;
 
 use gpui::{
-    App, AsyncApp, DispatchPhase, Global, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, Point, SharedString, Styled as _, Task, canvas,
+    App, AsyncApp, ClickEvent, Context, DispatchPhase, Global, IntoElement, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, Styled as _, Task, Window, canvas,
 };
 
 use crate::vm::press::{LIMIT_MS, may_click};
@@ -67,6 +67,19 @@ pub fn is_second(clicks: usize) -> bool {
     clicks > 0 && clicks.is_multiple_of(2)
 }
 
+/// A click beside a box, which closes it as `close` does: not the second one of a double click, whose first one opened the
+/// box where the pointer now is beside it.
+pub fn beside<V: 'static>(
+    cx: &Context<V>,
+    close: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    cx.listener(move |this, event: &ClickEvent, window, cx| {
+        if !is_second(event.click_count()) {
+            close(this, window, cx);
+        }
+    })
+}
+
 /// Whether the press number `clicks` at one place may choose the row `id`, which is there now: not as the second press when the
 /// first one chose another row.
 pub fn means(id: &str, clicks: usize, cx: &mut App) -> bool {
@@ -76,12 +89,6 @@ pub fn means(id: &str, clicks: usize, cx: &mut App) -> bool {
     }
     *first = Some(SharedString::from(id.to_owned()));
     true
-}
-
-/// Whether the first press of a double click chose `id`.
-pub fn chose(id: &str, cx: &App) -> bool {
-    let presses = cx.try_global::<Presses>();
-    presses.is_some_and(|presses| presses.first.as_deref() == Some(id))
 }
 
 /// The text of the field with the keyboard changes by him, and no key tells: an input method writes, or a chord of the field

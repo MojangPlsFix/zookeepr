@@ -60,7 +60,8 @@ impl Slide {
         })
     }
 
-    /// In every frame that draws it: the display's next one follows until it ends.
+    /// In every frame that draws it, before it is drawn: the display's next one follows until it ends. Read after that, the
+    /// clock could have it ended where it was drawn on its way.
     pub fn follow(&self, window: &Window, cx: &App) {
         if self.elapsed(cx) < self.ms {
             window.request_animation_frame();
@@ -127,7 +128,8 @@ impl OverlaySlide {
 
     /// The overlay's box (`relative`) at its slide's offset.
     pub fn place<E: Styled>(&self, boxed: E, window: &Window, cx: &App) -> E {
-        if let Some(slide) = &self.slide {
+        // The host asks for the frames of one that leaves.
+        if let Some(slide) = self.slide.as_ref().filter(|_| !self.leaving) {
             slide.follow(window, cx);
         }
         boxed.top(px(-self.offset(cx)))
@@ -163,10 +165,15 @@ impl Leaving {
         })
     }
 
-    /// The views of `leaving` still sliding out, paint-only ([`Inert`]); those whose slide ended are dropped.
-    pub fn drawn(leaving: &mut Vec<Leaving>, cx: &App) -> Vec<Inert> {
+    /// The views of `leaving` still sliding out, paint-only ([`Inert`]); those whose slide ended are dropped. What is drawn
+    /// here is looked at again in the display's next frame, whatever a clock says by then: one that had ended before its view
+    /// was drawn would stay on the window.
+    pub fn drawn(leaving: &mut Vec<Leaving>, window: &Window, cx: &App) -> Vec<Inert> {
         let now = cx.background_executor().now();
         leaving.retain(|l| now < l.ends);
+        if !leaving.is_empty() {
+            window.request_animation_frame();
+        }
         leaving
             .iter()
             .map(|l| Inert(l.view.clone().into_any_element()))

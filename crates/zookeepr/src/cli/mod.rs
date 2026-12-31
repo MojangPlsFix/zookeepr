@@ -69,7 +69,11 @@ fn usage(err: &clap::Error) -> i32 {
         .next()
         .unwrap_or_default()
         .trim_start_matches("error: ");
-    print(&Err(ErrorBody::bad_request(first)));
+    let mut told = ErrorBody::bad_request(first);
+    if err.kind() == clap::error::ErrorKind::UnknownArgument && rendered.contains("as a value, use '--") {
+        told = told.with_hint("a text that begins with - goes behind --: `zookeepr agent send <terminal> -- \"- a\"`");
+    }
+    print(&Err(told));
     EXIT_USAGE
 }
 

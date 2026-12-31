@@ -787,7 +787,7 @@ fn earlier_runs_are_listed_until_closed() {
         id: one.clone(),
         lines: None,
     };
-    assert_eq!(f.terms.read(&read).unwrap_err().code, ErrorCode::TerminalNotFound);
+    assert_eq!(f.terms.read(&read).unwrap_err().code, ErrorCode::NotRunning);
 
     let update = |order: Option<u32>, title: Option<&str>| TerminalUpdate {
         id: one.clone(),

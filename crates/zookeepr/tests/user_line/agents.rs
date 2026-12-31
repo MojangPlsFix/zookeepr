@@ -350,6 +350,38 @@ fn a_program_with_an_agents_name_gets_its_text() {
     shows(&inst, t, "TOLD");
 }
 
+/// A core in safe mode does not know that an agent takes pastes: each line of a message would be a turn of its own.
+#[cfg(target_os = "linux")]
+#[test]
+fn several_lines_are_one_message_or_none() {
+    let recorded = Recording::parse(include_str!("../fixtures/composers/claude.json")).unwrap();
+    let turn = "emit 7501 state=working app=claude-code\nemit 7501 state=done app=claude-code\n";
+    let (inst, t, _app, _) = agent("claude", &format!("{turn}print READY\nwait ctl\n"), &recorded);
+    shows(&inst, &t, "READY");
+    let refused = inst.cli().args(["agent", "send", &t, "one\ntwo"]).run();
+    refused.assert_err("prompt_unencodable");
+    assert!(!screen(&inst, &t).contains("one"));
+    ok(&inst, &["agent", "send", &t, "three"]);
+    shows(&inst, &t, "three");
+}
+
+/// A text that begins with `-` is taken for an option: the answer says how to send it.
+#[test]
+fn a_text_that_begins_with_a_dash_is_explained() {
+    let inst = Instance::builder().build();
+    let refused = inst
+        .cli()
+        .args(["agent", "send", "t_00000001", "- a"])
+        .run()
+        .envelope
+        .unwrap();
+    assert_eq!(refused["error"]["code"], "bad_request", "{refused}");
+    assert!(
+        refused["error"]["hint"].as_str().unwrap().contains("-- \"- a\""),
+        "{refused}"
+    );
+}
+
 /// What an agent would run in a shell without a question is no message of another's; `--force` has it run.
 #[cfg(target_os = "linux")]
 #[test]

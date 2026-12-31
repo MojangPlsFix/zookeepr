@@ -104,7 +104,7 @@ pub struct Launch {
     pub envs: Vec<EnvSpec>,
     /// The main window's options for the root's state (bounds, title, background).
     pub options: fn(&UiState, &App) -> WindowOptions,
-    /// The shown tray icon, removed when the app quits. `None` with no host.
+    /// The tray icon, shown once there is a host, removed when the app quits. `None` with no session bus.
     pub icon: Option<Box<dyn Icon>>,
     /// What starts the file manager ([`file_manager`]).
     pub desktop: file_manager::Desktop,

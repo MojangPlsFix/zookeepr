@@ -494,6 +494,8 @@ pub struct RootView {
     menu_env: Option<String>,
     /// The tree row whose menu is open.
     menu_row: Option<RowKey>,
+    /// The entry of a list of the settings whose menu it is.
+    menu_entry: Option<(crate::vm::settings::sheet::Kind, String)>,
     /// The tree row the keyboard was on when the palette opened or the action ran.
     tree_row: Option<RowKey>,
     /// The tab whose menu is open, with its environment.
@@ -548,7 +550,8 @@ pub struct RootView {
     /// What comes to the front, and whether by him.
     front: front::Front,
     /// What agents did to the servers, the oldest first, until the user dismisses each: shown when `notice` is empty.
-    agent_notices: Vec<crate::vm::notice::Notice>,
+    /// Each with the server it tells of: it goes with it.
+    agent_notices: Vec<(crate::vm::notice::Notice, Option<String>)>,
     /// The notice that goes by itself, and the timer that ends it, while it shows.
     passing: Option<(crate::vm::notice::Notice, Task<()>)>,
     /// The window fills the screen, as of its last change.

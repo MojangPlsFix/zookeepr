@@ -102,6 +102,7 @@ impl RootView {
             chooser: None,
             menu: None,
             menu_env: None,
+            menu_entry: None,
             menu_row: None,
             tree_row: None,
             menu_tab: None,

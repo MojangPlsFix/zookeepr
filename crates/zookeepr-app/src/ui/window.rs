@@ -690,20 +690,15 @@ pub fn run(background: bool, discover: fn() -> DistroList) {
     let envs = config.environments(native_launch());
     let mailbox = Mailbox::default();
     let mark = layout_inputs().map_or_else(|_| DevMark::default(), |(_, env, _)| DevMark::of(&env));
-    let icon = match tray_sys::start(mark, mailbox.sink()) {
-        Ok(icon) => icon,
+    let (icon, host) = match tray_sys::start(mark, mailbox.sink()) {
+        Ok((icon, host)) => (Some(icon), host),
         Err(e) => {
             tracing::error!(error = %e, "no tray icon, closing the window quits");
-            None
+            (None, TrayHost::Absent)
         }
     };
     #[cfg(target_os = "linux")]
     crate::wake_sys::watch(mailbox.sink());
-    let host = if icon.is_some() {
-        TrayHost::Present
-    } else {
-        TrayHost::Absent
-    };
     let clicks = mailbox.sink();
     let toasts = dir.as_ref().ok().and_then(|dir| Toasts::platform(dir, mailbox.sink()));
     // A tray-only start holds no GPU device or display connection until a window opens (AC-BUD-05): GPUI

@@ -55,7 +55,7 @@ impl Shown {
     }
 
     /// The lines of a category's sheet, behind its rows.
-    pub const SHEET_LINES: usize = 6;
+    pub const SHEET_LINES: usize = 3;
 
     pub fn page(&self) -> &Page {
         &self.page

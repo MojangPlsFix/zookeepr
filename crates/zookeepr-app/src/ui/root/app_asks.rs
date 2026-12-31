@@ -181,8 +181,10 @@ impl RootView {
                 let Some(server) = added.map_err(refused)? else {
                     return Err(ErrorBody::new(ErrorCode::Internal, "the server is not in the list"));
                 };
-                self.tell_change(app_asks::added(&who, server.name(), server.destination.as_str()));
-                Ok(Done::Later(id_of(&server.key), Waits::Connect { added: true, who }))
+                let id = id_of(&server.key);
+                let told = app_asks::added(&who, server.name(), server.destination.as_str());
+                self.tell_change_of(Some(id.clone()), told);
+                Ok(Done::Later(id, Waits::Connect { added: true, who }))
             }
             AppOp::EnvConnect { env } => {
                 let row = find(&env)?;
@@ -514,9 +516,14 @@ impl RootView {
 
     /// The user reads what an agent did, each change until he dismisses it: no other notice takes its place.
     pub(super) fn tell_change(&mut self, text: String) {
-        let notice = Notice::new(NoticeKind::Info, text);
-        if self.agent_notices.last() != Some(&notice) {
-            self.agent_notices.push(notice);
+        self.tell_change_of(None, text);
+    }
+
+    /// Likewise of the server `id`, as long as it is in the list.
+    fn tell_change_of(&mut self, id: Option<String>, text: String) {
+        let told = (Notice::new(NoticeKind::Info, text), id);
+        if self.agent_notices.last() != Some(&told) {
+            self.agent_notices.push(told);
         }
     }
 

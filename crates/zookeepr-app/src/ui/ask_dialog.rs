@@ -13,6 +13,7 @@ use gpui::{
 use zookeepr_proto::ssh_ask::Secret;
 
 use crate::ui::motion::{OverlaySlide, Slides};
+use crate::ui::press;
 use crate::ui::theme::Hairlines as _;
 use crate::ui::{
     button::{self, Kind, button},
@@ -373,7 +374,9 @@ impl Render for AskView {
                         .inset_0()
                         .bg(theme::SCRIM.alpha(theme::SCRIM_OPACITY))
                         .occlude()
-                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.press(Stop::Cancel, window, cx))),
+                        .on_click(press::beside(cx, |this, window, cx| {
+                            this.press(Stop::Cancel, window, cx)
+                        })),
                     "ask.scrim",
                 )),
             )

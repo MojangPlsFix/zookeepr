@@ -113,7 +113,16 @@ pub fn standing_refusal(text: &str) -> ErrorBody {
         ErrorCode::Busy,
         format!("a message before this one still stands in the agent's input, which would read both as one{what}"),
     )
-    .with_hint("nothing was sent: `terminal send-key <terminal> enter` sends off what stands there, then send yours")
+    .with_hint("nothing was sent: `terminal send-key <terminal> enter` sends off what stands there, or `ctrl+c` takes it away where Enter does not; then send yours")
+}
+
+/// The program takes no pastes now, as an agent whose screen this core did not see drawn: every line would be sent off by itself.
+pub fn split_refusal() -> ErrorBody {
+    ErrorBody::new(
+        ErrorCode::PromptUnencodable,
+        "this terminal does not take several lines as one message now: each would be submitted by itself",
+    )
+    .with_hint("nothing was sent: send it as one line, or when the agent is at its prompt")
 }
 
 /// The first character of a message runs it in a shell.
@@ -132,7 +141,8 @@ pub fn not_taken() -> ErrorBody {
         "the agent did not take the message: it stands in its input",
     )
     .with_hint(
-        "do not send it again: look at the agent's screen (`agent output`); `terminal send-key <terminal> enter` sends it off",
+        "do not send it again: look at the agent's screen (`agent output`); `terminal send-key <terminal> enter` sends it off, or \
+         `ctrl+c` takes it away where Enter does not",
     )
 }
 

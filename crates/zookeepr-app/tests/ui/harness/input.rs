@@ -52,22 +52,30 @@ impl Driver {
     /// `chord` goes down, repeats `repeats` times and comes up, as a keyboard's does that is held: a repeat that nothing takes
     /// types its character where the caret is by then.
     pub fn hold_key(&mut self, chord: &str, repeats: usize) -> &mut Self {
-        self.held(chord, repeats, true)
+        self.held(Some(chord), chord, repeats)
     }
 
     /// Likewise when its press never came here, as an input method took it.
     pub fn repeat_key(&mut self, chord: &str, repeats: usize) -> &mut Self {
-        self.held(chord, repeats, false)
+        self.held(None, chord, repeats)
     }
 
-    fn held(&mut self, chord: &str, repeats: usize, pressed: bool) -> &mut Self {
-        let keystroke =
-            Keystroke::parse_with_os(chord, host_os()).unwrap_or_else(|e| panic!("keystroke {chord:?}: {e}"));
-        let mut to_window = |down: bool| {
-            let keystroke = keystroke.clone().with_simulated_ime();
+    /// Likewise when `chord` repeats as `then`, the modifiers let go before the key.
+    pub fn hold_key_on(&mut self, chord: &str, then: &str, repeats: usize) -> &mut Self {
+        self.held(Some(chord), then, repeats)
+    }
+
+    fn held(&mut self, pressed: Option<&str>, chord: &str, repeats: usize) -> &mut Self {
+        let parsed = |chord: &str| {
+            Keystroke::parse_with_os(chord, host_os()).unwrap_or_else(|e| panic!("keystroke {chord:?}: {e}"))
+        };
+        let keystroke = parsed(chord);
+        let mut to_window = |down: Option<&str>| {
+            let down = down.map(parsed);
+            let keystroke = down.as_ref().unwrap_or(&keystroke).clone().with_simulated_ime();
             self.cx
                 .update_window(self.window, |_, window, cx| {
-                    if down {
+                    if down.is_some() {
                         window.dispatch_keystroke(keystroke, cx);
                         return;
                     }
@@ -91,10 +99,10 @@ impl Driver {
                 .unwrap_or_else(|e| panic!("hold {chord:?}: {e:#}"));
             self.cx.run_until_parked();
         };
-        if pressed {
-            to_window(true);
+        if pressed.is_some() {
+            to_window(pressed);
         }
-        (0..repeats).for_each(|_| to_window(false));
+        (0..repeats).for_each(|_| to_window(None));
         self.send(PlatformInput::KeyUp(KeyUpEvent { keystroke }));
         self.cx.run_until_parked();
         self

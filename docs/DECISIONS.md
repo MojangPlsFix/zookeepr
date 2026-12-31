@@ -2309,7 +2309,7 @@ new-tab menu and the palette; small and simple; no harness and no resume command
 - **A wrong entry is left out alone** and named in the banner with its line; of two with one name the first counts. What a
   command says is not repeated there or in the log, since it may hold a token.
 - **A page of the settings** **[user, 2026-12-31]**, with the same parts as that of the environment variables, so that nobody has to write TOML for a menu entry. The rest is by the agent: the list has the order of the
-  file and so of the menu; it is changed in the file, as dragging would need a move of whole entries with their comments. `Undo` brings a removed one back with its shortcut, but at the end.
+  file and so of the menu; it is changed in the file, as dragging would need a move of whole entries with their comments. `Undo` brings a removed one back with its icon, colour and shortcut, but at the end. Added and edited in the window the variables have, with its icon and colour **[user]**.
 
 ## A Windows terminal that grows (agent, 2026-12-24)
 
@@ -3213,6 +3213,15 @@ From the review. Where a value of an option that takes access away (claude `--di
 many, the agent typed by hand is not started by itself: the shell comes back and says so. Also: a stop the user asked for
 within ten seconds of a resume does not count as that resume being lost.
 
+## A paint carries what is in force (agent, 2026-12-31)
+
+btop as an added program heard nothing of the mouse (user). A paint wrote the modes by their numbers, and of the mouse's modes the last one set counts.
+
+- **What a program can come back to is painted too**: its saved modes and cursor, the kitty key flags below those in force, each screen's cursor shape, the alternate screen by the mode it was entered with. libghostty tells most of
+  that only by going back, so a copy of the terminal without its history does, for under 2 ms.
+- **Not painted**: the text a program left on the alternate screen (47 alone shows it again), and a character set chosen for one character.
+- `paint_modes.rs` compares a program that goes on in its own terminal with one that goes on in a painted one, by what the encoders send and what it is answered.
+
 ## Whose keys they are (user and agent, 2026-12-27)
 
 From the second review: what an agent brought to the front took the user's next command, and typing right after a click on a notification was lost.
@@ -3804,16 +3813,17 @@ top???"). Amends "Files and changes in a sidebar", "Pinned tabs" and "Tabs out o
   and nothing else comes to the front.
 - **A page of the settings instead of a list in the palette** **[user, 2026-12-31]**, from a picture: choose the place, find, read, change and paste a whole `.env` in one place. The palette list and its steps are gone;
   its entry and the menu open the page. The rest is by the agent:
-  - **The file changes only by something he typed, pasted, added, removed or undid, only in the variable and the place he saw at that moment, and each of these can be taken back until the page closes** **[Main, after review round 6]**.
-    What a field does to a text, loading it, and going to another row, place, environment, page or window are never a change. So: a value a field cannot hold as it is (a tab, an escape character, a carriage return) is only read, with
-    where to change it; a write carries its place and is made against the file as it is then; when the variable under the caret is no longer there, the caret leaves the field; a held key is one press. Random walks against a plain model of the file prove it.
-  - **Nothing asks to be saved.** A field is written when it is left, as every setting is. What cannot be written stays as it was typed, with the reason, until it can or is taken back with `Escape`: for another row, another place and the next page too, until the app ends.
-    What somebody else took out of the file meanwhile comes back only with Enter.
-  - **`Undo` goes back step by step** and says what it takes back next. It leaves alone what somebody else has changed since. A paste is one step, so it does not ask before it replaces. A line that was not understood is told by its number only, as it may be a secret.
+  - **Added and edited in a window** **[user, 2026-12-31]**: "Completely unintuitive since it auto adds it". The first version had the fields below the list and wrote each when it was left, as every setting is; a new one stood in the
+    list before it had a value. Now nothing exists before `Add` and nothing changes before `Save`. It is the Edit window that names and colours a project already has, so keys, buttons and the way back are the same.
+    What was typed is not kept anywhere: `Cancel` and `Escape` drop it.
+  - **The file changes only by `Add`, `Save`, `Remove`, `Paste .env` and `Undo`**, by one press each, only the variable and the place it is for. A window that is open while the file changes writes to the one it was opened for or
+    says that it is gone. What he left as it was follows the file: a new name alone does not bring an old value back. A value a field cannot hold as it is (a tab, an escape character, a carriage return) is only read, with where to
+    change it. Random walks against a plain model of the file prove it.
+  - **`Undo` is one step** **[user]**, for `Remove` and a paste, which happen without a window. It leaves alone what somebody else has changed since. A line that was not understood is told by its number only, as it may be a secret.
     `$NAME` in a pasted value stays as it is: what it stood for in the project's own tools is not ours to guess.
     Nor is `PASS=#abc`: some readers take it as a comment, others as the value. It is left out and named as a line that needs quotes **[Main, after review round 8]**.
   - **For all terminals `HTTP_PROXY` and `http_proxy` are two** **[Main, after review round 8]**, also when the page is seen from Windows, which knows only one: WSL and servers get both. The page says which one Windows uses.
-  - **`Change it here` copies a wider one.** To type into a grey one could mean either place, so it says which.
+  - **`Change it here` copies a wider one** into a new one of this place, which counts from `Add` on. To type into a grey one could mean either place, so it says which.
   - **A secret opens by a click into its field**, not by a button: he who can click there can read `config.toml` too. The search does not look into it, or it would tell the value letter by letter.
 - **No command for agents:** they see their own variables, and the others are none of their business.
 
@@ -3823,7 +3833,6 @@ top???"). Amends "Files and changes in a sidebar", "Pinned tabs" and "Tabs out o
 - **Only where rows move under the pointer by themselves** once one is chosen, the second press of a double click belongs to the row the first one chose (`ui/press.rs`): the lists of the settings, Attention, Pinned, Agents and the tree
   below them, the palette with its steps, found files. When the first press chose nothing there, a shaky one that became a drag for instance, the second one counts.
 - **Every press on the cross of a tab closes one**, as in every browser. Only the cross that takes the place of a pin does nothing at the second press.
-- **`Remove` on the settings page does nothing at the second press** of a double click, also for the same one.
 - **The repeats of a held key do nothing in a field or a terminal into which its own press moved the keyboard**, until the next press (`RootView::strays`). Keys that go from one thing to the next (`Tab`, arrows, `Home`, `End`, pages) repeat as before,
   and so does a key whose press an input method took.
 - **The keyboard is never on a part that is not drawn.** The page draws and focuses by the same question (`SheetView::draws`).
@@ -4283,7 +4292,7 @@ machine), and trusted the folder by the Enter of a message that went into that f
 - **After its first turn, or his click that the line is empty, nothing on the screen counts as such a question.** Text of a conversation can look like one.
 - **One message at a time**: while nothing of the last one was seen yet, or its text stands in the agent's input and its sender still waits for the answer, the next waits. The keys of three senders to a starting agent were recorded on a loaded machine: Codex and Claude read all of them at once and made one turn of several.
   Text sent with `--no-enter` still takes the next message behind it.
-- **A text that stands blocks nobody for long** (round 8; before, every later message waited a minute until somebody acted). It gets one more Enter after 1.5 s, where it alone stands there. Then its sender hears `not_taken`, and whoever sends next hears at once `busy`, with what stands there and that `send-key <terminal> enter` sends it off.
+- **A text that stands blocks nobody for long** (round 8; before, every later message waited a minute until somebody acted). It gets one more Enter after 1.5 s, where it alone stands there. Then its sender hears `not_taken`, and whoever sends next hears at once `busy`, with what stands there and that `send-key <terminal> enter` sends it off, or `ctrl+c` takes it away (Codex keeps a `/command` it does not know). A message right behind such a key waits for it.
 - **A message to an agent ends in a blank**, but for commands (`/model`). Enter picked what the agent offered for the last word: `@file` and `$skill` in Codex, `:smile` in Claude, which turned it into a picture; a `\` at the end became a new line in Claude, Pi and Copilot and was gone. With the blank all of them were sent off as they were written. The agents take it off again.
 - **An agent that nothing else names is known by what it shows** (typed into a shell, or `terminal new -- codex`), so `terminal send` keeps to all of this there too: a program of its name with its composer or its first question. For its first 5 s the name will do, since what is typed then may answer that question. After that it is a program like any other, as `codex exec`.
   Nothing is read from a command line. Who is in front is looked at half a second after the last Enter of a command, unless the shell is at its prompt again: Pi trusted the folder by a message that came 50 ms behind `pi`, before its process was there. A slower machine can still miss it. The keys of `send-key` are never held: they are what answers one.
@@ -4315,15 +4324,6 @@ machine), and trusted the folder by the Enter of a message that went into that f
 - **Variables stay without a command** (user, 2026-12-31).
 - **An older core** does not know the questions and would answer `bad_request`: it lists `app.programs`, and the command asks no core without it (`zookeepr_proto::since::ASKS`).
 
-## Changes as a tree or as a list (user, 2026-12-31)
-
-- **[user]** "I thought the changes are in a tree, but they are not really no? Look how vscode displays it. Either a list of files or a tree with branches like a file system." Until now each folder stood by its whole path in one flat row.
-- **The tree is what one sees first**, the list a choice (approved by picture). Folders that hold nothing but one folder share its row, as VS Code's compact folders. A folder folded once stays folded when its row splits or joins because files came or went.
-- **Both have one order**, that of the tree: folders first, then files, by name as the core sorts `Files`. So the page of changes and the keys through it follow the side in either, and switching moves nothing on the page.
-- **The list shows the last two folders of a file**, more where another file of that name would read the same, and fewer where the row is too narrow; the whole path is in the tooltip.
-- **The choice is the user's look, not a setting**: `⋯` at the right of `Against main`, or the palette; kept in `ui.json` for all worktrees. `⋯` keeps its place: a long name of a branch is cut before it.
-- **(agent)** A folder row has the menu of a folder now, with `Stage` or `Unstage` for all of its files in that group. Files under the row of the line endings have their folder behind them in the tree too: no folder row is above them.
-- **(review)** The bar over the changes gives up the number of files first, then the lines, never a button. The second press of a double click on `+` or `−` does nothing, however slow: it took back what the first did.
 ## The time the UI suite may take (user, 2026-12-31)
 
 - **`suite_budget_s` is 120, it was 60**: 1,300 tests instead of 1,000 take about 70 s on a desktop and 100 s on GitHub's four cores. The limit of a single test stays.
@@ -4339,3 +4339,12 @@ machine), and trusted the folder by the Enter of a message that went into that f
 - **A picture is a file of this computer.** A distro reads it over its mounted drives; a server cannot, so its tab has the sign of a shell in the colour.
 - **A look never stops a program**: a picture that was deleted is left out when the tab opens.
 - **The user reads that an agent changed the look**, not from what to what: he sees it in the menu.
+## Changes as a tree or as a list (user, 2026-12-31)
+
+- **[user]** "I thought the changes are in a tree, but they are not really no? Look how vscode displays it. Either a list of files or a tree with branches like a file system." Until now each folder stood by its whole path in one flat row.
+- **The tree is what one sees first**, the list a choice (approved by picture). Folders that hold nothing but one folder share its row, as VS Code's compact folders. A folder folded once stays folded when its row splits or joins because files came or went.
+- **Both have one order**, that of the tree: folders first, then files, by name as the core sorts `Files`. So the page of changes and the keys through it follow the side in either, and switching moves nothing on the page.
+- **The list shows the last two folders of a file**, more where another file of that name would read the same, and fewer where the row is too narrow; the whole path is in the tooltip.
+- **The choice is the user's look, not a setting**: `⋯` at the right of `Against main`, or the palette; kept in `ui.json` for all worktrees. `⋯` keeps its place: a long name of a branch is cut before it.
+- **(agent)** A folder row has the menu of a folder now, with `Stage` or `Unstage` for all of its files in that group. Files under the row of the line endings have their folder behind them in the tree too: no folder row is above them.
+- **(review)** The bar over the changes gives up the number of files first, then the lines, never a button. The second press of a double click on `+` or `−` does nothing, however slow: it took back what the first did.

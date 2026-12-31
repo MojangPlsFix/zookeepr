@@ -129,10 +129,13 @@ seconds it fails with `busy` and nothing was sent: try later, or tell him. `--fo
 yours to use unless he said so. An agent that asks something first, as whether it may trust the folder, takes no message:
 `busy` before the text, `not_taken` when the question came before the Enter. Tell the user to answer it.
 One message at a time: while the last one is not in the agent yet, the next waits too. When its text stays in the agent's
-input, `busy` says so: `terminal send-key <terminal> enter` sends that off, then send yours. When the core went away over a
+input, `busy` says so: `terminal send-key <terminal> enter` sends that off, or `ctrl+c`
+takes it away where Enter does not (a `/command` it does not know); then send yours. When the core went away over a
 message (`unavailable`), it may have gone in: look before you send it again.
 
 `taken:true` in the answer says that the agent there took your message. Without it, it went in, and nothing said more.
+A text that begins with `-` goes behind `--`: `agent send t_… -- "- a"`. omp answers one that begins with `?` beside its
+conversation, which does not see it.
 The error `not_taken` says that it still stands in the agent's input: do not send it again, look with `agent output`.
 
 `files` and `changes` take your worktree unless `--worktree W` names another. Their paths are from that worktree's root,

@@ -13,6 +13,7 @@ use gpui::{
 };
 
 use crate::ui::motion::{OverlaySlide, Slides};
+use crate::ui::press;
 use crate::ui::theme::Hairlines as _;
 use crate::ui::{
     button::{self, Kind, button},
@@ -275,7 +276,7 @@ impl Render for ConfirmView {
                         .bg(theme::SCRIM.alpha(theme::SCRIM_OPACITY))
                         // The dialog is modal: nothing under the scrim sees the pointer, so a click there only cancels.
                         .occlude()
-                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.activate(Button::Cancel, cx))),
+                        .on_click(press::beside(cx, |this, _, cx| this.activate(Button::Cancel, cx))),
                     "dialog.scrim",
                 )),
             )

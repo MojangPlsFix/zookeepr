@@ -203,3 +203,25 @@ fn a_late_turn_is_not_that_of_a_message_without_enter() {
     );
     assert_eq!(refused(&signals, Sender::Keys), None);
 }
+
+/// Keys that a command presses for a text that stands take a moment to be read: the next message waits for that, and is not
+/// told of a text that is on its way out.
+#[test]
+fn keys_for_a_text_that_stands_are_waited_for() {
+    let (signals, mut vt) = (Signals::default(), screen("> "));
+    signals.lock().reads(AGENT);
+    signals.lock().works();
+    signals.lock().enters(&vt, "/nosuch", T0);
+    signals.lock().stopped(true);
+    draws(&signals, &mut vt, "/nosuch", T0);
+    let refused = |vt: &Terminal, now| signals.lock().refuses(vt, now, true, Some(Sender::Message));
+    let later = T0 + 60_000;
+    assert_eq!(refused(&vt, later), Some(control::standing_refusal("/nosuch")));
+    signals.lock().keyed(later);
+    assert_eq!(refused(&vt, later), Some(control::pending_refusal()));
+    // Codex does not know the command, and keeps it.
+    assert_eq!(refused(&vt, later + 60_000), Some(control::standing_refusal("/nosuch")));
+    signals.lock().keyed(later + 60_000);
+    draws(&signals, &mut vt, "\r\x1b[K> ", later + 60_000);
+    assert_eq!(refused(&vt, later + 60_000), None);
+}

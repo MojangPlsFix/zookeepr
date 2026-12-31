@@ -2,6 +2,7 @@
 //! takes the word's place. The field that hides its text is in `ask.rs`.
 
 use gpui::{MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput, point, px};
+use zookeepr_app::vm::keymap::{Chord, Key, KeyLayout};
 
 use crate::conn::{App, Home};
 use crate::harness::{Backend, Scenario, fake_core, render::Driver};
@@ -95,9 +96,9 @@ fn on_the_settings_page() {
         d.click(&format!("settings.category:{title}"));
         word(&mut d, &format!("{kind}.find"), 24.0);
         d.keys("escape").click(&format!("{kind}.add"));
-        for field in ["name", "value"] {
-            word(&mut d, &format!("{kind}.{field}"), 0.0);
-        }
+        word(&mut d, "modal.name", if kind == "programs" { 24.0 } else { 0.0 });
+        word(&mut d, "modal.second", if kind == "programs" { 0.0 } else { 8.0 });
+        d.keys("escape");
     }
 }
 
@@ -215,4 +216,41 @@ fn the_accent_of_a_dead_key_goes_with_its_letter() {
     assert_eq!(marked(&mut app), Some(0..1));
     app.driver.type_text("é");
     assert_eq!(marked(&mut app), None);
+}
+
+/// A key that is held is one press: it does not answer the question it opened (AC-KEY-17).
+#[test]
+fn a_held_enter_answers_no_question_that_it_opened() {
+    let mut d = open("c3-main");
+    d.settle_cores();
+    d.keys("ctrl-shift-p").type_text("stops terminals").keys("enter");
+    assert!(d.layout().has_id("dialog.scrim"));
+    d.repeat_key("enter", 5);
+    assert!(d.layout().has_id("dialog.scrim"), "it stays open");
+    // A press of its own answers it, once.
+    d.keys("enter");
+    assert!(!d.layout().has_id("dialog.scrim"));
+}
+
+/// AC-KEY-17: nor does it type into the terminal it opened, also when Ctrl and Shift are let go before it: on X11 it has
+/// another name then.
+#[test]
+fn a_held_chord_types_nothing_into_its_new_terminal() {
+    let mut home = Home::new();
+    let mut app = App::open(&home);
+    app.connected(&mut home);
+    app.new_tab_and_run("echo ready", "ready");
+    let root = app.root.clone();
+    let layout = KeyLayout::new([('1', Chord::ctrl(Key::Char('!')))]);
+    let cx = &mut app.driver.cx;
+    cx.update(|cx| root.update(cx, |root, cx| root.set_key_layout(layout, cx)));
+    let active = |app: &mut App| app.read(|r, _| r.active_tab().map(str::to_owned));
+    let before = active(&mut app);
+    app.driver.hold_key_on("ctrl-!", "1", 5);
+    app.wait("the new tab", |a| active(a) != before);
+    // It runs only when nothing stands before it.
+    app.driver.type_text("echo done").keys("enter");
+    app.wait("the shell", |a| {
+        a.screen().is_some_and(|s| s.lines().any(|l| l.trim() == "done"))
+    });
 }
