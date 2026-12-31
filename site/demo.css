@@ -264,6 +264,26 @@ noscript strong { color: var(--fg-strong); font-weight: 500; }
 .dir .name { color: var(--muted); }
 .seek { height: var(--files-bar); flex: none; display: flex; align-items: center; gap: 8px; margin: 0 12px; border-bottom: 1px solid var(--line); }
 .seek .i { color: var(--muted); }
+/* the environment variables of the settings, in the place of the terminal */
+.vars { flex: 1; min-height: 0; padding: 12px 16px; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; }
+.vh1, .vline, .vf { flex: none; min-height: 24px; display: flex; align-items: center; gap: 8px; }
+.vars b { color: var(--fg-strong); font-weight: 500; }
+.vars .btn { height: var(--button-small-height); padding: 0 8px; }
+.vars .vat { max-width: 60%; min-width: 0; justify-content: space-between; gap: 8px; }
+.vat .name, .vn, .vv { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vat .i { width: var(--icon-small); height: var(--icon-small); flex: none; }
+.vsmall { display: block; color: var(--muted); font-size: 12px; line-height: 16px; }
+.vars input { min-width: 0; flex: 1; }
+.vl { flex: 1 1 146px; min-height: 74px; overflow-y: auto; border: 1px solid var(--line-strong); border-radius: var(--radius-max); }
+.frame .vr { width: 100%; height: 24px; padding: 0 8px; display: flex; align-items: center; gap: 8px; }
+.vn { flex: 0 0 34%; } .vv { flex: 1; min-width: 0; color: var(--muted); }
+.frame .vr.sel { background: var(--fill-selected); color: var(--fg-strong); }
+.frame .vr.far { color: var(--muted); }
+.vf > .mut { width: 48px; flex: none; }
+.vars .vi { flex: 1; min-width: 0; height: 24px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: var(--radius-max); }
+.vars .vi.off { border-color: var(--line); color: var(--muted); line-height: 22px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vars .vi:focus { border-color: var(--fg-strong); outline: none; }
+.vend { padding-left: 56px; }
 .against { flex: none; display: flex; align-items: center; gap: 16px; padding: 10px 12px 4px; }
 .against .on { height: 24px; padding: 0 8px; display: flex; align-items: center; background: var(--fill-selected); color: var(--fg-strong); border-radius: var(--radius-max); }
 .against .off { display: flex; align-items: center; gap: 4px; }

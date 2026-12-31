@@ -150,12 +150,12 @@ Demo.menus = (M) => {
     worktree: (id) => {
       const wt = S.wt[id];
       return [
-        ["edit", "Edit…", () => edit("worktree", id)], paths[0], ["branch", "Copy branch", copied],
+        ["edit", "Edit…", () => edit("worktree", id)], ["variables", "Environment variables…", () => M.variables(`worktree:${id}`)], paths[0], ["branch", "Copy branch", copied],
         ["new", "New worktree…", () => A.newWorktree(wt.project), true, "Ctrl+Shift+N"],
         wt.branch !== "main" && ["remove", "Remove…", () => askRemove(wt)],
       ];
     },
-    project: (name) => [["edit", "Edit…", () => edit("project", name)], ["new", "New worktree…", () => A.newWorktree(name), true, "Ctrl+Shift+N"]],
+    project: (name) => [["edit", "Edit…", () => edit("project", name)], ["variables", "Environment variables…", () => M.variables(`project:${name}`)], ["new", "New worktree…", () => A.newWorktree(name), true, "Ctrl+Shift+N"]],
     file: (path) => {
       const wt = here();
       const f = wt.files.find((x) => x.path === path);
@@ -224,6 +224,7 @@ Demo.menus = (M) => {
     return tab !== "page" ? M.title(S.tabs[tab]) : kind === "file" ? path.split("/").at(-1) : `Changes of ${S.wt[wt].name}`;
   };
   M.visit = () => {
+    M.leaveVariables();
     const p = now();
     if (!p.tab || same(p, S.places[S.place])) return;
     S.places.splice(S.place + 1, Infinity, p);

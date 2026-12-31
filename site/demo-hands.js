@@ -99,7 +99,7 @@ Demo.hands = (frame, get) => {
     const [s, a, M] = [S(), A(), get()];
     const wt = M.here();
     const t = s.tabs[wt.tab];
-    const inPage = s.open && !s.menu && !s.edit && wt.tab === "page";
+    const inPage = s.open && !s.vars && !s.menu && !s.edit && wt.tab === "page";
     if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
       const el = e.target.closest("[data-menu]") || e.target.parentNode?.querySelector?.("[data-menu]:has(:focus)");
       if (!el) return;
@@ -111,6 +111,7 @@ Demo.hands = (frame, get) => {
     if (e.ctrlKey || e.altKey || e.metaKey) return;
     if (e.key === "Escape") {
       if (s.menu || s.pop || s.edit) a.dismiss();
+      else if (s.vars) a.unvars();
       else if (s.writing) a.unwrite();
       else if (s.find) a.unfind();
       else return;
@@ -121,7 +122,8 @@ Demo.hands = (frame, get) => {
     if (e.target.closest("input")) {
       const down = { Enter: e.shiftKey ? -1 : 1, ArrowDown: 1, ArrowUp: -1 }[e.key];
       if (!down) return;
-      if (e.target.closest(".find")) a.findNext(down);
+      if (e.target.closest(".vars")) e.key === "Enter" && (e.target.blur(), (frame.querySelector(".vr.sel") || frame).focus());
+      else if (e.target.closest(".find")) a.findNext(down);
       else if (e.key !== "Enter") return;
       else if (s.edit) a.saveEdit();
       else if (s.menu?.kind === "palette") M.choices(s.menu)[0] && a.pick(M.choices(s.menu)[0]);
@@ -129,7 +131,7 @@ Demo.hands = (frame, get) => {
       return e.preventDefault();
     }
     if (e.target.closest("textarea")) return;
-    if (s.open && !s.menu && !s.edit && t?.ask?.options[e.key - 1]) return e.preventDefault(), a.answer(t, e.key - 1);
+    if (s.open && !s.vars && !s.menu && !s.edit && t?.ask?.options[e.key - 1]) return e.preventDefault(), a.answer(t, e.key - 1);
     if (e.key.toLowerCase() === "f" && inPage && wt.page.kind === "changes") {
       const path = e.target.closest(".fd")?.querySelector(".file").dataset.path || wt.page.path || wt.files[0]?.path;
       return path && (e.preventDefault(), a.shut(path));
