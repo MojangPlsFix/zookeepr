@@ -681,11 +681,24 @@ fn reader_panic_isolated() {
     healthy.close();
 }
 
-/// `SigBlk` and `SigIgn` in the text of a `/proc/<pid>/status`.
+/// `SigBlk` and `SigIgn` in the text of a `/proc/<pid>/status`, as far as AC-PTY-40 names the signals. Another may be ignored
+/// by whoever started the test (the C library has some of its own).
 fn blocked_and_ignored(status: &str) -> [u64; 2] {
+    const NAMED: [Signal; 9] = [
+        Signal::HUP,
+        Signal::INT,
+        Signal::QUIT,
+        Signal::PIPE,
+        Signal::TERM,
+        Signal::CHILD,
+        Signal::TSTP,
+        Signal::TTIN,
+        Signal::TTOU,
+    ];
+    let named: u64 = NAMED.map(|signal| 1 << (signal.as_raw() - 1)).iter().sum();
     ["SigBlk:", "SigIgn:"].map(|name| {
         let mask = status.lines().find_map(|line| line.trim().strip_prefix(name));
-        u64::from_str_radix(mask.unwrap_or_else(|| panic!("no {name} in {status}")).trim(), 16).unwrap()
+        u64::from_str_radix(mask.unwrap_or_else(|| panic!("no {name} in {status}")).trim(), 16).unwrap() & named
     })
 }
 

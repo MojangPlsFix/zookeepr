@@ -19,11 +19,16 @@ fn ok(inst: &Instance, args: &[&str]) -> Value {
     inst.cli().args(args.iter().copied()).run().assert_ok().clone()
 }
 
-/// The signals that the process ignores, but for `SIGPIPE`, which every Rust program does.
+/// Those of the signals AC-PTY-40 names that the process ignores: `HUP`, `INT`, `QUIT`, `TERM`, `CHLD`, `TSTP`, `TTIN` and
+/// `TTOU`. `PIPE` is ignored by every Rust program, and others may be the caller's (the C library has some of its own).
 fn ignored(pid: &Value) -> u64 {
     let status = std::fs::read_to_string(Path::new("/proc").join(pid.to_string()).join("status")).unwrap();
     let mask = status.lines().find_map(|line| line.strip_prefix("SigIgn:")).unwrap();
-    u64::from_str_radix(mask.trim(), 16).unwrap() & !(1 << 12)
+    let named: u64 = [1, 2, 3, 15, 17, 20, 21, 22]
+        .map(|signal| 1 << (signal - 1))
+        .iter()
+        .sum();
+    u64::from_str_radix(mask.trim(), 16).unwrap() & named
 }
 
 #[test]
