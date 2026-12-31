@@ -36,6 +36,11 @@ impl EnvConn {
         self.terminals_listed
     }
 
+    /// How many terminals run in its core, as far as it listed them.
+    pub fn running(&self) -> usize {
+        self.terminals.iter().filter(|t| t.running).count() + self.unlisted()
+    }
+
     /// The held statuses whose window ended by `now` (after an [`Update::StatusDue`]), and the arcs of commands that run
     /// long enough: the terminals' glyphs change.
     pub fn release_statuses(&mut self, now: u64) -> Vec<Update> {

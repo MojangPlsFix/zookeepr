@@ -136,3 +136,34 @@ fn a_restart_of_the_released_core_loses_no_history() {
         round(Some(&previous), &mut random, &format!("round {at}"));
     }
 }
+
+/// AC-PERSIST-38: alpha 7 lost which of the mouse's formats a program set last. Of the two btop sets the next core takes
+/// the right one, so the mouse works on in a program that runs across the update.
+#[test]
+fn the_mouse_works_on_across_a_restart_of_the_released_core() {
+    let Some(previous) = std::env::var_os("ZOOKEEPR_PREVIOUS_BIN") else {
+        return zookeepr_testkit::skip_without("previous-release", "ZOOKEEPR_PREVIOUS_BIN names no released zookeepr");
+    };
+    let inst = Instance::builder().build();
+    let mut command = inst.command(previous.to_str().expect("a UTF-8 path"));
+    command.args(["terminal", "list"]).stdout(Stdio::null());
+    assert!(command.status().expect("the released build runs").success());
+    let mut daemon = inst.daemon();
+    let mut app = TestApp::connect(&inst);
+    let modes = "printf '\\033[?1049h\\033[?1002h\\033[?1015h\\033[?1006hready'; exec cat";
+    let t = app.terminal(&["sh", "-c", modes], None);
+    wait_for("the program", PATIENCE, || {
+        app.read(&t, 100)["text"].as_str()?.contains("ready").then_some(())
+    });
+    app.ok("core.restart", json!({"if_idle": false}));
+    daemon.wait_exit(PATIENCE);
+    drop(app);
+    inst.start_daemon_direct();
+    let mut app = TestApp::connect(&inst);
+    let stream = app.attach(&t, 80, 24, true);
+    app.until_painted(stream);
+    let paint = app.mirror(stream).vt().repaint(0).expect("a repaint").expect("at rest");
+    let paint = String::from_utf8_lossy(&paint.bytes).into_owned();
+    assert!(paint.contains("ready") && paint.contains("\x1b[?1002h"), "{paint:?}");
+    assert!(paint.rfind("\x1b[?1006h") > paint.rfind("\x1b[?1015h"), "{paint:?}");
+}
