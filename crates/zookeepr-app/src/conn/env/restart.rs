@@ -39,8 +39,8 @@ impl EnvConn {
     /// before, first what it did not get meanwhile. One that is stopping already ends its link.
     pub(super) fn restart_refused(&mut self, err: &ErrorBody) -> Vec<Update> {
         if self.upgrade == Upgrade::Restarting {
-            let live = self.terminals.iter().filter(|t| t.running).count();
-            let (upgrade, stays) = Upgrade::guarded(Err(err), u32::try_from(live).unwrap_or(u32::MAX));
+            let live = u32::try_from(self.running()).unwrap_or(u32::MAX);
+            let (upgrade, stays) = Upgrade::guarded(Err(err), live);
             self.set_upgrade(upgrade);
             if stays {
                 self.send_preferences();
