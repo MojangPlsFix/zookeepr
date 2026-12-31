@@ -377,6 +377,9 @@ fn cancel_ends_the_link_and_nothing_is_tried_again() {
         a.read(|r, _| r.bridge_pids().iter().all(|(id, _)| id != BUILD))
     });
     assert!(sheet(&mut app).is_none());
+    // Nothing was sent, so nothing was refused.
+    let said = app.driver.text_dump();
+    assert!(said.has("Build box needs you to sign in."), "{:?}", said.strings());
     assert!(matches!(app.phase(), Some(Phase::Disconnected { .. })));
     app.driver.advance(std::time::Duration::from_secs(120));
     assert!(

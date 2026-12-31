@@ -280,6 +280,8 @@ impl RootView {
             return;
         };
         let servers = config.config().servers();
+        let listed = |id: &str| servers.iter().any(|server| id_of(&server.key) == id);
+        self.agent_notices.retain(|(_, id)| id.as_deref().is_none_or(listed));
         let mut changed = Vec::new();
         let names: Vec<_> = s
             .envs

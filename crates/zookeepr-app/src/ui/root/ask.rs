@@ -296,6 +296,10 @@ impl RootView {
             self.refresh_rail(cx);
             return;
         }
+        if end == End::SignIn {
+            // Then his answer is what is missing. The server refused nothing.
+            conn.state.set_asked(false);
+        }
         let link = conn.link_no();
         for item in [Item::Why(end), Item::Ended("given up".to_owned())] {
             s.inbox.push(Incoming { env, link, item });
