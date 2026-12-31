@@ -237,7 +237,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   - **Cache rejected.** The cache entry is rejected when it has another login or host, when `retrievedAt` is 7 days old or older, or when its reset is in the past.
   - **No login.** Without a login in the config and an answer of Copilot, neither `gh` nor the cache is asked: no account is guessed.
   - **It says why.** Where no way gives numbers the reading is an error with one sentence naming the step that failed. Only where Copilot is not there at all (no program, no account) it is `unavailable`, and nothing is shown. The log has the failed step without a name or a token.
-  - **A rate limit is none of those.** GitHub refuses with 403 there too: a text that names it means `rate_limited`, from Copilot and from `gh`, and asking goes on.
+  - **A rate limit is none of those.** GitHub refuses with 403 there too: a text that names it means `rate_limited`, from Copilot and from `gh`, and asking goes on. Where `gh` was stopped by it and the cache has nothing, that is the reason told.
   - **A sign-in that is gone is said.** Signed out, or refused by GitHub (401): neither `gh` nor older numbers stand in for it. It never holds the polling, so the numbers come back by themselves after the next sign-in, of the same account too.
   - **Parsing.** The JSONC config with comments and trailing commas parses.
   - **Not a new sign-in.** Copilot rewrites its config at each fetch; only another login or host counts as a credential change (AC-USE-31).
