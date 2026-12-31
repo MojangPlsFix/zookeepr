@@ -17,7 +17,6 @@ use gpui::{
 
 use crate::icons::Icon;
 use crate::ui::motion::{OverlaySlide, Slides};
-use crate::ui::press;
 use crate::ui::rail::env_icon;
 use crate::ui::theme::Hairlines as _;
 use crate::ui::{
