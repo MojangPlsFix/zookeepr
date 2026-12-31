@@ -496,6 +496,7 @@ Each is a base scenario plus a delta. Counts, ids and values are those of the sc
 | AC-TERM-37 | The name of a file in the text, or a program's `file:` link, is a link (AC-TERM-14) once the core says that the file is in the terminal's worktree: from the shell's folder, then from the worktree's. `Ctrl`+click opens its page at the line that stands with it (`a.rs:12:5`, `a.rs(12,5)`, `#L12`, Python's `line 12`). The core is asked when the pointer rests, once for a text, and looks at no path outside the worktree. In a distro and on a server alike. | `c3-main` | interact, e2e, unit | AC-TERM-14, user 2026-12-29 | M5 |
 | AC-TERM-38 | A right click on a link opens a menu that says where it leads and has `Open link`, `Copy link` or `Open file`, `Copy path` (the whole path). Beside a link it does nothing; a program that has the mouse gets it, but for `Shift`. The menu waits for the core's answer about the text that was clicked, not for another's. | `c3-main` | interact, e2e, unit | AC-TERM-37, user 2026-12-29 | M5 |
 | AC-TERM-39 | On Windows a system caret, never shown, stands where the text cursor is, with its height, while the window has the keyboard and something takes text: the cell of the terminal's cursor, also of one that is hidden, or the cursor of a field. So the clipboard history (`Win+V`), the emoji panel (`Win+.`) and voice typing (`Win+H`) open there. It follows with the frame that moved the cursor, also to another tab, scale or display; there is none while nothing takes text or the keyboard is elsewhere. | `c3-main` | integration, manual | `crates/zookeepr-app/tests/caret_windows.rs`, `docs/ui/TEST-PLAN.md` (MAN-CARET), user 2026-12-30 | M5 |
+| AC-TERM-40 | Every key typed into a terminal arrives there, once and in its order, whatever comes between two of them: the window loses the keyboard and gets it back, gets another size or stands still for a second, another tab notifies, a tab opens behind it or wants to the front. | `c3-main` | integration | `crates/zookeepr-app/tests/caret_windows.rs` (the real window on Windows), D29 | M5 |
 
 ### STAT · Status glyphs and animation
 
@@ -1289,3 +1290,5 @@ The user's own programs can be changed without an editor (user, 2026-12-31), no 
 The environment variables have a page of their own (user, 2026-12-31), no ID renumbered. New, appended: AC-CONFIG-27, and AC-CONFIG-28 for the user's own programs. Amended in place: AC-CONFIG-07, AC-PAL-13, AC-PAL-29, AC-TREE-12, AC-MENU-06, AC-CONFIG-14, AC-CONFIG-24.
 
 The lists of the settings change the file only by what he does (review round 6, 2026-12-31), no ID renumbered. Amended in place: AC-CONFIG-24, AC-CONFIG-27, AC-CONFIG-28.
+
+Every key arrives (2026-12-31), no ID renumbered. New, appended: AC-TERM-40.

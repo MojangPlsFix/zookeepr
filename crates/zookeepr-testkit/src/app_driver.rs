@@ -22,7 +22,7 @@ use std::fs::File;
 use std::io::{BufRead as _, BufReader, BufWriter, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::AtomicU32;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -36,6 +36,8 @@ use crate::{Must, PATIENCE, POLL, app_invariants, journey, procs};
 mod launch;
 /// An app that another took the place of (the app's own update).
 mod replaced;
+/// What a shell in the visible tab shows of what is typed.
+mod shell;
 
 /// The app's control switch.
 pub const CONTROL_FLAG: &str = "--e2e-control";
@@ -332,43 +334,6 @@ impl AppDriver {
     /// The app sent `exit` or its process ended.
     fn exited(&mut self) -> bool {
         self.exit_event.is_some() || self.child.try_wait().ok().flatten().is_some()
-    }
-
-    /// Every invariant, plus the input probe: when the visible tab is a running shell with nothing over it, a
-    /// marker typed into it is echoed on its input line (the last line on screen), and erased from it again.
-    /// Journey helpers call it after each navigation; returns the settled state.
-    ///
-    /// The input line, not the whole screen: a shell still running its startup files (Ubuntu's once-a-day MOTD in
-    /// a fresh WSL distro) lets the terminal echo the typed-ahead marker into that output, where no backspace
-    /// reaches it; its line editor then shows the marker on the prompt's line once it starts.
-    #[track_caller]
-    pub fn check_invariants(&mut self) -> Value {
-        let state = self.settle_invariants("check_invariants");
-        let facts = &state["facts"];
-        let Some(active) = facts["active"]["id"].as_str() else {
-            return state;
-        };
-        let shell = facts["terminals"]
-            .as_array()
-            .and_then(|ts| ts.iter().find(|t| t["id"] == active))
-            .is_some_and(|t| t["kind"] == "shell" && t["running"] == true);
-        let covered = ["palette", "menu", "dialog"].iter().any(|of| !state[of].is_null());
-        if !shell || covered || facts["phase"] != "connected" || state["window_open"] != true {
-            return state;
-        }
-        let marker = format!("zkprobe{}", PROBES.fetch_add(1, Ordering::Relaxed) + 1);
-        let echoed = |state: &Value| {
-            state["screen"]
-                .as_array()
-                .and_then(|lines| lines.last())
-                .and_then(Value::as_str)
-                .is_some_and(|line| line.contains(&marker))
-        };
-        self.request(json!({"cmd": "type", "text": marker}));
-        self.poll_state(&format!("the visible tab {active} echoes {marker}"), |s| echoed(s));
-        let erase = vec!["backspace"; marker.len()].join(" ");
-        self.request(json!({"cmd": "keys", "keys": erase}));
-        self.poll_state(&format!("the visible tab {active} erases {marker}"), |s| !echoed(s))
     }
 
     /// Queries until `holds`; fails with `what` and the last state after [`PATIENCE`].
