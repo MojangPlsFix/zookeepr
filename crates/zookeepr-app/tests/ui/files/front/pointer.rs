@@ -61,7 +61,8 @@ fn ctrl_click(app: &mut App, name: &str, below: usize) {
 #[test]
 fn what_only_the_pointer_does_happens_over_what_he_wrote() {
     let (mut repo, tabs) = tabs();
-    repo.app.driver.keys("enter").type_text("echo src/b.txt").keys("enter");
+    empty_line(&mut repo);
+    repo.app.driver.type_text("echo src/b.txt").keys("enter");
     runs(&mut repo, "src/b.txt");
     for keys in ["ctrl-shift-s", "ctrl-shift-f"] {
         // No Escape between two rounds: the terminal has the keyboard by then, and a shell can take it as one for itself (bash
@@ -86,9 +87,7 @@ fn what_only_the_pointer_does_happens_over_what_he_wrote() {
         repo.app.wait("the path of the file he dropped", |a| {
             a.screen().is_some_and(|s| s.contains("a.txt"))
         });
-        for _ in 0..160 {
-            repo.app.driver.keys("backspace");
-        }
+        empty_line(&mut repo);
 
         writes(&mut repo);
         // The core looks whether there is such a file while the pointer is on its name.
