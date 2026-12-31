@@ -619,8 +619,7 @@ fn ac_config_13_the_controls_have_roles_and_names(cx: &mut gpui::TestAppContext)
             window.debug_a11y_tree_json()
         });
         let json = json.expect("a tree");
-        assert!(!json.contains("hunter2"), "a secret is told");
-        assert_eq!(json.contains("\"hidden\""), title == "Environment variables");
+        assert_eq!(json.contains("hunter2"), title == "Environment variables");
         let tree = A11yTree::parse(&json).expect("parses");
         let find = |name: &str, role: &str| {
             tree.nodes

@@ -3801,8 +3801,8 @@ top???"). Amends "Files and changes in a sidebar", "Pinned tabs" and "Tabs out o
 - **They are the app's, in `config.toml`**, as every setting: one place for all environments, to read and to change by hand. Never in the repository: a file there would be shared with
   others, and an opened project could set variables for the user's programs without being asked. A project is known by its environment and its folder, not by an id only we know.
 - **Values may be secrets.** They are plain text in `config.toml` and, for terminals opened while no app runs, in the own folder of every core that was given them (this
-  computer's, and those of the distros and servers that are connected), which only the user can read; the page says where one is set, and `docs/security.md` the rest; the app takes other users' right to read the file. A keyring was not taken: none is there in WSL and on servers. No log, error or banner has a value, and the list
-  hides those whose name says that they are secret.
+  computer's, and those of the distros and servers that are connected), which only the user can read; the page says where one is set, and `docs/security.md` the rest; the app takes other users' right to read the file. A keyring was not taken: none is there in WSL and on servers. No log, error or banner has a value.
+- **Every value is shown as it is** **[user, 2026-12-31]** ("I said we drop that secret stuff"): no guess by the name, in the list, the search or the window. Until then a name with `TOKEN`, `KEY` and the like read `hidden`.
 - **A value too long for the system is refused, and left out where the file has one** (review round 6): Linux starts no program at all with more than 128 KB in one variable, Windows takes 32,767 characters, so one such value would stop every
   terminal. The banner about the file names it once; one that only becomes too long with the home for its `~`, or by all of them together (1 MB on Linux), is named in the core's log.
 - **A section by hand counts as it is written**: with a slash at the end, or a distro in other letters. The page changes that one and makes no second.
@@ -3824,7 +3824,6 @@ top???"). Amends "Files and changes in a sidebar", "Pinned tabs" and "Tabs out o
     Nor is `PASS=#abc`: some readers take it as a comment, others as the value. It is left out and named as a line that needs quotes **[Main, after review round 8]**.
   - **For all terminals `HTTP_PROXY` and `http_proxy` are two** **[Main, after review round 8]**, also when the page is seen from Windows, which knows only one: WSL and servers get both. The page says which one Windows uses.
   - **`Change it here` copies a wider one** into a new one of this place, which counts from `Add` on. To type into a grey one could mean either place, so it says which.
-  - **A secret opens by a click into its field**, not by a button: he who can click there can read `config.toml` too. The search does not look into it, or it would tell the value letter by letter.
 - **No command for agents:** they see their own variables, and the others are none of their business.
 
 ## One press, one thing (Main, after review rounds 8 and 9, 2026-12-31)

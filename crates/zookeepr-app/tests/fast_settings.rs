@@ -186,7 +186,6 @@ fn the_page_says_what_the_spec_says() {
         ("variables_paste", sheet::PASTE),
         ("variables_add", sheet::ADD),
         ("variables_none", sheet::NONE),
-        ("variables_hidden", sheet::HIDDEN),
         ("variables_kept", sheet::KEPT),
         ("variables_set_for", sheet::SET_FOR),
         ("variables_own", sheet::OWN),

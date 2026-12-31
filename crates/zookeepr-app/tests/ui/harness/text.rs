@@ -424,13 +424,6 @@ impl TextDump {
 }
 
 impl Driver {
-    /// Whether any frame since the last [`Driver::text_dump`] shaped a line with `text` in it, however soon it went again.
-    pub fn was_drawn(&mut self, text: &str) -> bool {
-        let recorder = self.cx.update(|cx| cx.global::<TextLog>().0.clone());
-        let log = lock(&recorder.log);
-        log.lines.iter().any(|line| line.text.contains(text))
-    }
-
     /// The painted text of the current state: drops GPUI's line-layout cache, draws one frame and returns what
     /// it shaped.
     pub fn text_dump(&mut self) -> TextDump {
