@@ -675,3 +675,75 @@ sha256 = "c3b3f698c46c5f4fa7caba4201adb8d10cdd00e0bebfe7d7e5fb458c0160d65d"
 approved_by = "user"
 date = "2026-12-31"
 decision = "own notifications and sounds"
+
+[[approval]]
+scenario = "s-settings-notifications"
+platform = "linux"
+scale = 1.0
+sha256 = "ef3bc4c31afa93caff9c1a2e25358b0361340499f346c8d462f4522f2c2a7ca4"
+approved_by = "user"
+date = "2026-12-31"
+decision = "user 2026-12-31, programs, variables, changes as tree and list"
+
+[[approval]]
+scenario = "s-settings-sounds"
+platform = "linux"
+scale = 1.0
+sha256 = "abbe484dadb2afc2a486a44661ba5b73e39acd6b86ac5bd8db37dcbd039fbc1e"
+approved_by = "user"
+date = "2026-12-31"
+decision = "user 2026-12-31, programs, variables, changes as tree and list"
+
+[[approval]]
+scenario = "s-settings-variables"
+platform = "linux"
+scale = 1.0
+sha256 = "98b954030a0c436bbcdf84186ecc3040c85ae880dd30a217808f1180082747b8"
+approved_by = "user"
+date = "2026-12-31"
+decision = "user 2026-12-31, programs, variables, changes as tree and list"
+
+[[approval]]
+scenario = "s-settings-variable"
+platform = "linux"
+scale = 1.0
+sha256 = "dd8899a4401c9b14e82ae856066db32a39449e29e425690615f70033f6904724"
+approved_by = "user"
+date = "2026-12-31"
+decision = "user 2026-12-31, programs, variables, changes as tree and list; 'Looks good' on the picture page"
+
+[[approval]]
+scenario = "s-settings-programs"
+platform = "linux"
+scale = 1.0
+sha256 = "940c588f5821f619d7767d91d8d76ad2d8188c274892953d7519ddda5e8e5c04"
+approved_by = "user"
+date = "2026-12-31"
+decision = "user 2026-12-31, programs, variables, changes as tree and list; 'Looks good' on the picture page"
+
+[[approval]]
+scenario = "s-settings-program"
+platform = "linux"
+scale = 1.0
+sha256 = "8bd993fdb1ad54b97933dc7adb1488053c919cae1c36ecb966b5865ae35e4109"
+approved_by = "user"
+date = "2026-12-31"
+decision = "user 2026-12-31, programs, variables, changes as tree and list; 'Looks good' on the picture page"
+
+[[approval]]
+scenario = "s-changes"
+platform = "linux"
+scale = 1.0
+sha256 = "c02adc90d1ac275e065d268178e60166239922cd1e09c66e303a3b451766ef8a"
+approved_by = "user"
+date = "2026-12-31"
+decision = "user 2026-12-31, programs, variables, changes as tree and list; 'Looks good' on the picture page"
+
+[[approval]]
+scenario = "s-changes-list"
+platform = "linux"
+scale = 1.0
+sha256 = "fc8471535d84c4c887914fe4a2b952751ce366209fdaaf87593632c2277452ad"
+approved_by = "user"
+date = "2026-12-31"
+decision = "user 2026-12-31, programs, variables, changes as tree and list; 'Looks good' on the picture page"
