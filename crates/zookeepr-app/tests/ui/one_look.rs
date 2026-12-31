@@ -106,33 +106,47 @@ fn ac_a11y_12_13_the_edges_of_the_strip() {
     walk("ac_a11y_12_13_the_edges_of_the_strip", "s-tab-edges", &[]);
 }
 
+/// Each of `scenes` with its `id` in the narrowest window there is.
+fn within_the_narrowest_window(scenes: &[(&'static str, &str)]) {
+    let window = &Spec::get().raw["metrics"]["window"];
+    let min = |key: &str| window[key].as_integer().expect(key) as f32;
+    let (width, height) = (min("min_width"), min("min_height"));
+    for &(scene, id) in scenes {
+        let mut d = Scenario::new(scene).backend(Backend::NoGpu).open();
+        crate::narrow::resize_to(&mut d, (width, height));
+        let shown = d.layout().bounds_of(id);
+        assert!(
+            shown.x >= 0.0 && shown.right() <= width,
+            "{scene}: {shown:?} in {width}"
+        );
+    }
+}
+
 /// AC-MODAL-44: in the narrowest window there is.
 #[test]
-fn ac_modal_44_nothing_is_wider_than_the_window() {
+fn ac_modal_44_no_dialog_is_wider_than_the_window() {
     case(
-        "ac_modal_44_nothing_is_wider_than_the_window",
+        "ac_modal_44_no_dialog_is_wider_than_the_window",
+        Some("AC-MODAL-44"),
+        "c3-main",
+        "layout",
+        || within_the_narrowest_window(&[("f3-palette", "palette"), ("f3-confirm", "dialog")]),
+    );
+}
+
+#[test]
+fn ac_modal_44_no_edit_window_or_page_is_wider_than_the_window() {
+    case(
+        "ac_modal_44_no_edit_window_or_page_is_wider_than_the_window",
         Some("AC-MODAL-44"),
         "c3-main",
         "layout",
         || {
-            let window = &Spec::get().raw["metrics"]["window"];
-            let min = |key: &str| window[key].as_integer().expect(key) as f32;
-            let (width, height) = (min("min_width"), min("min_height"));
-            for (scene, id) in [
-                ("f3-palette", "palette"),
-                ("f3-confirm", "dialog"),
+            within_the_narrowest_window(&[
                 ("c3-edit-worktree", "modal"),
                 ("s-edit-tab", "modal"),
                 ("s4-skills", "skills.page"),
-            ] {
-                let mut d = Scenario::new(scene).backend(Backend::NoGpu).open();
-                crate::narrow::resize_to(&mut d, (width, height));
-                let shown = d.layout().bounds_of(id);
-                assert!(
-                    shown.x >= 0.0 && shown.right() <= width,
-                    "{scene}: {shown:?} in {width}"
-                );
-            }
+            ])
         },
     );
 }
