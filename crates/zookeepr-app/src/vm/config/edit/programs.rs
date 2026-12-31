@@ -1,10 +1,12 @@
 //! Changes one entry of `[[programs]]` in the text of `config.toml`, with the shortcut that goes with its name, and
 //! leaves every other byte as it is.
 
+use std::collections::BTreeSet;
+
 use toml::Value;
 use toml_edit::{Item, TableLike, Value as Node};
 
-use super::{EditError, File, KEYS, Key, Place, change, take, values_end, with_file};
+use super::{EditError, File, KEYS, Key, Place, change, values_end, with_file};
 use crate::vm::config::Section;
 use crate::vm::config::programs::{COMMAND, NAME, Program, line, split, written};
 use crate::vm::programs;
@@ -99,12 +101,14 @@ fn with_shortcut(text: &str, edit: &ProgramEdit) -> Result<String, EditError> {
     let Some(new) = edit.to().map(|to| programs::id(&to.name)) else {
         return change(text, key(&old), None);
     };
-    let has = with_file(text, |file| file.shortcut(&old).is_some())?;
-    if new == old || !has {
+    if new == old {
         return Ok(text.to_owned());
     }
     // One left there by a program of that name long gone.
     let text = change(text, key(&new), None)?;
+    if with_file(&text, |file| file.shortcut(&old).is_none())? {
+        return Ok(text);
+    }
     let renamed = with_file(&text, |file| {
         Some(file.splice(file.shortcut(&old)?, &toml_edit::Key::new(&new).to_string()))
     })?;
@@ -113,6 +117,12 @@ fn with_shortcut(text: &str, edit: &ProgramEdit) -> Result<String, EditError> {
 
 /// Whether `new` holds what `old` does, but for the entry `at` or a new last one, and the shortcut that goes with it.
 fn only_program_changed(old: &str, new: &str, at: Option<usize>, edit: &ProgramEdit) -> bool {
+    // A new one takes no shortcut, and leaves one that stands there already.
+    let names = edit
+        .of()
+        .into_iter()
+        .chain(edit.of().and(edit.to()).map(|to| to.name.as_str()));
+    let ids: BTreeSet<String> = names.map(programs::id).collect();
     let read = |text: &str, at: Option<usize>, shortcut: Option<&str>| {
         let mut root: toml::Table = text.parse().ok()?;
         let mut entries = match root.remove(Section::Programs.name()) {
@@ -121,11 +131,18 @@ fn only_program_changed(old: &str, new: &str, at: Option<usize>, edit: &ProgramE
             Some(_) => return None,
         };
         let entry = at.filter(|at| *at < entries.len()).map(|at| entries.remove(at));
-        let (id, other) = (shortcut.map(programs::id), edit.to().map(|to| programs::id(&to.name)));
-        let chord = id.as_ref().and_then(|id| take(&mut root, [KEYS].into_iter(), id));
-        if edit.of().is_some() && chord.is_some() && other != id {
-            // The one that gave way.
-            other.and_then(|other| take(&mut root, [KEYS].into_iter(), &other));
+        // Those under its names are its own; what they leave empty says nothing.
+        let mut chord = None;
+        if let Some(Value::Table(keys)) = root.get_mut(KEYS) {
+            for id in &ids {
+                let found = keys.remove(id);
+                if shortcut.map(programs::id).as_ref() == Some(id) {
+                    chord = found;
+                }
+            }
+            if keys.is_empty() {
+                root.remove(KEYS);
+            }
         }
         let rest = entry.and_then(|entry| match entry {
             Value::Table(mut entry) => {
