@@ -964,12 +964,14 @@ From the user's request for commit rules "so things like lint do not fail on Git
   When CI lint requires actionlint, it also requires shellcheck so `run:` scripts are checked locally and on CI.
 - **Acceptance ids** (agent; AC-BUILD-28): `just ac-next AREA` suggests an id above the highest one in the checkout
   and local and remote-tracking branches. A duplicate fails at commit, merge, or CI.
-- **Recurring failures** (agent; AC-BUILD-29): `ci-failures.yml` runs weekly and on failed `ci.yml` pushes to `main`.
-  Two distinct runs with the same uncovered failure class open or update a tracked issue. A shard or rerun is not a
-  separate occurrence, and hosting infrastructure failures are not actionable. A class that stopped (15 green runs since
-  its last failure) is not flagged, and its issue closes: the first run opened 14 issues for failures already fixed. Issues link to the original jobs
-  instead of republishing their logs. Only the automation's own issue is updated. Whoever hits a recurring class
-  adds its enforcer and a ledger row in the same PR.
+- **Recurring failures** (agent; AC-BUILD-29): `just ci-failures` flags an uncovered failure class that came back after
+  a green run. A pull request that stays red until its mistake is fixed made it once; hosting infrastructure failures
+  are not actionable, and a class with 15 green runs since its last failure has stopped. The agent that prepares a
+  release runs it. Whoever hits a recurring class adds its enforcer and a ledger row in the same PR.
+- **No workflow opens or comments on an issue** (user, 2026-12-31: "make sure we don't spam my issues so much"). Until
+  then `ci-failures.yml` filed one for each class seen in two runs (14 on 2026-12-21, 45 on 2026-12-28, all for failures
+  already fixed), and the nightly run would have for each flaky test. What fails is in the run's summary and reports; an
+  issue is for what a person has to decide.
 - **Test policy** (agent): unit tests that expect a permission failure need to account for root. Test code may not
   add a literal or constant sleep over 100 ms; existing deliberate exceptions carry a reason beside the code.
 

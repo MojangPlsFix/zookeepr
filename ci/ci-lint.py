@@ -16,6 +16,7 @@ Rules:
   scheduled-run          e2e-nightly.yml and mutants-weekly.yml end at once on schedule when a green run covered the commit
                          (ci/scheduled-run.sh in `plan`, which every job needs) and take few runners (`max-parallel`)
   no-retries             no `--retries` flag, no nextest profile with retries > 0
+  no-issues              no workflow may write issues (`issues: write`, `write-all`): an issue is for what a person decides
   test-hooks-kept        after a job built `zookeepr` with `test-hooks`, no later `cargo build|test|run -p zookeepr` (debug)
                          drops the feature
   recipes-exist          every `just <recipe>` a workflow runs exists in the justfile
@@ -75,7 +76,6 @@ Rules:
   smoke-packages         smoke-2204 (and release.yml's smoke-linux) runs `ci/smoke-2204.sh cli` (the static `zookeepr
                          --version`) before it installs ci/runtime-packages.txt (ci/ci_lint_release.py)
   release-shape, ui-smoke  release.yml and the `--smoke` runs (M5.B1, M5.B4): see ci/ci_lint_release.py
-  ci-failures-shape      (AC-BUILD-29) ci-failures.yml: least privileges, triggers, ci/ci-failures.py; see ci/ci_lint_nightly.py
   ci-image               ci/images/linux/Dockerfile is `FROM` a pinned `ubuntu:22.04@sha256:` and installs with
                          ci/provision-linux.sh (its package lists exist); ci-image.yml (`packages: write`) builds its `ci` and
                          `smoke` targets into the repository of ci.yml's images and triggers on every file ci/image-inputs.sh
@@ -185,6 +185,13 @@ def check_continue_on_error(rel: str, doc) -> None:
             err("no-continue-on-error", f"{rel}: `continue-on-error` at {'/'.join(map(str, p)) or 'top level'}")
 
 
+def check_no_issues(rel: str, doc) -> None:
+    for p, k, v in walk(doc):
+        if k == "permissions" and (v == "write-all" or isinstance(v, dict) and v.get("issues") == "write"):
+            err("no-issues", f"{rel}: `issues: write` at {'/'.join(map(str, p)) or 'top level'}: report in the job "
+                             "summary; an issue is for what a person has to decide (docs/RULES.md)")
+
+
 def check_test_hooks_kept(rel: str, name: str, job: dict) -> None:
     """Cargo rebuilds the package's `zookeepr` for every build, run and integration test, so once a job built it with
     `test-hooks`, a later command without the feature swaps in the plain binary under the steps that need the hooks."""
@@ -224,8 +231,9 @@ def check_scheduled(rel: str, doc) -> None:
 def check_workflow_generic(rel: str, text: str, doc, recipes: set) -> None:
     check_uses(rel, doc)
     check_continue_on_error(rel, doc)
+    check_no_issues(rel, doc)
     conc = doc.get("concurrency")
-    cancel = {".github/workflows/ci-failures.yml": False, ".github/workflows/e2e-nightly.yml": NOT_ON_SCHEDULE,
+    cancel = {".github/workflows/e2e-nightly.yml": NOT_ON_SCHEDULE,
               ".github/workflows/mutants-weekly.yml": NOT_ON_SCHEDULE}.get(rel, True)
     if not isinstance(conc, dict) or conc.get("cancel-in-progress") != cancel:
         err("concurrency", f"{rel}: needs top-level `concurrency` with `cancel-in-progress: {str(cancel).lower()}`")

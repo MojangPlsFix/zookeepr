@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # ci-lint rules `e2e-nightly-shape` and `test-weekly-shape` (ROADMAP M2.B1): they pass on the real workflows and name each
 # deliberate break of them (a scratch copy of ci/, .github/ and the justfile is linted, never the real tree). Also rule
-# `test-caps` (testing/E2E.md §2.7) over the same workflows and a test file that needs `pwsh`, and rule
-# `test-hooks-kept` over macos-spike.yml.
+# `test-caps` (testing/E2E.md §2.7) over the same workflows and a test file that needs `pwsh`, and the rules
+# `test-hooks-kept` over macos-spike.yml and `no-issues`.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 work=$(mktemp -d)
@@ -53,7 +53,8 @@ break_it $wf $rule "no shell set" 'shell-matrix needs' 's = s.replace("set: [lin
 break_it $wf $rule "no quarantined step" 'flake-hunt must run its quarantined' 's = s.replace("--quarantined flake-hunt-", "flake-hunt-q-")'
 break_it $wf $rule "junit retention" 'systemd-linux must upload `junit' 's = s.replace("name: junit-systemd-linux\n          path: junit\n          retention-days: 30", "name: junit-systemd-linux\n          path: junit\n          retention-days: 7")'
 break_it $wf $rule "report misses a job" 'missing \[.offline-guard.\]' 's = s.replace("systemd-linux, offline-guard, git-build", "systemd-linux, git-build")'
-break_it $wf $rule "issues off main" 'only under' "s = s.replace(\"if: github.ref == 'refs/heads/main'\", \"if: always()\")"
+break_it $wf no-issues "a job that files issues" 'at jobs/report' 's = s.replace("  report:\n", "  report:\n    permissions:\n      issues: write\n", 1).replace("    timeout-minutes: 15\n    permissions:\n      contents: read\n", "    timeout-minutes: 15\n", 1)'
+break_it $wf no-issues "every permission" 'at top level' 's = s.replace("permissions:\n  contents: read\n", "permissions: write-all\n", 1)'
 break_it $wf $rule "report retention" 'e2e-report. under' 's = s.replace("retention-days: 90", "retention-days: 30")'
 break_it $wf $rule "no junit profile" 'NEXTEST_PROFILE' 's = s.replace("NEXTEST_PROFILE: ci", "NEXTEST_PROFILE: default")'
 break_it $wf $rule "wsl2 in CI" 'import WSL1 distros' 's = s.replace("-Version 1 -Variant", "-Version 2 -Variant")'

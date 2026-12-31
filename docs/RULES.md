@@ -15,11 +15,10 @@ only for judgement calls. The `zk-rules` skill (`.agents/skills/zk-rules/`) is t
   clippy included (`just win-check`, cargo-xwin), in about a minute once warm. Check out the outgoing commit with
   no tracked changes before pushing it, so the checks see what CI will build.
 - **CI**: everything, plus the tests: on a draft pull request those of what changed (`ci/affected.py`), all of them once it is
-  ready for review and on `main`. `ci-failures.yml` groups the failures of the last 100 `ci.yml` runs weekly and
-  after a failed push to `main` (`ci/ci-failures.py`, `just ci-failures [N]` locally) and opens or updates its issue
-  `recurring CI failure: <class>` for every class seen in two or more separate runs that no row below covers. It
-  closes the issue once 15 green runs followed the last failure, or a row covers it; closing one by hand as fixed sticks
-  until the class fails again.
+  ready for review and on `main`.
+- **Before each release** the agent that prepares it runs `just ci-failures` (`ci/ci-failures.py`; the `zk-release`
+  skill). It groups the failures of the last 100 `ci.yml` runs and flags every class that came back after a green run and
+  that no row below covers, until 15 green runs followed its last failure. No workflow opens an issue.
 
 Any `just` recipe sets `core.hooksPath=.githooks` in a checkout where it is unset (`just hooks` does it explicitly;
 `ci/agent.sh new` too). The hooks drop the hosting zookeepr terminal's `ZOOKEEPR_*` variables and its bin dir from
@@ -29,7 +28,7 @@ everything.
 ## Ledger
 
 `ci/ci-failures.py` matches its class ids against the Class column (globs allowed); a row whose Enforcer is `—` covers
-nothing. A test that fails in two or more runs gets its own `test:<name>` issue: fix it at its cause
+nothing. A test that comes back is a class of its own, `test:<name>`: fix it at its cause
 (AGENTS.md Tests), never with a retry or a longer deadline.
 
 | Class | Mistake | Enforcer | Runs in | First seen (evidence) |
@@ -66,8 +65,10 @@ nothing. A test that fails in two or more runs gets its own `test:<name>` issue:
 | `test:fast_env_audit::a_test_can_stand_in_for_whatever_reaches_the_desktop` | App code that a UI test runs on the desktop of whoever runs it: `every_palette_row_runs` opened its project folder in the user's Explorer | architecture: the app is given its file manager, tray and notifications by `ui/window.rs` alone, and a test's app has none or a recorder; the audit names every file that may start a program | `just test-unit`, CI | 2026-12-26: user, two Explorer windows left on `C:\zkt` |
 | `leaked-processes` | Tests that leave PTY holders or cores running | `ci/holder-audit.sh` in `just test-unit`, `test-int`, `e2e` | local test runs, CI | 2026-12-20: 0e70cce6 |
 | `workflow-shape` | Workflow shape: an unpinned action, a job outside the documented set, shellcheck findings in `run:` scripts | `just ci-lint` with actionlint and shellcheck required (`CI_LINT_REQUIRE_ACTIONLINT=1`) | pre-commit (workflow, action or justfile staged), pre-push, CI `deny/ci-lint` | 2026-12-14: SC2012 three times on ci/b1; 2026-12-17 SC2086 (wave13, 5889dc2b) |
+| `no-issues` | A workflow that files issues for failures an agent fixes: one for each test that was red in a pull request, though all were green before the release | `just ci-lint` rule `no-issues`: no workflow has `issues: write` | pre-commit (workflow staged), pre-push, CI `deny/ci-lint` | 2026-12-21: 14 issues in a minute; 2026-12-28: 45 (user: "make sure we don't spam my issues so much") |
 | `crate-boundary` | A crate dependency D14 forbids; `gpui` or `crate::ui` reached from the app's view models and client engine (`src/vm/`, `src/conn/` and what they import), which must stay GPUI-free | `just boundary-check` (`cargo tree`); `just vm-boundary` (clippy of `zookeepr-app` without the `gui` feature, where neither exists) | pre-push, CI `test-policy/boundary-check`, `lint-linux/vm-boundary` | 2026-12-14; the view-model rule was a CI-only test until ROADMAP "Enforce the shared foundations" |
 | `job-budget` | A CI job slower than its budget | `ci/budget.sh` (runner time without queueing: CI only) | CI | 2026-12-14 |
 | `bindings-drift`, `cargo-deny`, `icons` | Stale committed bindings; a denied licence, source or advisory; stale icon assets | `just bindings-check`, `cargo deny check` (`just lint`), `just icons-check` | CI `lint-linux`, `deny` | — |
+| `test:*golden*`, `test:copy::frames::*` | No mistake: a changed picture is red on the draft until the user has looked at it | `crates/zookeepr-app/tests/ui/golden/APPROVALS.toml`: only his approval makes it green | `just ui-test`, CI `ui-linux`, `ui-windows` | 2026-12-27: 15 pictures red in 22 runs until he approved them (e7bc4035) |
 | `test:e2e_20::e2e_20_deploy_bridge_full` | A test's own `wsl.exe` refused by the WSL service (`Wsl/Service/0xd0000225`) right after an app was killed | commands go through the shell that holds the distro (`zookeepr_testkit::wsl::hold`), not a new `wsl.exe`; the test, not the app, boots the distro it holds | architecture | 2026-12-18, 2026-12-22 (#22) |
 | `infra:*` | GitHub's own failures: container pull, artifact transfer, runner set-up | none possible: reported, never flagged | CI | 2026-12-16: Docker pull (wave13) |
