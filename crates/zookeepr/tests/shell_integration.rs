@@ -11,9 +11,11 @@
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use zookeepr::env::shell_integration;
 use zookeepr::term::spawn::{self, Os, Program, ShellFacts};
+use zookeepr_vt::{Hooks, SemanticPrompt, Terminal};
 
 #[path = "shell_integration/rig.rs"]
 mod rig;
@@ -276,6 +278,153 @@ fn fish_user_prompt_preserved() {
     assert!(count(&out, &format!("DIRS={dirs}")) >= 1);
 }
 
+/// AC-VT-35: a right prompt stands in the last row of the prompt and begins none, whether the prompt has one row or two: what is
+/// kept of a cleared terminal is all of it.
+#[test]
+fn a_right_prompt_begins_no_prompt() {
+    for (shell, file, configs) in [
+        (
+            Shell::Zsh,
+            ".zshrc",
+            &[
+                "PROMPT='TOP> '\nRPROMPT=RIGHT\n",
+                "PROMPT=$'TOP%1(j.jobs.)\\n> '\nRPROMPT=RIGHT\n",
+                // As starship and oh-my-zsh themes: a command prints both.
+                "setopt promptsubst\nPROMPT='$(printf \"\\nTOP\\n> \")'\nRPROMPT='$(echo RIGHT)'\n",
+            ][..],
+        ),
+        (
+            Shell::Fish,
+            ".config/fish/config.fish",
+            &[
+                "function fish_prompt; echo -n 'TOP> '; end\nfunction fish_right_prompt; echo -n RIGHT; end\n",
+                "function fish_prompt; echo TOP; echo -n '> '; end\nfunction fish_right_prompt; echo -n RIGHT; end\n",
+            ][..],
+        ),
+    ] {
+        let Some(path) = shell.path() else {
+            shell.missing();
+            continue;
+        };
+        for config in configs {
+            let temp = Temp::new();
+            temp.write_home(file, config);
+            let mut rig = Rig::start(temp, &Options::new(path.clone()));
+            rig.first_prompt();
+            rig.run("true");
+            let screen = |bytes: &[u8]| {
+                let mut vt = Terminal::new(SIZE.cols, SIZE.rows, Hooks::new()).unwrap();
+                vt.write(bytes);
+                vt
+            };
+            rig.input.send(b"echo typed".to_vec()).unwrap();
+            let bytes = rig.step_from(0, "the text at the prompt", |bytes| {
+                let text = screen(bytes).read_text(1).unwrap();
+                text.contains("echo typed") && text.ends_with("RIGHT")
+            });
+            let vt = screen(&bytes);
+            let top = vt.prompt_top().unwrap().expect("the cursor stands in the prompt");
+            let prompt = vt.text_from(top as usize).unwrap();
+            assert!(
+                prompt.trim_start().starts_with("TOP") && prompt.contains("RIGHT"),
+                "{shell:?}:\n{prompt}"
+            );
+            assert_eq!(prompt.matches("TOP").count(), 1, "{shell:?}:\n{prompt}");
+        }
+    }
+}
+
+/// AC-SHELL-10: a prompt of fish sees how each part of the last pipe ended, with a right prompt too, which sees it as well; and
+/// it is asked once for each time it is drawn.
+#[test]
+fn fish_prompts_see_the_whole_pipe() {
+    let Some(path) = Shell::Fish.path() else {
+        return Shell::Fish.missing();
+    };
+    let temp = Temp::new();
+    temp.write_home(
+        ".config/fish/config.fish",
+        "function fish_prompt; echo -n \"L$pipestatus,$status \"; end\nfunction fish_right_prompt; echo -n \"R$pipestatus,$status\"; end\n",
+    );
+    let mut rig = Rig::start(temp, &Options::new(path));
+    rig.first_prompt();
+    let out = rig.run_until("false | true | false", "R1 0 1,1");
+    assert_eq!(count(&out, "L1 0 1,1"), 1, "{:?}", String::from_utf8_lossy(&out));
+}
+
+/// The prompt of zsh runs as often as without zookeepr: it may ask git about a large repository.
+#[test]
+fn zsh_runs_the_users_prompt_once() {
+    let Some(path) = Shell::Zsh.path() else {
+        return Shell::Zsh.missing();
+    };
+    let temp = Temp::new();
+    temp.write_home(
+        ".zshrc",
+        "setopt promptsubst\nPROMPT='$(echo ran >> ~/ran; echo TOP; echo \"> \")'\nRPROMPT='$(echo RIGHT)'\n",
+    );
+    let ran = temp.home().join("ran");
+    let mut rig = Rig::start(temp, &Options::new(path));
+    rig.first_prompt();
+    rig.run("true");
+    let times = || fs::read_to_string(&ran).unwrap().lines().count();
+    assert_eq!(times(), 2);
+}
+
+/// AC-NOTIF-23: zsh says what was typed, as it was, whatever the prompt around it is.
+#[test]
+fn zsh_says_the_command_it_runs() {
+    let Some(path) = Shell::Zsh.path() else {
+        return Shell::Zsh.missing();
+    };
+    let temp = Temp::new();
+    // Before 5.3 its `printf` has no `-v`, and prints that.
+    let old = "printf() { if [[ $1 == -v ]]; then print -rn -- -v; else builtin printf \"$@\"; fi }\n";
+    temp.write_home(".zshrc", old);
+    let mut rig = Rig::start(temp, &Options::new(path));
+    rig.first_prompt();
+    for typed in ["KEY='a b' true; true %41", "true käse 日本"] {
+        let out = String::from_utf8_lossy(&rig.run(typed)).into_owned();
+        let (_, said) = out.split_once("\x1b]133;C;cmdline_url=").expect("the command");
+        assert_eq!(percent_decode(said.split_once('\x07').unwrap().0), typed);
+    }
+}
+
+/// AC-NOTIF-23: a mark with a very long command does not come in at all (libghostty takes 2048 bytes), whatever the letters
+/// take in it: the terminal hears that one began, and how.
+#[test]
+fn a_long_command_is_heard_to_begin() {
+    for shell in [Shell::Zsh, Shell::Fish] {
+        let Some(path) = shell.path() else {
+            shell.missing();
+            continue;
+        };
+        let mut rig = Rig::start(Temp::new(), &Options::new(path));
+        rig.first_prompt();
+        for typed in [
+            format!("true {}", "\u{1d11e}".repeat(600)),
+            format!("true {}", "日".repeat(230)),
+        ] {
+            let heard = Arc::new(Mutex::new(Vec::new()));
+            let hears = Arc::clone(&heard);
+            let hooks = Hooks::new().on_semantic_prompt(move |mark| {
+                if let SemanticPrompt::OutputStart { command } = mark {
+                    hears.lock().unwrap().push(command.into_owned());
+                }
+            });
+            Terminal::new(80, 24, hooks).unwrap().write(&rig.run(&typed));
+            let heard = heard.lock().unwrap();
+            assert!(!heard.is_empty(), "{shell:?}");
+            for said in heard.iter() {
+                assert!(
+                    said.chars().count() > 80 && typed.starts_with(said),
+                    "{shell:?}: {said}"
+                );
+            }
+        }
+    }
+}
+
 /// AC-SHELL-10, pwsh on Linux (when installed).
 #[test]
 fn pwsh_user_prompt_preserved() {
@@ -500,4 +649,61 @@ fn unsupported_shell_plain_login() {
     let out = rig.run_until("echo ok_$((40+2))", "ok_42");
     assert_eq!(count(&out, "\x1b]133;"), 0);
     rig.exit();
+}
+
+/// AC-SHELL-27: `Tab` behind `zookeepr` completes its commands, and a file where a path of the user's is wanted; what the user
+/// has set for it himself stays.
+fn completes(shell: Shell, rc: &[(&str, &str)]) {
+    let set_up = |temp: &Temp| {
+        let cli = temp.bin_dir().join("zookeepr");
+        fs::write(
+            cli,
+            format!("#!/bin/sh\nexec '{}' \"$@\"\n", env!("CARGO_BIN_EXE_zookeepr")),
+        )
+        .unwrap();
+        temp.write_home("folder-of-mine/x", "");
+        for (name, text) in rc {
+            temp.write_home(name, text);
+        }
+    };
+    let Some((mut rig, _)) = start(shell, set_up) else {
+        return shell.missing();
+    };
+    rig.first_prompt();
+    let mut tab = |typed: &str, want: &str| {
+        let from = rig.cursor;
+        rig.input.send(format!("{typed}\t").into_bytes()).unwrap();
+        rig.step_from(from, want, |bytes| visible(bytes).contains(want));
+        // Ctrl+U: away with the line.
+        rig.input.send(vec![0x15]).unwrap();
+    };
+    tab("zookeepr worktr", "worktree");
+    tab("zookeepr terminal ren", "rename");
+    tab("zookeepr terminal move x --workt", "--worktree");
+    tab("zookeepr project add fold", "folder-of-mine");
+}
+
+#[test]
+fn bash_completes_the_command_line() {
+    completes(Shell::Bash, &[]);
+}
+
+#[test]
+fn zsh_completes_the_command_line() {
+    completes(Shell::Zsh, &[(".zshrc", "autoload -Uz compinit; compinit -u\n")]);
+}
+
+#[test]
+fn zsh_completes_without_its_completion_system() {
+    completes(Shell::Zsh, &[(".zshrc", "\n")]);
+}
+
+#[test]
+fn fish_completes_the_command_line() {
+    completes(Shell::Fish, &[]);
+}
+
+#[test]
+fn pwsh_completes_the_command_line() {
+    completes(Shell::Pwsh, &[]);
 }

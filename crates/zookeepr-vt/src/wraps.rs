@@ -70,28 +70,32 @@ impl Rows {
     /// Whether a cell of row `y` shows text that was typed at a prompt. A blank does not count: a shell erases what
     /// it takes out of the line by writing blanks over it.
     pub fn typed(self, y: u32) -> bool {
-        (0..self.cols).any(|x| {
-            let Some(grid) = self.grid(x, y) else { return false };
-            let (mut cell, mut code): (GhosttyCell, u32) = (0, 0);
-            let mut content = GhosttyCellSemanticContent_GHOSTTY_CELL_SEMANTIC_OUTPUT;
-            // SAFETY: `grid` is a valid ref until the next mutation (none here); CODEPOINT writes a uint32_t,
-            // SEMANTIC_CONTENT a GhosttyCellSemanticContent. A cell that cannot be read stays an empty one.
-            unsafe {
-                if ghostty_grid_ref_cell(&grid, &mut cell) == GhosttyResult_GHOSTTY_SUCCESS {
-                    ghostty_cell_get(
-                        cell,
-                        GhosttyCellData_GHOSTTY_CELL_DATA_CODEPOINT,
-                        (&raw mut code).cast(),
-                    );
-                    ghostty_cell_get(
-                        cell,
-                        GhosttyCellData_GHOSTTY_CELL_DATA_SEMANTIC_CONTENT,
-                        (&raw mut content).cast(),
-                    );
-                }
+        (0..self.cols).any(|x| self.typed_at(x, y).is_some_and(|c| c != ' '))
+    }
+
+    /// The character that was typed at a prompt into the cell, the first of one that has several.
+    pub fn typed_at(self, x: u16, y: u32) -> Option<char> {
+        let grid = self.grid(x, y)?;
+        let (mut cell, mut code): (GhosttyCell, u32) = (0, 0);
+        let mut content = GhosttyCellSemanticContent_GHOSTTY_CELL_SEMANTIC_OUTPUT;
+        // SAFETY: `grid` is a valid ref until the next mutation (none here); CODEPOINT writes a uint32_t,
+        // SEMANTIC_CONTENT a GhosttyCellSemanticContent. A cell that cannot be read stays an empty one.
+        unsafe {
+            if ghostty_grid_ref_cell(&grid, &mut cell) == GhosttyResult_GHOSTTY_SUCCESS {
+                ghostty_cell_get(
+                    cell,
+                    GhosttyCellData_GHOSTTY_CELL_DATA_CODEPOINT,
+                    (&raw mut code).cast(),
+                );
+                ghostty_cell_get(
+                    cell,
+                    GhosttyCellData_GHOSTTY_CELL_DATA_SEMANTIC_CONTENT,
+                    (&raw mut content).cast(),
+                );
             }
-            !matches!(code, 0 | 0x20) && content == GhosttyCellSemanticContent_GHOSTTY_CELL_SEMANTIC_INPUT
-        })
+        }
+        let typed = code != 0 && content == GhosttyCellSemanticContent_GHOSTTY_CELL_SEMANTIC_INPUT;
+        char::from_u32(code).filter(|_| typed)
     }
 
     /// Whether the cell holds text, and which part of a wide character it is.
@@ -114,6 +118,11 @@ impl Rows {
     fn marked(self, y: u32) -> (bool, bool) {
         let above = y > 0 && self.flag(y - 1, GhosttyRowData_GHOSTTY_ROW_DATA_WRAP);
         (above, self.flag(y, GhosttyRowData_GHOSTTY_ROW_DATA_WRAP_CONTINUATION))
+    }
+
+    /// Whether row `y` may go on with the line above: that one was wrapped, or is full, as before the first character here.
+    pub fn follows(self, y: u32) -> bool {
+        self.marked(y).0 || y > 0 && self.cell(self.cols - 1, y - 1).0
     }
 
     /// Whether row `y` goes on with the line above without a gap.

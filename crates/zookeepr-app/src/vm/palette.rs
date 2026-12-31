@@ -2,8 +2,9 @@
 //!
 //! Modes: the command list (actions, then the current environment's worktree jump rows), settings, confirmations,
 //! the search, the new-tab chooser, and one-line text steps (`Add project ›` with `fs.complete` rows,
-//! `Rename tab ›`, `New worktree ›` and its `from ›` ref step). Rows sort by kind first ([`Group`]); a kind's
-//! heading is drawn only when the visible rows mix kinds (AC-PAL-08).
+//! `New worktree ›` and its `from ›` ref step). Rows sort by kind first ([`Group`]); a kind's
+//! heading is drawn only when the visible rows mix kinds (AC-PAL-08). What was used last in the command list stands on top
+//! of it until something is typed (AC-PAL-28).
 //!
 //! Scoring lives in `score`, row types in `row`, the add-project paths in `text`.
 
@@ -17,10 +18,12 @@ use std::borrow::Cow;
 use crate::vm::keymap::PaletteKey;
 use crate::vm::new_worktree::{self, Choice, Command, Source};
 
+mod clone;
 mod row;
 mod score;
 mod text;
 
+pub use clone::{Answer, Cloning, Planned};
 pub use row::{Face, Group, Lead, Line, PaletteItem, Span, clip, segments};
 pub use score::{Match, Ranked, fuzzy_match, rank, run_match};
 pub use text::{completion_answer, descend, routed_prefix};
@@ -31,6 +34,10 @@ pub const CANCEL: &str = "palette.cancel";
 pub const COMMAND_PLACEHOLDER: &str = "Type a command";
 /// The add-project step's path.
 pub const ADD_PROJECT_PATH: &str = "Add project ›";
+/// `copy.palette_add_project_placeholder`.
+pub const ADD_PROJECT_PLACEHOLDER: &str = "Folder or Git address";
+/// `copy.palette_clone_to_placeholder`.
+pub const CLONE_TO_PLACEHOLDER: &str = "Folder";
 /// `copy.palette_new_worktree_path`.
 pub const NEW_WORKTREE_PATH: &str = "New worktree ›";
 /// `copy.branch_placeholder`.
@@ -39,8 +46,6 @@ pub const BRANCH_PLACEHOLDER: &str = "Branch name";
 pub const PENDING_END: &str = "Reading branches…";
 /// `copy.search_placeholder` (AC-COPY-14): also what the panel's search row reads.
 pub const SEARCH_PLACEHOLDER: &str = "Search everything";
-/// The new-tab chooser placeholder (`copy.tooltip_new_tab` without its chord).
-pub const NEW_TAB_PLACEHOLDER: &str = "New tab";
 /// Accepted default (DECISIONS 2026-12-16): the `Move worktree to group…` step's placeholder (M2.U5).
 pub const MOVE_GROUP_PLACEHOLDER: &str = "Move to group";
 
@@ -49,8 +54,8 @@ pub const MOVE_GROUP_PLACEHOLDER: &str = "Move to group";
 pub enum Step {
     /// `Add project ›`: a path, completed through `fs.complete` (rows from [`Palette::set_items`]).
     AddProject,
-    /// `Rename tab ›` over this tab (AC-TABS-23).
-    RenameTab(String),
+    /// `Clone <name> to ›`: the folder the repository of the address goes into, completed as in the step before.
+    CloneTo { address: String, name: String },
     /// `New worktree ›`: the branch name, with Create rows and the project's branches.
     NewWorktree(Source),
     /// `New worktree › <branch> › from ›`: the ref the new branch starts from.
@@ -69,8 +74,6 @@ pub enum Mode {
     },
     /// The search: open tabs, projects and worktrees of every environment (`vm/search.rs`, AC-PAL-15).
     Search,
-    /// The new-tab chooser (AC-TABS-21).
-    NewTab,
     /// `Move worktree to group…`: the project's groups and `No group` (`vm/groups.rs`).
     MoveToGroup,
     /// A choice among the rows, with what it is for as the placeholder.
@@ -86,7 +89,7 @@ impl Mode {
         let Mode::Text(step) = self else { return None };
         Some(match step {
             Step::AddProject => Cow::Borrowed(ADD_PROJECT_PATH),
-            Step::RenameTab(_) => Cow::Borrowed(crate::vm::tabs::RENAME_TAB_PATH),
+            Step::CloneTo { name, .. } => Cow::Owned(format!("Clone {name} to ›")),
             Step::NewWorktree(_) => Cow::Borrowed(NEW_WORKTREE_PATH),
             Step::From(_, branch) => Cow::Owned(format!("{NEW_WORKTREE_PATH} {branch} › from ›")),
         })
@@ -98,18 +101,20 @@ impl Mode {
             Mode::Commands => Cow::Borrowed(COMMAND_PLACEHOLDER),
             Mode::Confirm { prompt, .. } => prompt.clone(),
             Mode::Search => Cow::Borrowed(SEARCH_PLACEHOLDER),
-            Mode::NewTab => Cow::Borrowed(NEW_TAB_PLACEHOLDER),
             Mode::MoveToGroup => Cow::Borrowed(MOVE_GROUP_PLACEHOLDER),
             Mode::Pick(what) => Cow::Borrowed(what),
             Mode::Closed => Cow::Borrowed("Reopen closed tab"),
             Mode::Text(Step::NewWorktree(_)) => Cow::Borrowed(BRANCH_PLACEHOLDER),
+            Mode::Text(Step::AddProject) => Cow::Borrowed(ADD_PROJECT_PLACEHOLDER),
+            Mode::Text(Step::CloneTo { .. }) => Cow::Borrowed(CLONE_TO_PLACEHOLDER),
             Mode::Text(_) => Cow::Borrowed(""),
         }
     }
 
-    /// Text steps whose Enter takes the typed text unless a row was moved to: no row starts selected.
-    fn field_first(&self) -> bool {
-        matches!(self, Mode::Text(Step::AddProject | Step::RenameTab(_)))
+    /// What the field is called for who does not see it, where no placeholder says it.
+    pub fn name(&self) -> Option<String> {
+        let path = self.path().filter(|_| self.placeholder().is_empty())?;
+        Some(path.trim_end_matches([' ', '›']).to_owned())
     }
 
     /// The rows of a step that derives them from the query; `None` keeps the current rows.
@@ -137,6 +142,8 @@ pub enum Outcome {
     Fill(String),
     /// Closed; the new-worktree flow's choice.
     Worktree(Command),
+    /// Closed; clone, or add what is there already.
+    Clone(Cloning),
 }
 
 /// The open palette.
@@ -153,6 +160,10 @@ pub struct Palette {
     pending: Option<String>,
     /// Why `worktree.branches` gave no base (a folder project, a git failure): a Create shows it.
     no_base: Option<String>,
+    /// An address in the add steps: what the core said about it.
+    clone: clone::Asked,
+    /// How many of the first items were used last, by the kind each has while something is typed ([`Palette::last_used`]).
+    last_used: Vec<Group>,
 }
 
 impl Palette {
@@ -167,9 +178,34 @@ impl Palette {
             error: None,
             pending: None,
             no_base: None,
+            clone: clone::Asked::default(),
+            last_used: Vec::new(),
         };
         palette.refresh();
         palette
+    }
+
+    /// The rows with the keys `ids`, the last used one first, stand on top under a heading of their own while nothing is
+    /// typed (AC-PAL-28). With a query each is among its kind again, where it goes first of what matches alike.
+    #[must_use]
+    pub fn last_used(mut self, ids: &[String]) -> Palette {
+        let mut top = Vec::with_capacity(self.items.len());
+        for id in ids {
+            let at = self.items.iter().position(|item| item.id == *id);
+            top.extend(at.map(|at| self.items.remove(at)));
+        }
+        self.last_used = top.iter().map(|item| item.group).collect();
+        top.append(&mut self.items);
+        self.items = top;
+        self.regroup();
+        self.refresh();
+        self
+    }
+
+    fn regroup(&mut self) {
+        for (item, kind) in self.items.iter_mut().zip(&self.last_used) {
+            item.group = if self.query.is_empty() { Group::LastUsed } else { *kind };
+        }
     }
 
     /// A text step holding `text` (a rename starts from the current name).
@@ -178,15 +214,21 @@ impl Palette {
         let items = mode.rows_for(text).unwrap_or_default();
         let mut palette = Palette::open(mode, items);
         palette.query = text.to_owned();
+        palette.clone_rows();
         palette.refresh();
         palette
     }
 
     /// The add-project step reopened after `project.add` refused `path` with `message`.
     pub fn failed(path: &str, message: &str) -> Palette {
-        let mut palette = Palette::text(Step::AddProject, path);
-        palette.error = Some(message.to_owned());
-        palette
+        Palette::text(Step::AddProject, path).refused(message)
+    }
+
+    /// The step with `message` under its field.
+    #[must_use]
+    pub fn refused(mut self, message: &str) -> Palette {
+        self.error = Some(message.to_owned());
+        self
     }
 
     /// A confirmation step: `accept` runs `action`, Cancel closes.
@@ -257,13 +299,19 @@ impl Palette {
         groups.next().is_some_and(|first| groups.any(|g| g != first))
     }
 
+    /// Whether Enter takes the typed text unless a row was moved to: no row starts selected.
+    fn field_first(&self) -> bool {
+        let field = matches!(self.mode, Mode::Text(Step::AddProject | Step::CloneTo { .. }));
+        field && !self.offers_clone()
+    }
+
     /// Re-ranks and resets the selection: the first row, or none for a field-first step.
     fn refresh(&mut self) {
         self.results = match self.mode {
             Mode::Search => crate::vm::search::rank(&self.query, &self.items),
             _ => rank(&self.query, &self.items),
         };
-        self.selected = (!self.mode.field_first() && !self.results.is_empty()).then_some(0);
+        self.selected = (!self.field_first() && !self.results.is_empty()).then_some(0);
     }
 
     /// A new query: the step's rows follow it, a stale refusal goes away, the selection resets.
@@ -278,6 +326,8 @@ impl Palette {
         if let Some(items) = self.mode.rows_for(query) {
             self.items = items;
         }
+        self.retype_clone();
+        self.regroup();
         self.refresh();
     }
 
@@ -301,6 +351,7 @@ impl Palette {
             .find(|i| Some(i.id.as_ref()) == pending.as_deref())
         {
             row.end = Some(Cow::Borrowed(PENDING_END));
+            row.counted = false;
         }
         let selected = self.selected;
         self.refresh();
@@ -313,6 +364,7 @@ impl Palette {
     /// New rows for the current query (path completions as they arrive).
     pub fn set_items(&mut self, items: Vec<PaletteItem>) {
         self.items = items;
+        self.last_used.clear();
         self.refresh();
     }
 
@@ -348,10 +400,15 @@ impl Palette {
         }
     }
 
-    /// The prefix to complete through `fs.complete`: the add-project step's text, empty included (the
-    /// environment lists its home folder's folders for it).
+    /// The prefix to complete through `fs.complete`: the text of a step that takes a folder, empty included (the
+    /// environment lists its home folder's folders for it). An address has no completions.
     pub fn completion_prefix(&self) -> Option<&str> {
-        matches!(self.mode, Mode::Text(Step::AddProject)).then_some(self.query.as_str())
+        let folder = match self.mode {
+            Mode::Text(Step::AddProject) => clone::is_folder(&self.query),
+            Mode::Text(Step::CloneTo { .. }) => true,
+            _ => false,
+        };
+        folder.then_some(self.query.as_str())
     }
 
     /// `fs.complete`'s answer for `prefix` becomes the rows, unless the text moved on since it was asked. The row the
@@ -360,11 +417,13 @@ impl Palette {
         if self.completion_prefix() != Some(prefix) {
             return;
         }
-        let items = paths
-            .iter()
-            .map(|p| PaletteItem::new(format!("path:{p}"), p.clone()).group(Group::Choices))
-            .collect::<Vec<PaletteItem>>();
         let selected = self.selected().map(|item| item.id.clone());
+        let clone = std::mem::take(&mut self.items);
+        let clone = clone.into_iter().filter(clone::is_row);
+        let paths = paths
+            .iter()
+            .map(|p| PaletteItem::new(format!("path:{p}"), p.clone()).group(Group::Choices));
+        let items = clone.chain(paths).collect();
         self.set_items(items);
         if let Some(id) = selected {
             self.select(&id);
@@ -382,10 +441,10 @@ impl Palette {
         }
     }
 
-    /// The open new-tab chooser lists `items` now (the core's programs changed): the row that was selected stays
-    /// selected while it is still there, else the first is. Any other step is left alone.
-    pub fn replace_chooser(&mut self, items: Vec<PaletteItem>) {
-        if self.mode != Mode::NewTab {
+    /// The open chooser of `mode` lists `items` now (the core's programs changed, or which distros run is known): the row
+    /// that was selected stays selected while it is still there, else the first is. Any other step is left alone.
+    pub fn replace_chooser(&mut self, mode: &Mode, items: Vec<PaletteItem>) {
+        if self.mode != *mode {
             return;
         }
         let held = self.selected().map(|i| i.id.to_string());
@@ -403,30 +462,32 @@ impl Palette {
             (None, true) => last.map(|_| 0),
             (None, false) => None,
             (Some(i), true) => last.map(|last| (i + 1).min(last)),
-            (Some(0), false) if self.mode.field_first() => None,
+            (Some(0), false) if self.field_first() => None,
             (Some(i), false) => Some(i.saturating_sub(1)),
         };
     }
 
     /// ↑/↓ move, Enter runs the selected row (Cancel closes; a path completion fills the field; `from…` opens
-    /// the ref step) or submits a text step's text, Escape closes (AC-PAL-11).
+    /// the ref step) or submits a text step's text, Escape closes (AC-PAL-11), or goes back
+    /// from the folder of a clone to its address.
     pub fn handle(&mut self, key: PaletteKey) -> Outcome {
         match key {
             PaletteKey::Up | PaletteKey::Down => {
                 self.move_selection(key == PaletteKey::Down);
                 Outcome::Stay
             }
-            PaletteKey::Escape => Outcome::Close,
+            PaletteKey::Escape => self.back_to_address().unwrap_or(Outcome::Close),
             PaletteKey::Enter => self.enter(),
         }
     }
 
     fn enter(&mut self) -> Outcome {
+        if let Some(outcome) = self.enter_clone() {
+            return outcome;
+        }
         let Some(item) = self.selected().cloned() else {
             return match (&self.mode, self.query.trim()) {
-                (Mode::Text(Step::AddProject | Step::RenameTab(_)), text) if !text.is_empty() => {
-                    Outcome::Submit(text.to_owned())
-                }
+                (Mode::Text(Step::AddProject), text) if !text.is_empty() => Outcome::Submit(text.to_owned()),
                 _ => Outcome::Stay,
             };
         };
@@ -434,7 +495,7 @@ impl Palette {
             return Outcome::Close;
         }
         match &self.mode {
-            Mode::Text(Step::AddProject) => Outcome::Fill(descend(item.title.as_ref())),
+            Mode::Text(Step::AddProject | Step::CloneTo { .. }) => Outcome::Fill(descend(item.title.as_ref())),
             // A Create before the base is known waits for it (or shows why there is none).
             Mode::Text(Step::NewWorktree(source)) if source.base.is_none() && item.id.starts_with("create:") => {
                 match &self.no_base {
@@ -471,327 +532,4 @@ impl Palette {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn items(list: &[&'static str]) -> Vec<PaletteItem> {
-        list.iter().map(|t| PaletteItem::new(*t, *t)).collect()
-    }
-
-    fn keys(p: &Palette) -> Vec<String> {
-        p.results().iter().map(|r| p.items()[r.index].id.to_string()).collect()
-    }
-
-    fn run(id: &'static str) -> Outcome {
-        Outcome::Run(Cow::Borrowed(id))
-    }
-
-    #[test]
-    fn selection_enter_escape() {
-        let mut p = Palette::open(
-            Mode::Commands,
-            items(&["New worktree…", "Next worktree", "Open config"]),
-        );
-        assert_eq!(p.mode(), &Mode::Commands);
-        assert_eq!(p.selected().map(|i| i.id.as_ref()), Some("New worktree…"));
-        assert_eq!(p.handle(PaletteKey::Up), Outcome::Stay);
-        assert_eq!(p.selected_index(), Some(0));
-        assert_eq!(p.handle(PaletteKey::Down), Outcome::Stay);
-        p.handle(PaletteKey::Down);
-        p.handle(PaletteKey::Down);
-        assert_eq!(p.selected_index(), Some(2));
-        assert_eq!(p.handle(PaletteKey::Up), Outcome::Stay);
-        assert_eq!(p.handle(PaletteKey::Enter), run("Next worktree"));
-        p.set_query("conf");
-        assert_eq!(p.query(), "conf");
-        assert_eq!(p.selected_index(), Some(0));
-        assert_eq!(p.results().len(), 1);
-        assert_eq!(p.handle(PaletteKey::Enter), run("Open config"));
-        // Same query keeps the selection.
-        p.set_query("");
-        p.handle(PaletteKey::Down);
-        p.set_query("");
-        assert_eq!(p.selected_index(), Some(1));
-        p.set_query("qqq");
-        assert!(p.results().is_empty());
-        assert_eq!(p.selected(), None);
-        p.handle(PaletteKey::Down);
-        p.handle(PaletteKey::Up);
-        assert_eq!(p.selected_index(), None);
-        assert_eq!(p.handle(PaletteKey::Enter), Outcome::Stay);
-        assert_eq!(p.handle(PaletteKey::Escape), Outcome::Close);
-        assert_eq!(p.items().len(), 3);
-        assert_eq!(p.error(), None);
-    }
-
-    #[test]
-    fn confirmation_mode() {
-        let mut p = Palette::confirm("Start Ubuntu?", "Start Ubuntu", "env.start");
-        assert_eq!(
-            p.mode(),
-            &Mode::Confirm {
-                prompt: "Start Ubuntu?".into(),
-                action: "env.start"
-            }
-        );
-        assert_eq!(p.mode().placeholder(), "Start Ubuntu?");
-        assert_eq!(p.handle(PaletteKey::Enter), run("env.start"));
-        p.handle(PaletteKey::Down);
-        assert_eq!(p.selected().map(|i| i.title.as_ref()), Some("Cancel"));
-        assert_eq!(p.handle(PaletteKey::Enter), Outcome::Close);
-        assert_eq!(p.handle(PaletteKey::Escape), Outcome::Close);
-    }
-
-    #[test]
-    fn groups_sort_first_and_headings_need_a_mix() {
-        let list = vec![
-            PaletteItem::new("wt:w_login", "Login rework").group(Group::Worktrees),
-            PaletteItem::new("worktree.create", "New worktree…"),
-            PaletteItem::new("worktree.next", "Next worktree"),
-        ];
-        let mut p = Palette::open(Mode::Commands, list);
-        // f3-palette: the actions come first although the worktree is listed first.
-        p.set_query("work");
-        assert_eq!(keys(&p), ["worktree.create", "worktree.next", "wt:w_login"]);
-        assert!(p.headings());
-        p.set_query("next");
-        assert_eq!(keys(&p), ["worktree.next"]);
-        assert!(!p.headings(), "one kind: no heading");
-        p.set_query("login");
-        assert!(!p.headings());
-        p.set_query("qqq");
-        assert!(!p.headings());
-        assert_eq!(
-            [
-                Group::Choices,
-                Group::Actions,
-                Group::Worktrees,
-                Group::Local,
-                Group::Remote
-            ]
-            .map(Group::heading),
-            [
-                None,
-                Some("Actions"),
-                Some("Worktrees"),
-                Some("Local branches"),
-                Some("Remote branches")
-            ]
-        );
-        assert_eq!(
-            [
-                Group::Choices,
-                Group::Actions,
-                Group::Worktrees,
-                Group::Local,
-                Group::Remote
-            ]
-            .map(Group::slug),
-            ["choices", "actions", "worktrees", "local", "remote"]
-        );
-    }
-
-    #[test]
-    fn a_chooser_refresh_keeps_a_still_listed_selection() {
-        let mut p = Palette::open(Mode::NewTab, items(&["harness:shell", "harness:codex", "harness:pi"]));
-        p.select("harness:codex");
-        p.replace_chooser(items(&["harness:shell", "harness:claude", "harness:codex"]));
-        assert_eq!(p.items().len(), 3);
-        assert_eq!(p.selected().map(|i| i.id.to_string()).as_deref(), Some("harness:codex"));
-        p.replace_chooser(items(&["harness:shell", "harness:claude"]));
-        assert_eq!(p.selected().map(|i| i.id.to_string()).as_deref(), Some("harness:shell"));
-        let mut other = Palette::open(Mode::Commands, items(&["a"]));
-        other.replace_chooser(items(&["b", "c"]));
-        assert_eq!(other.items().len(), 1, "another step is left alone");
-    }
-
-    #[test]
-    fn select_by_key() {
-        let mut p = Palette::open(Mode::NewTab, items(&["harness:shell", "harness:codex"]));
-        p.select("harness:codex");
-        assert_eq!(p.selected_index(), Some(1));
-        p.select("harness:pi");
-        assert_eq!(p.selected_index(), Some(1), "an absent key keeps the selection");
-        assert_eq!(p.handle(PaletteKey::Enter), run("harness:codex"));
-        assert_eq!(p.mode().placeholder(), NEW_TAB_PLACEHOLDER);
-        assert_eq!(p.mode().path(), None);
-    }
-
-    fn completions(paths: &[&'static str]) -> Vec<PaletteItem> {
-        paths
-            .iter()
-            .map(|p| PaletteItem::new(format!("path:{p}"), *p).group(Group::Choices))
-            .collect()
-    }
-
-    #[test]
-    fn add_project_step_submits_the_field_or_fills_a_completion() {
-        let mut p = Palette::text(Step::AddProject, "");
-        assert_eq!(p.mode().path().as_deref(), Some(ADD_PROJECT_PATH));
-        assert_eq!(p.mode().placeholder(), "");
-        assert_eq!(p.handle(PaletteKey::Enter), Outcome::Stay, "empty");
-        p.set_query("  ");
-        assert_eq!(p.handle(PaletteKey::Enter), Outcome::Stay, "blank");
-        p.set_query("/home/u/s");
-        p.set_items(completions(&["/home/u/src", "/home/u/snap", "/elsewhere"]));
-        // No row starts selected: Enter takes the typed path.
-        assert_eq!(p.selected_index(), None);
-        assert_eq!(
-            keys(&p),
-            ["path:/home/u/src", "path:/home/u/snap"],
-            "a stale completion is dropped"
-        );
-        assert_eq!(p.results()[0].ranges, [0..9]);
-        assert_eq!(p.handle(PaletteKey::Enter), Outcome::Submit("/home/u/s".into()));
-        // ↓ moves to a completion; Enter fills the field with it, ready for its children.
-        p.handle(PaletteKey::Down);
-        p.handle(PaletteKey::Down);
-        p.handle(PaletteKey::Down);
-        assert_eq!(p.selected_index(), Some(1));
-        p.handle(PaletteKey::Up);
-        assert_eq!(p.handle(PaletteKey::Enter), Outcome::Fill("/home/u/src/".into()));
-        p.handle(PaletteKey::Up);
-        assert_eq!(p.selected_index(), None, "↑ from the first row returns to the field");
-        p.handle(PaletteKey::Up);
-        assert_eq!(p.selected_index(), None);
-        p.set_query(" /home/u/src ");
-        assert_eq!(p.handle(PaletteKey::Enter), Outcome::Submit("/home/u/src".into()));
-    }
-
-    #[test]
-    fn completions_follow_the_text() {
-        let mut empty = Palette::text(Step::AddProject, "");
-        assert_eq!(empty.completion_prefix(), Some(""), "the home folder's folders");
-        empty.complete("", &["src".into(), "snap".into()]);
-        assert_eq!(keys(&empty), ["path:src", "path:snap"]);
-        let mut p = Palette::text(Step::AddProject, "");
-        p.set_query("/home/u/s");
-        assert_eq!(p.completion_prefix(), Some("/home/u/s"));
-        p.complete("/home/u/", &["/home/u/x".into()]);
-        assert!(p.items().is_empty(), "a stale answer is dropped");
-        p.complete("/home/u/s", &["/home/u/src".into(), "/home/u/snap".into()]);
-        assert_eq!(keys(&p), ["path:/home/u/src", "path:/home/u/snap"]);
-        assert!(
-            p.items()
-                .iter()
-                .all(|i| i.group == Group::Choices && i.title.starts_with("/home/u/s"))
-        );
-        assert_eq!(p.selected_index(), None);
-        // The same answer again (a repeated request for the same text) keeps the selected row.
-        p.handle(PaletteKey::Down);
-        p.handle(PaletteKey::Down);
-        assert_eq!(p.selected_index(), Some(1));
-        p.complete("/home/u/s", &["/home/u/src".into(), "/home/u/snap".into()]);
-        assert_eq!(p.selected_index(), Some(1));
-        // A different answer keeps it too while it lists that row, and clears it when the row is gone.
-        p.complete("/home/u/s", &["/home/u/snap".into()]);
-        assert_eq!(p.selected().map(|i| &*i.id), Some("path:/home/u/snap"));
-        p.complete("/home/u/s", &["/home/u/src".into()]);
-        assert_eq!(keys(&p), ["path:/home/u/src"]);
-        assert_eq!(p.selected_index(), None);
-        let rename = Palette::text(Step::RenameTab("t".into()), "x");
-        assert_eq!(rename.completion_prefix(), None);
-        let mut commands = Palette::open(Mode::Commands, items(&["a"]));
-        commands.set_query("a");
-        assert_eq!(commands.completion_prefix(), None);
-        commands.complete("a", &["/x".into()]);
-        assert_eq!(keys(&commands), ["a"]);
-    }
-
-    #[test]
-    fn a_refusal_shows_until_the_text_changes() {
-        let mut p = Palette::failed("/nope", "No such folder");
-        assert_eq!((p.query(), p.error()), ("/nope", Some("No such folder")));
-        assert_eq!(p.mode(), &Mode::Text(Step::AddProject));
-        p.set_query("/nope");
-        assert_eq!(p.error(), Some("No such folder"), "same text keeps it");
-        p.set_query("/nop");
-        assert_eq!(p.error(), None);
-    }
-
-    #[test]
-    fn rename_step() {
-        let mut p = Palette::text(Step::RenameTab("t_zsh".into()), "zsh");
-        assert_eq!(p.query(), "zsh");
-        assert_eq!(p.mode().path().as_deref(), Some("Rename tab ›"));
-        assert!(p.results().is_empty());
-        assert_eq!(p.handle(PaletteKey::Down), Outcome::Stay);
-        assert_eq!(p.handle(PaletteKey::Enter), Outcome::Submit("zsh".into()));
-        p.set_query("");
-        assert_eq!(p.handle(PaletteKey::Enter), Outcome::Stay);
-        assert_eq!(p.handle(PaletteKey::Escape), Outcome::Close);
-    }
-
-    fn source(project: &str, base: &str, branches: &[&str]) -> Source {
-        Source {
-            project: project.into(),
-            root: "/src/app".into(),
-            home: String::new(),
-            base: Some(base.into()),
-            branches: branches
-                .iter()
-                .map(|name| new_worktree::Branch {
-                    name: (*name).into(),
-                    remote: name.starts_with("origin/"),
-                    checkout: None,
-                    end: None,
-                })
-                .collect(),
-        }
-    }
-
-    #[test]
-    fn branches_arriving_rebuild_the_open_step() {
-        let mut waiting = Palette::text(
-            Step::NewWorktree(Source {
-                base: None,
-                ..source("p_1", "x", &[])
-            }),
-            "",
-        );
-        assert!(waiting.branches_pending());
-        waiting.branches_failed("p_1", "no git");
-        assert!(!waiting.branches_pending(), "a failure is an answer");
-        assert!(!Palette::open(Mode::Commands, Vec::new()).branches_pending());
-        let mut p = Palette::text(Step::NewWorktree(source("p_1", "HEAD", &[])), "");
-        assert!(!p.branches_pending(), "base known");
-        p.set_query("fix");
-        assert_eq!(keys(&p), ["create:fix", "create_from:fix"]);
-        p.set_source(source("p_1", "origin/main", &["fix-ui", "origin/hotfix"]));
-        assert_eq!(
-            keys(&p),
-            ["create:fix", "create_from:fix", "branch:fix-ui", "branch:origin/hotfix"]
-        );
-        assert_eq!(p.query(), "fix", "the typed name stays");
-        assert_eq!(p.items()[0].title, "Create branch fix from origin/main");
-        // Another project's answer is not this step's.
-        p.set_source(source("p_2", "x", &["fix-other"]));
-        assert!(!keys(&p).contains(&"branch:fix-other".to_owned()));
-        assert_eq!(p.items()[0].title, "Create branch fix from origin/main");
-        // The ref step takes it too, keeping its branch.
-        p.handle(PaletteKey::Down);
-        p.handle(PaletteKey::Enter);
-        p.set_source(source("p_1", "origin/dev", &["origin/hotfix"]));
-        assert_eq!(
-            p.mode(),
-            &Mode::Text(Step::From(
-                source("p_1", "origin/dev", &["origin/hotfix"]),
-                "fix".into()
-            ))
-        );
-        assert_eq!(keys(&p), ["ref:origin/dev", "ref:origin/hotfix"]);
-        // Any other palette is left alone.
-        let mut commands = Palette::open(Mode::Commands, items(&["a"]));
-        commands.set_source(source("p_1", "x", &["b"]));
-        assert_eq!(keys(&commands), ["a"]);
-    }
-
-    #[test]
-    fn placeholders_and_paths() {
-        assert_eq!(Mode::Commands.placeholder(), COMMAND_PLACEHOLDER);
-        assert_eq!(Mode::Search.placeholder(), "Search everything");
-        assert_eq!(Mode::MoveToGroup.placeholder(), MOVE_GROUP_PLACEHOLDER);
-        assert_eq!(Mode::Text(Step::RenameTab("t".into())).placeholder(), "");
-        assert_eq!(Mode::Commands.path(), None);
-    }
-}
+mod tests;

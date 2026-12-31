@@ -24,7 +24,7 @@ Tags: **[user]** means the user decided it explicitly. **[default]** means a rec
 | D9 | The app owns: the environment list and order, the selection, window geometry and UI prefs (`ui.json`), fonts, rendering, and `config.toml`. It also keeps a cached last snapshot per environment (`envs/native.json`, `envs/wsl-<hash8 of registration GUID, else of name>.json`, `envs/ssh-<key>.json`; the logical id and its last-known name are stored inside the file, because `:` is not a valid Windows filename character), which it uses to draw stopped environments, the cross-environment AGENTS list, and the D42 boot rule. It pushes daemon-relevant settings, plus the known environment list, to each daemon on connect. Only one `zookeepr-app` instance runs at a time (`app.lock`). A second launch asks the running app, through the native core, to focus its window, then exits. |
 | D10 | Daemon lifecycle: any client autostarts the daemon detached (guarded by `spawn.lock`, then `core.lock`). It exits after **60 s with no live terminals and no clients**. Connections that identify as `keepalive` or `reporter` in the handshake don't count as clients; the roles exist for lifecycle accounting, not security. On Windows, terminal children run in a kill-on-close Job Object, so they never outlive their PTY holder (the daemon before 2026-12-19) as orphans. The app's own bridge job is `KILL_ON_JOB_CLOSE | BREAKAWAY_OK`. The daemon is always spawned detached with explicit breakaway, and its job membership is checked after launch. Falling back into the app's kill job is never accepted. On Linux, a `systemd-run --user` transient service gets an explicit, allowlisted bootstrap env (instance paths, env id) via `--setenv` and an instance-namespaced unit name (not from an SSH login without linger, whose end would end it: 2026-12-24 "Linux servers over SSH"). It keeps systemd's default cgroup cleanup; no `KillMode=process`. Crash-loop markers and lifecycle changes that affect resume eligibility are committed **synchronously, before any recovery spawn**; only cosmetic metadata is debounced. Terminals run in a PTY holder that outlives a core crash or upgrade (amended 2026-12-19, "PTY holder now"; was: no holder processes, no live handover); a terminal lost with its holder or a reboot is **auto-resumed**. **[user: auto-resume]** **[user, 2026-12-14, S5]** An outer launcher job that denies breakaway does not make the spawn fail: the daemon leaves the app's job and lands in the outer job. That is accepted; a daemon whose own job has `KILL_ON_JOB_CLOSE` reports `persistence: "degraded"` with the warning "terminals won't survive closing <launcher>". The app's own kill job is still never accepted (`breakaway_denied`), and neither is a launcher whose own job refuses breakaway. See `docs/spikes/d-wsl.md` (P4). |
 | D11 | Upgrades (terminals keep running across a restart since 2026-12-19, see "PTY holder now"): the daemon runs from a versioned copy (`…/zookeepr/core/<ver>-<hash8>/`). The app requires an **exact protocol match** (no N−1 support in v1; scope review). On a mismatch it offers "Restart core" (not for a newer core on a server, 2026-12-24). An outdated core with 0 live terminals restarts silently, through an atomic daemon-side `restart_if_idle`. That call stops admitting new work first, then returns `busy` if any terminal, pending recovery, pending launch or mutation exists. With live terminals the app shows "Restart core (N terminals keep running)" (amended 2026-12-19, "PTY holder now"; was "…; agents resume") and never restarts silently. `hello`, `core status` and `core stop/restart` use a small **stable management envelope** that every protocol version accepts, so a client of any version can still stop or restart a mismatched core. |
-| D12 | **Runs in the background, like Spotify.** **[user]** Closing the window hides `zookeepr-app` to the **system tray** (Windows notification area; Linux StatusNotifierItem). The window and its GPU resources are destroyed, and the process stays as a small tray client that keeps receiving daemon events. Whatever ends or closes the UI leaves the cores and their terminals running, except the one `Quit zookeepr` (also a palette action): see "One Quit, which stops and comes back" (2026-12-26). What else the tray menu tells is "The tray menu tells what is going on" (2026-12-22). The app **starts at login in the background** by default (tray only, toggle `app.start_at_login`; a Windows `HKCU\…\Run` entry or Linux `~/.config/autostart/zookeepr.desktop`). After a reboot this resumes agents without opening the window (D41/D42). If no tray host exists (a bare Linux WM), closing the window quits the app as before, and the cores keep running. Closing a tab kills that terminal, after a confirmation if its agent is working or blocked. |
+| D12 | **Runs in the background, like Spotify.** **[user]** Closing the window hides `zookeepr-app` to the **system tray** (Windows notification area; Linux StatusNotifierItem). The window and its GPU resources are destroyed, and the process stays as a small tray client that keeps receiving daemon events. Whatever ends or closes the UI leaves the cores and their terminals running, except the one `Quit zookeepr` (also a palette action): see "One Quit, which stops and comes back" (2026-12-26). What else the tray menu tells is "The tray menu tells what is going on" (2026-12-22). The app can **start at login in the background** (tray only, off unless `app.start_at_login` is turned on, see "Not started at login" (2026-12-29); a Windows `HKCU\…\Run` entry or Linux `~/.config/autostart/zookeepr.desktop`). After a reboot this resumes agents without opening the window (D41/D42). If no tray host exists (a bare Linux WM), closing the window quits the app as before, and the cores keep running. Closing a tab kills that terminal, after a confirmation if its agent is working or blocked. |
 
 ## Binaries, crates, toolchain
 
@@ -59,24 +59,24 @@ Tags: **[user]** means the user decided it explicitly. **[default]** means a rec
 | D26 | Layout **C · Rail** (`docs/mockups/layout-c3.html`), chosen by the user from four mockups. **[user]** From left to right: a 44 px **environment rail** (one icon button per environment with an attention badge; stopped environments dimmed; at the bottom, settings and the usage icons; on top, the search while the panel is hidden, user 2026-12-22), then a **resizable panel** (default 220 px, dragged by its edge, width persisted in `ui.json`) **[user]** for the selected environment, then the work column. The panel holds the search row, the Attention block, the PROJECTS tree and a compact AGENTS list. The work column is a **boxed tab strip** (option 02; on Windows it doubles as the titlebar) over **one terminal**. No splits, no right panel. The panel collapses; the rail stays. Mockup v2 reflects the user's second-round feedback. |
 | D27 | Theme: OLED, true `#000` everywhere, 1 px hairlines. Colour only marks state, always paired with a codicon glyph (set 01). **[user]** The status colours use the **"Signal" palette** **[user]**: working `#55c7ff`, blocked `#ffc044`, done `#65de9a`, idle `#a4a4a4`, error `#ff727c`, resuming `#c89aff`. Each is ≥ 7.9:1 on black, and every state is also distinguishable by its glyph. The idle glyph is the **thin circle** (U+EBB5). Worktrees with no agent show **no status glyph**. **[user]** **Working is animated** **[user]**: a **smoothly spinning arc** (codicon `loading`, one turn per second; amended 2026-12-17 **[user]**, was 8 positions per second). It turns only while visible, so a hidden or minimized window costs nothing. It respects the OS reduced-motion setting and `ui.reduce_motion`, and it is the only animation (amended 2026-12-17 **[user]**: plus minimal slides, see User decisions 2026-12-17). Otherwise: no gradients, shadows or decorative motion. Modals and the palette **dim the background** (a black scrim). **[user]** No left accent bars on selected rows and no tinted block highlights in inputs or search results. **[user]** Selection and match styles follow `docs/mockups/DESIGN-NOTES.md`. |
 | D28a | **Logo.** **[user]** A very minimal black-and-white mark (zebra or zookeeper theme). It must stay legible as a 16 px monochrome tray icon on dark and light taskbars, and it is also used for the app icon, the toast's app icon and the `.desktop` icon. **Chosen** **[user]**: **"On the terminal"** (giraffe, elephant and zebra standing on a terminal window with `>_`) is **the logo itself**: the app icon, `.desktop`/Start-menu icon, installer and README (`docs/mockups/logo/zookeepr-mark.svg`, plus the hand-drawn 16 px version `zookeepr-mark-16.svg`). **"Huddle"** (the three animals as a group portrait) is the **contextual mark**: the tray icon and the toast app icon (`zookeepr-tray.svg`, `zookeepr-tray-16.svg`). On Windows, the toast header icon comes from the AUMID registration. M3 verifies whether a registry AUMID `IconUri` can set Huddle while the Start-menu shortcut keeps "On the terminal". If it can't, Huddle is sent as the toast's `appLogoOverride` image (`icons\zookeepr-toast.png`). On Linux, Huddle is the notification `app_icon`. Other concepts (zebra Herd/Striped head/Zoo sign, Ark) were not chosen. Object marks (key, lantern, birdcage) were rejected: "they don't feel like a zoo". **[user]** The mark must read as zoo **animals**, with zebra the favoured element. The preferred idea **[user]**: the zoo as a metaphor for the app, many agents and projects kept in one place like animals in a zoo. The curated project and group icon set leads with an **animal** section (Nerd Font `md-*` animals), so each project can be "an animal in your zoo". |
-| D28 | Fonts, embedded and unmodified: **Geist** for UI and tabs as **static** weight files (Regular 400, Medium 500, SemiBold 600; GPUI 0.3.0 ignores variable-font weights), **JetBrains Mono** regular + italic for the terminal, **Symbols Nerd Font Mono** (≥ v3.5.1, which has the claude/openai codicons) as the icon fallback for both (*amended 2026-12-17* **[user]**: chrome icons are SVG assets, and the font is only the fallback for text programs produce; see User decisions 2026-12-17). The user picked this over the patched JetBrainsMono Nerd Font files; it gives the same glyphs at about half the size. Box-drawing, block, braille and powerline glyphs are drawn as sprites (ported from Herdr). The license of the exact Nerd Font file is cleared in M0, before fonts are committed. **[user]** |
-| D29 | Keyboard-first. Global chords are limited to `Ctrl+Shift+<key>` and `Ctrl+Tab`/`Ctrl+Shift+Tab` (**positional**, left to right like a browser; no MRU and no second tab-switch scheme); everything else goes to the terminal. **Exception [user, 2026-12-14]:** the zoom chords `Ctrl+=` (and `Ctrl++`), `Ctrl+-` and `Ctrl+0` are app-global like in any app, zoom the terminal font, and can be rebound or unbound (`"none"`) under `[keys]` for programs that need them; `Ctrl+Shift+-` stays the terminal's. **Exception [user, 2026-12-18]:** `Ctrl+V` pastes (`edit.paste`, beside `Ctrl+Shift+V`), like Windows Terminal; see User decisions (2026-12-18). **No `Alt+<digit>` bindings in v1.** **[user]** A command palette (`Ctrl+Shift+P`) is the only menu, prompt and chooser. Its action IDs match CLI verbs. Settings live in `config.toml`, opened with "Open config"; there is no settings UI in v1. Every chord can be rebound under `[keys]`; that is the only fix for harness collisions (e.g. Pi uses `Ctrl+Shift+P`/`O` on Linux). Worktree next/previous on `Ctrl+Shift+]` / `[`. No "jump to most urgent agent" chord. Settings are limited to what the plan needs; there are no theme, harness-icon, font-family, cursor-blink, ligature, kitty-graphics, line-height or fps switches. `config.toml` is opened with "Open config" and reloaded on window focus; "Open logs folder" is a palette action. |
+| D28 | Fonts, embedded and unmodified: **Geist** for UI and tabs as **static** weight files (Regular 400, Medium 500, SemiBold 600; GPUI 0.3.0 ignores variable-font weights), **JetBrains Mono** regular + italic for the terminal (*amended 2026-12-29* **[user]**: bold and bold italic too), **Symbols Nerd Font Mono** (≥ v3.5.1, which has the claude/openai codicons) as the icon fallback for both (*amended 2026-12-17* **[user]**: chrome icons are SVG assets, and the font is only the fallback for text programs produce; see User decisions 2026-12-17). The user picked this over the patched JetBrainsMono Nerd Font files; it gives the same glyphs at about half the size. Box-drawing, block, braille and powerline glyphs are drawn as sprites (ported from Herdr). The license of the exact Nerd Font file is cleared in M0, before fonts are committed. **[user]** |
+| D29 | Keyboard-first. Global chords are limited to `Ctrl+Shift+<key>` and `Ctrl+Tab`/`Ctrl+Shift+Tab` (**positional**, left to right like a browser; no MRU and no second tab-switch scheme); everything else goes to the terminal. **Exception [user, 2026-12-14]:** the zoom chords `Ctrl+=` (and `Ctrl++`), `Ctrl+-` and `Ctrl+0` are app-global like in any app, zoom the terminal font, and can be rebound or unbound (`"none"`) under `[keys]` for programs that need them; `Ctrl+Shift+-` stays the terminal's. **Exception [user, 2026-12-18]:** `Ctrl+V` pastes (`edit.paste`, beside `Ctrl+Shift+V`), like Windows Terminal; see User decisions (2026-12-18). **No `Alt+<digit>` bindings in v1.** **[user]** (Amended 2026-12-29: where one only picks, a small menu opens at the thing; see "A small menu where one only picks".) A command palette (`Ctrl+Shift+P`) is the only menu, prompt and chooser. Its action IDs match CLI verbs. Settings live in `config.toml`, opened with "Open config"; there is no settings UI in v1. Every chord can be rebound under `[keys]`; that is the only fix for harness collisions (e.g. Pi uses `Ctrl+Shift+P`/`O` on Linux). Worktree next/previous on `Ctrl+Shift+]` / `[`. No "jump to most urgent agent" chord. Settings are limited to what the plan needs; there are no theme, harness-icon, font-family, cursor-blink, ligature, kitty-graphics, line-height or fps switches. `config.toml` is opened with "Open config" and reloaded on window focus; "Open logs folder" is a palette action. |
 | D30a | **Accessibility, minimal but real.** **[user]** Text contrast meets WCAG AA on `#000`. A visible 1 px focus ring is drawn on every focusable element. Everything is reachable by keyboard. Status is never shown by colour alone. UI and terminal font sizes are adjustable (zoom). Reduced-motion is respected. Controls have accessible names where the UI toolkit exposes them; GPUI's screen-reader support is a known risk, checked in M0 S3. |
 | D30b | **Search.** **[user]** One search over all environments (amended 2026-12-22, see its end): open tabs (agents and plain terminals, matched by title, harness, worktree or the agent's status message), projects and worktrees (name, alias, branch). The row on top of the panel, the rail's magnifier while the panel is hidden, and `Ctrl+Shift+O` (`session.goto`; rebindable; Pi collision per D29) open it in the palette. The PROJECTS tree has its own filter (projects, groups, worktrees, by name, alias or branch), opened from the Projects header or with `Ctrl+Shift+S` (`Ctrl+Shift+F` until 2026-12-24, which now finds in the terminal **[user]**). |
-| D30 | Attention: window title `(N) zookeepr` (on Windows the custom titlebar shows nothing, but the count still appears in the taskbar and Alt-Tab title), badges, and **OS notifications on by default** (`notify.os_toasts = true`). There is no taskbar flash or urgency hint, and BEL does not raise attention (scope review). **[user]** Notifications are raised by the app process, including while it sits in the tray with no window. They fire when an agent enters blocked or error, or finishes while its tab isn't focused. They are rate-limited to one per terminal per 5 s, and clicking one opens that exact tab. Windows uses toast notifications with an AppUserModelID (set via the Start-menu shortcut that `install.ps1` creates); Linux uses `org.freedesktop.Notifications`. |
+| D30 | Attention: window title `(N) zookeepr` (on Windows the custom titlebar shows nothing, but the count still appears in the taskbar and Alt-Tab title), badges, and **notifications on by default** (`notify.show`, who shows them: "One setting for notifications, and our own", 2026-12-30). There is no taskbar flash or urgency hint, and BEL does not raise attention (scope review). **[user]** Notifications are raised by the app process, including while it sits in the tray with no window. They fire when an agent enters blocked or error, or finishes while its tab isn't focused. They are rate-limited to one per terminal per 5 s, and clicking one opens that exact tab. Windows uses toast notifications with an AppUserModelID (set via the Start-menu shortcut that `install.ps1` creates); Linux uses `org.freedesktop.Notifications`. |
 
 ## Projects and worktrees
 
 | # | Decision |
 |---|---|
-| D31 | Model: Environment → Project (a git main checkout or a plain folder) → **Group** (optional folder) → Worktree (the main checkout plus linked worktrees, **always re-read from `git worktree list --porcelain`**) → Terminal tabs. **[user]** Groups are folders inside a project for organizing worktrees. They are **manual only** **[user]**: the user creates, renames and deletes them, one level deep, and moving a worktree into a group is a UI and CLI action. There is no automatic grouping. Every worktree and project can have a **custom display name** (an alias; the branch stays visible as git info). **Renaming happens in a small modal**, not inline. **[user]** One "Edit" modal per project, group or worktree holds the name field plus, for projects and groups, an **icon and colour** picker. **[user]** In the modal, **icons and colours sit in separate, labelled rows**. **[user]** Icons: a curated set of 48 Symbols Nerd Font glyphs (30 animals, then 18 general; **[user, 2026-12-14]**), plus **custom icons**. **[user]** A custom icon is either any Symbols Nerd Font glyph (search the full set by name, or paste a codepoint), or a small image file (PNG or SVG, shown at 16 px and not tinted). Colours: 8 muted swatches, "none", and a **custom colour**, chosen with a compact **colour picker** (saturation/value square plus hue strip) linked to a hex field. **[user]** The colour tints only the project or group icon, never text or status glyphs, so status colours keep their meaning. Worktree rows always show name, status glyph and git info: branch if aliased, dirty `*`, ahead/behind. Groups and aliases are zookeepr metadata in `workspace.json`, never written to git. |
+| D31 | Model: Environment → Project (a git main checkout or a plain folder) → **Group** (optional folder) → Worktree (the main checkout plus linked worktrees, **always re-read from `git worktree list --porcelain`**) → Terminal tabs. **[user]** Groups are folders inside a project for organizing worktrees. They are **manual only** **[user]**: the user creates, renames and deletes them, one level deep, and moving a worktree into a group is a UI and CLI action. There is no automatic grouping. Every worktree and project can have a **custom display name** (an alias; the branch stays visible as git info). **Renaming happens in a small modal**, not inline. **[user]** One "Edit" modal per project, group or worktree holds the name field plus, for projects and groups, an **icon and colour** picker (*amended 2026-12-29* **[user]**: for worktrees and tabs too, "One window to edit a project, group, worktree or tab"). **[user]** In the modal, **icons and colours sit in separate, labelled rows**. **[user]** Icons: a curated set of 48 Symbols Nerd Font glyphs (30 animals, then 18 general; **[user, 2026-12-14]**), plus **custom icons**. **[user]** A custom icon is either any Symbols Nerd Font glyph (search the full set by name, or paste a codepoint), or a small image file (PNG or SVG, shown at 16 px and not tinted). Colours: 8 muted swatches, "none", and a **custom colour**, chosen with a compact **colour picker** (saturation/value square plus hue strip) linked to a hex field. **[user]** The colour tints only the project or group icon, never text or status glyphs, so status colours keep their meaning. Worktree rows always show name, status glyph and git info: branch if aliased, dirty `*`, ahead/behind. Groups and aliases are zookeepr metadata in `workspace.json`, never written to git. |
 | D32 | Git means the **`git` CLI, run by the daemon inside its own environment**: `git.exe` with `CREATE_NO_WINDOW` on Windows, `git` in Linux/WSL. Never Windows git on `\\wsl$` paths, never gix/libgit2. Always pass `--no-optional-locks` for status. |
 | D33a | **New worktree sources.** **[user]** Create from a **new branch** (based on `origin/<default>` by default, any ref selectable), an **existing local branch**, or a **remote branch** (`origin/x` checks out a tracking branch `x`). If the chosen branch is **already checked out in a worktree anywhere** (including outside `<repo>.worktrees/`), zookeepr **opens that worktree** instead of failing, adding it to the project if it was unknown. |
 | D33 | Location: **sibling `<repo-parent>/<repo>.worktrees/<slug>`** (the same as VS Code's default), with no override setting. No branch prefix. zookeepr **never writes git config**; rows show ahead/behind against the upstream only. Before creating a worktree, run a best-effort `git fetch origin <default>` (fixed ~10 s timeout, no config keys) and base it on `origin/<default>` if that exists. **[user: sibling]** |
 | D34 | **No per-repo setup scripts and no repo config file in v1.** **[user]** zookeepr never runs commands from a repository. A new worktree is created, and an agent requested at creation (CLI `--agent`) starts right away. **[user, 2026-12-14]** From the UI a new worktree opens one shell tab; agents start by quick launch from the tab strip. `.worktreeinclude` copying and per-worktree port blocks are deferred. |
 | D35 | Removal is safe. Refuse to remove the main checkout, locked worktrees, the caller's own worktree, or a dirty worktree without `--force`. Close the worktree's terminals and wait for them to exit, then `git worktree remove`. **Keep the branch** unless `--delete-branch` (safe `-d`). Nothing is ever cleaned up automatically. |
 | D36 | Status refresh is event-driven: OSC 133 D, OSC 7, agent state changes, mutations, window focus. Fallback: poll the active project every 60 s while the window is focused. No fs watchers. |
-| D37 | Plain (non-git) folders can be projects. WSL distros shown: all registered user distros except `docker-desktop*`. Discovery never boots a distro. |
+| D37 | Plain (non-git) folders can be projects. WSL distros shown: those the user added (user 2026-12-29, "A distro is added by the user"; until then all registered ones); `+` offers the other registered ones except `docker-desktop*`. Discovery never boots a distro. |
 
 ## Agents
 
@@ -86,7 +86,7 @@ Tags: **[user]** means the user decided it explicitly. **[default]** means a rec
 | D39 | Display states are working, blocked (blocked, or error not yet seen), done (unseen), and idle. An interrupted run (`working → idle`) shows idle, never done. Seen `done` and `error` become idle. "Seen" is stored in the daemon. An unseen result stays when its session is resumed (agent, 2026-12-23, "An unseen result outlives a resume"). There is no "Clear status" action. |
 | D40 | Agents run as the PTY's direct program, through a login-shell wrapper on Unix/WSL so PATH and env match. On Windows, zookeepr resolves the real `.exe` (or the node entry point) instead of a `.cmd` shim. If only a shim exists and the prompt exceeds cmd.exe limits or can't be encoded, the spawn fails with `prompt_too_long` / `prompt_unencodable`. zookeepr generates session IDs: `claude --session-id <uuid>` / `--resume <uuid>`, and `pi`/`omp --session-id <id>` (open-or-create). For Codex, the thread id is taken from Codex's own per-pane OSC 7577 saved-chat registration where the installed version emits it (openai/codex#66383; verify in M3). Only the validated UUID is extracted; reported argv and cwd are never executed (**[user, 2026-12-20]** amended: an authenticated OSC 7577 record of any program, Codex included, resumes its terminal with the reported argv and cwd, and the Codex id comes from that record's `codex resume <uuid>`; see User decisions 2026-12-20 "Programs resume through OSC 7577"). Otherwise it resumes with `codex resume --last` in that worktree, labelled ambiguous, and two panes are never bound to the same guessed id. Codex gets `--no-daemon` if supported. The initial prompt is passed as argv, never typed into a terminal that may not be ready. |
 | D41 | **Auto-resume** (amended 2026-12-23: agents whose harness has a newer version may be updated first, see "Agents are updated before their sessions come back") happens on daemon start for terminals that were lost (reboot, a PTY holder that died, `Quit zookeepr` and `zookeepr core stop` since 2026-12-26; since 2026-12-19 a core crash, restart or upgrade keeps them running, see "PTY holder now"), never for ones that exited normally. Shells come back as a login shell in their last cwd. Agents come back with the harness resume argv and the stored id. **[user, 2026-12-18]** A shell whose foreground program was a harness agent the user typed, with a known session id, comes back as a login shell in its last cwd that then runs that harness's resume argv (`claude --resume <id>`); quitting the agent returns to the shell. **[user, 2026-12-19]** The session comes from the harness's own session hook or extension, installed automatically for Claude Code, Codex, omp and Pi; the resumed shell runs the agent from a private launch file, never a typed line (User decisions 2026-12-19). An agent that had exited before the loss is not resumed; see User decisions (2026-12-18). Other commands come back as a fresh shell and are never re-run. Shells start first, then agents 2 at a time. Backoff retries only spawn failures and unsuccessful early resume exits. A clean exit, an explicit close or a user stop ends retries at any elapsed time. **Safe mode**: 3 unclean starts within 5 min means nothing auto-resumes. The resume argv comes only from the built-in harness table. **[user: auto-resume]** **[user, 2026-12-20]** A terminal whose program reported an authenticated OSC 7577 record resumes that command first, before the table and the hand-typed agent (User decisions 2026-12-20 "Programs resume through OSC 7577"). |
-| D42 | WSL after a reboot: when the app starts (normally at login, in the tray, per D12), it boots only the distros that had live agent terminals, plus the selected environment. The daemons themselves are never registered to autostart; the tray app starts them. **[default]** |
+| D42 | WSL after a reboot: when the app starts (at login in the tray for who turned that on, D12), of the distros the user added ("A distro is added by the user", 2026-12-29) it boots only those that had live agent terminals, plus the selected environment. The daemons themselves are never registered to autostart; the tray app starts them. **[default]** |
 
 ## Agent control (agents drive the app)
 
@@ -119,7 +119,7 @@ Tags: **[user]** means the user decided it explicitly. **[default]** means a rec
 
 | # | Decision |
 |---|---|
-| D55 | v1 ships unsigned; the one-line installs, the Installed apps entry and the uninstall's cleanup are User decisions (2026-12-20). Windows: a portable zip (`zookeepr-app.exe`, `zookeepr.exe`, `ghostty-vt.dll` (beside both exes; no VC++ redistributable needed), `conpty.dll` + `OpenConsole.exe`, `linux/zookeepr` static musl, `icons\` (app ICO, tray icons, `zookeepr-toast.png`), notices) plus `install.ps1`. Linux: a tarball plus `install.sh` and a `.desktop` file. winget, scoop, AppImage, .deb and signing come later. `zookeepr` goes on PATH only inside managed terminals unless the user asks for global install. The app looks for a newer release and updates itself on a click, never by itself ("Update notice", 2026-12-22). |
+| D55 | v1 ships unsigned; the one-line installs, the Installed apps entry and the uninstall's cleanup are User decisions (2026-12-20). Windows: a portable zip (`zookeepr-app.exe`, `zookeepr.exe`, `ghostty-vt.dll` (beside both exes; no VC++ redistributable needed), `conpty.dll` + `OpenConsole.exe`, `linux/zookeepr` static musl, `icons\` (app ICO, tray icons, `zookeepr-toast.png`), notices) plus `install.ps1`. Linux: a tarball plus `install.sh` and a `.desktop` file. winget, scoop, AppImage, .deb and signing come later. `zookeepr` is a command in every terminal, not only the managed ones, unless the user leaves it out (user, 2026-12-28, "`zookeepr` in every terminal"; before that only on request). The app looks for a newer release and updates itself on a click, never by itself ("Update notice", 2026-12-22). |
 
 ## Deferred past v1 (scope discipline)
 
@@ -136,7 +136,7 @@ These are out of v1 so the core stays small. Each can come back as a separate de
 
 ## Resolved by the user (2026-12-13, second round)
 
-- Start at login and keep running in the tray like Spotify (D12). OS notifications on (D30). No `Alt+<digit>` (D29). Claude usage polling on, like Orca (D50).
+- Keep running in the tray like Spotify (D12); start at login too, until 2026-12-29. OS notifications on (D30). No `Alt+<digit>` (D29). Claude usage polling on, like Orca (D50).
 
 ## Resolved by the user (2026-12-14)
 
@@ -183,15 +183,14 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
 ## User decisions (2026-12-17)
 
 - **Minimal slides** **[user]** (amends D27, from the 2026-12-17 Windows test: "a bit of sliding is ok, so it's still
-  minimal but not clunky"): the side panel slides when it collapses or expands (`motion.panel_slide_ms` = 150,
-  ease-out cubic; expanding, the panel's column takes its width at once and the panel moves in from the left inside
-  it; collapsing, the work column takes the room at once and the panel moves out over it), and the palette (the row
+  minimal but not clunky"): the side panel slides when it collapses or expands (how, since 2026-12-30: "Both side
+  panes move with what stands beside them"), and the palette (the row
   `⋯` menu is the palette) and the dialogs (close/remove confirmation, Edit modal, Agent skills page) come in from
   `motion.open_slide_px` = 6 px above over `motion.open_slide_ms` = 120 when they open over nothing. Closing slides
   too (refined below); a palette step replacing an open palette does not slide. Hover, focus, tab switches, the usage popover
   and terminal content never animate (`motion.transition_ms` stays 0). No fades. The OS reduced-motion setting and
-  `ui.reduce_motion` turn every slide off. A slide repaints at `motion.max_fps` only while it lasts and arms no
-  timer once it ends, so the idle budget (AC-PERF-01) is unchanged; AC-STAT-06 counts only animation without input.
+  `ui.reduce_motion` turn every slide off. A slide asks for the display's next frame only while it lasts (until
+  2026-12-30 a timer did, at `motion.max_fps`) and for none once it ends, so the idle budget (AC-PERF-01) is unchanged; AC-STAT-06 counts only animation without input.
 - **Terminal zoom indicator** **[user]** (extends D30a and the 2026-12-14 zoom decision; 2026-12-17: "an indicator of
   the current terminal zoom level"). The user asked for it; the details are accepted defaults. (1) *Label:* while the
   terminal zoom is not 100 %, the tab strip's right end, left of the caption buttons, shows the level (`120%`,
@@ -211,10 +210,8 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
   modal and the Agent skills page slide back up `motion.open_slide_px` over `motion.close_slide_ms` = 80 when they
   close (ease-out cubic like every slide), then go. The app has them closed at once: the scrim goes with the close,
   so the pointer and the keys reach the app under it; the leaving box is paint-only (no hit area, hover or cursor of
-  its own), so a click on what lies under it acts. The panel collapse ends
-  as smoothly as its expand: only the part of the panel still in covers the work column, so the terminal shows in
-  the room the panel left in every frame (it used to stay covered on `bg` until the last frame). Reduced motion
-  closes at once, and a close slide arms frames only while it lasts (no idle timer).
+  its own), so a click on what lies under it acts. The panel's own way out is superseded by 2026-12-30. Reduced motion
+  closes at once, and a close slide asks for frames only while it lasts.
 - **The Agents section is freely resizable** **[user]** (refines the 2026-12-14 section splitters, from the
   2026-12-17 Windows retest: "I can't add more space to the Agents splitter area"): the Agents splitter moves the
   boundary with the pointer in both directions, limited only by the other sections and the panel height. A stored
@@ -243,8 +240,8 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
   `metrics.panel.width_min`, then collapses on its own as if toggled, without changing the saved preference
   (`ui.json` keeps `panel.visible` and `panel.width`), and comes back when there is room again; while it is
   collapsed that way the strip's label has no show-panel tool and `sidebar.toggle`, `sidebar.focus`, `panel.search`
-  and `agents.focus` do nothing. The window's minimum size is `metrics.window.min_width` = 349 (rail, hairline and
-  the work column's 304) × `min_height` = 360, so the OS stops a resize there. In a narrow strip the zoom label
+  and `agents.focus` do nothing. The window's minimum size is `metrics.window.min_width` = 349, since 2026-12-29 460 (rail, hairline and
+  the work column's 304, then 415: "Back and forward") × `min_height` = 360, so the OS stops a resize there. In a narrow strip the zoom label
   gives way like the collapsed-panel label (before it). AC-TABS-27.
 
 ## User decisions (2026-12-16)
@@ -967,12 +964,14 @@ From the user's request for commit rules "so things like lint do not fail on Git
   When CI lint requires actionlint, it also requires shellcheck so `run:` scripts are checked locally and on CI.
 - **Acceptance ids** (agent; AC-BUILD-28): `just ac-next AREA` suggests an id above the highest one in the checkout
   and local and remote-tracking branches. A duplicate fails at commit, merge, or CI.
-- **Recurring failures** (agent; AC-BUILD-29): `ci-failures.yml` runs weekly and on failed `ci.yml` pushes to `main`.
-  Two distinct runs with the same uncovered failure class open or update a tracked issue. A shard or rerun is not a
-  separate occurrence, and hosting infrastructure failures are not actionable. A class that stopped (15 green runs since
-  its last failure) is not flagged, and its issue closes: the first run opened 14 issues for failures already fixed. Issues link to the original jobs
-  instead of republishing their logs. Only the automation's own issue is updated. Whoever hits a recurring class
-  adds its enforcer and a ledger row in the same PR.
+- **Recurring failures** (agent; AC-BUILD-29): `just ci-failures` flags an uncovered failure class that came back after
+  a green run. A pull request that stays red until its mistake is fixed made it once; hosting infrastructure failures
+  are not actionable, and a class with 15 green runs since its last failure has stopped. The agent that prepares a
+  release runs it. Whoever hits a recurring class adds its enforcer and a ledger row in the same PR.
+- **No workflow opens or comments on an issue** (user, 2026-12-31: "make sure we don't spam my issues so much"). Until
+  then `ci-failures.yml` filed one for each class seen in two runs (14 on 2026-12-21, 45 on 2026-12-28, all for failures
+  already fixed), and the nightly run would have for each flaky test. What fails is in the run's summary and reports; an
+  issue is for what a person has to decide.
 - **Test policy** (agent): unit tests that expect a permission failure need to account for root. Test code may not
   add a literal or constant sleep over 100 ms; existing deliberate exceptions carry a reason beside the code.
 
@@ -1057,7 +1056,7 @@ The user reviewed every feature the planners added (`docs/research/_scope-audit.
 - MRU `Ctrl+Tab` and the second tab-switch scheme.
 - "Send next chord to terminal".
 - Theme, icon, font and terminal-feature switches.
-- Right-click copy/paste.
+- Right-click copy/paste (still out; on a link it opens a menu since 2026-12-29).
 - Per-environment shell-integration opt-out.
 - `root_override`.
 - Writing `branch.<b>.base` into git config, and base ahead/behind.
@@ -1192,7 +1191,8 @@ job blocks the release.
   - A saved change applies while the window has focus: the file's folders are watched while a window is open (inotify,
     `FindFirstChangeNotificationW`), no timer runs while the file rests (D15). Tray-only nothing is watched, as before.
   - `[log] level` works, for `app.log` and also on a reload; `ZOOKEEPR_LOG` wins over it.
-  - Details (agent): a clash of shortcuts is a problem too, also of an own one with another action's default; numbers have
+  - Details (agent): a clash of two shortcuts the user wrote is a problem too; one of his own that takes another action's
+    default is none (his has it, and lines we show as examples stay quiet; 2026-12-30). Numbers have
     limits (`font_size` 6 to 96), `line_height` stays clamped; the folder rests 100 ms before the file is read; a file that
     is gone or empty counts only on a focus or `Reload config`, since an editor may be saving; the banner's text wraps
     instead of being cut; `core.log` does not follow `[log] level`.
@@ -1257,7 +1257,7 @@ job blocks the release.
   the agent quits to a shell.
 - (agent) Both are `workspace.json` fields, so the file is version 3: an older core refuses it and leaves it
   untouched (PLAN §State files).
-- **WSL distros installed or unregistered while the app runs appear in or leave the rail** **[user]**, without a
+- **WSL distros installed or unregistered while the app runs appear in or leave the rail** **[user]** (a new one no longer appears: it is behind `+`, 2026-12-29, "A distro is added by the user"), without a
   restart and without being booted by the check (D37). The app watches the registration
   (`HKCU\…\Lxss`) with a registry change notification, which costs nothing while idle (D15) (agent). A new distro
   behaves as one a config reload shows again: asked whether it runs, connected only on a positive answer. A gone one
@@ -2064,7 +2064,8 @@ user sees it before alpha 6. Amends D2, D7, D9, D10, D11, D14 and D45. Proof and
   an older core cannot read a newer one's state, and two apps would otherwise replace each other's core after every restart.
   Another binary of the same version is replaced as in a distro, since only a developer has two. (agent)
 - **How the connection is made** (agent, slice B): `/bin/sh` on the server runs `assets/ssh-connect.sh`, a readable script that
-  the app sends each time, so its text and the program share one sign-in. It writes only below `~/.local/share/zookeepr`. A
+  the app sends each time, so its text and the program share one sign-in. It writes only below `~/.local/share/zookeepr`,
+  and the one link `~/.local/bin/zookeepr` (user, 2026-12-28, "`zookeepr` in every terminal"). A
   dead network ends a connection 12 to 18 s after its last sign of life (`ServerAliveInterval=6`, `ServerAliveCountMax=2`), and
   `LogLevel` is set, since the reason of a failure is read from what `ssh` says (`DEBUG1` since alpha 7: it also names the server's SSH program, which tells Windows). Where `sha256sum` is missing, POSIX
   `cksum` finds a damaged copy; the connection itself protects it on its way. The three options `ssh` knows since 8.7 are left
@@ -2299,13 +2300,16 @@ new-tab menu and the palette; small and simple; no harness and no resume command
 - **With an entry `+` always opens the menu**, also where the shell was the only choice and opened at once. The program started
   last from the menu is chosen the next time, like a built-in one.
 - **Its action is `program.<name>`**, so `[keys]` gives it a shortcut as it does any action, and it has its row under Keyboard
-  shortcuts on the settings page. There is no default one. The entries themselves are changed in the file only.
+  shortcuts on the settings page. There is no default one. The entries themselves are changed on the settings
+  page, in the file, or by an agent ("An agent may change the own programs").
 - **A tab is called what every command's tab is**: the title the program sets, else the program's name, not the entry's, which
   would hide a title for good.
 - **After a restart it is a command like any other** (D41): a fresh shell that says the command was not run again, unless the
   program reports how to resume itself (OSC 7577). `Restart` below a program that failed opens a shell too, as for any command.
 - **A wrong entry is left out alone** and named in the banner with its line; of two with one name the first counts. What a
   command says is not repeated there or in the log, since it may hold a token.
+- **A page of the settings** **[user, 2026-12-31]**, with the same parts as that of the environment variables, so that nobody has to write TOML for a menu entry. The rest is by the agent: the list has the order of the
+  file and so of the menu; it is changed in the file, as dragging would need a move of whole entries with their comments. `Undo` brings a removed one back with its icon, colour and shortcut, but at the end. Added and edited in the window the variables have, with its icon and colour **[user]**.
 
 ## A Windows terminal that grows (agent, 2026-12-24)
 
@@ -2445,13 +2449,14 @@ agent's.)
   stay, an open page and the cores follow. A value is written as in the file, a word also without quotes.
 - **Whose a setting is stands in one table** (`vm/settings/agent.rs`). An agent changes looks and amounts: font, line height,
   scrollback, shell integration, how many agents resume at once, system notifications, used or left, reduced motion and the log's
-  detail. The user's alone is what starts programs or says how (`shell.*`, start at login, resuming, Codex's daemon), what is
+  detail. The user's alone is what makes zookeepr start programs by itself or says how (`shell.*`, start at login, resuming, Codex's daemon), what is
   written into agent programs' settings (hooks, status line), what uses a login (`usage.*.enabled`, `usage.claude.poll`), what
   goes to the internet (both `check_updates`) and what answers a question for him (`update_before_resume`). That is `needs_user`,
   with where he changes it. `reset` is a change too.
 - **A key without a class is the user's**, and a test fails until it has one.
-- **`environments.hidden` is refused** and names `zookeepr env hide`, which looks after the terminals that would end. `[[programs]]`,
-  servers and looks are no settings here; the command of a program, which may hold a token, is not shown.
+- **`environments.hidden` is refused** and names `zookeepr env hide`, which looks after the terminals that would end. Servers and
+  looks are no settings here, and neither is `[[programs]]`, which has `zookeepr program`; the command of a program, which may hold a
+  token, is not shown.
 - **Shortcuts are an agent's to change** (`keys.<action>`), as on the page: no chord another action has, only those D29 allows. Not
   the shortcut of one of the user's own programs, which would start it. They are listed only with `config list keys`.
 - **The user reads each change** with the old value, in the notice of `zookeepr env`, which stays until he dismisses it. Undoing it
@@ -2715,6 +2720,10 @@ app needs of the core, research/refactor-2026-12.md W3.)
 - **[user]** (2026-12-27) "it should at least hint better what to click? also the tabs should be able to move? Like a clickthrough.":
   **a guide that never locks anything.** One ring marks the next useful thing to press, the line above says it in words, and each point is
   a story of a few clicks that ends with `Next`. Nothing moves on by itself. After a detour the ring waits and then marks the way back.
+- **[user]** (2026-12-29) "for all of our changes now keep our website and the interactive demo in mind": **the window on the page shows the app as it
+  is**, and `ci/test-policy.py` (rule `site-demo`) compares its words, colours, lengths and signs with the spec by name. Where things stand and how they behave it does not see: that is
+  looked at against the renders. What the page cannot do has no row in its menus (another program, groups, taking a project off the list); search and settings are dimmed. `Copy path` says
+  `Copied` and leaves the visitor's clipboard alone. The seventh point, `Make it yours`, is alpha 8's: the menu of a tab and the Edit window (agent).
 - **[user]** (2026-12-27) The header has the name and `Star on GitHub`, no chapters: the page is too short for them. No count of stars, no request.
 - (agent, 2026-12-27) **An agent can install zookeepr**: one sentence to copy, and the README tells the agent what to run and to ask first.
 - **Invented accounts are `you@example.com`** (agent, 2026-12-27): the address under a real mail provider could be somebody's. AC-COPY-07 allows
@@ -2929,7 +2938,7 @@ no git: nothing could be added there. Refines D37; amends AC-GIT-05, AC-GIT-06 a
   tell what came of it. The window needs no flag in either case.
 - **A home folder that is a repository** (dotfiles) is not the project of what lies in it: `~/notes` is added as itself, where before all
   of home was. `~` itself is a git project then. A bare repository for dotfiles elsewhere leaves `~` a plain folder.
-- **What the system said** ("os error 2") goes to the log only. zookeepr has no clone, so nothing else needs git.
+- **What the system said** ("os error 2") goes to the log only. Beside worktrees only cloning needs git ("Clone in Add project").
 - **The core's git is that of the user's terminals** (round 6). A Linux core is started without a `PATH`, so it called git from Homebrew, Nix or
   `/usr/local` not installed. It uses the login shell's `PATH` now, which the terminals have too, then its own. In WSL the folders of the
   Windows drives are left out; on Windows the `PATH` of a new terminal counts when the core's own has no git. The login shell may be slow
@@ -2968,7 +2977,8 @@ before Windows PCs as servers are released, together with what alpha 7 had alrea
 - **Comments in both directions (user), as the third step** (the idea is Orca's, which writes them on the lines too): his go to the agent together as one message, the agent's stand beside the code. A message that waits for the end of the agent's turn takes the comments of the click, as they read when it goes, none written later.
   Nothing is sent to an agent that asks something, and nothing without his click.
 - **Agents** do all of it by command too (`zookeepr files`, `zookeepr changes`).
-- (agent, 2026-12-27) **The button's count comes with the status:** the refresh also counts lines, read-only, for the dirty worktree the user has selected in a focused window, and nothing else.
+- (agent, 2026-12-27) **The button's count comes with the status:** the refresh also counts lines, read-only, for the dirty worktree the user has selected in a focused window. (Since 2026-12-29 the
+  others are counted after it, in "The small things of the panel".)
 - (agent) **Git compares, the core reads its answer** where the files are, so WSL and servers work alike, and the app draws. No tool of its own, no
   external diff, text conversion or file monitor a repository names runs for it. No file watcher (D36): the list follows the status refresh, and
   while it shows and an agent works there, a slow poll.
@@ -2987,6 +2997,8 @@ before Windows PCs as servers are released, together with what alpha 7 had alrea
   review, 2026-12-27; an earlier measurement here said one percent and none). Without that the core would be 0.4 MB larger.
 - **GPUI's keyring and system notifications are left out** of the vendored Linux platform crate. zookeepr never called them, and they
   brought a second D-Bus library. The bug rule of D25 stays: this changes a crate that is patched already.
+  - **The KDE blur protocol too** (2026-12-30): its description is under the LGPL, which `deny.toml` does not allow, and the crate that
+    ships it says MIT. zookeepr never asks for a blurred window.
 - **Unwinding stays** (`panic = "unwind"`, the tables, the backtraces): 1 MB in the core and 3 in the app. Only the C code of aws-lc has no
   tables any more; it calls no Rust.
 - **A check holds the budgets** (`ci/size-check.py`): in `release.yml` on what it packs, and on Mondays in `test-weekly.yml` on a build
@@ -2995,6 +3007,9 @@ before Windows PCs as servers are released, together with what alpha 7 had alrea
 - **New budgets (user, 2026-12-27, "yes"):** the musl core 11 MB (was 10), the Linux app 42 (was 40), the Windows app 32 (was 25). Amends
   2026-12-18. With the sidebar and its comments in them the three have 9.98, 39.97 and 29.98 MB. Building the app's own crate for size too
   takes 3.3 MB off it, for 4 % more work per full redraw of a terminal: not done, speed comes first.
+- (agent, 2026-12-30) **One copy of what is generic**: pictures are decoded in one place of the app (`raster.rs`), the messages of a core
+  read in the protocol's crate (`json.rs`), which is built for size. Before, three crates each had every decoder and encoder of `image`.
+  OpenEXR, which only GPUI asks for, is no longer among what the file page shows; no browser shows it either.
 
 ## An agent typed by hand comes back with its options (agent, 2026-12-27)
 
@@ -3039,7 +3054,8 @@ Asked for with "What was chosen from Rex and Herdr". Decided while building:
 
 - **A note, not the program**: the core keeps the closed tab's record in `workspace.json`, written with the close
   itself, so closing is not slower. A command line is kept only for an agent started without a prompt; status, message
-  and process are not kept.
+  and process are not kept. (2026-12-30: of one started with a prompt its options are kept, never the prompt. Without
+  them it came back with more access than it had.)
 - **How many**: the last 20, for at most 7 days; `[terminal] closed_tabs` (0 to 100) and `closed_tab_days` (1 to 365).
 - **What comes back**: an agent resumes its conversation as after a restart; a shell, and a tab that ran a command,
   opens a shell in its folder, else in its worktree's. The tab has a new id. A tab whose worktree is gone is not
@@ -3149,6 +3165,12 @@ it does not know, at an unchanged version, and it refuses such a file.
   alpha 6, or whatever was released last, cannot read fails there.
 - A home written by an unreleased build of 2026-12-27 that has closed tabs inside `workspace.json` is refused; it was
   never released.
+- **From alpha 8 to alpha 7 with a zsh or fish that runs on and has a right prompt**: alpha 7 takes the mark before that
+  prompt (`133;D;-133`) for the end of a command, so `terminal wait` there may report exit code -133. A new shell ends it.
+- **From alpha 8 to alpha 7, the app's own files** (seen on Windows 11, 2026-12-31): `ui.json` (version 11) and the kept
+  project lists under `envs/` (version 2) are newer than alpha 7 reads. It shows 4 errors, starts its window from the
+  defaults and saves no window state; projects, tabs, settings and the pinned tab are there again on alpha 8. The README
+  says so where it says how to pick a version.
 
 ## What a terminal shows back is no answer, and the wheel is no typing (agent, 2026-12-27)
 
@@ -3190,6 +3212,25 @@ From the review. Where a value of an option that takes access away (claude `--di
 `--tools`, `-t`, `-xt`, a codex sandbox or approval option) cannot be kept, because it reads like a key or there are too
 many, the agent typed by hand is not started by itself: the shell comes back and says so. Also: a stop the user asked for
 within ten seconds of a resume does not count as that resume being lost.
+
+## What ends asks, whatever its tab was opened for (agent, 2026-12-31)
+
+Closing the tab of btop or a dev server from `[[programs]]` ended it without a word, and `Close other tabs` all of them, while Quit asked (review).
+
+- **One rule says what is lost with a terminal** (`TerminalInfo::lost_program`): the program in front of a shell, or the one the tab was opened for while it runs. Close, close others, removing a worktree or project and Quit go by it. A tab opened for tmux or
+  screen loses nothing: its sessions go on.
+- **The question names the program**, not the title it gives its tab: by the name of its entry in `[[programs]]` (Main), which the tab has too until the program sets a title, else by its file. The title that Windows gives a console at its start, and a shell puts back after each command, is not one the program set. The core keeps that name in `marks.json` and tells it (`program`).
+  Of an older core it is the title. A shell opened that way (`terminal new -- fish`) counts as a program: its tab does not come back.
+- **Removing a project asks a second time** where something runs in it, as removing a worktree does.
+
+## A paint carries what is in force (agent, 2026-12-31)
+
+btop as an added program heard nothing of the mouse (user). A paint wrote the modes by their numbers, and of the mouse's modes the last one set counts.
+
+- **What a program can come back to is painted too**: its saved modes and cursor, the kitty key flags below those in force, each screen's cursor shape, the alternate screen by the mode it was entered with. libghostty tells most of
+  that only by going back, so a copy of the terminal without its history does, for under 2 ms.
+- **Not painted**: the text a program left on the alternate screen (47 alone shows it again), and a character set chosen for one character.
+- `paint_modes.rs` compares a program that goes on in its own terminal with one that goes on in a painted one, by what the encoders send and what it is answered.
 
 ## Whose keys they are (user and agent, 2026-12-27)
 
@@ -3290,7 +3331,8 @@ must not wait, the whole night through:
 - An agent idle, at work or with a queue shows an empty composer, and a message goes in at once. Measured with nobody
   typing, at two window sizes, 56 messages to Claude, Codex, omp and Pi, at rest and at work: each went in within half a
   second. omp shows its next suggestion for half a second before that can be told from text: so long one can wait.
-- Where a composer never looked as expected (a new version, one of an extension's), a message goes in as before.
+- Where a composer never looked as expected (a new version, one of an extension's), a message goes in once the agent has
+  started: it took a turn, or shows text and was still for 5 s.
 - What a command typed is not the user's until the agent took it: a message to an agent that is still starting may stay in
   its input, and the next one does not wait for it.
 - omp's suggestion is known by its colour, that of omp's mark (`π`) in the status line. Without that mark or without
@@ -3304,13 +3346,14 @@ Keys that answer an agent's question begin none.
 **Held though empty is harmless.** The app says that a message waits, also for a tab that is not shown, and one click
 ("My line is empty: send it") lets it in. An agent has no command for that: only the user knows.
 
-**`ok` means that it went in.** Behind a message into an empty composer, `terminal send` and `agent send` watch it for up
+**`ok` means that it went in.** (For an agent's first message see "A message answers no question that is the user's".) Behind a message into an empty composer, `terminal send` and `agent send` watch it for up
 to 3 s: `taken:true` when the agent took it, the error `not_taken` when text still stands there, and neither where the
 screen does not say.
 
 What the five agents do with 28 key sequences is recorded from the real programs, with their versions, in
 `crates/zookeepr/tests/fixtures/composers`, for omp in each of its shapes; `user_line` plays it. Record it again when a
-version looks different. `user_line` also presses random keys in the shells, whose own word is the truth of what is in the
+version looks different, with the environment of our terminals and its answers to queries (`COLORTERM`, the background): without
+them Copilot looks different. The others were checked so on 2026-12-30. `user_line` also presses random keys in the shells, whose own word is the truth of what is in the
 line, and walks at random through the recordings; the message of a failure has the seed.
 
 **`terminal wait`.**
@@ -3377,3 +3420,997 @@ From the user: "diff is still not working at the start. I needed to click a bran
 - **What he looks at comes first**: the status of his worktree before those of the others, and beside the two git processes that refresh
   projects two more for what somebody waits for. Two slow repositories held back every question of the sidebar.
 - The app does not wait for git to list its projects: it has the lists of its last run. The branches in them stay until git names others.
+
+## Clone in Add project (user, 2026-12-28)
+
+"If I wanna add a project but I didn't clone the repo yet I wanna do it in the add screen."
+
+Of the first version, which offered `Clone to <folder>` beside the project added last: "nah I don't want a default location? like if I add project and it
+is a git repo then the clone another folder is always. So basically. It should behave like opening a folder but in that case I specify it". And: "I select
+repoA then I have a location selector. There I chose ~/somefolder and there the clone should happen that is then opened".
+
+- **Cloning asks where, always.** An address gets one row, `Clone <name>…`. Enter goes on to `Clone <name> to ›`, a step like adding a folder: empty,
+  with the home's folders, Enter on a row goes into it. No folder is suggested or remembered, not even the last one.
+- **What he chooses is the folder it goes into**: `~/somefolder` gives `~/somefolder/repoA`, an empty folder too. One that is not there is the
+  repository's own. The first row says the whole result before Enter, and one Enter after typing takes it. The same repository is only
+  added, whether he chose it or the folder around it; anything else that is there stays, and the clone gets the next free name (`zoo-2`).
+  When it is done it opens like a project added by hand.
+- **Escape goes back to the address**, and so does Backspace in the empty field (agent).
+- **The command line does what git does**: `project clone <address>` clones into the current folder, `project clone <address> <path>` to exactly
+  that path, which must be free or empty (agent; before, a separator at the end meant "into").
+- **The core judges, the window only hints** (agent). Both read addresses with the same pure function (`zookeepr-proto/src/repo_address.rs`), and
+  the core reads again what it gets. It alone knows its disk. `owner/repo` stays a folder: it is one as often.
+- **An address with a password or a token is refused**, with a sentence that does not repeat it (agent). Passed on, it would stand in `ps`, in the
+  repository's config and in what git says when it fails. Git's own sign-in does without. A plain user name is fine; what a copied address
+  has behind `?` or `#` is cut. The user of an SSH address may be long and random, as AWS CodeCommit has them: it is an account, and the key
+  signs in (agent, 2026-12-30).
+- **No checkout is or lies in a Git directory** (agent, 2026-12-30). What a repository brings along would be the configuration git reads for the folder
+  around it, and that runs commands. An address whose folder would be `.git` is none, in every spelling some system takes for it: another case,
+  dots and spaces at the end, `git~1`, a stream (`.git::$INDEX_ALLOCATION`). A chosen folder is refused where its path, with links followed, has such a
+  part or lies in a bare repository; looked at when it is chosen and again when the folder is made.
+- **Signing in is git's** (D51). Measured on his machine, a private repository fails over `https` in WSL and works over SSH, so an `http(s)` address
+  that wants a sign-in is tried over SSH by itself, and `origin` is what worked. `ssh` may ask nothing there (`BatchMode`), so an unknown host
+  fails; zookeepr never accepts a host key. A user's own `core.sshCommand`, `GIT_SSH_COMMAND` or `GIT_SSH` runs as he wrote it. On Windows
+  the credential manager may open its window. Where GitHub knows the user but he has no access, it says "not found" and not "sign in": then
+  SSH is not tried, because every mistyped address would be.
+- **Nothing half looks whole** (agent). Git works in a folder of the clone's own beside the target, which gets the target's name when git is done;
+  in an empty folder that is there, inside it, and `.git` is moved last. A cancel, a failure or a stop deletes that folder and the parents made
+  for it, nothing else. `clones.json` names them, so the core after one that was killed cleans up too. In there the checkout has a name of ours,
+  whatever the repository is called. Windows moves no folder with an open file in it, so the move is tried for 2 s (agent, 2026-12-30).
+- **A restart of the core ends a clone** within 3 s; the user who presses the button wants the restart. The silent one after an update waits, as for
+  any pending work.
+- **No total limit, but silence has one** (agent): 15 minutes until the server's first word, since a sign-in window waits for a person, then 5.
+- **No submodules, no code of the repository's** (D34): `--no-recurse-submodules`, and git may speak `https` and `ssh` only, `http` only for an `http`
+  address, redirects included.
+- **Failures are one sentence**; git's words are in the core's log. The step the fault is about opens again, the folder's (no space, not writable, taken
+  meanwhile) or the address's, with what he had entered, but not under the hands of somebody who has
+  typed in a terminal since (agent): his keys would go into the field. Then the next `Add project…` does it.
+- **A clone belongs to its core**, not to the window: it goes on when the window closes, and any window shows it. One that `zookeepr project clone`
+  started is not shown in the window; its command tells how it ends. `project clone-cancel` is there because an agent can do what the
+  window can.
+- **An older core** (alpha 7 runs on after the update) is asked nothing: the row says that it cannot clone yet and that `Restart core` helps.
+## PDF in the file page, and a bigger app (user, 2026-12-28)
+
+Asked for with Markdown and SVG ("also pdf"). To the size it costs: "yeah just make it bigger i think we can live with that".
+
+- **New budgets:** the Linux app 48 MB (was 42), the Windows app 38 (was 32); the core stays at 11. Amends the budgets of 2026-12-27.
+- **The engine is `hayro`** (Rust without `unsafe`, Apache-2.0 or MIT). Measured before as a program of its own, built for size: 4.8 MB, 5.6 with
+  the fonts and Asian tables it can embed; 1 to 16 ms a page. PDFium would be a C++ library to ship per system, MuPDF is AGPL.
+- First pages, scrolling and zoom; selecting text comes later, if at all. So there is no search, no link that can be clicked and no form either.
+
+Chosen for him by the agent when it was built:
+
+- **Both the fonts and the Asian tables are embedded** (0.6 MB). Without them a PDF that names Helvetica shows no text, and one that names a
+  Japanese encoding neither. The characters of a Chinese, Japanese or Korean font that is not in the file come from this system: one that has
+  none (this PC has no Japanese one) shows nothing there. With one, tried by hand, the test page reads well.
+- **One process per open PDF** (`--draw-pdf`), told the file once and asked page by page, with 1 GiB of memory and 10 s a page. It ends when
+  the page is left. A page that breaks it says so, and the next one gets a new process.
+- **The file comes in parts of 64 KiB** (`files.part`, a feature of its own; 4 MiB until 2026-12-30), 100 MB at most, for all of it is in the app's memory while it is the page
+  of the worktree. The same question tells whether it changed. A core before alpha 8 cannot give it: one line says what helps.
+- **100 % is 1.5 px a point**, 893 px for A4, or what the window has room for. A page has 12 million pixels at most and is blurred beyond.
+- **The keys of the terminal's zoom zoom the pages** while they stand in its place. The zoom is forgotten with the file.
+
+## Diagrams in Markdown (user, 2026-12-28)
+
+"What about the diagrams like mermaid? how are they rendered? also can they do darkmode?" They were shown as code. He wants something well known ("no stars on
+github" was scary) and takes the size for it ("ok if they are not that fast or not that small as long as they're still fast and lightweight").
+
+- **The engine is `merman`** (MIT or Apache-2.0; Zed uses it, 617,000 downloads), with seven kinds: flowchart, sequence, state, class, ER, Gantt, pie. Any other
+  kind and one with a mistake stay code. Tried with 18 diagrams, 10 of them ours, on this PC, each engine built for size:
+
+  | Engine | Drawn | Look | Time each | Adds |
+  |---|---|---|---|---|
+  | `merman` 0.14.0, seven kinds | all valid | clean | 1 to 29 ms | 14.0 MB (22.4 with all kinds) |
+  | `mermaid-rs-renderer` 0.3.1 | all, one with a mistake too | labels and boxes overlap | up to 384 ms | 3.5 MB |
+  | `fermaid` 0.5.2 | all valid | clean | under 1 ms | 3.1 MB |
+  | `mermaid-svg` 0.8.0 | all valid | texts cut off | up to 5 ms | 2.2 MB |
+
+  `oxmaid` adds 15.6 MB and needs HTML labels. `fermaid` is a port of Obsidian's `pele`, which Orca uses, by one person and two months old: the one to look at
+  again if it gets known. The engine stands behind one function, text in and SVG out, so that it can be changed.
+- **In zookeepr's colours**, its fonts, hairlines and corners, on black; a colour that the file names stays.
+- **New budgets:** the Linux app 62 MB (was 48), the Windows app 54 (was 38). He was told 60 and 51 as an estimate.
+
+How it was built (agent, 2026-12-29):
+
+- **`merman` 0.13.1, not 0.14.0**, which was three days old: nothing younger than 7 days is taken ("Dependencies before every release"). It draws every valid diagram
+  of the trial. Without its feature `native-compact`, which changes no byte of them and is 1 MB; without `layout-shoal` 12 of 17 fail.
+- **The words are measured with the app's own fonts** (`diagram.rs`). The engine guesses, too narrow for Geist: a note stood out of its box.
+- **A diagram wider than the text** is made smaller down to 75 %, where its words can still be read, and scrolled to the side from there, as wide code is. Not a
+  click that shows it large: ours are up to 4,700 px wide, so it would have to be scrolled there too.
+- **What is wrong is said below the code**, with the line within the block. The last good drawing stays with that line under it, also when nobody is writing any
+  more: no timer guesses when an agent is done. Opened anew, it is the code.
+- **`init` changes nothing** but what the engine needs to read the text: the theme, the letters and the limits are ours. `style` and `classDef` keep their colours.
+- **A `.mmd` file is a page with that one diagram**, not a picture fitted to the window as an SVG is: a wide one was too small to be read.
+- **`ui.json` is version 7**, for diagrams among the kinds shown as code.
+
+## Markdown closer to the app (user, 2026-12-28)
+
+"same for markdown rendering itself btw if it is possible to behave more like our style". It was as large as on GitHub, beside an app of 13 px.
+
+- **Text 13 on lines of 20** (was 14 on 22), headings 18, 16, 14 and three times 13 (were 24, 20, 17, 15, 14, 14) in weight 500, 24 above them (was 32). The other
+  gaps went along: 12 between paragraphs, 8 below a heading, 20 for a list. A line is 680 px at most (was 720), which are as many letters as before.
+- **Bold text and the heads of tables are 500 too** (were 600), or they would be louder than the headings: 600 is for matched characters and dialog titles alone (R0).
+- Levels 4 and 5 look the same and level 6 is `muted`; their size is that of the text, so the space above and `fg_strong` tell them from it.
+
+## Not started at login (user, 2026-12-29)
+
+"start at login is auto enabled? please don't". `app.start_at_login` is off by default; amends D12. Up to alpha 7 the app registered itself with nobody asked.
+
+- **An update takes that registration away** at the app's next start, for everybody who never set the switch: what the default had made goes with it. Who has set it
+  in the settings or in `config.toml` keeps it.
+- After a reboot the agents come back when zookeepr is opened, not at login (D41, D42 as before otherwise).
+
+## A distro that was stopped (user, 2026-12-28)
+
+WSL was stopped under the open app at 20:51 and ran again from 21:53, but not for zookeepr. "zookeepr command is not working on wsl and local installation
+looks like this … even the most left bar is dim, second why won't it start up again?" The panel had a dim `Start FedoraLinux-45`; the banner said `Core
+not running` with a bright `Restart core`, which did nothing. Refines D37 and D54; amends "Restart core", AC-STATE-06, AC-STATE-08 and AC-PANEL-38. The
+faults are the user's, how they are solved is by the agent.
+
+- **One place starts it: the banner over the terminal**, `FedoraLinux-45 is stopped` with `Start FedoraLinux-45`, as a server's reason and next step are
+  there. The panel says the same without a button. From the click on both say `Starting …`, until that attempt has ended.
+- **The click is the user's word** (D37), so no second question follows it, nor after the line on the Agents page, which names the start too. The palette's
+  question stays for one case: he chose a tab, a project or a worktree of a stopped distro in the search. That names a place, not a start,
+  and a boot takes memory and seconds he may not want.
+- **No button of a connection may do nothing.** `Restart core` and `Start again` try at once, also when the minute's five attempts are used: that limit is
+  for the app's own. The banner then counts from the click and says that it connects.
+- **A distro that runs again is connected when the user is back:** when the window gets the focus, and when he selects an environment. One
+  `wsl.exe -l --running -q` answers for all stopped ones, off the UI thread; it boots none, and an answer that fails connects none. Without a
+  stopped distro nothing is asked, and no timer asks. Left alone: a hidden one, one in its first setup, and one whose core was
+  stopped on purpose. A distro that never ran since the app started counts too: at the app's start it would have been connected as well.
+- **Only what is of the past is dim:** the terminal's last frame, the tree's rows, the files, and the glyphs of agents whose environment is not
+  connected. The dimming lay over the whole panel, its head, the search and the notice included. The rail was never under it; what was
+  dim there was the icon of the selected distro. The selected environment's icon is now always at full strength. An unselected one
+  that is not connected stays faint, as in the approved picture `c3-main`.
+- **`zookeepr` in every terminal of the distro:** the next section.
+
+## `zookeepr` in every terminal (user, 2026-12-28)
+
+The command worked only in zookeepr's own terminals, and the user found it missing in his others: "zookeepr command is not working on wsl". Asked what to do
+where a shell does not look for it: "yeah sure idk whats the industry standard maybe just a notice?" So it is done as Herdr, uv and zoxide do it. Amends D55;
+D22 stands: inside zookeepr's terminals `<state>/terminal-bin` is first on `PATH`, so their `zookeepr` is the one of the core that serves them.
+
+- **Where it is put:** on Linux `install.sh` links `zookeepr` and `zookeepr-app` into `~/.local/bin`. In a distro and on a Linux server the app's deploy links
+  `zookeepr` there, making the folder where it is missing. On Windows `install.ps1` adds the program's folder to the user's `Path`, written through the registry with its
+  type and every other entry as they were (`setx` cuts at 1024 characters and expands variables), and tells the open programs.
+- **The way out:** `--no-link` and `-NoPath`, which also take away what an install before made, and which the app's updates remember. A plain install
+  makes it again. `--global` and `-AddToPath` stay accepted and do nothing more, since written instructions have them. (agent)
+- **An update brings it** to those who have zookeepr already: the app runs the new release's installer (agent).
+- **One notice, and nothing else.** No file of a shell is ever changed. `install.sh` prints the line to add. For a distro or a server the core asks the login
+  shell's `PATH` anyway (D40): where the app's link is there and no folder on it has a `zookeepr`, `welcome`, `core.status` and the `core` event say
+  `command_hidden`, and the app says it once for each environment, in the notice bar, when that environment is looked at and nothing else is told. It stays until it is
+  read, and `ui.json` remembers it. Ubuntu's login shell adds `~/.local/bin` once the folder exists. The deploy makes it before the core starts, so nothing is
+  told there, and a new terminal is enough. (agent)
+- **What is not ours stays:** a file, a folder or any other link with the name is left, and only our own link or entry is taken away, by the uninstall and by
+  removing zookeepr from a server. A link of the app that the user deletes comes back with the next connection to a distro.
+- **zookeepr installed in a distro or on a server by its own installer wins** (agent). The deploy sees its manifest and touches neither its command nor its
+  links, so the bare name is the installed one. The app runs its own versioned copy beside it, and the terminals have the copy of their core. Where the
+  installed command and the running core are of builds with another protocol, the command exits 3 with the hint to run `zookeepr core restart`;
+  with the same protocol both work. When that zookeepr is uninstalled, the app's next connection to the distro links its own.
+- **On Windows an install waits for the command too:** a `zookeepr` that runs from the install folder, `zookeepr agent wait` in another terminal say, keeps its
+  files in use. An install then names it and changes nothing, as before; it is only likelier now. A core is no obstacle, it runs from its own copy. (agent)
+- **Not on a Windows PC used as a server.** `ssh-connect.ps1` promises to change no setting there, its program lies in a folder of each version, and `Path` is a
+  setting of that user's whole desktop. Who wants the command there installs zookeepr. (agent)
+
+## Markdown and SVG in the file page (user, 2026-12-28)
+
+From the user: "File Viewer should be able to show: Markdown rendered and SVGs rendered". Chosen for him by the agent:
+
+- **Rendered at first**, with one button, a key (`v`) and a palette entry to the code and back. The choice is kept per kind of file, for all
+  worktrees. The page keeps its place when it turns. What names a line (a comment, `n`, `file.md:12`, `--line`) shows the code of that
+  file once and chooses nothing.
+- **Text is 720 px wide at most**, in the middle, in Geist at the size of the code. Geist has no italic: Linux shows it upright and Windows
+  bends it, so emphasis is weight 500 on both. `<details>` is always open, for a page that is read has nothing to fold.
+- **Links** to the web open with `Ctrl` as those in the terminal, with the address in a tooltip: a text can say one address and mean another.
+  A file of the worktree and a heading open by a click; nothing else opens.
+- **Reading tells nobody.** No picture is loaded from the internet, it is a link with its text. Pictures of the worktree come through the
+  core, which refuses for them what a symlink leads to outside (`files.read` with `own`). A core older than alpha 8 does not know that word
+  and follows the link, as it does when the file is opened by hand; it goes with that core.
+- **An SVG is drawn in a process of its own**, the app started with `--draw-svg`. Only that ends a hostile file for sure: a parser that
+  overflows its stack takes its whole process along, and nothing in a thread can be stopped. It has 8 s and 1 GiB, one at a time.
+  Of all that a drawing can name only what is embedded in it is read; the default of the library opens any path, on Windows `\\server\share` too,
+  which would sign the user in at a stranger's server.
+- **A light ground** (`#f0f0f0` with 16 px around) under a drawing whose lines would be lost on black, decided from its pixels; all others stand on
+  black. A drawing without a size is 320 px on its longer side; nothing is blown up beyond its own.
+- **Limits of a text:** nesting 40, 200,000 blocks, 100,000 cells, 128 columns, 5 s. Past one the code is shown and one line says why.
+- **Its own blocks and its own painter**, not GPUI elements per block: only what is in sight is laid out, and a place is a block and the
+  pixels above it, so nothing jumps when what is above changes or was guessed wrong.
+- **No file ends the app or holds its window** (review of alpha 8, 2026-12-30). A README with an ordinary HTML table did the one, 40 KB of code
+  spans in a cell the other. What holds for every kind of file on the page:
+  - **A panic while it is laid out or drawn ends there** (`ui/guard.rs`, called once around the page and once around each painter): from the
+    next frame on the file is its code, a log its plain lines, with `Shown as code: it cannot be laid out` over it. Where the code is what
+    failed there is a line and no file. It stays so until the file is another.
+  - **So does one on a background thread** (round 2 of that review): whatever reads, colours or tables a file, or decodes, draws or pages a
+    picture, an icon from a distro or a server too, is started by one function (`aside`). An uncaught panic there ends the app; on Windows it would leave a callback of the system.
+    The file is then its code without colours, or a line that says it cannot be read or shown, and its next version is read as ever.
+  - **A frame costs what is in sight.** Whatever is laid out as a whole has a bound: a paragraph and a piece of code are cut, a row of a table has
+    64 KB and a diagram 5,000 lines, past which it is code. Marks (code, keys, links, matches, the selection) are looked up, never
+    gone through once for each other. The UI suite counts that work for the worst files known and draws random ones; it measures no time.
+- **A picture beside a text is read again with the text**, at 100 KB a second for all in sight at most: a core far away gives them over the
+  connection the terminals use. So a large one may be some seconds old.
+- **`ui.json` is version 4**, for the kinds shown as code. As with version 3, the app of the release before starts with its default view, says
+  that the file is newer and does not write over it.
+- `pulldown-cmark` reads the Markdown (small, no dependencies of its own but `unicase`); `resvg` is what GPUI has in the app already.
+
+## More kinds of files in the file page (user, 2026-12-28)
+
+To a list of suggestions he said "small and easy things sure gifs too": changed pictures side by side, CSV as a table, logs with their
+colours, GIFs that move. Chosen for him by the agent:
+
+- **Changed pictures** (PNG, JPEG, GIF, WebP, SVG) stand where `Binary file` stood: the old one and the new one with their sizes in px and
+  bytes. The core has a new method, `changes.file`, that gives either side as the comparison names it (index and file, commit and index,
+  merge base and file), within the limits of pictures; a core without it leaves `Binary file`. The sides are asked for when their row is
+  in sight and read again with the file's diff. An SVG turns to its lines by a button in its header, `v` or the palette, which is the
+  choice kept for every SVG; a file with comments shows its lines.
+- **A CSV or TSV file** is a table of the terminal's monospace, with the head at the top, rows of one height, columns as wide as their
+  content up to 40 characters and numbers at the right (of a column: when most of its cells are numbers, so that one `n/a` does not turn
+  it). The separator is the most frequent of `,`, `;` and tab in the first row. A selection is a rectangle of cells, copied with tabs as
+  spreadsheets paste it; nothing is computed. A cut file leaves out its broken last row and says so below the rows.
+- **A text with colour codes**, whatever its name, is the same page of lines without them: comments, named lines and `n` work there, and a
+  comment quotes the file as written. A link or a `--line` therefore keeps the colours, unlike for the other kinds. Every other escape
+  sequence is dropped; none reaches past its line. Italic, faint, reverse, underline and strikethrough are drawn too.
+- **A GIF or animated WebP** plays on the page, in a Markdown text and among the changes while it is painted and the window is shown, and
+  loops whatever its file says. A click stops and starts it; with less motion it stands until a click. A picture inside a link is opened by
+  a click and cannot be stopped. A frame may have 4 million pixels and all that play at once 8 million; past that a picture shows its first
+  frame. One thread per playing picture decodes one frame ahead and ends with it; no timer is armed for a picture that stands.
+- **Copied cells end where their row does:** a file with one wide row among many short ones gave megabytes of tabs (2026-12-30).
+- **A file that is empty, binary or gone is its line** (`Empty file`), whatever its kind, and there is nothing to turn to.
+- **`ui.json` is version 5**, for tables and logs among the kinds shown as code.
+
+## Notifications go by themselves (user, 2026-12-29)
+
+Of a list of small improvements the user took four: "2,3,6,8 are pretty simple and improve it a lot no?" This one he was told as "Once you've looked at
+the agent, the Windows notification goes away too." It extends D30. Chosen for him by the agent:
+
+- **Looked at** is what it is for the cores (`app.view`): the tab in front, nothing over it, in the window that has the focus, once a way there of
+  several steps has ended. The notification then leaves the screen and the desktop's list of past ones (the Action Center, GNOME's tray).
+- **Or the agent goes on:** a "needs input" goes when the agent is no longer blocked, a "done" or "hit an error" when its next turn begins or the
+  result was seen on another computer, any of them when the tab is closed. What a program told by `zookeepr notify` waits for the look alone,
+  as nothing says when it is over. A lost connection takes nothing back: it says nothing about the agent.
+- **Each by itself:** the notifications of other agents stay, and one that was taken back does not return by `Mark as unread`.
+- **All go when the app goes**, for a click on one would lead nowhere. It waits half a second at most for a desktop that does not answer. After
+  a crash the next start clears what is left on Windows, where they are found by a group named after the state folder, so
+  that a dev build and the installed app never clear each other's. On Linux a notification is known only by a number that another
+  program's may have after the desktop started again, so there the desktop's own rule holds after a crash. Notifications of alpha 7 and before have no
+  group and go as Windows lets them, after three days.
+- The app keeps 64 of them. The oldest beyond that goes too, as a click on it would open nothing.
+
+## A hint that a branch is old (user, 2026-12-29)
+
+The second of the four, told as "A small hint when your local `main` is far behind GitHub." On 2026-12-28 an old `main` had made merged work look new.
+Chosen for him by the agent:
+
+- **Under the choice in Changes**, only while such a branch is compared with: `main is 400 behind origin/main`, muted, one line. Pressed, it compares with
+  `origin/main`. For every branch that follows one, not for `main` alone; without an upstream the branch of the same name at `origin` counts.
+- **From 10 commits on.** A few are everyday and a line that always stands there is read by nobody. The rows of the choosers go on
+  counting from one: there the number stands beside others.
+- **In `New worktree › from ›`** such a branch ends in `400 behind origin/main`. The default base was never the problem: it is `origin/main`,
+  fetched just before (D33).
+- **No fetch by itself.** The number is as old as the last fetch, which the user, his agents and each new worktree make. It costs one `git rev-list --count`
+  with the list of branches (`changes.bases`, which now takes the branch compared with; `zookeepr changes bases --against main`).
+
+## Pinned tabs (user, 2026-12-29)
+
+The third of the four, told as "Pin an agent: it always stays on top." The first form put the pins on top of the `Agents` list. The user on that: "pin tab is
+shit why is it in agents tab? and not just on top???" What is not marked is by the agent.
+
+- **A section `Pinned` of its own on top of the panel** **[user]**, below the search row and above `Attention`. It is there only while something is pinned.
+- **One row each, agents and plain terminals alike** (a dev server, a log): the sign, the name, the pin. A click goes there. No time and no second line: it is a place to
+  go to, not a report.
+- **A pin changes nothing anywhere else.** A pinned agent has its row in `Agents` in that list's order and folds there as every idle one, and one that asks shows its sign in
+  `Pinned` and stands in `Attention` as every other. A plain terminal is in neither.
+- **In his order.** A row is dragged to its place, or moved with `Ctrl+Shift+↑`/`↓` when it has the keyboard; a new pin comes last. The order is the app's, in `ui.json` (version 9), as the
+  pins of several environments stand in one list and no core knows the others' tabs.
+- **Six rows at most, then it scrolls**, and in a short window it gives way down to one before the other sections go below their least.
+- **It belongs to the tab, in the core:** every app sees it, it survives restarts, and a closed tab that is opened again has it. A core older than this
+  one is not asked to, and there the action is not listed.
+- **From the menu of the tab and of its row** in the panel. A tab had none: a right-click opens it now, or the menu key, as a palette like the menus of a project and
+  an environment, with what there is to do with one tab (close, rename, pin, mark as unread). It is about that tab and does not bring it to the front.
+- An agent can pin too (`zookeepr terminal pin`); the guide tells it to do so only when the user asks.
+
+## Tabs out of sight (user, 2026-12-29)
+
+The last of the four, told as "`+4` at the edge when not all tabs fit." It takes back the cut of the `+N` chip in the scope review. Chosen for him by the agent:
+
+- **At each edge that tabs are beyond**, over the strip's end, so that the tabs do not move when it comes or goes; the active tab stands clear of it.
+  A tab that is only cut is in sight, one without its icon is not.
+- **One that asks shows there**, by the sign of its state before the number, not by colour alone. The number stays the number of tabs, as a count of those that ask
+  stands in the rail already.
+- **A press scrolls, it does not switch:** to the tab that asks, else to the nearest hidden one, with as many more as fit. The terminal in front is left alone;
+  a list of the hidden tabs would be a second search.
+- **Not in a strip with room for one tab only**, where two numbers would leave nothing of it.
+## A distro is added by the user (user, 2026-12-29)
+
+"any way on initial setup we only show windows. But via + it is either an regocnized wsl or ssh? so we don't just install ourselves like a worm without askin". Until now
+every registered distro stood in the rail, and one that ran when the app started was connected, which put zookeepr's program into it. Amends D37 and D42, and
+"WSL distros installed or unregistered while the app runs" (2026-12-22). What is not marked is by the agent.
+
+- **The principle** **[user]**: "yes nothing is auto installed. I think that feels sneaky". Nothing is installed, and nothing is written into other programs' settings, before the user
+  has said yes, and where he says it stands everything that lands outside zookeepr's own folders. The skill and the session hook have a yes of their own
+  (`Set up your agents?`, D47): adding a distro is no answer to that question.
+- **A new installation shows this computer and `+`** **[user]**. Discovery goes on reading the registry only. A distro that is not added has no launch, no connection and no
+  file of ours on either side.
+- **`+` offers the distros that are not in the rail and a server** **[user]**, in the palette as every choice of the app: name, `Running`, `Stopped` or `Hidden`, and last
+  `Server over SSH…`. Whether they run is one `wsl.exe -l --running -q` when the step opens; until it answers no state is shown. With no distro to add, and on Linux, `+` opens the
+  server dialog at once. The palette's own action is `Add WSL distro…`, beside `Add server…`. A hidden distro is in the step too, since it is not in the rail either; choosing it shows it.
+- **The question comes with the choice** (user, 2026-12-29, after he had tried it: "for + why the text? just say when connecting that it needs to be setup?"). The step behind `+` and the
+  server dialog have no text about it. Before zookeepr is put anywhere for the first time stands `Set up zookeepr in Ubuntu?` with one line in plain words and `Set up`; while it works it says
+  `Setting up Ubuntu`. Where zookeepr is, nothing is asked: a folder `core` of ours says so. A newer version is not asked about, it is the same yes. The paths are in the README.
+- **A stopped distro is asked about even when it has zookeepr**: looking would start it. The question says that it is started, and a yes changes nothing where zookeepr is.
+- **A server** says first that nothing is there and writes nothing until it hears the yes, over the same `ssh`, so nobody signs in twice. What the user did not begin (the app's start, an entry
+  written by hand into `config.toml`) asks nothing and shows `Set up…` over that server.
+- **A command never says yes for him** **[user]** ("nothing is auto installed"): `zookeepr env add` and `env connect` get the same question in the window, with who wants it, and wait for it. That
+  question starts on `Cancel`, because it comes while he may be typing. In the tray the command says who has to answer.
+- **What prepares a Windows PC is on the settings page** (user, 2026-12-29: "also whats this set up this pc as server?"), under Environments: `Reach this PC from another one` and `Reach another
+  Windows PC from here`, each with one sentence. Somebody who adds a server looks for neither.
+- **Whoever has zookeepr loses nothing** **[user]**. Which distros are added is a list in `ui.json` (D9: the environments are the app's), by the GUID of the registration, so that a renamed distro
+  stays and another one under its name does not come in. The first start without that list makes it from what the app before kept on the Windows side. A distro stays when its snapshot
+  (`envs/wsl-<hash8>.json`) has a project or a tab, which only a core can have told, or when there is a snapshot and it was the selected environment, had something selected in it, was looked at
+  while connected (`command_told`) or got a name, icon or colour. Older apps kept a snapshot of every distro they knew, so without one it is a registration they never met.
+- **Of a distro that was only connected nothing tells**: its snapshot is as empty as that of one that never ran. It goes behind `+`: he never used it there, and that zookeepr went into it
+  unasked is what he objects to. What is in it stays, and one click brings it back.
+- **`ui.json` is version 6.** As before, the app of the release before starts with its default view, does not write over it, and connects every running distro again as it always did. Going forward
+  again the list counts as it was.
+- **A distro installed later is behind `+`** **[user]**. An unregistered one goes with its lists, and from the list of the added ones.
+- **`Remove WSL distro…`** **[user]** is in a distro's menu and on the settings page, with one question that says what still runs and what stays there. Its link ends, and the app forgets its place, its
+  selection and its snapshot; name, icon and colour stay in `config.toml`. **Nothing in the distro changes.** The removal of a server with everything on it runs a script over `ssh`, made and
+  tested for that connection; a distro needs its own, for the keeper on the Windows side too. The uninstaller of the Windows app takes zookeepr out of every distro that has it, also of removed ones.
+- **`zookeepr env`**: `list` names the distros that are not added, with the sentence that only the user adds them. Every other command on one of them is `needs_user`. `env remove` takes a distro out as a
+  server; the terminals that run there and `--force` count as for servers, the caller's own is `caller_inside`, and the user reads who did it.
+
+## What a tab can do and tell (user, 2026-12-29)
+
+Picked by him from what other terminal managers have. In his words where quoted; the rest is by the agent.
+
+- **The menu of a tab** **[user]**: "rename, close others, copy path", "but still able to rename". `Close other tabs` asks once, for all together, and only where a program or an
+  agent works in one; pinned tabs stay, as a pin says that one is to be kept.
+  What closes stands last, in this and every menu: the first row is chosen when a menu opens, and a right-click and `Enter` closed the tab.
+- **To another worktree** **[user]**: from the menu, the palette and `zookeepr terminal move --worktree`. The program goes on in the folder it is in: a running program cannot be
+  told to change it, and a silent `cd` would type into it. Not by a drag, which would be a second way for something rare.
+- **A new tab beside the current one** **[user]**, done by the app with the `order` the core has long had, so it works with an older core. What an agent or a script opens
+  goes to the end: it does not push itself between what the user looks at.
+- **Runs, worked, failed, for every command** **[user]**, from the marks our shell integration sets (OSC 133). Only in tabs without an agent, whose own state says more. How it looks he decided a day
+  later, below: exactly as an agent does. Not after `Ctrl+C`: the user knows. A program's own tab says by being there that it runs, so it has only its end. In cmd and in shells
+  without our integration there is no sign rather than a guessed one.
+
+- **A small picture on hover** **[user]**, "depends on the effort and performance": the last eight lines as text in the tooltip that is there anyway, not a drawing of the
+  screen. Measured on his PC: 0.2 ms in the core once per tooltip, and 0.2 ms more in the one frame that draws it. Nothing is asked before it comes or while it stands there.
+
+**The signs of a terminal's tab** (user, 2026-12-29). He saw a filled blue triangle for a command that runs and a white dot for new output side by side: "new info + play button looks really shit.
+I am very sad to see that even with our existing ui you don't understand it at all". Neither was anywhere else in the app.
+
+- **A tab has one sign at most, and it is one the agents have** **[user]** ("like our agents so A man inconsistencies", chosen from a picture): their arc while a command runs, then their tick or their error
+  sign. It is the same component (`ui/status.rs`): size, place, colour, movement, tooltip. The second line of the error's tooltip is `Exit code 3`, where an agent has its message.
+- **It behaves like theirs too.** The tick and the error go when he has seen the tab in the window that has the focus; what ends before his eyes shows neither. At the edge of the strip the number of the tabs
+  out of sight has the sign of a command that ended, as of an agent. What is news is the app's to know, in memory: after a restart of the app there is none.
+- **The arc comes after 1 s** (agent). The agents have no such rule, as none is done in a moment; `ls` is, and would flash.
+- **The dot for new output is gone** **[user]**, with the one more word of the core at the end of a terminal's output that was made for it. `activity` is the pulse it was before.
+- **The set of signs is closed** **[user]**. A new sign, a dot or a filled shape is shown to him in a picture first and built after his yes. `[signs]` in the spec has them all, and the rule `one-look` refuses
+  others.
+
+**The strip**, after he saw it with a file open ("also that looks weird: file and tabs open?? man check that") and pinned a tab ("pin tab is shit why is it in agents tab? and not just on
+top???"). Amends "Files and changes in a sidebar", "Pinned tabs" and "Tabs out of sight":
+
+- **The tab of a file is a tab like all others** **[user]**, beside the one it was opened from. It stood fixed behind the strip's end, with its cross always there, so that two tabs looked open.
+- **It is one to the hands too** **[user]** (2026-12-29: "why is the file tab always last? Can't I move it? shouldn't it behave like a normal tab?"). It was last for good in two cases: when it was opened with no
+  terminal in the worktree, and as soon as the terminal it stood beside was closed. Every new terminal then came before it. Now it is dragged, moved and passed as the others, and stays where it is put, also
+  over a restart, for which the tab itself comes back (`ui.json` is version 11). It does not come in front then: a start shows the terminal.
+- **Its place is the app's** (agent). The core's order is what the panel, the command and other windows show, and it knows no files. So `ui.json` keeps the terminals left and right of it, and it stands where the
+  fewest of them changed sides. That holds whoever moves, pins or closes them.
+- **Another file takes its place** and does not go beside the terminal it was opened from: there is one such tab, and he put it there. Several at a time is a question he was asked.
+- **`Ctrl+Shift+R` brings it back** where it stood, if no terminal was closed after it. The list `Reopen closed tab…` is the core's and has none; the files opened last are in the search of the sidebar.
+- **It cannot be pinned** (agent). A pin is kept by the core, on a terminal, and orders its list. One for this tab would be the app's own: a flag beside its place, and a place among the pinned ones.
+- **Pinned tabs stand first and do not scroll** **[user]**, with a small pin in the place of the cross, which takes the pin away. The order is the core's, so the panel and every app agree.
+- **The number of tabs out of sight is at the edge, never between tabs** **[user]**. With pinned tabs the left edge is between them and the others, so there is one number then, at the right.
+
+## Your own variables (user, 2026-12-29)
+
+"global ones and project/worktree specifics with overrides". The rest is by the agent.
+
+- **Worktree over project over all** **[user]**, for new terminals and agents. What runs keeps what it began with, as every program does.
+- **They are the app's, in `config.toml`**, as every setting: one place for all environments, to read and to change by hand. Never in the repository: a file there would be shared with
+  others, and an opened project could set variables for the user's programs without being asked. A project is known by its environment and its folder, not by an id only we know.
+- **Values may be secrets.** They are plain text in `config.toml` and, for terminals opened while no app runs, in the own folder of every core that was given them (this
+  computer's, and those of the distros and servers that are connected), which only the user can read; the page says where one is set, and `docs/security.md` the rest; the app takes other users' right to read the file. A keyring was not taken: none is there in WSL and on servers. No log, error or banner has a value.
+- **Every value is shown as it is** **[user, 2026-12-31]** ("I said we drop that secret stuff"): no guess by the name, in the list, the search or the window. Until then a name with `TOKEN`, `KEY` and the like read `hidden`.
+- **A value too long for the system is refused, and left out where the file has one** (review round 6): Linux starts no program at all with more than 128 KB in one variable, Windows takes 32,767 characters, so one such value would stop every
+  terminal. The banner about the file names it once; one that only becomes too long with the home for its `~`, or by all of them together (1 MB on Linux), is named in the core's log.
+- **A section by hand counts as it is written**: with a slash at the end, or a distro in other letters. The page changes that one and makes no second.
+- **`PATH` is refused** beside zookeepr's own names. It would replace the one of the user's shell and nothing would be found; no `$NAME` in a value is replaced either.
+- **`~` at the start of a value is the user's home** (Main, 2026-12-30), alone or before a slash (on Windows a backslash too), on the machine where the terminal starts, as a shell reads an assignment: Claude Code does not read it and made a folder named `~`
+  in the repository. Nowhere else in a value, not for `~name`, and not in quotes, which are part of the value. The file and the lists keep what was typed; a terminal gets the path, and its agent's conversations are looked for there.
+- **In the menu of a project and a worktree too** **[user, 2026-12-30]** ("why are these not directly per right click?"): `Environment variables…` beside `Edit…`, for the one that was clicked and not the current one,
+  and nothing else comes to the front.
+- **A page of the settings instead of a list in the palette** **[user, 2026-12-31]**, from a picture: choose the place, find, read, change and paste a whole `.env` in one place. The palette list and its steps are gone;
+  its entry and the menu open the page. The rest is by the agent:
+  - **Added and edited in a window** **[user, 2026-12-31]**: "Completely unintuitive since it auto adds it". The first version had the fields below the list and wrote each when it was left, as every setting is; a new one stood in the
+    list before it had a value. Now nothing exists before `Add` and nothing changes before `Save`. It is the Edit window that names and colours a project already has, so keys, buttons and the way back are the same.
+    What was typed is not kept anywhere: `Cancel` and `Escape` drop it.
+  - **The file changes only by `Add`, `Save`, `Remove`, `Paste .env` and `Undo`**, by one press each, only the variable and the place it is for. A window that is open while the file changes writes to the one it was opened for or
+    says that it is gone. What he left as it was follows the file: a new name alone does not bring an old value back. A value a field cannot hold as it is (a tab, an escape character, a carriage return) is only read, with where to
+    change it. Random walks against a plain model of the file prove it.
+  - **`Undo` is one step** **[user]**, for `Remove` and a paste, which happen without a window. It leaves alone what somebody else has changed since. A line that was not understood is told by its number only, as it may be a secret.
+    `$NAME` in a pasted value stays as it is: what it stood for in the project's own tools is not ours to guess.
+    Nor is `PASS=#abc`: some readers take it as a comment, others as the value. It is left out and named as a line that needs quotes **[Main, after review round 8]**.
+  - **For all terminals `HTTP_PROXY` and `http_proxy` are two** **[Main, after review round 8]**, also when the page is seen from Windows, which knows only one: WSL and servers get both. The page says which one Windows uses.
+  - **`Change it here` copies a wider one** into a new one of this place, which counts from `Add` on. To type into a grey one could mean either place, so it says which.
+- **No command for agents:** they see their own variables, and the others are none of their business.
+
+## One press, one thing (Main, after review rounds 8 and 9, 2026-12-31)
+
+- **A press does what it always does, everywhere.** Nothing is swallowed by default: the first rule did that and listed exceptions, and each one that was missing cost the user something (fast clicks on the crosses of tabs, a double click on a word in a dialog).
+- **Only where rows move under the pointer by themselves** once one is chosen, the second press of a double click belongs to the row the first one chose (`ui/press.rs`): the lists of the settings, Attention, Pinned, Agents and the tree
+  below them, the palette with its steps, found files. When the first press chose nothing there, a shaky one that became a drag for instance, the second one counts.
+- **Every press on the cross of a tab closes one**, as in every browser. Only the cross that takes the place of a pin does nothing at the second press.
+- **The repeats of a held key do nothing in a field or a terminal into which its own press moved the keyboard**, until the next press (`RootView::strays`). Keys that go from one thing to the next (`Tab`, arrows, `Home`, `End`, pages) repeat as before,
+  and so does a key whose press an input method took.
+- **No row of the settings moves while the button is down on one** (review round 11): the reason under a field and under a shortcut, and what others change in `config.toml`, wait for the release (`press::postponed`). A click on a control ends the typing first, then does what it does.
+- **The keyboard is never on a part that is not drawn.** The page draws and focuses by the same question (`SheetView::draws`).
+
+## A thing has a window, a setting applies at once (user, 2026-12-31)
+
+- **Making or editing a thing** (a project, a server, a variable, a program) **is a window with `Cancel` and a button.** Nothing exists or changes before the button.
+- **A single setting** (a switch, a choice, a field) **applies at once and has `Reset`.**
+- **Nothing he typed goes away without a word.** A wrong value stays in its field with the reason when he goes elsewhere, and holds nothing: the setting keeps its old value until a right one, `Escape`, `Reset` or the end of the page.
+  Another category is not the end: the text is there when he comes back (agent).
+
+## `Tab` completes zookeepr's commands (user, 2026-12-29)
+
+- **In our terminals only, by the shell integration** that is there already. Nothing is written into the user's shell files or completion folders ("nothing is auto installed. I think that
+  feels sneaky"), so other terminals have none.
+- **The program answers itself** from its own grammar (`zookeepr core complete`, hidden), so that no list in four languages falls behind it. It asks no core: names of tabs and
+  worktrees are not offered, and the shell offers files there as before.
+## The hands on the terminal (user, 2026-12-29)
+
+He picked these from pictures; what is not marked is by the agent. Amends D28 (bold), D29 and AC-TERM-10 (the right click), D27 (one more movement).
+
+- **Bold text is bold** **[user]**. Until now only its colour told it. JetBrains Mono Bold and Bold Italic of the release that is bundled already, 558 KB. Weight 700, which a program that asks for bold means;
+  the 600 of the app is for its own text.
+- **Clear everything** **[user]**: `Ctrl+Shift+L`, as `Ctrl+L` clears in a shell, and in the palette. The core does it, so that every window and the next start show the same. The prompt with what is typed there stays, as nobody
+  draws it again. An agent draws its screen by its own memory of it, so there only the history goes. On Windows the console keeps a screen of its own that is cleared too, down to the
+  row of the cursor. PowerShell and cmd draw their line at a row they remember, so at their prompt they draw it anew at the top: PowerShell when it gets `F24`, a key no keyboard has, which the shell integration binds; cmd when the
+  console is as high as its line for a moment. cmd does not say when a command begins: there a line break behind the prompt tells it, not the program in front, as one of `start /b` leaves the prompt as it is. Another program that has the console read a line (`Read-Host`, `set /p`, cmd's own `More?`) goes on where that line was until its end. Not in the CLI: only the user deletes what a terminal shows, and `clear` does it from within.
+- **A button to the newest line** **[user]**, there only while that is out of sight. **The thumb can be dragged** **[user]**: at rest nothing changed (3 px, only while scrolled back), under the pointer it is the thumb of
+  the app's other scrollbars, in the padding, so it takes no cell from a program.
+- **Scrolling is smooth** **[user]**: 120 ms for a turn of the wheel, the finger's own way on a touchpad, off with `Reduce motion`. Frames are drawn only while it moves. A program that takes the wheel still gets
+  lines; the protocol has nothing finer. While a program holds its frame the picture stands still, and shows where the view went when the hold ends. A zoom goes to whole rows.
+- **Selected text is copied at once**: a switch, off **[user]**, `[terminal] copy_on_select`, on the settings page as `Copy when selecting`.
+- **A double click takes the whole path or address, three clicks a command's whole output** **[user]**. The number of a line stays out, since a path is mostly pasted where it would not work.
+  Three clicks need a shell that marks its commands (the shell integration does); in an agent's tab they take the line, as its marks are not commands' output, and so they do behind an agent in a shell
+  without marks.
+- **A short "Copied"** **[user]**: the word of the settings page, in the pill of the zoom level.
+- **No line breaks from the window's edge** **[user]**: it was so already, and is held by a test now.
+- **File names are links** **[user]**, only what exists. The core looks, as it knows the shell's folder and is where the files are; the app asks when the pointer rests on a text (60 ms) or `Ctrl` is held. Only files of the
+  terminal's worktree, as the file page shows no others; a path that leads out of it, a UNC path among them, is refused before any disk is touched, so that no output makes a computer sign in elsewhere.
+- **A right click on a link** **[user]** opens a menu as every menu of the app is, a palette: open, copy. Beside a link it still does nothing; copy and paste by right click stay out.
+## The small things of the panel (user, 2026-12-29)
+
+Chosen by the user from an idea deck with a picture for each. How each is built is by the agent.
+
+- **A folded project shows that something inside is done**: the `done` glyph beside the number of those that ask, which it had. A folded group shows both too, as it hides
+  its worktrees the same way. The number of results stands in the tooltip: one sign is enough to unfold it.
+- **The last words of an agent stand under its name** in `Agents`. The panel must not get restless or taller than good, so: only for an agent at rest, as the line of one at work
+  changes all the time; not for one in `Attention`, which has its words there; and only when every row of the list has room for its line, else none. They are the status message the
+  agent's own hook reports. A program that reports none with its end (omp does not) has no line; reading its conversation files for one was not done.
+- **Added and removed lines on every worktree's row**, in place of the `*` that said only that something changed. In the green and red of the same numbers at the button for
+  the changes. In a narrow panel the name goes first: where it would be cut, the `*` stays. The core counts them one after another while a window
+  is focused, each at most every 10 s and all of them in at most a tenth of the time, so that thirty worktrees cost what three do; a number may be that old.
+- **`Ctrl+Shift+J` goes to the next agent that needs him, finished ones too**, in the order of `Attention`, so that the key and the list agree. The action keeps its id
+  `agent.next_blocked`, which was bound to nothing: who has a chord for it in `[keys]` keeps it. `J` was free and stands under the hand.
+- **`Mark everything as read`**: a button at the header of `Attention` under the pointer, and in the palette. It takes the results and errors out. A question stays: it is answered, not read,
+  and hidden it would wait forever.
+- **`Last used` on top of the palette**, five actions, until something is typed. The deck's picture had ages beside them; the chords stay there, which is what one looks for in that place. Only
+  what was run from the palette counts, as a chord needs no help. `core.stop` never stands there: Enter on a fresh palette runs the first row.
+- **The project's name stays on top while its rows scroll**, as its own row with all it does, not as a copy.
+- **Full screen with `F11`**, the browsers' key, a further exception to D29 beside zoom and paste; `"none"` gives it to the programs. The rail, the panel and the strip stay: they are what the app is
+  for. The caption buttons go, as Windows does not answer them in full screen; `F11` or the palette leads out.
+- **Projects and worktrees are dragged into order**, a worktree within its project or group: another place is a choice with consequences and has its own action (`Move worktree to group…`).
+- **`Undo` after `Remove from list` and `Remove project…`**, in the notice above the terminal for 10 s and as `Undo last removal` in the palette after that. All comes back: the place, the names, the
+  groups, and the tabs as closed ones do, an agent with its conversation and a shell in its folder; what ran in a shell is over, which the question before the removal says. The core keeps the last ten
+  removals while it runs. `Delete worktree` has no undo: its folder is gone. All tabs come back however few closed ones are kept, and the comments on the changes; a project whose name another one has by now gets the next (`zoo-2`)
+  (agent, 2026-12-30).
+- **`Copy path of worktree`, `Copy branch of worktree`** in its menu and in the palette. The path as the environment writes it, which is what a terminal there takes.
+
+## Git's counters have a colour (user, 2026-12-29)
+
+"see the git diffs? can you color them", with a picture of the branches in `New worktree ›` (`↓955 5d`, `↑1 1w`, grey). What is not marked is by the agent.
+
+- **`↑` is green and `↓` is red** **[user]**, as `git status -sb` shows them, and with the tokens the changes use for `+n` and `−n`. So there are two inks for all that git counts, also on a worktree's row that has
+  both (`+214 −31 ↑2 ↓1`), and none of them is that of an agent's state in its place: a state is a glyph before the name.
+- **Everywhere the app says it**: the worktrees' rows, the branch rows of `New worktree ›`, `from ›` and `Compare with` (there `400 behind`, the word with its number), and the line under the choice in Changes.
+- **What stands beside them stays muted**: the age, the branch it is compared with, the `*`. The arrow, the sign and the word say it without the colour.
+- Amends D27 and R8 (`type.roles.git_counters`: muted), which wanted no hue in a row but its glyph.
+## Small things for the files (user, 2026-12-29)
+
+Seven of the 44 he picked in a page of pictures. The words after each name are those he saw there; the rest is by the agent.
+
+- **Search starts with the selected text** **[user]**: "Mark a word, press Ctrl+F, done". In the terminal and on the page. What goes over lines is no text to look for, so the line keeps the one it
+  had, and pressed again while he is in it, it changes nothing. In a terminal the chord stays `Ctrl+Shift+F`: `Ctrl+F` is the program's there (2026-12-23).
+- **Search in files and changes** **[user]**: "Ctrl+F works there too". One line for both, drawn by the same code, and `Ctrl+Shift+F` opens it on the page as well. It looks through a file, a rendered
+  Markdown text (what is read, not its signs: `**to**tal` is found by `total`), a table's cells, a log in colours and the changes. Unlike the terminal's it goes to the first match from where he reads while
+  he types, as in a browser, and `Enter` goes down, as a file is read. The changes are read whole for it, folded files too, whose match opens them: "no match" is never said of what was not
+  looked at, and a file of which only the beginning is here ends the count in `+`. Lines left out between two changes are not looked through. A file over 2 MB comes cut, so this
+  runs on the window's thread (`docs/perf.md`). Closed, the match he was at is selected.
+  The matches are marked as in the terminal (`colors.input_selection`, the one gone to outlined), not yellow as in the picture he chose from: "make sure we don't get inconsistencies with colors or any ui/ux" **[user]**.
+- **Not in PDFs**: a page is a picture that another process draws, and its words would need a question and an answer of their own there. The notice says it. Pictures have none.
+- **`Find a file` shows the last opened ones first** **[user]**. In the empty field up to five of them stand over the tree with their time, the one on the page left out; the tree stays below, so that a click into the field
+  takes nothing away. Typed, they come first among files that fit *equally* well: `main.rs` stays the first for `main.rs`. The 20 last of each worktree are remembered in `ui.json`; one that cannot be read
+  is forgotten.
+- **It understands `main.rs:42`** **[user]**: "Opens the file right at line 42", also `:42:7` as compilers write it, and `./` before it. The row says `line 42`.
+- **Fold single files** **[user]**: "Huge files fold by themselves". A press on the header or `F`; from 2,000 changed lines on, and by name what a tool writes (lock files, `.min.js`, source maps, code from
+  `protoc` and the like), with the reason in the header. No setting and no `.gitattributes`: a wrong guess costs one press. A folded file is not asked of the core. Its row in the list, a comment in it, a search
+  that finds something in it and the box he writes in open it; one in conflict and one with comments that wait never fold by themselves.
+- **No ticks for files one has seen** **[user]**: he had picked them, saw them in the changes and said "let's scrap that just add fold" (2026-12-29). The boxes, the count, the key and what the core told for them are
+  gone. `ui.json` is version 10: versions 8 and 9 had them, only builds between two releases wrote those, and what they kept of the ticks is dropped.
+- **Drag a file from the list into the terminal** **[user]**: "Its path is typed for you". The whole path, quoted as a dropped file's is, never Enter. The list and the terminal are on one machine, so nothing is translated or sent, in a
+  distro and on a server too. From the tree, the search, the files opened last and the changes; a folder as well. While a file's page covers the terminal there is nothing to drop it on.
+- "basially not too much programm interaction. Since for example I can open vs code easily in the terminal anyway" **[user]**: nothing here opens another program.
+## A harness is one entry, and one that goes leaves nothing (user, 2026-12-29)
+
+"ok so no hardcoded stuff and that is pluggable? so for example. Harness x is now bad person and we remove it, then we can just do that? You know robust Software Architecture", then
+"ok do the claenup". Pluggable for us in the source: there are still no plugins that a user loads (D2). The rest is the agent's.
+
+- **One entry in the core, one row in the app.** The core's `Spec` (`agent/harness/<name>.rs`) has every fact; the app's row (`vm/tabs/harness.rs`) has the mark and the default chord, and the
+  enum, icon, quick launch, title, place on the settings page and the text for an older core come from it. The app's row repeats the key and the display name, since the actions are named before any
+  core answers; `ci/test-policy.py` compares both, and the order, with the core's. Look and order did not change; only the row that a core of alpha 2 gets for its shared skill now lists the agents in the
+  chooser's order, as its icons did.
+- **Retiring takes two releases.** First the entry says `retired` and the app's row goes: the harness is neither offered nor started, its sessions do not resume, and all that zookeepr wrote for it is still
+  known. Later its file is deleted, and one row stays in `agent/harness/gone.rs`: key, name, how its hook was installed and where, and the skill root it read. That is all a removal needs. The row
+  stays for good, since a user may come from any release.
+- **The update takes the hook out by itself** where the user had set the agent up, and says so. It was zookeepr's own text, nothing listens to it any more, and it would start zookeepr at every session of a
+  program zookeepr has nothing to do with. Another zookeepr on the system that still keeps it is respected. The Agents page keeps a row for the harness: `zookeepr no longer supports <name>. It took its
+  session hook out.`, with `Remove`, which takes the rest and ends the row.
+- **The skill stays until `Remove` or the uninstall.** It still works for whoever runs that program in a shell, and other agents read the same file.
+- **Old tabs say it in words**: `zookeepr no longer supports <name>`, with `Shell` and `Close tab`; `agent spawn`, `agent resume` and `terminal reopen` answer the same, and a shell whose hand-typed agent does not
+  come back says it in a line. The same holds for a harness this build never knew, because a newer release was here before: it is called by its key.
+- **Going back loses nothing.** Neither the tab's record nor the choice in `setup.json` is changed: the state `harness_unsupported` is told, never stored. The release before resumes the tab and puts the hook back.
+- A shortcut the user gave a retired agent's quick launch is then an unknown action in `config.toml`, which is told as any other and not changed.
+
+
+## Notices, sounds and a restart of an agent (user, 2026-12-29)
+
+Part of the small things the user picked from a page with pictures: `A sound` ("Off until you turn it on"; "make it configurbale which sound. also let's plan some sounds that I can choose from"),
+`Choose which`, `Command ended`, `Number on the taskbar`, `Restart, same chat` ("After an update or new skills"; "like we said not too much for now. most of this stuff is done by the harness and that
+should stay so"). What is not marked is by the agent.
+
+- **Restart agent** **[user]** is one entry in the menu of an agent's tab and in the palette, and `zookeepr agent restart`. The agent ends and comes back in the same tab with the conversation it showed, as an
+  update brings the open ones back; the place, the name and the pin stay. It is offered only where a conversation is known.
+- **It asks if the agent works or waits** **[user]**, and if something runs in the background of the shell it was typed into, which would end too. The core decides that, since it knows last.
+- **An agent tab keeps the options it was started with**, by the rules of an agent typed by hand (2026-12-27), and so on every resume, not only here: until now a tab that `agent spawn` started with
+  `--model` or a restriction of its tools came back without them. Where a restriction cannot be repeated whole, a restart is refused instead of giving the agent more access; what comes back after a restart
+  of the PC did so without the options. Since 2026-12-30 it does not come back at all then, and says so ("A restriction never goes without a word").
+  - (agent, 2026-12-30, first review of alpha 8) **In whichever way the session is named**: by its id, by the file of the one shown since `/resume` (Pi, omp), in a new session in place of one that is gone, in a closed tab opened again, and by an
+    OSC 7577 command. That command is run as reported, with the options of the tab's launch behind it that it does not name itself; its own word on one counts, unless it allows more. A command of another program cannot take them: with a restriction among them the tab
+    comes back by its harness's own resume.
+  - **A command that cannot be read counts as a restriction that cannot be repeated**: nobody knows what it held. npm's `.cmd` and `.bat` on Windows are read. One typed by hand is read from its process, also behind an OSC 7577
+    command, which gets the restrictions it leaves out from there. Where the command line holds nothing any more, what the agent told of itself counts in the same way.
+  - `Update and resume` ends such an agent as little as one without a session, and the Agents page says that it keeps running as it is because its limits cannot be set again.
+- **A command ended** **[user]**: a notification with the command, how long it ran and whether it worked. On at first, since he picked it, with rules that keep it rare: only a command he typed himself, that ran
+  for 30 s or longer, in a tab he is not looking at (the rule of D30); none for one he stopped with `Ctrl+C`, for what an agent or a program started, or in a shell without the integration. The core decides, and says it
+  once, as an event that is never stored: the text of a command is in no list of terminals, words that look like a secret are left out, and it ends after 80 characters. So a command that ran while the core was restarted is not told
+  (agent, 2026-12-30): when it began, and that he typed it, went with the core.
+- **Choose which** **[user]**: a switch each for an agent that asks, is done or failed and for a command that ended, below the one for all of them, in a category of its own, `Notifications`; in `config.toml` they stand in
+  `[notify]`. What a program says by itself (`zookeepr notify`, OSC 9) goes with the switch for all.
+- **A sound** **[user]**, off at first (on since 2026-12-30), made for zookeepr by `ci/sounds.py`: sixteen, each a third of a second, that he chose by ear from several rounds. Asks: Owl; done: Zookeeper's keys; failed: Turtle. Any of the sixteen can be
+  chosen for each of the three, or none, or a WAV file of his own, and choosing one plays it. One volume for all.
+- **A sound is chosen in its row** **[user]** ("sound isn't done via settings? do we always need an modal for that can't we add a select box with also a test sound button?"): in Settings a value of a fixed list is chosen from a
+  small list at its field, never in the palette. This replaces, for Settings alone, the rule that the palette is the only chooser (AC-PAL-13). Only the three sounds had such a step; the few words of the other choices stay in their rows, numbers and
+  paths stay fields. The box is the field that was there with the panel's chevron, the list has the palette's rows; nothing in it is a new sign. The button beside a sound plays the one in use, also while the sounds are off, and moving through the list
+  with the keys plays nothing. The list shows the names alone; what each sounds like is told to a screen reader.
+- **The app plays it**, never the core, so agents in WSL and on servers are heard on the computer he sits at. It comes with a notification and never without one: what is switched off or not shown makes no sound. The notification itself is then silent, so that
+  Windows does not add its own (since 2026-12-30 one choice says who shows and who is heard). Two within 2 s are one.
+- **Quiet when it should be** **[user]**: nothing is heard while do not disturb is on, a game or another program fills the screen, or a presentation runs. zookeepr itself filling the screen is no reason. While the screen is locked it is heard: he may be in the next
+  room. On Linux only KDE says whether do not disturb is on; GNOME does not tell a program.
+- **No sound library** **[user]**: Windows plays it with a function of its own, Linux with the first of `pw-play`, `paplay`, `aplay` and `canberra-gtk-play` that works, and stays silent without one. That is why an own file is a WAV file, of at most 10 s. A path
+  is the user's to set, not an agent's: a file on another computer would be fetched with his sign-in.
+- **The number on the taskbar's button** **[user]** is that of the window's title: the agents that need him. It is black on a disc in the colour of the tray icon's dot, since the rail's plain number would be lost on an icon, and goes when
+  nobody waits. Windows, and on Linux the taskbars that take it from the icon of the installed app (KDE's, Ubuntu's dock); GNOME's own dash shows none. The tray icon stays as it is. No flash, as before (D30).
+
+## One look for one thing (user, 2026-12-29)
+
+The user wants zookeepr to look and behave the same everywhere: one meaning for a colour, one look for a thing, one word for it. An audit found 64 places that did not; he left the choices below to the agent.
+
+- **An agent that needs an answer "waits for you"**, in the dialog, the notification, the tray, the tooltips, the palette and the help of the command. `blocked` stays the name of the state in the protocol and
+  in what the CLI prints, since programs read it. `Next agent that needs you` keeps its words: it goes to finished ones too.
+- **Yellow means an agent that waits**, and besides only the usage from 80 % and the letter `M` of a changed file, as in git. A setup that is out of date and an agent that is too old are told in the text's own colour. Red is what
+  failed, what deletes, a wrong value and what a change took away; green what is done or new; blue what works.
+- **A bar's sign says what it is about** (AC-STATE-38). Before, everything had the red plug: a server being set up looked like one that is lost.
+- **One button** (`ui/button.rs`, `metrics.button`): a frame, the main one in weight 500, `Cancel` as bright as the others, and lighter under the pointer. A sign alone takes a click on 24 px, however small it is drawn.
+- **`…` stands on what asks for more and on work that goes on.** `42%` has no space. Every bar and notice ends in a full stop.
+- **`Remove group` acts at once and offers `Undo`**, like the other removals from a list. It asks nothing, since its worktrees stay.
+- **Names stand without quotes**, save titles and names that programs and agents give, so that nobody takes their words for zookeepr's.
+- **What removes something is last in every menu**, and a fresh menu never has it chosen.
+- **The letter of a changed file is left of its name** in Files as in Changes.
+- **`zookeepr changes comment`** is the command for what the window calls a comment; `note` and its kin still work.
+- **`Copied`** answers everything the user copies (AC-COPY-15).
+- **A tab keeps its width and its name under the pointer**, and its signs too: the cross comes over the padding at its end. A tooltip of the strip stands below the strip, not over the tabs beside the one it is about.
+- **A program's name goes without `.exe`**, so a plain tab is `powershell` on Windows as it is `zsh` on Linux. What the user or a program called it stays.
+- **What has no word says it in a tooltip** (AC-A11Y-13), and nothing that opens is wider than the window (AC-MODAL-44).
+- **Checks hold it**: `ci/test-policy.py` (rule `one-look`) reads the words the app does not say from `[words]` in the spec and knows the files that own a colour, a sign and a button's frame, and `[signs]`, the closed set of signs; the scenes are walked for the rest.
+- Left for a task of its own: the UI zoom does not reach dialogs, the palette and the settings.
+
+## A small menu where one only picks (user, 2026-12-29)
+
+**[user]** "about the modal I think do we need that always? aren't there places where just a context menu would suffice?", then a picture of it: "looks gucci". What is not marked is by the agent. It replaces "the palette is the only
+chooser" (AC-PAL-13, AC-PAL-24, DD7, R13 and that part of D29).
+
+- **Where one types, the palette; where one only picks, a small menu at the pointer** **[user]**. The menu is for tabs, projects, worktrees, groups, agents, files, changes, links, environments, the programs of `+`, the branches of `Against…`, and which
+  agent gets the comments, the file or the question. The palette stays for the search, all commands and what has a field.
+- **A long list that is searched stays in the palette** although one only picks there: the worktrees and groups something can move to, closed tabs, the variables, and the environments that can be added, since typing follows. So does the question whether a stopped
+  distro starts, which a click on something else leads to.
+- **What began in the palette goes on there.** `Compare changes with…` chosen from the command palette is a step of it, since the hands are on the keyboard; from a button or a menu it is a menu in the same place.
+- **It dims nothing and does not move** **[user]**: frame, rows and shortcuts are the palette's. It opens at the pointer, at the row for the keyboard, and turns at the edges of the window. What it belongs to keeps its fill, so that one sees what is meant.
+- **Few words** **[user]**, because one sees what was clicked: `Edit…`, `Copy path`, `Pin`, `Close`. In the palette the long names stay. A worktree and a file say `Show in Explorer` (Linux: `Show in file manager`) alike, as both open the same program.
+- **No moves in the menus** **[user]**, by the picture: dragging, `Ctrl+Shift+↑`/`↓` and the palette do that.
+- **The first row is marked** **[user]**, by the picture, and it never removes anything. Letting the right button go where it went down chooses nothing.
+- **One list** for the menus and the select boxes of Settings (`vm/pick_list.rs`, `ui/pick_list.rs`), so that they cannot drift apart.
+## One window to edit a project, group, worktree or tab (user, 2026-12-29)
+
+The user on `Rename tab…`: "instead of just rename shouldn't it support the features of the edit project so custom icon+color?", and on the tabs of agents: "maybe we allow to override it for agents just not in
+agents tab". He approved it on a picture. Amends D31 (icons for projects and groups alone), "Pinned tabs" and "Going back to the release before keeps working". What is not marked is by the agent.
+
+- **The Edit window for all four** **[user]**: name, icon and colour, `Edit project`, `Edit group`, `Edit worktree`, `Edit tab`. The palette's step `Rename tab ›` is gone. The actions keep their ids (`tab.rename`,
+  `worktree.rename`), so a shortcut the user set goes on working, and the palette finds them by `rename` too.
+- **The first cell is how the thing looks by itself**: `None` for a worktree, `Default` with the program's icon or the agent's logo for a tab, as the window of an environment has it. The folder, which says "no icon" for a
+  project and a group, is not in their grid: a worktree would show nothing for it.
+- **A tab's own icon stands where its program's does** **[user]**, in the strip, in `Pinned` and in the palette's rows. **`Agents` and `Attention` always show the agent's own logo** **[user]**: there one looks for who it is.
+- **A colour tints the icon that stands there, whichever it is; without an icon it shows nothing.** So the terminal's icon and an agent's logo take it, and the folder of a project or group does too, which was grey in the tree
+  and tinted in the window. The icons in `Move worktree to group…` have the colours of the tree. The colour stays on a tab that is not in front, as a project's stays on a row that is not chosen.
+- **A worktree's icon goes with the worktree**; a tab's survives the core, a move to another worktree, and closing and opening again.
+- **A picture in a distro or on a server comes over the connection** (`files.icon`, AC-PROJ-44; Main asked for it, 2026-12-30). The core keeps its path alone, which Windows cannot open; on a server it was left out. The app asks the core there for the file,
+  64 KiB at a time so that typing passes, keeps it 128 px wide, and never opens such a path here. `Choose image…` stays away for a server: the file would have to be put there first.
+- **By the command too**: `zookeepr worktree rename` and `zookeepr terminal rename` take `--icon` and `--color` as `project rename` does. The guide tells an agent to do so only when the user asks.
+- **`marks.json` holds them, and the pins**, beside `workspace.json`. Alpha 7 refuses a `workspace.json` with a key it does not know, and a pin was such a key: one pinned tab, and the core of alpha 7 did not start. No release
+  had written it, but development builds had: their pins are read from there and from `tabs.json` once and moved. `tests/going_back.rs` now pins, styles and moves tabs, sets a variable and undoes a removal before it starts the
+  released core, and finds all of it again after going forward.
+- **`envs/*.json` is version 2.** Alpha 7's app does not read it and shows nothing of an environment that is not connected; it had refused most of them already, for the state of a shell's last command in them.
+## Back and forward (user, 2026-12-29)
+
+- **Two arrows at the start of the tab strip** **[user]**, picked from pictures, with the side buttons of the mouse. They go through the places he was at, over worktrees and environments. They are the arrows of the icon set, in the `+`'s size and colour, and
+  always stand there: before the pinned tabs, without a tab too, so that no tab moves when a way opens.
+- **A place is a tab**: a terminal or an agent, a file, or the changes, each in its worktree. The settings, a page and the palette are none, so back from the settings is where he was before. Not the line in a file. What closed is skipped, somewhere new drops what was ahead, 50 are kept, and nothing is saved.
+- **No key by default.** `Alt+Left` and `Alt+Right` move by a word in shells and editors, and `Ctrl+Shift+Left` and `Right` select one. The two actions are in the palette and the settings, where he can give them keys.
+- **The side buttons are always zookeepr's**, wherever the pointer is, also where the program in the terminal asked for the mouse, with or without `Ctrl` and `Shift`. The rule for clicks is another one, since a program that asked for them gets them; but no
+  program ever got these two from zookeepr, so nothing is taken away, and back that works everywhere but over some terminals would be no back.
+- **In a narrow window the panel gives way** for them, down to its minimum, then it collapses; at 640 px it is 180 px wide instead of 220. Then the free part of the strip, by which the window is dragged, goes from 46 to 24 px. The tab in front keeps its sign, a short name and its cross, and the number of the others stands beside it. The smallest
+  window is 460 px wide for that, before 349.
+- **A button that cannot do anything now looks like it** **[user]**: "nowhere to go yet shouldn't we indicate that better? Feels like we need clickable and disabled state". Its sign was `faint` beside `muted`, which nobody tells apart. It is now `disabled`,
+  the value of `line_strong`, without a fill, a press or a stop of `Tab`, announced as disabled, and its tooltip still says what it is. The same for every button that is a sign alone (`ui::button::off`, held by the rule `one-look`): those of the page of the
+  files, of the line that finds and of a sound set to none, too. `faint` stays for icons that say something, as a stopped environment.
+- **It is exempt from the contrast minimum** (AC-A11Y-02), as WCAG 1.4.11 exempts what cannot be used: the limit stays 3:1 for everything else.
+## Three clicks and the whole output (user, 2026-12-29)
+
+"3 clicks doesn't copy the whole output only visible". The same output, copied in the Windows app from a core in WSL with his shell's settings, came whole every time; found on the way (agent):
+
+- **A selected output goes on with its command.** It ended where the output stood at the third click, so `Ctrl+C` a moment later missed the rest.
+- **A window that fell more than 4 MiB behind gets the history afterwards** (amends D46). It kept the screen alone until the tab was opened again: scrolling back ended there, and so did every selection. The core
+  paints it once more, with the history, when the window has taken everything; at most one such paint for each 4 MiB dropped. Where the program ended before, that paint is the last thing it sends (agent, 2026-12-30).
+- **`Copied` is true.** Windows gives the clipboard to one program at a time and says nothing about what is lost, so the text is read back there, tried again for a moment, and then refused with a notice.
+- **The log has a line for each copy from a terminal**: how many rows were selected, how many lines and bytes were copied, how many rows the window holds. Never the text.
+## One setting for notifications, and our own (user, 2026-12-30)
+
+He had chosen sounds and heard Windows': "notifications don't work I only getting windows sounds". The switch above them was off, and the rows below looked active. He asked "any way we can not use windows notifications, but our own + sound? Since for example nerdfonts are not shown there", and "maybe instead of 2 sound+system we have one select box?
+since they basically contradict themselves". He approved both on pictures. Amends D30 and "Notices, sounds and a restart of an agent". What is not marked is by the agent.
+
+- **One choice, `notify.show`** **[user]**: `zookeepr` shows them itself with its own sounds, `System` leaves both to the system, `Only sound` ("can we turn that off so just sound is playing") and `Off`. So no two switches can contradict each other. The switch `notify.sound`, never released, is gone.
+- **`zookeepr` is the default** **[user]** ("ok let's do that"), with sounds. **Who had them off keeps silence**: `os_toasts = false` of alpha 7 is read as `off` while the file has no `show`, without a warning, since he did nothing wrong. Settings writes `show`, and `Reset` takes the old key away too.
+- **Settings shows only what counts for the choice** **[user]**: no volume and no sound where the system is heard, nothing below `Off`. An event is one row with its sound and its switch, `Reset` gives back both.
+- **Our notification is drawn with the panel's parts** **[user]** (sign, logo, title, time, cross, message, place), and with its fonts, so the symbols of a Nerd Font are there. A tab's own icon stands on it as on the tab. No sign for what a program says or a command that does not tell how it ended.
+- **All stand in one window**, which exists while one does and changes its size at a kept corner. One window each would be three surfaces, and would jump when one goes. Three at most **[user]**. It comes and goes at once: the app has no motion for such a thing.
+- **It stands on the display he works on now** **[user]**, not on zookeepr's: with it on another screen he did not see them ("the notification is show where my windows was an not where I am now working"). That is the display of the window that has the
+  keyboard, the desktop and the taskbar aside, else that of the pointer, else the primary one, asked for each new one; those that stand go there with it, and nothing moves without a new one. The window is opened anew there instead of being moved, so
+  that it has that display's scale and work area from its first frame. A Wayland compositor tells a program none of this and chooses itself: Sway and Hyprland the focused screen, KDE the active one. There those that stand stay until the last one went.
+- **It never has the focus** **[user]**, and is not in Alt+Tab or the taskbar. On Windows it is a bare window that no click activates; on X11 one the window manager has no say in; on Wayland a layer above the windows, below what fills the screen.
+- **Eight seconds** **[user]**, standing still for all while the pointer is on one, and not begun while he is away: screen locked, or nothing typed or moved for a minute. One whose time runs out while he is away has all of it again when he is back.
+- **None while he is not to be disturbed** **[user]**, by the rule of the sounds, and not later: Attention has what is open. **That notifications of zookeepr are off in Windows no longer counts**: that switch is about what Windows shows, and would have silenced the default without a word.
+- **A second of patience.** The core tells of an agent that waits or is done at once, and some states flip back within the second. The app waits that long and tells only what still stands; an error, an ended command and what a program says come at once. No setting, as herdr has one.
+- **GNOME on Wayland shows them itself**, silent and with our sounds: it has no way for a program to place a window. The line of the choice says so there. On Linux only KDE tells of do not disturb, and an idle time is known under X11 and GNOME; elsewhere the locked screen alone counts.
+- **Whoever waits for good is told, whatever came before** (review, 2026-12-30). An agent that paused for a moment and asked 3 s later was never told of: the pause had used up the core's one event in 5 s, the app dropped it because the agent went on, and the core was silent
+  about the real one. Now the app alone decides, by the state: an event only says which terminal to look at, for as long as the core may be silent; what stands is told after its second, or once the limit is over. So the limit puts off and drops nothing that still stands,
+  for the servers' limit too. The core stays as it was, so an older one on a server or in a distro is told of as well. It says `quiet` of a terminal now; from an older one, a quiet agent that asked and was done within those seconds is told of as done.
+- **None is lost with its window.** The system can take the window: a display that goes takes it along. Those that stand come back in another after a second, their time standing still until then, and are placed anew when the displays change. Where three
+  windows in a row do not last five seconds, the desktop shows them. The same when the display cannot be reached; the app then stays in the tray and tries again with the next window. Without a session bus ours is shown as ever.
+- **Nobody waits for a desktop that hangs**: half a second for whether he is there and may be disturbed, then he is and may; two for the tray, five for the desktop's notification. A player that does not end is ended after 15 s, a sound being ten at most.
+- **A Store app in front keeps no notification back.** Windows says `QUNS_APP` for it, and already for an open Start menu (https://github.com/flexits/HotCornersWin/issues/14), while an app that fills the screen is `QUNS_BUSY` there.
+- **Why not more of the system's**: Windows' notification takes neither our fonts nor our icons, and its sound is one of its own list. `System` stays for who wants them in the Action Center, and for who has a screen reader: GPUI cannot announce anything, so ours is
+  heard but not spoken (`docs/accessibility.md`).
+## Copilot's usage, wherever he is signed in (user, 2026-12-30)
+
+"I installed copilot cli it doesn't show up the usage in wsl or the cli in new tab", and "I am authed in on wsl and it doesn't work". Of two accounts there: "why not show both?". Amends D48, AC-USE-19 and AC-USE-20. What is not marked is by the agent.
+
+- **Why there was nothing**: the reader expected the cache of the Copilot CLI one level higher than it is, found no entry, had no `gh` to ask, and the app keeps still about what is not there. Three more faults lay behind it: Copilot rewrites its config at each
+  fetch, which counted as a new sign-in and dropped the numbers; `gh` ran without the login shell's `PATH` and variables; and a reset in the past emptied an account without a word.
+- **Copilot itself is asked first**, by the server mode its own SDK uses. It answers with its own sign-in, so no token comes near zookeepr, and nothing else has to be installed. Then `gh` with the same login, then the cache. No session is started and nothing is asked of a model.
+  Not a version whose answer has the token in it (before 1.0.82).
+- **It says what is missing.** A Copilot that is there and gives no numbers has its button, and the popover says in one sentence which step failed. Where there is none at all nothing is shown, as before.
+- **Every account it knows is in the popover** **[user]**, the one in use first, each with its own numbers, and with their age where they are not of now. The rail follows the one in use alone. zookeepr never switches the account to ask, and never shows numbers under a name they do not belong to.
+- **The numbers have their own age, and come from the version he uses** (review, 2026-12-30). Copilot answers from a copy for up to an hour, which read as "just now". It is asked to renew it, and the popover shows the age of what came. It also runs newer versions than the
+  installed one; zookeepr asks the one he gets.
+- **A sign-in that is gone is said at once** (review, 2026-12-30), and neither older numbers nor `gh` hide it. zookeepr goes on asking at its usual pace: nothing shows it that the same account signed in again. So the numbers come back without a restart.
+- **AWS's `copilot` is not it** (review, 2026-12-30), here or among the agents. npm's package is known by its folder; any other `copilot` is asked for its version, once for each file. Until it has answered it counts as Copilot, since AWS's answers at once and GitHub's can take seconds.
+- **What has no limit has no bar.** It stood there as 0 %, which reads as "nothing used" and says nothing. An account with no limit at all says so.
+
+## An action means what was seen (agent, 2026-12-30)
+
+A review found four actions that hit something else than the user had before him: `Close` in a tab's menu closed the file in front, `Close other tabs` emptied the worktree he had gone to meanwhile, and the palette took the
+row of the tree pressed last, which nothing shows, or the terminal behind a file.
+
+- **The target is fixed when he chooses**, and goes along to the end, over a question and over an answer of the core: the tab, the row or the environment of the menu; else the row the keyboard is on; else what is in front. A
+  row that was only pressed is none. What is gone by then is left alone; nothing else takes its place.
+- **`Close other tabs` keeps the list of that moment.** Going elsewhere before the core has answered changes neither which tabs close nor what he looks at. From a row in the panel it is about that tab's worktree.
+- **With a file in front the palette has no `Pin tab`, `Edit tab…`, `Copy path of tab`, `Move tab to worktree…` or `Restart agent`**: they are the terminal's, which he does not see.
+- **What is open stays while what it is about does.** When the current worktree or the tab in front goes by itself (a removal that ends, a program that exits), the palette's list of commands and a menu of what was current close: their
+  rows were about it. The menu of a row, a file, a tab or an environment, a step of the palette and the Edit window stay, with what was typed, unless their own thing went. A terminal that ends behind a file was not in front, so nothing closes. Going somewhere closes them as before.
+- **An answer of a core belongs to its environment, wherever the user is by then**: at another worktree or environment, or without a window. One rule for all of them (`ui/root/answers.rs`):
+  - What he asked for is done where he asked for it.
+  - What would ask him first is not done while he cannot be asked, and a notice says what keeps it (`Linux: Could not close the tab: npm is still running in main.`). A question about another environment would take the keys from what he does now.
+  - Every end he waits for is told: a refusal, a request that could not be sent, a connection that ended before the answer. The core may have done it all the same; the lists show that once it is back.
+  - Only what comes to the front comes where he is. A worktree made elsewhere is what shows when he goes there, with its shell, and a notice says that it is ready. The app no longer asks the core to bring it to the front, which pulled him out of the environment he had gone to.
+  - **What he does meanwhile stays.** His is whatever is open over the window (a step, the Edit window, the palette, a menu, the error list, the Agents page), the settings and a find line he has opened since he asked, and a field he has written in since, by keys, by pasting or cutting, or by an
+    input method. Nothing that comes by itself takes the front or the keyboard from it: an answer, an event, a command, a timer. A worktree that gets ready stands in the tree with its shell, a question does not open, and a notice says so. That a field merely has the
+    keyboard is nothing: it gets it back when the step he asked in closes. Nor are the settings or a find line he asked from and has not touched since; a press or a key on the page touches it.
+    - **One door.** The root knows whether he does something just now (`RootView::by_hand`), and what moves the front or the keyboard asks there (`may_come`, `may_ask`, `may_question`, `focus_shown`), so that no caller chooses. Only what hears him says that he does something: a key, a press or release of the pointer anywhere in the window (eighth review: the root alone does not hear one on a menu or a step that lies over it), an input method, a click on a notification or in the tray, a second start, the way to the window. Whatever says
+      nothing is taken for what comes by itself, so that forgetting it takes nothing from him (seventh review: it was the other way round, and a timer opened a question over his filter). `front-door` in `ci/test-policy.py`
+      keeps others from going around it. What waited for an answer and is his all the same, an Enter in a step or `Quit`, says so (`as_his`).
+    - **A question that comes by itself** never opens over a field he has written in, whatever led there: a timer, or a step he closed. A notice says that it waits, and it opens once he leaves the field. The notice goes when nobody asks any more. The questions of a server's `ssh` that he connected himself since are what he waits for.
+    - The settings stay when the current worktree goes away; behind them the next one is current.
+    - A jump to a tab, from the search, the lists, a notification or the tray, that waits for its environment ends when he goes elsewhere, is at something else when the place is there, or the environment does not come. A server that is away is connected for it, as by
+      `Connect`; the questions of its `ssh` belong to the wait, and its first failure ends it, which the banner tells. What cannot start on this computer (`ssh`, or what asks for it) is such a failure, and is not tried again by itself.
+    - What he asks to be done where it is, such as closing another tab, does not give up what he wrote since he asked for something that comes to the front.
+    - A worktree is not deleted while an agent works in its folder whose tab was moved elsewhere. The refusal names the tab and where it is. The app offers no way to force it, for he does not see that agent there.
+  - **A tab that begins belongs to its worktree.** It took the keys of any other one he went to, so that a command ran in the wrong folder. It comes to the front only where he waits in it. The keys typed into it still reach it when he has gone on: it is
+    attached behind the visible tab, or from another environment until it has them. Only with the window or the connection gone are they lost, and he reads that. However
+    many begin at once, none is detached before it has its keys. The release of a key is nothing typed, and what is pressed in a tab whose program has ended is not lost for anyone.
+  - **Lines that a program would run one by one ask only in front.** The question about a paste belongs to its tab. Where he is elsewhere by the time it is known, or at something else, the lines are not sent and a notice says so; he pastes them there again.
+  - **A closed tab that opens again in another worktree** takes him there only while he waits for it. Otherwise a notice names the folder it is in.
+  - A clone that failed elsewhere is told when he comes back, as before, since its step opens again with what was typed.
+- **Pinned tabs first is a rule of the core's model**, for every way a tab comes, moves or returns, and for a file that a build without pins wrote. An index on the other side is the nearest place, no error, as one past the end has always been.
+- **A tab opened again is in the worktree it was in.** It went by its shell's folder, so that one moved to another worktree, or whose shell stood elsewhere, came back somewhere else or in no list at all.
+- **What cannot be sent is not lost.** The Edit window stays with what was typed, and `Undo` can be done later.
+
+## Copilot is an agent (user, 2026-12-30)
+
+"also yes add copilot cli": GitHub's Copilot CLI has what the others have. The rest is by the agent, tried with 1.0.129 (`docs/research/agents.md` §2c).
+
+- **Last in the list, without a shortcut**, as OpenCode: nobody's keys move. It is called `Copilot`, as its usage is, with the same mark.
+- **Its status is its own word.** It writes OSC 7501, `done` too, and says of a question whether it is for permission or an answer. One gap: while it asks whether it may trust a folder that it does not know it says `idle`, so nothing notifies. A message is refused there all the same ("A message answers no question that is the user's").
+- **Its hook is a file of ours** beside the user's in its `hooks` folder, set up only after his yes. It says which session a tab shows after `/new` and for one typed by hand. Copilot also tells how it resumes (OSC 7577), but not for a config in another folder.
+- **What gives more access never comes back by itself**: no `--allow-…`, `--yolo` or `--autopilot`, also when the command it reports for its own resume names it, as it does with what was allowed "for this session". It asks once more instead. What takes access away comes back whole, or the agent is not started again.
+- **Its updates are those of its repository**, which its own updater reads, for every kind of install.
+## Both side panes move with what stands beside them (user, 2026-12-30)
+
+"can you make the close pane animation for files and project view more smooth? Feels blocky". Measured on Windows before: the panel's 150 ms were 6 frames about 30 ms apart, the terminal and the tabs jumped the whole 220 px in the first of them,
+and the sidebar of the files had no movement at all. Amends "Minimal slides" and "Closing slides too" (2026-12-17). How is by the agent.
+
+- **Both panes open and close by one rule, mirrored**: the pane slides whole behind its moving edge, and the tabs, the terminal or the page take the room up to that edge in the same frame. Before, the work column had its new place at once.
+- **The display's own frames draw it**, one per refresh, as the smooth scrolling has it; so do the palette, the dialogs and the pill now. The timer that did it was coarser on Windows than a frame. At rest nothing is asked for.
+- **200 ms, slowing down evenly** (ease-out quadratic; 150 ms cubic before). The cubic one went 30 % of the way in its first frame at 60 Hz, this one 16 %. No fade and no new look.
+- **A terminal gets one new size for each opening or closing: with the first frame of a pane that closes, with the last of one that opens.** So it is as wide as it gets all the way. The other way round there would be an empty strip beside the moving edge, and its lines
+  would break while everything moves; now they do once, where nothing has moved yet or nothing moves any more. The same holds for the lines of a page, the pages of a PDF and the settings. What stands in the middle stays in the middle.
+- **The frame with the new size does not count.** A long history takes a while to wrap, and by the clock the next frame would jump by that much.
+- **A second press turns the pane round where it is.** A window that changes its size, another worktree or tab, and a press on a pane's edge end the way at once, as does a window too narrow for the pane.
+- **Where the window has room for only one of them** the sidebar goes as the panel comes, and comes as it goes, in step; that is one new size for the terminal too.
+- **In the strip the worktree's name grows as the panel goes**, and the button of the files goes from the sidebar's edge to its place beside the caption buttons, which stand still.
+- **In the rail the search button comes down from the top as the panel goes**, and the environments move along with it by the panel's own progress; before, they dropped at once. A click hits what is seen there in every frame.
+
+## A full rail scrolls its environments (agent, 2026-12-30)
+
+Many environments in a low window pushed the settings button out of it. The environments scroll now, with `+` at their end
+and the same scrollbar as the other lists; the search, the usage and the settings stay in their places.
+
+## A restriction never goes without a word (Main and agent, 2026-12-30)
+
+Found by the review of Copilot: a tab with six deny rules had none of them after a few comebacks and one restart of the PC. Copilot names every rule by itself, zookeepr took them for others and added its own again each time, until they were too many to
+repeat; then all were left out in silence. Amends "An agent typed by hand comes back with its options" and "Restart agent". It holds for every agent of the table.
+
+- **Values are compared one by one**, so a rule that is named is not added again, and the command stays as it is.
+- **An agent tab whose restrictions cannot be repeated whole does not come back without them**: too many, one that reads like a key, or a command that nobody can read. The tab stays, says so, and offers a shell. Before, only `Restart agent` was refused, while a restart of the PC started it with more access. A closed tab says it when it is opened again.
+- **One typed by hand keeps them behind the command it reports** (OSC 7577). zookeepr reads the options of the program that reports, once, when it does, and keeps them beside that command in the same private file; so it needs no hook. Where they cannot be repeated the shell comes back alone and says so.
+- **What a reported command allows beyond that was for one session** and is taken out: `--allow-…`, `--yolo` and the like, added folders, and a sandbox, an approval or a permission mode looser than the one the agent was started with. What its user typed at the start comes back as before, where the table lists it.
+- **Not seen**: what stands in environment variables or in a program's own settings, as before.
+- **Options that nobody could read are "unknown", not "none"** (Main, 2026-12-30; before, this was a known gap and silent). That is an agent typed by hand whose command line is empty and which told nothing, or one behind a script; every one typed by hand
+  when `tabs.json` cannot be read; and a tab whose agent was closed under alpha 7, which kept no word of its options. `Restart agent` refuses the first. After a restart of the PC, or opened again, the agent comes back all the same, since it waits for the user
+  anyway and else every such tab would be a plain shell. It has its usual options, and a line above it in its terminal says that zookeepr does not know the ones it was started with. What was typed under alpha 7 without a readable command line is not told apart
+  from one without options: alpha 7 wrote down neither.
+## Windows finds the text cursor (user, 2026-12-30)
+
+"When I openup windows + v for clipboard manager the manager opens on some other monitor. In windows terminal this works just fine." zookeepr draws its cursor itself and told Windows of it only while an input method composed. How is by the agent.
+
+- **A system caret stands where our cursor is**, in the terminal and in every field, never shown. Which source the clipboard history reads is written down nowhere, and it cannot be watched on a desktop nobody sees. What speaks for this one: Windows' `InputService.dll` and
+  `msctf.dll` call `GetGUIThreadInfo`, which gives that caret, and Uno does the same for `Win+.` and `Win+V` in a text box it draws itself (`Win32ImeCaretManager.cs`). Accessibility gets it from Windows without more, and the Magnifier can follow it.
+- **The input method's place moves along**, as Uno has it, but for the time something is composed: then its windows stay where the text began.
+- **It moves with the frame that moved the cursor, and only then.** After each frame the place is compared; output that leaves the cursor and one that blinks cost no call to Windows, and nothing runs at rest.
+- **A hidden cursor has its place too**, since agents hide it. In a terminal scrolled back it is the cell on the screen the program writes to, where the next text goes.
+- **No text provider of UI Automation**: much more code, and nothing says that these panels need it.
+## What the second review of alpha 8 changed (agent, 2026-12-30)
+
+- **An agent tells its own arguments where its command line no longer does.** Pi writes `pi` over it (Node's `process.title`), which read like a Pi without options: `Restart agent` gave it the tools back that `--no-tools` had taken. Now a command line
+  whose words are all gone counts as one that cannot be read, for every harness, and the restart is refused. So that no Pi is refused for nothing, our extension for Pi and omp tells `process.argv`; only the options that a resume repeats leave the
+  reporting command, in a variable and not in an argument, since the `zookeepr` of alpha 7 refuses an argument it does not know. What the process shows still comes first. It is noted that the agent said it itself, also when it had none.
+- **Whose program is gone keeps running.** `Restart agent` looks for the program before it ends anything, also for an agent typed by hand and for the command one reported, and says `harness_not_found`. `Update and resume` ends such an agent as little.
+- **What is said of a tab while its program starts is kept**: a change of its name, pin, icon, colour or worktree waits for a start under way, also where the tab of the run before still stands there.
+- **The command asks an older core for nothing it cannot do.** After an update the app's rule (`zookeepr_proto::since`) holds for the command too: every method and every parameter that came later has a feature, and where the core does not list it the
+  answer is `not_available` with `zookeepr core restart`. Before, `terminal pin` on the core of alpha 7 answered ok and did nothing.
+- **An unread `tabs.json`, `marks.json` or `notes.json` stops nothing and loses nothing.** Until now the core started without it and never wrote it, so a pin set afterwards answered ok and was gone at the next start. Now the file waits untouched for
+  the first change to what it holds and is then kept beside the new one; the error list says once what is missing. `workspace.json` still stops the start: without it nothing would be right.
+- **A tab closed while its resume is being watched is no error**, so the error list has none.
+## Nothing in a repository makes Windows ask another computer (agent, 2026-12-30)
+
+Windows opens `\\server\share` like any other path and signs the user in there by itself, so whoever wrote a repository with a link to his own server learns who opened it and gets something to guess the password from. Folder lists and
+files were checked first; the review after it asked for the rest of the core.
+
+- **One way to such a path**: `files::here`. `Here` is a path whose links were all followed by their text and end on this computer, `Entry` what stands at a path itself, a link included, with the folders above it checked. Only they look at the
+  disk, so a path that was not checked cannot be opened by mistake. The rule `whose-path` of `just test-policy` holds the core to it: every other file that looks at the disk says whose paths those are.
+- **It covers** the files and changes of a worktree, taking lines into the index (git is never given a link to read), notes, names in a terminal, icons, prompt files, a project's `.claude` settings, and the `.git` of a folder where no git
+  is installed.
+- **A folder that a text reports is not taken when it is on a share.** Any printed file can report one (OSC 9;9), without a link or by one, and the next terminal would have started in it. A disk of this computer that is mounted in a folder is no share. A long path with a `..` counts as a share: `\\?\C:\..\UNC\server` climbs out of the disk to one. Each folder is looked at once, not at every prompt. For one on a share zookeepr then asks the system where the program is. A shell that
+  goes to a share itself starts its next terminal in the last folder on this computer.
+- **What the user names himself is his**: a project, an icon or a prompt file on a share works by its own path. An icon or a prompt file behind a link to a share does not, his own link too: whose it is cannot be told.
+- **Not covered**: what git, an agent or another program does with the repository by itself, and what the app opens on this computer, such as an icon that became a link after it was chosen.
+
+## What he wrote and what he takes stay as he meant them (agent, 2026-12-30)
+
+The second round of the review of alpha 8 found words lost and files left behind on the page of the changes.
+
+- **Text of a comment that is not saved is dropped by no limit**, neither in an open box nor `Not saved`, for as long as the app runs. The files of eight worktrees are kept beside the current one; one with such text is kept beyond that, and
+  also while its environment does not list it.
+- **Words added while a comment is being saved change the comment that was saved** (round 3). The box knows the text that went to the core. It is done with once the core has that; whatever he wrote since stays in it as a change of the comment, and
+  goes there by itself when he saved it. So no comment is saved twice.
+- **Whether a text was saved is told by the answer, wherever he is by then**, by a list that has the new comment before that, and after a lost connection by the comments of the core. Until then it goes on reading `Saving…`, unless nobody will tell: the window says that the core does not run, or the core
+  refuses the list.
+- **A second press asks again once the first is over**: refused, wherever he was by then, or gone with the connection. While it is on its way it means the same lines and asks nothing.
+- **What is refused in a worktree he has left is told all the same** **[user]**, by the rule of "An action means what was seen": a file for the next commit, a comment that was to be saved, removed or marked. The notice names what it was, and the
+  environment while another one shows.
+- **An answer nobody waits for is asked again.** Opening unchanged lines puts the question about that file first; the files of the comparison it overtook are asked for after it. A seeded walk over the state of the page, with answers that
+  cross, fail and get lost, holds that every file ends up as it is on disk.
+- **A last line that differs in its newline alone is one line for `+` and `−` too.** git has it as removed and as added, all removed lines first, so that a line taken alone landed behind it in the index and not before it, and one of several
+  lines with the same text could be taken for it. The lines around it are now put in the order of the view first; its newline is a change of its own.
+- **Lines are taken as the view shows them or not at all** (round 3). Where git, with the endings, holds other lines for the ones that stayed than the view does, `+` and `−` refuse and say to take the whole file. Before, a part was taken and
+  the rest left without a word. A seeded walk against real git compares the index with the view.
+
+## An agent comes back in the folders it was started with (agent, 2026-12-30)
+
+The third review: with `CLAUDE_CONFIG_DIR` among the user's own variables every Claude tab came back as a new, empty session after a restart of the PC. The program had the variable, the look for its conversation had not.
+
+- **Each terminal has the folder variables of its harness written down** at its start (`TerminalRec::folders`, in `marks.json`), and what brings its agent back sets the same ones again. So an account of its own per project works, and a variable that is
+  changed or taken away while agents run takes no conversation from them: each stays where it began, and new tabs have the new folder. A shell that comes back without an agent has the variables of now, one that brings its agent back those it had.
+- **One place finds them**: `resumer/folders.rs` for a terminal that comes back, `Setup::terminal_roots` for the folders that a set of variables means. It looks in the folders of the start, then in those of now, then in the login shell's: `.zshrc` may
+  set the same variable and has the last word there. Which variables count is in the harness table (`Spec::folder_vars`), from the programs' own code; a test holds the table against the code that reads them, and another starts every harness with them.
+- **No empty session by mistake**: when the folder it was started with is not there at all (another disk), the harness is asked to resume and says itself what it misses; the tab then stops with that.
+- **What else looks into such a folder**, checked one by one:
+  - The status line was wrong too: zookeepr's passed on the user's own from the usual folder. It is the one of the agent's folder now.
+  - Usage is that of the login's account. What Claude tells from another folder was left out already, so two accounts are never mixed; the other one's numbers are not shown.
+  - Versions and updates read the release channel in the usual folder: the program is one for all of them. Titles come from the terminal and need no folder.
+- **The setup (session hook, plugin, Claude's skill) goes to the usual folder alone** and never by itself into one from a variable. There, without it: the state is shown as always, but for OpenCode 1, whose plugin tells it; an agent's own tab comes back
+  with the conversation it was started with, or with the one the agent told itself (Codex, Copilot, omp, Pi). What is missing: after `/clear` or `/resume` a Claude tab comes back with the conversation before that, an OpenCode of a tab of its own starts anew, a Claude or OpenCode typed by hand leaves
+  its shell alone, and Claude does not know zookeepr's commands unless told. Who wants them copies the `SessionStart` entry of `settings.json`, or `plugins/zookeepr-session`, and `skills/zookeepr` over; zookeepr does not update or remove such a copy.
+
+## A message answers no question that is the user's (Main and agent, 2026-12-30)
+
+Found by the third review: `agent send` typed into Copilot's question whether it may trust the folder, and the Enter behind it picked "1. Yes". Tried then with the real programs, in a throwaway home without a sign-in. What was typed before the
+question came was as bad: Pi trusted the folder and Claude ended. Codex shows its composer first, asks 50 ms later (seconds later on a loaded
+machine), and trusted the folder by the Enter of a message that went into that first frame (round 5).
+
+| | Its first question | What it reports there |
+|---|---|---|
+| Claude Code 2.1.358 | trust the folder; use an API key it found | `blocked`; nothing for the key |
+| Codex 0.180.0 | trust the folder; how to sign in | `blocked` where zookeepr started it, nothing where it was typed by hand; not seen for the sign-in |
+| Copilot 1.0.129 | trust the folder | `idle` |
+| omp 19.9.0 | six steps of setup, the sign-in first | `idle` |
+| Pi 1.12.0 | trust the folder, where that has settings for Pi | `blocked` |
+| OpenCode 2.7.0 | none | |
+
+- **An agent that shows a question before its first composer takes no message**, whatever it reports: `busy`, at once, and it says that the agent asks something first. zookeepr reads that from the screen: a mark before one of the answers, and below it which keys pick it. All of them draw
+  it so, or number the answers (Claude's sign-in), or say that Enter goes on. `--force` answers it no more than another; `send-key` stays, which is for menus.
+- **Each key is looked at right before it goes**: the text, and 100 ms later its Enter. A question there, the agent `blocked`, or its composer gone for a second: nothing more is typed. Before the text the sender hears `busy`; behind it `not_taken`, that the text was typed and not sent off.
+  The Enter also waits up to 8 s for the text to show: Codex takes an Enter that it reads together with the text for a part of that. Where a long text fills a low window, so that nothing else of the composer is left, its end at the cursor will do. This second look is what keeps the promise; the waiting below only makes it rare.
+- **A message waits until the agent has started**: it took a turn (`working`; that it asks something is none), or its composer has stood for a second. Where zookeepr does not know the composer, it is when the agent takes pastes, text stands there and nothing was written for 5 s. With `--force` too. A blank screen is
+  no start, however long: under load a program needs longer than that for its first text.
+- **After its first turn, or his click that the line is empty, nothing on the screen counts as such a question.** Text of a conversation can look like one.
+- **One message at a time**: while nothing of the last one was seen yet, or its text stands in the agent's input and its sender still waits for the answer, the next waits. The keys of three senders to a starting agent were recorded on a loaded machine: Codex and Claude read all of them at once and made one turn of several.
+  Text sent with `--no-enter` still takes the next message behind it.
+- **A text that stands blocks nobody for long** (round 8; before, every later message waited a minute until somebody acted). It gets one more Enter after 1.5 s, where it alone stands there. Then its sender hears `not_taken`, and whoever sends next hears at once `busy`, with what stands there and that `send-key <terminal> enter` sends it off, or `ctrl+c` takes it away (Codex keeps a `/command` it does not know). A message right behind such a key waits for it.
+- **A message to an agent ends in a blank**, but for commands (`/model`). Enter picked what the agent offered for the last word: `@file` and `$skill` in Codex, `:smile` in Claude, which turned it into a picture; a `\` at the end became a new line in Claude, Pi and Copilot and was gone. With the blank all of them were sent off as they were written. The agents take it off again.
+- **An agent that nothing else names is known by what it shows** (typed into a shell, or `terminal new -- codex`), so `terminal send` keeps to all of this there too: a program of its name with its composer or its first question. For its first 5 s the name will do, since what is typed then may answer that question. After that it is a program like any other, as `codex exec`.
+  Nothing is read from a command line. Who is in front is looked at half a second after the last Enter of a command, unless the shell is at its prompt again: Pi trusted the folder by a message that came 50 ms behind `pi`, before its process was there. A slower machine can still miss it. The keys of `send-key` are never held: they are what answers one.
+- **A core that hands over says what it knew of each agent**: that it took a turn, showed its composer, and that the text there is a command's. It stands in `marks.json`, which alpha 7 does not read, and counts only while the status of the agent is the same. After a crash the status says the first of these. Only a line that the user began is his.
+- **When the core goes away over a message**, its sender hears that it may have gone in.
+- **`!…` is refused as a message of a command** (`prompt_unencodable`), and `$ …` for omp, which is Python, unless omp itself takes it for a line copied from a shell (`$ cargo test`): Claude, Codex, omp, Pi and Copilot run it without a question, omp, Pi and Copilot also behind blanks. Codex runs a prompt that begins so too, so `--prompt` refuses it. `--force` has it run; what the user sends from the app is his own.
+- **Proven with the real programs**, in throwaway homes, each sent to at 0 to 2 s after its start, on a free and on a loaded machine (300 messages to Claude, Codex, Copilot, omp and Pi):
+  no folder trusted, and every sender told. In trusted folders each of 98 arrived.
+- **The first message is followed for 8 s, not 3**, until the agent works or asks: Codex under load takes one, asks, and has the text back in its composer. The sender hears `not_taken` then, as for a message of which nothing is to be seen.
+- **A menu he opened later holds as before**: the message waits up to a minute and goes in when he closes it.
+- **Known gap**: the status of Copilot and omp stays `idle` there, so nothing notifies.
+## Smaller things of the third review of alpha 8 (agent, 2026-12-30)
+
+- **Three more options take access away** and come back: `--untrusted-project` (omp), `--pure` (OpenCode 1) and `--sync-session` (Copilot). The `--help` of all six was compared with the tables; no other was missing.
+- **`terminal move --worktree` names a worktree as every other command does**, from where the caller is: `current` and `.` too. Until now it was read as from the tab that moves, so `current` answered ok and moved nothing.
+- **A worktree is not removed under an agent at work whose tab was moved away**: its program stays in the folder that goes, so the removal is refused as if the tab were there still. With `--force` the worktree goes and the agent is left alone: it is not that
+  worktree's any more. Taking a worktree or project off the list deletes no folder and asks nothing of it.
+
+## An agent may change the own programs (user and agent, 2026-12-31)
+
+(The user wants his own programs as a page in the settings, and "also make sure an agent can do it on their own". What follows is the agent's.)
+
+- **`zookeepr program list|add|edit|remove`** asks the app (`app.ask`), as `zookeepr env` and `config` do: only this computer's cores. This amends "Agents and the settings": the entries of `[[programs]]` are an agent's to change, though they say what runs.
+- **Adding starts nothing.** The program stands in the `+` menu and the palette, and runs when the user picks it or somebody calls `terminal new --program`. An agent can run any command with `terminal new -- …` already, so it gains no way to run something; what it
+  gains is a place in the user's menu. So the user reads the whole change: who, the name and the command, for a changed one what it was. It stands in quotes that nothing in it can end. Of a long one he reads the first 200 characters and how many more there are.
+- **An answer never holds a command**, `list` has the names alone: a command may hold a token. The one way to get it stays `terminal new --program`, inside the command line. The notice shows it to the user, also the old one, so that he can put it back.
+- **The shortcut stays the user's.** It goes along with a new name and is taken away with the program, or `config.toml` would have a mistake. An agent can change what stands behind a key he gave; the notice is what tells him.
+- **The command comes behind `--`, word for word**, as for `terminal new`. No shell reads it.
+- **Variables stay without a command** (user, 2026-12-31).
+- **An older core** does not know the questions and would answer `bad_request`: it lists `app.programs`, and the command asks no core without it (`zookeepr_proto::since::ASKS`).
+
+## The time the UI suite may take (user, 2026-12-31)
+
+- **`suite_budget_s` is 120, it was 60**: 1,300 tests instead of 1,000 take about 70 s on a desktop and 100 s on GitHub's four cores. The limit of a single test stays.
+## An own program has a look (user and agent, 2026-12-31)
+
+(The user chose the picture of a window with name, command, icon and colour. What follows is the agent's.)
+
+- **`icon` and `color` stand beside the command** in the entry of `[[programs]]`, with the values, checks and words of an environment's look. This amends "Own programs in the new-tab menu": an entry had a name and a command only.
+- **A tab keeps the look it was started with**, and does not follow the entry. A project's look stands with the project and a tab's with the tab: the core of its environment writes it down, so it is there after a restart, on another computer that shows
+  the same server, and after the entry is gone. A tab that followed would lose the look the user gave it by hand, or need to know which of the two is his. Who changes the entry sees it in the menu at once and on the next tab.
+- **After a restart of the computer the tab is a shell with that look**, as a tab the user dressed himself is one with his.
+- **The palette shows a sign only where there is a look.** The built-in actions there have none.
+- **A picture is a file of this computer.** A distro reads it over its mounted drives; a server cannot, so its tab has the sign of a shell in the colour.
+- **A look never stops a program**: a picture that was deleted is left out when the tab opens.
+- **The user reads that an agent changed the look**, not from what to what: he sees it in the menu.
+## Changes as a tree or as a list (user, 2026-12-31)
+
+- **[user]** "I thought the changes are in a tree, but they are not really no? Look how vscode displays it. Either a list of files or a tree with branches like a file system." Until now each folder stood by its whole path in one flat row.
+- **The tree is what one sees first**, the list a choice (approved by picture). Folders that hold nothing but one folder share its row, as VS Code's compact folders. A folder folded once stays folded when its row splits or joins because files came or went.
+- **Both have one order**, that of the tree: folders first, then files, by name as the core sorts `Files`. So the page of changes and the keys through it follow the side in either, and switching moves nothing on the page.
+- **The list shows the last two folders of a file**, more where another file of that name would read the same, and fewer where the row is too narrow; the whole path is in the tooltip.
+- **The choice is the user's look, not a setting**: `⋯` at the right of `Against main`, or the palette; kept in `ui.json` for all worktrees. `⋯` keeps its place: a long name of a branch is cut before it.
+- **(agent)** A folder row has the menu of a folder now, with `Stage` or `Unstage` for all of its files in that group. Files under the row of the line endings have their folder behind them in the tree too: no folder row is above them.
+- **(review)** The bar over the changes gives up the number of files first, then the lines, never a button. The second press of a double click on `+` or `−` does nothing, however slow: it took back what the first did.
+
+## Ignored signals stop at the core (agent, 2026-12-31)
+
+- **A child gets the signals of a fresh login.** An ignored signal stays ignored in everything a process starts. With `nohup`, a script's `&` or some autostarts at the beginning, `Ctrl+C` ended nothing in a terminal, and a program outlived its closed tab.
+- **They are reset in three places**: when a core or PTY holder is started apart from its caller, for each program of a terminal, and for what the core runs itself (git, the login shell). Blocked signals are let through again there too. Rust's standard library resets `SIGPIPE`.
+- **`core serve` started by hand keeps what it was given**, so `nohup zookeepr core serve` outlives its terminal; its programs do not inherit that.
+- **`SIGCHLD` is reset in `zookeepr` itself.** A caller that ignores it kept the core from starting at all ("No child processes").
+- **Terminals that run already stay as they are.** The holder of the release before goes on with them after an update; new ones start in a new holder. Closing such a tab and opening it again is enough.
+- **The app resets `SIGCHLD` too.** Started by a caller that ignores it, it took every played sound for a failure and played it again with the next player.
+
+## A closed tab hangs its program up once (review and agent, 2026-12-31)
+
+- **A shell ends its own background programs**, as it knows which of them were taken off it with `disown` or `nohup`. zookeepr does not hang up the whole session for that reason.
+- **It gets one hangup and its terminal for as long as it takes, up to the 500 ms after which it is killed.** Closing sent the hangup up to three times within a millisecond and closed the terminal at once. bash ends on the spot at a second signal, and `sleep 1000 &` then went on without a tab.
+
+## A shortcut for an agent never opens a menu that nobody asked for (Main and agent, 2026-12-31)
+
+- **Until a new core knows the login shell's `PATH`, a shortcut starts its agent without a look at the list.** The core answers the app before it has asked the login shell, so its first list of agents may be empty. The `+` menu opened then, and the letters of the task acted in it: another agent
+  started with the rest of the sentence. The core itself waits for the `PATH` before it starts an agent, so the tab opens at once and holds what is typed.
+- **The app asks for the list again** once the core has told what is set up: it looked for the agents with the full `PATH` for that. Only an answer to that second question counts as the whole list.
+- **An agent that is not installed says so in the notice** in that time, and not with the menu, since the user is typing already.
+## The projects list follows what is in front (review, 2026-12-31)
+
+- With more projects than fit, one added, found or gone to by a shortcut stayed out of sight, and nothing named where one was. **Whatever comes to the front from elsewhere has its row in sight now** (AC-TREE-33), also when it was current already and only scrolled away.
+- **One place does it**, `ui/projects/follow.rs`: every way to a worktree makes it current there. What the front door keeps back never gets there, and a changed list of projects (`restore`) moves nothing.
+- **Nothing unfolds**: no click on a row unfolds one by itself, and he folded it. The row of the folded project or group stands for what is in it.
+
+## The first round on a real Windows (Main, 2026-12-31)
+
+- **A window the user asked for takes the keyboard**, also the first one of a process that Windows never had in front: from the tray, from a notification, by a second start. One that a program asks for (`--focus`) opens without it.
+- **What reads a path decides its quotes**: the tab's own program where it is a shell (`TerminalInfo::file`), else the default shell.
+- **A command's tab that came back is a shell**, so an agent typed into it has its session listed and is resumed. The record still names the command, which is said again while no agent comes back.
+- **`Ctrl+Enter` saves a comment too**, as in the windows of the settings; `Enter` stays.
+- **A click on a notification of Windows itself shows the tab without the keyboard.** Windows grants the front only to a process that the click starts: that takes a registered COM activator or an own link protocol, with its clean-up at the uninstall. Our own notifications, the default, are not concerned.
+## What a command takes off the list can be undone (review, 2026-12-31)
+
+An agent's `project remove` closed seven tabs of idle agents. The window said nothing, and nothing brought them back, though the core had kept all it needs.
+
+- **The same `Undo` as for the user's own removal**, also for `group remove`. The notice says which terminal did it and how many tabs went; like every notice about what an agent changed it stays until he dismisses it, and it takes no focus. `Undo last removal` does it too.
+- **The core tells the apps** (`taken_off`) before the records go, so that a terminal that removed its own project can still be named. What an app removes is told to nobody: its user has his own notice.
+- **`terminal closed` lists the tabs that went**, marked `off_list`. They open again once the project is back, by `Undo` or added again; before that `terminal reopen` says so. `Ctrl+Shift+R` passes them by and `Reopen closed tab…` does not list them: a tab outside the list would be nowhere. This is kept while the core runs, as the removal is.
+- **`worktree remove` stays without an undo**: it deletes the folder, as `Delete worktree` does. So does what is refused without `--force`: an agent that works or waits, not one that is idle.
+- **The Agents page starts on its close button.** It started on the first `Remove`, and Enter took a setup away. After a setup or an update the keyboard stands on the row, not on the `Remove` that has come there.
+- **The Quit question names the agents that do not come back**, by their tabs' titles, as it names programs.
+## A line sent while the agent starts (review rounds 12 and 13, 2026-12-31)
+
+- **The core presses no key for what the user typed, ever**: only he knows whether a line is finished. Pressing Enter once more for one that stood there sent half-written first prompts of agents that had long started (`Do three things:\` with Enter, a file picked behind `@`).
+- Known and left: Claude Code 2.1.358 and Codex 0.180.0 take the Enter of a line sent while they still start for a part of the text, so it may stand there unsent until he presses Enter again.
+- Without a connection a shortcut for an agent starts nothing later: the notice says why, and what he types for it goes to nobody, as in a tab that gave way.

@@ -383,13 +383,13 @@ impl ZoomPick {
         ids[self.step.index()]
     }
 
-    /// The palette title: `Zoom: 90 %`, `UI zoom: 125 %`.
+    /// The palette title: `Zoom: 90%`, `UI zoom: 125%`.
     pub fn title(self) -> String {
         let prefix = match self.target {
             ZoomTarget::Terminal => PICK_TITLE_TERMINAL,
             ZoomTarget::Ui => PICK_TITLE_UI,
         };
-        format!("{prefix}{} %", self.step.percent())
+        format!("{prefix}{}%", self.step.percent())
     }
 
     pub fn from_id(id: &str) -> Option<Self> {

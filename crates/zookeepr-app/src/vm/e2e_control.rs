@@ -53,9 +53,9 @@ pub enum Request {
     Keys { keys: String },
     /// Text typed one character at a time.
     Type { text: String },
-    /// A left click at the centre of the element recorded as `ui_id`.
+    /// A left click at the middle of what is in sight of the element recorded as `ui_id`.
     Click { ui_id: String },
-    /// The pointer moved to the centre of `ui_id`.
+    /// The pointer moved there.
     Hover { ui_id: String },
     /// A root action by id (`tab.new`, `palette.open`).
     Action { action: String },
@@ -281,11 +281,6 @@ impl Backend {
     }
 }
 
-/// The centre of a logical rect `(x, y, w, h)`.
-pub fn centre(rect: (f32, f32, f32, f32)) -> (f32, f32) {
-    (rect.0 + rect.2 / 2.0, rect.1 + rect.3 / 2.0)
-}
-
 /// Mirror text as lines without trailing blanks, trailing empty lines dropped (what `$.screen` holds).
 pub fn screen_lines(text: &str) -> Vec<String> {
     let mut lines: Vec<String> = text.lines().map(|l| l.trim_end().to_owned()).collect();
@@ -345,6 +340,10 @@ pub struct TestEnv {
     pub stopped: bool,
     #[serde(default)]
     pub real: bool,
+    /// The user has not added the distro: what the app knows of it from before decides, as at every start, and else `+` offers
+    /// it. Without this it is added.
+    #[serde(default)]
+    pub offered: bool,
 }
 
 impl TestEnv {
@@ -382,8 +381,13 @@ pub fn test_envs(value: Option<&str>) -> Result<Vec<TestEnv>, String> {
     for (i, env) in envs.iter().enumerate() {
         match env.id.parse() {
             Ok(EnvId::Wsl(_)) => {}
-            Ok(EnvId::Ssh(_)) if !env.real && !env.stopped => {}
-            Ok(EnvId::Ssh(_)) => return Err(format!("{TEST_ENVS}: {} is a server: not real or stopped", env.id)),
+            Ok(EnvId::Ssh(_)) if !env.real && !env.stopped && !env.offered => {}
+            Ok(EnvId::Ssh(_)) => {
+                return Err(format!(
+                    "{TEST_ENVS}: {} is a server: not real, stopped or offered",
+                    env.id
+                ));
+            }
             Ok(EnvId::Native) | Err(_) => {
                 return Err(format!("{TEST_ENVS}: {:?} is not a wsl:<name> or ssh:<key> id", env.id));
             }
@@ -461,6 +465,7 @@ mod tests {
                 env: vec![("A".into(), "1".into())],
                 stopped: false,
                 real: false,
+                offered: false,
             }]
         );
         assert_eq!((envs[0].distro(), envs[0].server()), (Some("Fake"), None));
@@ -734,11 +739,6 @@ mod tests {
             Ok(Backend::GpuHeadless { required: true })
         );
         assert!(Backend::parse(Some("gpu-native-hidden")).is_err());
-    }
-
-    #[test]
-    fn centres() {
-        assert_eq!(centre((10.0, 20.0, 30.0, 40.0)), (25.0, 40.0));
     }
 
     #[test]

@@ -4,7 +4,8 @@
 use std::collections::BTreeSet;
 
 use super::catalog::{CONFIG_OPEN, SERVER_ADD};
-use super::{Act, Cell, Look, Page, Row, Section, Step};
+use super::sheet::Kind;
+use super::{Act, Cell, HIDDEN, Look, Page, Row, Section, Step};
 use crate::vm::filter;
 
 /// The search field's element id.
@@ -52,6 +53,9 @@ impl Shown {
             found: BTreeSet::new(),
         }
     }
+
+    /// The lines of a category's sheet, behind its rows.
+    pub const SHEET_LINES: usize = 3;
 
     pub fn page(&self) -> &Page {
         &self.page
@@ -112,7 +116,7 @@ impl Shown {
         if self.holds(id) {
             return false;
         }
-        let holds = |section: &&Section| section.rows.iter().any(|row| row.id == id);
+        let holds = |section: &&Section| section.rows.iter().any(|row| row.holds(id));
         let Some(title) = self.page.sections.iter().find(holds).map(|s| s.title) else {
             return false;
         };
@@ -120,8 +124,8 @@ impl Shown {
         true
     }
 
-    /// Adds the rows the query finds, as the project filter does, by title, explanation, category, group, shortcut and what
-    /// an action's button says.
+    /// Adds the rows the query finds, as the project filter does, by title, explanation, category, group, shortcut, what an
+    /// action's button says and what a select box offers.
     fn find(&mut self) {
         let query = self.query.trim();
         let hit = |text: &str| filter::find(text, query).is_some();
@@ -131,7 +135,11 @@ impl Shown {
                 .into_iter()
                 .flatten()
                 .chain(buttons.map(|cell| &cell.label));
-            hit(&row.title) || row.group.is_some_and(hit) || texts.any(|text| hit(text))
+            let offers = |cell: &Cell| match &cell.act {
+                Some(Act::Select(choices)) => choices.iter().any(|choice| hit(&choice.label)),
+                _ => false,
+            };
+            hit(&row.title) || row.group.is_some_and(hit) || texts.any(|text| hit(text)) || row.cells.iter().any(offers)
         };
         for section in &self.page.sections {
             let whole = hit(section.title);
@@ -150,7 +158,11 @@ impl Shown {
         sections
             .filter(|section| searching || section.title == self.category)
             .map(|section| (section, section.rows.iter().filter(in_view).collect::<Vec<_>>()))
-            .filter(|(_, rows)| !rows.is_empty())
+            .filter(|(section, rows)| {
+                // A list without rows of its own is found by its name.
+                let named = !searching || filter::find(section.title, self.query.trim()).is_some();
+                !rows.is_empty() || section.sheet.is_some() && named
+            })
             .collect()
     }
 
@@ -159,7 +171,7 @@ impl Shown {
     }
 
     fn holds(&self, id: &str) -> bool {
-        self.rows().any(|row| row.id == id)
+        self.rows().any(|row| row.holds(id))
     }
 
     /// The first row in view whose key has a problem.
@@ -171,14 +183,37 @@ impl Shown {
     /// The place in the list of the row that is `wanted`, each category's heading being a line of it too.
     pub fn place(&self, wanted: impl Fn(&Row) -> bool) -> Option<usize> {
         let sections = self.sections().into_iter();
-        let mut lines = sections.flat_map(|(_, rows)| std::iter::once(None).chain(rows.into_iter().map(Some)));
+        let mut lines = sections.flat_map(|(section, rows)| {
+            let sheet = std::iter::repeat_n(None, Self::sheet_lines(section));
+            std::iter::once(None).chain(rows.into_iter().map(Some)).chain(sheet)
+        });
         lines.position(|row| row.is_some_and(&wanted))
     }
 
     /// How many lines the list has, `No matches` being one; in a narrow page the version follows them.
     pub fn lines_in_view(&self) -> usize {
-        let lines = self.sections().iter().map(|(_, rows)| rows.len() + 1).sum::<usize>();
-        lines.max(1)
+        let sections = self.sections();
+        let lines = sections
+            .iter()
+            .map(|(section, rows)| rows.len() + 1 + Self::sheet_lines(section));
+        lines.sum::<usize>().max(1)
+    }
+
+    fn sheet_lines(section: &Section) -> usize {
+        if section.sheet.is_some() { Self::SHEET_LINES } else { 0 }
+    }
+
+    /// The place in the list of the first line of the sheet `kind`, where it is in view.
+    pub fn sheet_place(&self, kind: Kind) -> Option<usize> {
+        let mut place = 0;
+        for (section, rows) in self.sections() {
+            place += rows.len() + 1;
+            if section.sheet == Some(kind) {
+                return Some(place);
+            }
+            place += Self::sheet_lines(section);
+        }
+        None
     }
 
     /// The rows' focus stops, line by line.
@@ -213,13 +248,16 @@ impl Shown {
     /// row that has one. For a server that is gone it is the row that adds one.
     pub fn stand_in(&self, stop: &str) -> Option<&str> {
         let id = stop.split_once(':').map_or("", |(_, id)| id);
-        // A server's row is an entry of the list of servers.
-        let server = |row: &Row| row.id.strip_prefix(SERVER_ADD).and_then(|rest| rest.strip_prefix(':')) == Some(id);
+        // The row of a distro or a server is an entry of its list.
+        let entry = |row: &Row| {
+            let of = |list: &str| row.id.strip_prefix(list).and_then(|rest| rest.strip_prefix(':')) == Some(id);
+            of(HIDDEN) || of(SERVER_ADD)
+        };
         let from = |own: &dyn Fn(&Row) -> bool| {
             let mut rows = self.rows().skip_while(|row| !own(row));
             rows.find_map(|row| row.stops().next())
         };
-        from(&|row| row.id == id || server(row))
+        from(&|row| row.holds(id) || entry(row))
             .or_else(|| from(&|row| stop.starts_with("settings.server.") && row.id == SERVER_ADD))
             .map(|cell| cell.id.as_str())
             .or_else(|| self.first_control())

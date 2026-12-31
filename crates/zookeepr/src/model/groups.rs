@@ -1,12 +1,12 @@
 //! Manual groups, aliases and icon/colour choices (D31, M2.P8): zookeepr metadata in `workspace.json`, never
 //! written to git. Groups are folders one level deep inside a project, keyed by a name unique in that project; a
-//! worktree's `group` names its folder. Projects and worktrees take an alias (the branch stays visible); projects
-//! and groups take an optional icon and colour. Invalid choices are `invalid_name`; omitted fields stay as they
+//! worktree's `group` names its folder. Projects and worktrees take an alias (the branch stays visible); projects,
+//! groups and worktrees take an optional icon and colour. Invalid choices are `invalid_name`; omitted fields stay as they
 //! are, and `none` clears an icon, a colour or a worktree's group (PLAN §Command table, R2–R4).
 
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::model::{
-    Choice, EnvPath, Group, Icon, ProjectEvent, ProjectView, Worktree, is_none_word, parse_color, parse_icon,
+    Choice, EnvPath, Group, Icon, ProjectEvent, ProjectView, Style, Worktree, is_none_word, parse_color, parse_icon,
 };
 
 use super::names::{validate_alias, validate_group_name};
@@ -21,9 +21,17 @@ pub struct Choices<'a> {
 }
 
 /// Validated choices.
-struct Look {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Look {
     icon: Option<Choice<Icon>>,
     color: Option<Choice<String>>,
+}
+
+impl Look {
+    pub fn apply(self, style: &mut Style) {
+        set(&mut style.icon, self.icon);
+        set(&mut style.color, self.color);
+    }
 }
 
 fn invalid(why: String) -> ErrorBody {
@@ -45,7 +53,7 @@ fn set<T>(slot: &mut Option<T>, choice: Option<Choice<T>>) {
 impl Workspace {
     /// Validates `choices`. An image icon must be an absolute path in this environment's syntax naming an existing
     /// file (`is_file`); it is stored normalised and never copied.
-    fn look(&self, choices: Choices<'_>, is_file: impl Fn(&str) -> bool) -> Result<Look, ErrorBody> {
+    pub fn look(&self, choices: Choices<'_>, is_file: impl Fn(&str) -> bool) -> Result<Look, ErrorBody> {
         let icon = match choices.icon.map(parse_icon).transpose().map_err(invalid)? {
             Some(Choice::Set(Icon::Image(raw))) => {
                 let path =
@@ -92,13 +100,28 @@ impl Workspace {
         Ok((self.view(project), events))
     }
 
-    /// `worktree rename`: sets or clears (empty `name`) the worktree's alias; the directory and branch stay.
-    pub fn rename_worktree(&mut self, reference: &str, name: &str) -> Result<(Worktree, Vec<ProjectEvent>), ErrorBody> {
+    /// `worktree rename`: sets or clears (empty `name`) the worktree's alias, and its icon and colour; the directory
+    /// and branch stay.
+    pub fn rename_worktree(
+        &mut self,
+        reference: &str,
+        name: Option<&str>,
+        choices: Choices<'_>,
+        is_file: impl Fn(&str) -> bool,
+    ) -> Result<(Worktree, Vec<ProjectEvent>), ErrorBody> {
+        if name.is_none() && choices == Choices::default() {
+            return Err(nothing_to_change("worktree.rename"));
+        }
         let (p, w) = self.resolve_worktree(reference)?;
-        let alias = validate_alias(name).map_err(invalid)?;
+        let alias = name.map(validate_alias).transpose().map_err(invalid)?;
+        let look = self.look(choices, is_file)?;
         let meta = &mut self.projects[p].worktrees[w];
-        let changed = meta.alias != alias;
-        meta.alias = alias;
+        let before = meta.clone();
+        if let Some(alias) = alias {
+            meta.alias = alias;
+        }
+        look.apply(&mut meta.style);
+        let changed = *meta != before;
         Ok(self.worktree_changed(p, w, changed))
     }
 
@@ -137,7 +160,7 @@ impl Workspace {
         })
     }
 
-    fn name_taken(&self, p: usize, name: &str) -> Result<(), ErrorBody> {
+    pub(super) fn name_taken(&self, p: usize, name: &str) -> Result<(), ErrorBody> {
         let project = &self.projects[p];
         if project.groups.iter().any(|g| g.name == name) {
             return Err(invalid(format!(
@@ -219,6 +242,7 @@ impl Workspace {
     pub fn remove_group(&mut self, project: &str, group: &str) -> Result<Vec<ProjectEvent>, ErrorBody> {
         let p = self.resolve(project)?;
         let g = self.group_index(p, group)?;
+        self.keep_group(p, g);
         let gone = self.projects[p].groups.remove(g);
         let members = self.regroup(p, &gone.name, None);
         Ok(self.group_events(p, &members))
@@ -236,7 +260,7 @@ impl Workspace {
         moved
     }
 
-    fn group_events(&self, p: usize, members: &[usize]) -> Vec<ProjectEvent> {
+    pub(super) fn group_events(&self, p: usize, members: &[usize]) -> Vec<ProjectEvent> {
         let project = &self.projects[p];
         let mut events = vec![self.upsert(project)];
         events.extend(members.iter().map(|&w| self.upsert_worktree(project, w)));

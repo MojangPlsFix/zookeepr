@@ -8,12 +8,14 @@
 //! `ZOOKEEPR_LOG` says otherwise, M1.D2); stdout carries only the envelope.
 
 pub mod args;
+pub mod complete;
 pub mod config;
 pub mod deadline;
 pub mod env;
 mod errors;
 pub mod files;
 pub mod outcome;
+pub mod program;
 mod session;
 pub mod terminal;
 
@@ -21,7 +23,7 @@ use std::ffi::OsString;
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 
-use clap::Parser;
+use clap::{CommandFactory, Parser};
 use serde_json::Value;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::layout::Layout;
@@ -51,7 +53,7 @@ fn print_with(outcome: &Result<Value, ErrorBody>, result: Option<&Value>) -> i32
 /// A clap error: help and version print and exit 0; anything else is a usage error (exit 2) with clap's text
 /// on stderr and a `bad_request` envelope on stdout. The version is this binary's build (`<ver>+<hash8>`, the name
 /// of its versioned copy), worked out only when asked for.
-fn usage(err: &clap::Error) -> i32 {
+fn usage(args: &[OsString], err: &clap::Error) -> i32 {
     if err.kind() == clap::error::ErrorKind::DisplayVersion {
         let _ = writeln!(std::io::stdout(), "zookeepr {}", crate::ipc::launch::own_build());
         return EXIT_OK;
@@ -67,8 +69,58 @@ fn usage(err: &clap::Error) -> i32 {
         .next()
         .unwrap_or_default()
         .trim_start_matches("error: ");
-    print(&Err(ErrorBody::bad_request(first)));
+    let mut told = ErrorBody::bad_request(first);
+    let unknown = match err.get(clap::error::ContextKind::InvalidArg) {
+        Some(clap::error::ContextValue::String(arg)) if err.kind() == clap::error::ErrorKind::UnknownArgument => arg,
+        _ => "",
+    };
+    if err.kind() != clap::error::ErrorKind::InvalidSubcommand
+        && let Some(hint) = dashed(args, unknown, rendered.contains("as a value, use '--"))
+    {
+        told = told.with_hint(hint);
+    }
+    print(&Err(told));
     EXIT_USAGE
+}
+
+/// How to give the text in `args` that begins with `-` and was taken for an option. `unknown`: the argument clap does not know;
+/// one that was given a value is a wrong option, no text. `tip`: clap says that there is a text, which it does not of every.
+fn dashed(args: &[OsString], unknown: &str, tip: bool) -> Option<String> {
+    let args: Vec<&str> = args.iter().map(|arg| arg.to_str().unwrap_or_default()).collect();
+    let end = args.iter().position(|arg| *arg == "--").unwrap_or(args.len());
+    let args = &args[..end];
+    let root = Cli::command();
+    let mut command = &root;
+    while let Some(next) = args.iter().skip(1).find_map(|name| command.find_subcommand(name)) {
+        command = next;
+    }
+    let takes = |option: &str| {
+        let long = option.strip_prefix("--");
+        let named = |arg: &clap::Arg| long.is_some() && arg.get_long() == long && arg.get_action().takes_values();
+        command.get_arguments().any(named)
+    };
+    let given = args.windows(2).find(|two| two[1].starts_with('-') && takes(two[0]));
+    if let Some([option, ..]) = given {
+        return Some(format!("a value that begins with - goes behind a =: {option}=\"- a\""));
+    }
+    let known = |arg: &str| {
+        command
+            .get_arguments()
+            .any(|a| a.get_long().is_some() && a.get_long() == arg.strip_prefix("--"))
+    };
+    let named = unknown.starts_with("--") && !unknown.contains(char::is_whitespace);
+    let valued = |two: &[&str]| two[0] == unknown && !known(two[1]);
+    let with_value = |arg: &&str| arg.strip_prefix(unknown).is_some_and(|rest| rest.starts_with('='));
+    if named && (args.windows(2).any(valued) || args.iter().any(with_value)) {
+        return None;
+    }
+    // No option has a blank in its name.
+    let is_text = |arg: &&str| {
+        let name = arg.split('=').next().unwrap_or_default();
+        arg.starts_with('-') && name.contains(char::is_whitespace)
+    };
+    (args.iter().any(is_text) || tip)
+        .then(|| "a text that begins with - goes behind --: `zookeepr agent send <terminal> -- \"- a\"`".to_owned())
 }
 
 /// Whether the public command `args` (with the program name) answers with a JSON envelope: all but help, the version,
@@ -113,9 +165,10 @@ where
 {
     // The only failure is a subscriber already installed, and `run` is this process's one entry point.
     let _ = crate::log::init_cli();
-    let cli = match Cli::try_parse_from(args) {
+    let args: Vec<OsString> = args.into_iter().map(Into::into).collect();
+    let cli = match Cli::try_parse_from(&args) {
         Ok(cli) => cli,
-        Err(err) => return usage(&err),
+        Err(err) => return usage(&args, &err),
     };
     let cwd = std::env::current_dir().ok();
     let plan = args::plan(cli.noun, cwd.as_deref().unwrap_or(&PathBuf::new()));
@@ -152,6 +205,11 @@ where
         },
         Plan::Program { ask, mut new } => print(&request(&layout, ask, cwd.as_deref()).and_then(|program| {
             new.params["argv"] = program["command"].clone();
+            for look in ["icon", "color"] {
+                if let Some(chosen) = program.get(look) {
+                    new.params[look] = chosen.clone();
+                }
+            }
             request(&layout, new, cwd.as_deref())
         })),
         Plan::Show(show) => print(&request(&layout, show.list_call(), cwd.as_deref()).and_then(|listed| {
@@ -269,7 +327,7 @@ mod tests {
             (json!({"harnesses": ["pi", "omp"]}), 2),
             (
                 json!({"all": true}),
-                u64::try_from(crate::agent::harness::ALL.len()).unwrap(),
+                u64::try_from(crate::agent::harness::supported().count()).unwrap(),
             ),
         ] {
             assert_eq!(

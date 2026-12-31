@@ -9,6 +9,7 @@
 
 use zookeepr_proto::model::EnvId;
 
+use crate::raster;
 use crate::vm::close::{Action, Dialog};
 use crate::vm::tabs::Harness;
 use crate::vm::wsl_id::DEFAULT_AUTOMOUNT_ROOT;
@@ -51,6 +52,8 @@ pub struct PasteTarget {
     pub harness: Option<Harness>,
     /// The terminal's core takes `terminal.put_file`.
     pub takes_files: bool,
+    /// Its shell marks its commands: one was heard of.
+    pub marks: bool,
 }
 
 impl PasteTarget {
@@ -83,23 +86,36 @@ impl PasteTarget {
             server,
             harness,
             takes_files,
+            marks: false,
         }
     }
 }
 
-/// The quoting of a terminal whose shell is `shell`. On Windows: cmd for `cmd.exe`, POSIX for a Unix shell (Git Bash,
-/// MSYS2), else PowerShell (the default shell).
+/// The quoting of a terminal whose shell is `shell`: on Windows PowerShell (the default shell) where it is no other one.
 fn shell_kind(shell: &str, on_windows: bool) -> ShellKind {
-    if !on_windows {
-        return ShellKind::Posix;
+    let kind = if on_windows {
+        windows_shell(shell)
+    } else {
+        Some(ShellKind::Posix)
+    };
+    kind.unwrap_or(ShellKind::PowerShell)
+}
+
+/// The quoting of the program `file` on Windows where it is a shell: cmd, a Unix one (Git Bash, MSYS2) or PowerShell.
+fn windows_shell(file: &str) -> Option<ShellKind> {
+    let name = file.rsplit(['\\', '/']).next().unwrap_or(file).to_ascii_lowercase();
+    match name.strip_suffix(".exe").unwrap_or(&name) {
+        "cmd" => Some(ShellKind::Cmd),
+        "sh" | "bash" | "zsh" | "fish" => Some(ShellKind::Posix),
+        "pwsh" | "powershell" => Some(ShellKind::PowerShell),
+        _ => None,
     }
-    let name = shell.rsplit(['\\', '/']).next().unwrap_or(shell).to_ascii_lowercase();
-    let name = name.strip_suffix(".exe").unwrap_or(&name);
-    match name {
-        "cmd" => ShellKind::Cmd,
-        "sh" | "bash" | "zsh" | "fish" => ShellKind::Posix,
-        _ => ShellKind::PowerShell,
-    }
+}
+
+/// The shell that reads what is typed into a tab whose own program is `file`: that program where it is one, else what the
+/// program would start, the environment's `shell`.
+pub fn reader<'a>(file: Option<&'a str>, shell: &'a str) -> &'a str {
+    file.filter(|file| windows_shell(file).is_some()).unwrap_or(shell)
 }
 
 /// What a paste chord does with the clipboard.
@@ -186,6 +202,9 @@ pub fn sanitize_text(text: &str, bracketed: bool) -> String {
     out.replace('\n', "\r")
 }
 
+/// What he reads where [`confirm_dialog`] would open over something else.
+pub const NOT_ASKED: &str = "The lines you pasted into another tab were not sent. Paste them there again.";
+
 /// The confirmation of a paste the safety check refused (line breaks into a program without bracketed paste,
 /// which would run each line as it arrives): Windows Terminal's multi-line warning, sent as is once confirmed.
 pub fn confirm_dialog(terminal: &str, text: String) -> Dialog {
@@ -221,12 +240,12 @@ pub enum Refusal {
 impl std::fmt::Display for Refusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Refusal::Control => f.write_str("Can't paste a path that holds a control character."),
+            Refusal::Control => f.write_str("Cannot paste a path that holds a control character."),
             Refusal::OtherDistro { distro, target } => {
-                write!(f, "Can't paste a file from {distro} into a terminal in {target}.")
+                write!(f, "Cannot paste a file from {distro} into a terminal in {target}.")
             }
-            Refusal::Unreachable { path, target } => write!(f, "Can't paste {path}: {target} can't reach it."),
-            Refusal::Cmd { path } => write!(f, "Can't paste {path} into cmd: it would change its % ! ^ or \"."),
+            Refusal::Unreachable { path, target } => write!(f, "Cannot paste {path}: {target} cannot reach it."),
+            Refusal::Cmd { path } => write!(f, "Cannot paste {path} into cmd: it would change its % ! ^ or \"."),
         }
     }
 }
@@ -372,9 +391,9 @@ pub enum ImageError {
 impl std::fmt::Display for ImageError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            ImageError::Unsupported => f.write_str("Can't paste this kind of image."),
-            ImageError::Decode(err) => write!(f, "Can't read the image on the clipboard: {err}"),
-            ImageError::TooLarge(max) => write!(f, "Can't paste the image: it is larger than {} MiB.", max >> 20),
+            ImageError::Unsupported => f.write_str("Cannot paste this kind of image."),
+            ImageError::Decode(err) => write!(f, "Cannot read the image on the clipboard: {err}"),
+            ImageError::TooLarge(max) => write!(f, "Cannot paste the image: it is larger than {} MB.", max >> 20),
         }
     }
 }
@@ -394,13 +413,10 @@ pub fn png_bytes(format: ImageFormat, bytes: Vec<u8>, max: usize) -> Result<Vec<
     let png = match decoded {
         None => bytes,
         Some(format) => {
-            let image = image::load_from_memory_with_format(&bytes, format)
-                .map_err(|err| ImageError::Decode(err.to_string()))?;
-            let mut out = Vec::new();
-            image
-                .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
-                .map_err(|err| ImageError::Decode(err.to_string()))?;
-            out
+            let picture = raster::decode(&bytes, format, image::Limits::default());
+            picture
+                .and_then(|picture| raster::png(&picture))
+                .map_err(|err| ImageError::Decode(err.to_string()))?
         }
     };
     if png.len() > max {

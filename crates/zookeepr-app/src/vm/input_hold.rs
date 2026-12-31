@@ -68,6 +68,14 @@ impl<K> InputHold<K> {
         self.held
     }
 
+    /// Whether something typed waits here; `types` says it of a key, for the release of one types nothing.
+    pub fn waits(&self, types: impl Fn(&K) -> bool) -> bool {
+        self.queue.iter().any(|input| match input {
+            HeldInput::Key(key) => types(key),
+            HeldInput::Paste { .. } | HeldInput::Text(_) => true,
+        })
+    }
+
     /// The environment disconnected (`gated`) or connected again. Gating drops what is queued: input typed
     /// before a disconnect is never sent after the reconnect.
     pub fn set_gated(&mut self, gated: bool) {
@@ -114,19 +122,22 @@ mod hold_tests {
         assert_eq!(hold.admit(HeldInput::Key(1)), Some(HeldInput::Key(1)));
         hold.hold();
         assert!(hold.is_held());
+        assert!(!hold.waits(|_| true));
         assert_eq!(hold.admit(HeldInput::Key(2)), None);
+        assert!(hold.waits(|key| *key == 2) && !hold.waits(|key| *key != 2));
         assert_eq!(hold.admit(HeldInput::Text("é".into())), None);
         let paste = HeldInput::Paste {
             text: "a\nb".into(),
             kind: crate::vm::paste::PasteKind::Text,
             confirmed: true,
         };
+        assert!(hold.waits(|_| false), "text");
         assert_eq!(hold.admit(paste.clone()), None);
         assert_eq!(
             hold.release(),
             vec![HeldInput::Key(2), HeldInput::Text("é".into()), paste]
         );
-        assert!(!hold.is_held());
+        assert!(!hold.is_held() && !hold.waits(|_| true));
         assert!(hold.release().is_empty());
         assert_eq!(hold.admit(HeldInput::Key(3)), Some(HeldInput::Key(3)));
     }

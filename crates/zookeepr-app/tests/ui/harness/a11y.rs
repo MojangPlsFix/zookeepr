@@ -21,6 +21,8 @@ pub struct A11yNode {
 pub struct A11yTree {
     pub root: String,
     pub focus: Option<String>,
+    /// The row that stands for the focused list around it.
+    pub active: Option<String>,
     pub tab_stops: u64,
     pub nodes: BTreeMap<String, A11yNode>,
 }
@@ -31,6 +33,7 @@ impl A11yTree {
         let text = |v: &Value| v.as_str().map(String::from);
         let root = value.get("root").and_then(text).ok_or("no root")?;
         let focus = value.get("gpui_focus").and_then(text);
+        let active = value.get("active_descendant_focus").and_then(text);
         let tab_stops = value
             .pointer("/frame/tab_stop_count")
             .and_then(Value::as_u64)
@@ -63,6 +66,7 @@ impl A11yTree {
         Ok(A11yTree {
             root,
             focus,
+            active,
             tab_stops,
             nodes,
         })

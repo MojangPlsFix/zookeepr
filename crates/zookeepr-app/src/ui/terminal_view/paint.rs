@@ -14,7 +14,12 @@ use crate::{
         fonts,
         grid_paint::{self, GridMetrics, GridPainter, GridView},
     },
-    vm::{attach_plan::HIDDEN_RENDER_FREE, grid_ops::Scrollback, metrics::CellMetrics, terminal_input},
+    vm::{
+        attach_plan::HIDDEN_RENDER_FREE,
+        grid_ops::Scrollback,
+        metrics::CellMetrics,
+        terminal_input::{self, Span},
+    },
 };
 
 impl TerminalView {
@@ -86,17 +91,28 @@ impl TerminalView {
                 strike_thickness: l(strike_thickness),
             },
         };
+        if (self.cells).is_some_and(|before| before.grid.cell.height != cells.grid.cell.height) {
+            // A part of a row is measured in the rows that were: the view goes on from the whole one.
+            (self.cut, self.painted_cut, self.glide) = (0.0, 0.0, None);
+        }
         self.cells = Some(cells);
         self.invalidate_render();
         Some(cells)
+    }
+
+    /// The grid is fitted as if the view were `width` px wider, and cut by whoever holds the view: a side pane is on its way.
+    pub fn set_hold(&mut self, width: f32) {
+        self.hold_width = width;
     }
 
     /// Fits the mirror to `bounds` and, when visible, paints it.
     pub(super) fn paint(&mut self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let scale = window.scale_factor();
         let Some(c) = self.cells_at(scale) else { return };
+        // On whole pixels, as the bounds are: every frame of a way comes to the same.
+        let width = ((f32::from(bounds.size.width) + self.hold_width) * scale).round() / scale;
         let grid = terminal_input::grid_size(
-            (f32::from(bounds.size.width), f32::from(bounds.size.height)),
+            (width, f32::from(bounds.size.height)),
             (grid_paint::PADDING_X, grid_paint::PADDING_Y),
             (f32::from(c.grid.cell.width), f32::from(c.grid.cell.height)),
         );
@@ -105,13 +121,33 @@ impl TerminalView {
             report(self.term.resize(grid.0, grid.1, cell.0, cell.1));
             self.cell = cell;
         }
-        if grid != self.grid {
+        let refit = grid != self.grid;
+        if refit {
             self.grid = grid;
             self.sink.resize(grid.0, grid.1);
-            // The marks were read before the resize moved their cells.
+        }
+        if self.glide(window, cx) || refit {
+            // The marks were read before their cells moved.
             self.refresh_find(cx);
         }
-        self.origin = grid_paint::grid_origin(bounds, scale);
+        // The button to the newest line was drawn, or not, for where the view stood before that.
+        if self.is_back() != (self.covers.1 > 0.0) {
+            window.request_animation_frame();
+        }
+        self.follow_drag(window, cx);
+        let now = Instant::now();
+        let held = self.render.as_ref().map_or(Ok(false), |r| r.holds(&self.term, now));
+        let (held, scrollbar) = match (held, self.term.scrollbar()) {
+            (Ok(held), Ok(at)) => (held, at),
+            (Err(e), _) | (_, Err(e)) => return report(Err(e)),
+        };
+        // A held frame shows again what it did, where it did.
+        if !held {
+            self.painted_cut = (self.cut * scale).round() / scale;
+            self.painted_row = scrollbar.offset;
+        }
+        self.bounds = bounds;
+        self.origin = grid_paint::grid_origin(bounds, scale) - point(px(0.0), px(self.painted_cut));
         if !self.visible {
             return;
         }
@@ -119,19 +155,31 @@ impl TerminalView {
             Ok(render) => self.render.insert(render),
             Err(e) => return report(Err(e)),
         };
-        let frame = match render.render(&mut self.term, Instant::now()) {
+        let mut frame = match render.render(&mut self.term, now) {
             Ok(frame) => frame,
             Err(e) => return report(Err(e)),
         };
         let deadline = render.hold_deadline();
+        if self.painted_cut == 0.0 {
+            self.below = None;
+        } else if !frame.held {
+            self.below = match render.row_below(&mut self.term, self.below.as_ref()) {
+                Ok(row) => row,
+                Err(e) => return report(Err(e)),
+            };
+        }
+        if let Some(below) = self.below.clone() {
+            render.add_below(&mut frame, below);
+        }
         self.schedule_hold(deadline, cx);
-        let (selection, scrollbar) = match (self.term.selection(), self.term.scrollbar()) {
-            (Ok(sel), Ok(sb)) => (sel, sb),
-            (Err(e), _) | (_, Err(e)) => return report(Err(e)),
+        let selection = match self.term.selection() {
+            Ok(selection) => selection,
+            Err(e) => return report(Err(e)),
         };
+        let shown = self.shown_grid();
         let reselected = self.painter.set_selection(
             selection
-                .map(|sel| terminal_input::selection_spans(&sel, scrollbar.offset, self.grid))
+                .map(|sel| terminal_input::selection_spans(&sel, self.painted_row, shown))
                 .unwrap_or_default(),
         );
         // A held frame keeps the marks it was painted with.
@@ -141,7 +189,9 @@ impl TerminalView {
                 .as_mut()
                 .map(|line| (std::mem::take(&mut line.marks), std::mem::take(&mut line.current)))
                 .unwrap_or_default();
-            self.painter.set_marks(marks, current);
+            // Less than a pixel of the row below is no row.
+            let shows = |spans: Vec<Span>| spans.into_iter().filter(|s| s.row < usize::from(shown.1)).collect();
+            self.painter.set_marks(shows(marks), shows(current));
         }
         let view = GridView {
             focused: self.focus.is_focused(window),
@@ -150,6 +200,8 @@ impl TerminalView {
                 offset: scrollbar.offset,
                 len: scrollbar.len,
             }),
+            held: self.thumb_held(),
+            cut: px(if self.below.is_some() { self.painted_cut } else { 0.0 }),
         };
         let pictures = self.drawn(&frame, &c, scale, cx);
         self.painter

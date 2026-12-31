@@ -57,7 +57,7 @@ impl World for Fake {
 
 fn rec(n: u32, kind: TermKind) -> TerminalRec {
     TerminalRec {
-        line_unfinished: None,
+        input_left: None,
         id: TerminalId::from_u32(n),
         worktree: EnvPath("/w".into()),
         kind,
@@ -75,6 +75,11 @@ fn rec(n: u32, kind: TermKind) -> TerminalRec {
         quiet: false,
         unread_hold: false,
         typed_agent: None,
+        pinned: false,
+        pinned_here: false,
+        program: None,
+        folders: Default::default(),
+        style: Default::default(),
     }
 }
 
@@ -87,6 +92,7 @@ fn agent(n: u32, harness: &str, session: &str, since_ms: u64) -> TerminalRec {
         },
     );
     rec.status.since_ms = since_ms;
+    rec.argv = typed_argv(&[harness, "touch pwned"]);
     rec
 }
 
@@ -169,7 +175,6 @@ fn agent_resumes_from_the_table_never_the_stored_argv() {
         ("pi", U.to_uppercase().as_str()),
         ("codex", "../x"),
         ("codex", &U[..35]),
-        ("vim", U),
     ] {
         assert_eq!(
             decide(&agent(3, harness, bad, 0), &Fake::new(&["/w"])),
@@ -535,6 +540,29 @@ fn hand_typed_agent_resumes_inside_its_shell_in_the_last_cwd() {
     assert_eq!(held.stops, vec![(id(1), SAFE_MODE)]);
 }
 
+/// A command's tab is a shell once it came back, though its record still names the command.
+#[test]
+fn an_agent_typed_into_a_tab_that_came_back_from_a_command_resumes() {
+    let argv = vec!["lazygit".to_owned()];
+    let command = |mut rec: TerminalRec| {
+        rec.kind = TermKind::Command { argv: argv.clone() };
+        rec
+    };
+    let world = Fake::new(&["/w", "/w/sub"]);
+    let typed = command(typed_shell(1, "claude", U, 5));
+    assert_eq!(typed::session(&typed).map(|session| session.id), Some(U));
+    assert_eq!(decide(&typed, &world), decide(&typed_shell(1, "claude", U, 5), &world));
+    let gone = command(typed_shell(2, "claude", "x; touch pwned", 0));
+    let same = command(typed_shell(3, "claude", U, 1));
+    let plan = plan(&[typed, gone, same], Gate::Resume, false, &world);
+    assert_eq!((plan.agents, plan.shells), (vec![id(1)], vec![id(2), id(3)]));
+    assert_eq!(
+        plan.forget,
+        [id(2), id(3)],
+        "one that cannot come back is none any more"
+    );
+}
+
 /// An agent whose restrictions cannot all be repeated does not come back; its shell does, and its record stays until the
 /// shell has said so.
 #[test]
@@ -543,8 +571,8 @@ fn an_agent_left_out_for_a_restriction_stays_on_the_record() {
     if let Some(typed) = left_out.typed_agent.as_mut() {
         typed.options = typed_argv(&[crate::agent::options::RESTRICTION_LOST]);
     }
-    let unknown = typed_shell(2, "vim", U, 0);
-    let plan = plan(&[left_out, unknown], Gate::Resume, false, &Fake::new(&["/w", "/w/sub"]));
+    let quiet = typed_shell(2, "claude", "x; touch pwned", 0);
+    let plan = plan(&[left_out, quiet], Gate::Resume, false, &Fake::new(&["/w", "/w/sub"]));
     assert_eq!((plan.shells, plan.agents), (vec![id(1), id(2)], vec![]));
     assert_eq!(
         plan.forget,
@@ -614,7 +642,7 @@ fn hand_typed_agent_with_an_unknown_session_leaves_a_plain_shell() {
             "{harness} {session}"
         );
     }
-    let plan = plan(&[typed_shell(1, "vim", U, 0)], Gate::Resume, false, &world);
+    let plan = plan(&[typed_shell(1, "pi", "-x", 0)], Gate::Resume, false, &world);
     assert_eq!(
         (plan.shells, plan.agents, plan.forget),
         (vec![id(1)], vec![], vec![id(1)])
@@ -703,160 +731,13 @@ fn reported(argv: &[&str], cwd: Option<&str>, owner_cwd: Option<&str>) -> Report
         argv: typed_argv(argv),
         cwd: cwd.map(str::to_owned),
         owner_cwd: owner_cwd.map(str::to_owned),
+        options: None,
     }
 }
 
 fn with_record(mut fake: Fake, n: u32, record: Reported) -> Fake {
     fake.reported.push((id(n), record));
     fake
-}
-
-#[test]
-fn a_reported_command_comes_back_inside_its_shell_before_a_hand_typed_agent() {
-    let dirs = ["/w", "/w/sub", "/src/app", "/owner"];
-    let fake = |record| with_record(Fake::new(&dirs), 1, record);
-    let shell = typed_shell(1, "claude", U, 0);
-    let omp = reported(&["/opt/bin/omp", "--restore", "/s"], Some("/src/app"), Some("/owner"));
-    assert_eq!(
-        decide(&shell, &fake(omp)),
-        Decision::Respawn(Respawn::Reported {
-            owner: OWNER,
-            harness: Some(Harness::Omp),
-            argv: typed_argv(&["/opt/bin/omp", "--restore", "/s"]),
-            cwd: "/src/app".into(),
-            in_shell: true,
-        })
-    );
-    // The harness whose update it would have to wait for.
-    let starts = |rec: &TerminalRec, record: Reported| match decide(rec, &fake(record)) {
-        Decision::Respawn(respawn) => respawn.harness(),
-        other => panic!("{other:?}"),
-    };
-    assert_eq!(
-        starts(&shell, reported(&["/opt/bin/omp"], None, None)),
-        Some(Harness::Omp)
-    );
-    assert_eq!(starts(&shell, reported(&["nvim"], None, None)), None);
-    // Without a reported cwd: the owner's, else the shell's own chain.
-    let in_cwd = |record: Reported| match decide(&shell, &fake(record)) {
-        Decision::Respawn(Respawn::Reported { cwd, harness, .. }) => (cwd, harness),
-        other => panic!("{other:?}"),
-    };
-    assert_eq!(
-        in_cwd(reported(&["nvim"], None, Some("/owner"))),
-        ("/owner".into(), None)
-    );
-    assert_eq!(
-        in_cwd(reported(&["pi.exe"], None, Some("/gone"))),
-        ("/w/sub".into(), Some(Harness::Pi))
-    );
-    assert_eq!(
-        in_cwd(reported(&[r"C:\bin\codex.exe"], None, None)),
-        ("/w/sub".into(), Some(Harness::Codex))
-    );
-    // A reported cwd that is gone resumes no record: the hand-typed agent's table resume runs instead.
-    assert!(matches!(
-        decide(&shell, &fake(reported(&["omp"], Some("/gone"), Some("/owner")))),
-        Decision::Respawn(Respawn::Typed { .. })
-    ));
-    // A command terminal runs it inside a shell too.
-    let command = rec(
-        2,
-        TermKind::Command {
-            argv: typed_argv(&["lazygit"]),
-        },
-    );
-    assert_eq!(
-        decide(
-            &command,
-            &with_record(Fake::new(&dirs), 2, reported(&["lazygit"], None, None))
-        ),
-        Decision::Respawn(Respawn::Reported {
-            owner: OWNER,
-            harness: None,
-            argv: typed_argv(&["lazygit"]),
-            cwd: "/w".into(),
-            in_shell: true,
-        })
-    );
-}
-
-#[test]
-fn an_agent_resumes_its_reported_command_as_its_program() {
-    let codex = agent(1, "codex", U, 0);
-    let record = || reported(&["/x/codex", "resume", U], None, None);
-    assert_eq!(
-        decide(&codex, &with_record(Fake::new(&["/w"]), 1, record())),
-        Decision::Respawn(Respawn::Reported {
-            owner: OWNER,
-            harness: Some(Harness::Codex),
-            argv: typed_argv(&["/x/codex", "resume", U]),
-            cwd: "/w".into(),
-            in_shell: false,
-        })
-    );
-    // Its start cwd first, then its worktree.
-    let mut elsewhere = agent(1, "codex", U, 0);
-    elsewhere.start_cwd = EnvPath("/w/sub".into());
-    elsewhere.last_cwd = Some(EnvPath("/last".into()));
-    let cwd = |dirs: &[&'static str]| match decide(&elsewhere, &with_record(Fake::new(dirs), 1, record())) {
-        Decision::Respawn(Respawn::Reported { cwd, .. }) => cwd,
-        other => panic!("{other:?}"),
-    };
-    assert_eq!(cwd(&["/w", "/w/sub", "/last"]), "/w/sub");
-    assert_eq!(cwd(&["/w", "/last"]), "/w");
-    // A gone reported cwd leaves the table resume.
-    let gone = reported(&["/x/codex", "resume", U], Some("/gone"), None);
-    assert!(matches!(
-        decide(&codex, &with_record(Fake::new(&["/w"]), 1, gone)),
-        Decision::Respawn(Respawn::Agent { .. })
-    ));
-}
-
-/// A record resumes only the run of the terminal it was taken in: after a later run that left the file as it was
-/// (a newer build's, which an older core cannot replace), nothing of it comes back.
-#[test]
-fn a_record_of_an_earlier_run_is_not_resumed() {
-    let fake = with_record(Fake::new(&["/w"]), 1, reported(&["nvim"], None, None));
-    let shell = Decision::Respawn(Respawn::Shell { cwd: "/w".into() });
-    // Another pid, the same pid started again, and a run whose identity was never recorded.
-    for run in [Some((31, 3)), Some((30, 4)), None] {
-        let mut later = rec(1, TermKind::Shell);
-        later.pid_start = run;
-        assert_eq!(decide(&later, &fake), shell, "{run:?}");
-    }
-    assert!(matches!(
-        decide(&rec(1, TermKind::Shell), &fake),
-        Decision::Respawn(Respawn::Reported { .. })
-    ));
-}
-
-#[test]
-fn reported_commands_queue_as_agents_after_the_duplicate_and_worktree_guards() {
-    let records = [rec(1, TermKind::Shell), rec(2, TermKind::Shell)];
-    let fake = with_record(Fake::new(&["/w"]), 1, reported(&["nvim"], None, None));
-    let plan = plan(&records, Gate::Resume, false, &fake);
-    assert_eq!((plan.shells, plan.agents), (vec![id(2)], vec![id(1)]));
-    assert!(
-        Respawn::Reported {
-            owner: OWNER,
-            harness: None,
-            argv: Vec::new(),
-            cwd: String::new(),
-            in_shell: true
-        }
-        .is_agent()
-    );
-    let mut running = rec(1, TermKind::Shell);
-    running.pid_start = Some((5, 6));
-    let mut fake = with_record(Fake::new(&["/w"]), 1, reported(&["nvim"], None, None));
-    fake.alive.push((5, 6));
-    assert_eq!(decide(&running, &fake), Decision::Stop(STILL_RUNNING));
-    let fake = with_record(Fake::new(&[]), 1, reported(&["nvim"], None, None));
-    assert_eq!(
-        decide(&rec(1, TermKind::Shell), &fake),
-        Decision::Stop(WORKTREE_MISSING)
-    );
 }
 
 #[test]
@@ -875,5 +756,11 @@ fn a_spawned_agent_whose_session_file_is_gone_starts_fresh() {
     assert_eq!(agent_start(Harness::Codex, None, None), Kind::Continue);
 }
 
+#[path = "plan_unsupported_tests.rs"]
+mod unsupported;
+
 #[path = "plan_shown_tests.rs"]
 mod shown;
+
+#[path = "plan_reported_tests.rs"]
+mod reported_commands;

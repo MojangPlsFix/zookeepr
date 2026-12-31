@@ -11,14 +11,6 @@ pub const ADDRESS_PLACEHOLDER: &str = "user@server";
 pub const NAME: &str = "Name (optional)";
 pub const HINT: &str =
     "A server or PC you reach with SSH: user@server, with :port if needed, or a name from ~/.ssh/config.";
-/// `copy.server_setup`: what prepares a Windows PC as a server, another one and this one.
-pub const SETUP: [&str; 2] = ["Copy the setup for a Windows PC", "Set up this PC as a server"];
-/// `copy.server_setup_told`: the setup was copied, with the user's key or without one; and Windows asks for this PC.
-pub const SETUP_TOLD: [&str; 3] = [
-    "Copied. Paste it into PowerShell as administrator on that PC; it begins with '# Lets your other computers connect'. It opens that PC to sign-ins with your key and with passwords.",
-    "Copied. Paste it into PowerShell as administrator on that PC; it begins with '# Lets your other computers connect'. It opens that PC to sign-ins with passwords.",
-    "Windows may ask you first. Then a window opens this PC to sign-ins with passwords and says how to connect.",
-];
 pub const ADD: &str = "Add";
 pub const RETRY: &str = "Try again";
 pub const OK: &str = "OK";
@@ -31,9 +23,6 @@ pub const HOSTS_SHOWN: usize = 5;
 pub enum Stop {
     Address,
     Name,
-    /// [`SETUP`].
-    SetupCopy,
-    SetupHere,
     Cancel,
     Primary,
 }
@@ -72,10 +61,6 @@ pub enum Outcome {
     Done,
     /// Save what the fields hold, and connect a new server.
     Submit,
-    /// Copy what prepares another Windows PC.
-    SetupCopy,
-    /// Prepare this PC, once Windows asked.
-    SetupHere,
     /// Put this into the address field.
     Fill(String),
 }
@@ -95,14 +80,10 @@ pub struct ServerDialog {
     cursor: Option<usize>,
     /// The offered hosts are closed until the address changes.
     closed: bool,
-    /// The app runs on Windows, and so connects to Windows PCs too.
-    windows: bool,
-    /// What came of a setup, in place of the hint.
-    note: Option<String>,
 }
 
 impl ServerDialog {
-    pub fn add(windows: bool) -> ServerDialog {
+    pub fn add() -> ServerDialog {
         ServerDialog {
             address: String::new(),
             name: String::new(),
@@ -113,8 +94,6 @@ impl ServerDialog {
             hosts: Vec::new(),
             cursor: None,
             closed: false,
-            windows,
-            note: None,
         }
     }
 
@@ -140,7 +119,6 @@ impl ServerDialog {
         if self.address != text {
             text.clone_into(&mut self.address);
             self.error = None;
-            self.note = None;
             self.cursor = None;
             self.closed = false;
         }
@@ -148,18 +126,6 @@ impl ServerDialog {
 
     pub fn set_name(&mut self, text: &str) {
         text.clone_into(&mut self.name);
-    }
-
-    /// Says what came of a setup until the address changes.
-    pub fn note(&mut self, text: String) {
-        self.error = None;
-        self.note = Some(text);
-    }
-
-    /// The setup it offers now.
-    pub fn setups(&self) -> &'static [(Stop, &'static str)] {
-        const OFFERED: [(Stop, &str); 2] = [(Stop::SetupCopy, SETUP[0]), (Stop::SetupHere, SETUP[1])];
-        if self.windows && self.typing() { &OFFERED } else { &[] }
     }
 
     /// Whether the fields take text.
@@ -203,7 +169,7 @@ impl ServerDialog {
     /// The line under the fields while there is no error.
     pub fn line(&self) -> &str {
         match &self.stage {
-            Stage::Typing => self.note.as_deref().unwrap_or(HINT),
+            Stage::Typing => HINT,
             Stage::Connecting(text) | Stage::Told(text) => text,
         }
     }
@@ -253,14 +219,6 @@ impl ServerDialog {
 
     fn stops(&self) -> &'static [Stop] {
         match self.stage {
-            Stage::Typing if self.windows => &[
-                Stop::Address,
-                Stop::Name,
-                Stop::SetupCopy,
-                Stop::SetupHere,
-                Stop::Cancel,
-                Stop::Primary,
-            ],
             Stage::Typing => &[Stop::Address, Stop::Name, Stop::Cancel, Stop::Primary],
             Stage::Connecting(_) => &[Stop::Cancel],
             Stage::Told(_) => &[Stop::Primary],
@@ -317,8 +275,6 @@ impl ServerDialog {
         }
         match (self.focus, &self.stage) {
             (Stop::Cancel, _) => Outcome::Cancel,
-            (Stop::SetupCopy, Stage::Typing) => Outcome::SetupCopy,
-            (Stop::SetupHere, Stage::Typing) => Outcome::SetupHere,
             (Stop::Primary, Stage::Told(_)) => Outcome::Done,
             (_, Stage::Typing) => Outcome::Submit,
             (_, Stage::Connecting(_) | Stage::Told(_)) => Outcome::Stay,

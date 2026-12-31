@@ -7,13 +7,15 @@ use std::rc::Rc;
 
 use gpui::{AppContext as _, Entity};
 use zookeepr_app::ui::pictures::{Ask, PictureStore};
-use zookeepr_app::ui::theme;
+use zookeepr_app::ui::{motion, theme};
 use zookeepr_app::vm::keymap::Keymap;
 use zookeepr_app::vm::metrics::{TerminalFont, ZoomStep};
 use zookeepr_app::vm::pictures::REST_AFTER;
+use zookeepr_app::vm::scroll_step::ScrollStep;
 use zookeepr_proto::base64;
 use zookeepr_proto::picture::{self, CELL_PARTS, PictureFormat, PictureKey, PicturePart, Place, Stamp};
 
+use super::scrolling::finger;
 use super::{SMALL, Term, cells, is, rgb};
 use crate::harness::{Spec, case, render::Shot, spec::Rgb};
 
@@ -304,4 +306,48 @@ fn ac_term_25_pictures_stay_in_the_grid_and_scroll() {
 
 fn view_text(view: &Entity<zookeepr_app::ui::terminal_view::TerminalView>, cx: &gpui::App) -> String {
     view.read(cx).text(99).expect("text").trim().to_owned()
+}
+
+/// AC-TERM-31: a picture goes on in the row that the bottom edge cuts, whether the text places it or the cursor did.
+#[test]
+fn ac_term_31_a_picture_goes_on_in_the_cut_row() {
+    begins_in_the_cut_row(Place::Text);
+    begins_in_the_cut_row(Place::Cursor { z: 0, crop: None });
+}
+
+fn begins_in_the_cut_row(place: Place) {
+    let in_text = matches!(place, Place::Text);
+    // The text has a row of it above the cut one as well.
+    let whole = usize::from(in_text);
+    let green: Pixels = (32, 68, GREEN.0.repeat(32 * 68));
+    let mut rig = Rig::open(1.0, &[(1, green)]);
+    let rows = rig.t.update(|v, _| usize::from(v.grid().1));
+    let mut bytes = rig.stamp(1, 7, 4, 4);
+    if in_text {
+        bytes.extend(picture::place(7, 1, 4, 4, place));
+    }
+    bytes.extend("\r\n".repeat(rows - whole).as_bytes());
+    if !in_text {
+        bytes.extend(picture::place(7, 1, 4, 4, place));
+    }
+    let marks = ['\u{305}', '\u{30d}', '\u{30e}', '\u{310}'];
+    for row in marks {
+        let cells: String = marks.iter().map(|col| format!("\u{10EEEE}{row}{col}")).collect();
+        let cells = if in_text { &*cells } else { "" };
+        bytes.extend(format!("\x1b[38;5;7m{cells}\x1b[0m\r\n").as_bytes());
+    }
+    bytes.extend("\r\n".repeat(rows).as_bytes());
+    rig.t.feed_to(0, &bytes);
+    rig.t.driver.cx.update(|cx| motion::set_test_slides(cx, true));
+    rig.t.update(|v, cx| v.scroll_step(ScrollStep::Top, cx));
+    finger(&mut rig.t, -12.0);
+    rig.settle();
+    let shot = rig.t.driver.capture();
+    if shot.backend.has_pixels() {
+        let (x0, y0, _, _) = cells(&mut rig.t, &shot, (1, 3), rows - whole);
+        let (_, y1, _, _) = cells(&mut rig.t, &shot, (1, 3), rows);
+        for y in y0 + 1..y1 + 11 {
+            assert!(is(&shot, x0, y, GREEN), "{y} is {:?}", shot.pixel(x0, y));
+        }
+    }
 }

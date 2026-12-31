@@ -128,7 +128,7 @@ pub fn usage_json(layout: &Layout) -> PathBuf {
 fn attach_usage(server: &Server, env: &store::Env, path: PathBuf, claude_root: PathBuf) {
     let (saves, loaded) = crate::usage::open_file(env, &path);
     let file = loaded.and_then(|loaded| {
-        report(&path, &loaded.report);
+        loaded.report.log(&path);
         loaded.value
     });
     server.attach_usage(saves, file, Some(claude_root));
@@ -151,7 +151,8 @@ fn register_network(server: &Server, layout: &Layout) {
         }
         None => Arc::new(crate::usage::UreqTransport::new()),
     };
-    server.register_usage(crate::usage::wire::providers(&plan, &transport));
+    let gate = &server.updates().gate;
+    server.register_usage(crate::usage::wire::providers(&plan, &transport, server.agents(), gate));
     server.updates().connect(plan.network.then_some(transport));
 }
 
@@ -280,8 +281,8 @@ fn keeper_shell(layout: &Layout, info: &DaemonInfo, probe: &Probe, now: u64) -> 
 struct RealStart {
     env: store::Env,
     workspace: PathBuf,
-    /// `agent-versions.json`.
-    versions: PathBuf,
+    /// The state directory.
+    state: PathBuf,
     core_path: PathBuf,
     core_writer: Arc<Writer>,
     /// The committed `core.json`, from bind on.
@@ -311,23 +312,13 @@ struct RealStart {
     losses: Vec<Loss>,
 }
 
-fn report(file: &Path, report: &store::LoadReport) {
-    for problem in &report.problems {
-        if report.source == store::Source::Empty {
-            tracing::error!(file = %file.display(), %problem, "state file unusable; starting empty");
-        } else {
-            tracing::warn!(file = %file.display(), %problem, "state file recovered");
-        }
-    }
-}
-
 impl StartIo for RealStart {
     type Bound = Server;
 
     fn read_core(&mut self) -> Result<Option<CoreRecord>, String> {
         let loaded = store::load::<CoreRecord>(&self.env, &self.core_path, &Schema::new(CORE_VERSION))
             .map_err(|err| err.to_string())?;
-        report(&self.core_path, &loaded.report);
+        loaded.report.log(&self.core_path);
         let mut record = loaded.value;
         self.losses = record.as_mut().map(|it| ending::take(&mut it.rest)).unwrap_or_default();
         Ok(record)
@@ -343,7 +334,7 @@ impl StartIo for RealStart {
             ids,
         )
         .map_err(|err| err.to_string())?;
-        report(&self.workspace, &loaded);
+        loaded.log(&self.workspace);
         let home = std::env::var(if self.windows_host { "USERPROFILE" } else { "HOME" });
         service.set_home(home.as_deref().unwrap_or_default());
         self.service = Some(service);
@@ -445,7 +436,9 @@ impl StartIo for RealStart {
         }
         self.holders.finish_adoption();
         // What is outdated, and an updater that still runs, decide what resumes.
-        server.updates().open(&self.env, &self.versions);
+        let versions = self.state.join("agent-versions.json");
+        server.updates().open(&self.env, &versions);
+        server.attach_clones(&self.env, &self.state);
         // Before anything resumes: the launch files no adopted shell still needs go.
         server.terminals().sweep_launches();
         server.resume_start(safe_mode, std::mem::take(&mut self.ended));
@@ -610,26 +603,39 @@ fn serve() -> i32 {
     let mut info = daemon_info(&layout, outer_job);
     // `core serve` keeps per-terminal files (`terminal.put_file`), runs its terminals in a PTY holder (they keep
     // running across its restart), and a WSL one says where the drives are mounted.
-    info.features
-        .push(zookeepr_proto::terminal::TERMINAL_PUT_FILE.to_owned());
-    info.features
-        .push(zookeepr_proto::terminal::TERMINAL_PUT_PART.to_owned());
-    info.features.push(zookeepr_proto::picture::TERMINAL_PICTURE.to_owned());
-    info.features.push(zookeepr_proto::handshake::PTY_HOLDER.to_owned());
-    info.features.push(zookeepr_proto::mgmt::CORE_STOP_RESUME.to_owned());
-    info.features.push(zookeepr_proto::msg::TERMINAL_JOBS.to_owned());
-    info.features.push(zookeepr_proto::agent::AGENT_MARK_UNREAD.to_owned());
-    info.features.push(zookeepr_proto::errors::ERRORS_LIST.to_owned());
+    use zookeepr_proto::{files, terminal};
     let more = [
+        terminal::TERMINAL_PUT_FILE,
+        terminal::TERMINAL_PUT_PART,
+        zookeepr_proto::picture::TERMINAL_PICTURE,
+        zookeepr_proto::handshake::PTY_HOLDER,
+        zookeepr_proto::mgmt::CORE_STOP_RESUME,
+        zookeepr_proto::msg::TERMINAL_JOBS,
+        zookeepr_proto::agent::AGENT_MARK_UNREAD,
+        zookeepr_proto::agent::AGENT_RESTART,
+        zookeepr_proto::errors::ERRORS_LIST,
         // All of `files.*` and `changes.*`.
-        zookeepr_proto::files::FILES_LIST,
+        files::FILES_LIST,
         zookeepr_proto::notes::CHANGES_NOTES,
+        files::FILES_PART,
+        files::FILES_ICON,
+        files::CHANGES_FILE,
+        files::CHANGES_COMPARED,
         zookeepr_proto::closed::TERMINAL_CLOSED,
         zookeepr_proto::since::WHEEL,
-        zookeepr_proto::terminal::TERMINAL_LINE_EMPTY,
+        zookeepr_proto::app_ask::APP_PROGRAMS,
+        terminal::TERMINAL_LINE_EMPTY,
+        terminal::TERMINAL_CLEAR,
+        terminal::TERMINAL_LOCATE,
+        terminal::TERMINAL_PIN,
+        terminal::TERMINAL_TO_WORKTREE,
+        zookeepr_proto::variables::VARIABLES,
         zookeepr_proto::update::AGENT_UPDATE,
         zookeepr_proto::update::AGENT_SESSION_UPDATE,
         zookeepr_proto::setup::SETUP_STATUS,
+        zookeepr_proto::clone::PROJECT_CLONE,
+        zookeepr_proto::workspace::PROJECT_UNDO_REMOVE,
+        zookeepr_proto::workspace::OWN_STYLES,
     ];
     info.features.extend(more.map(str::to_owned));
     if cfg!(target_os = "linux") && layout.platform == Platform::Linux {
@@ -651,7 +657,7 @@ fn serve() -> i32 {
     let mut io = RealStart {
         env,
         workspace: workspace_json(&layout),
-        versions: layout.state.join("agent-versions.json"),
+        state: layout.state.clone(),
         core_path,
         core_writer: Arc::clone(&core_writer),
         core_file: None,
@@ -736,57 +742,5 @@ fn serve() -> i32 {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn socket_check_refuses_any_other_socket_naming_both() {
-        let given = Path::new("/h/other/core.sock");
-        let own = |paths: &[&str]| Ok(paths.iter().map(PathBuf::from).collect());
-        assert_eq!(
-            socket_check(given, own(&["/h/run/core.sock", "/h/other/core.sock"])),
-            Ok(())
-        );
-        let refused = socket_check(given, own(&["/h/run/core.sock"])).unwrap_err();
-        assert!(
-            refused.contains("/h/other/core.sock") && refused.contains("/h/run/core.sock"),
-            "{refused}"
-        );
-        let unresolved = socket_check(given, Err(LayoutError::MissingVar("HOME"))).unwrap_err();
-        assert!(
-            unresolved.contains("/h/other/core.sock") && unresolved.contains("$HOME must be set"),
-            "{unresolved}"
-        );
-    }
-
-    #[test]
-    fn elevated_daemon_refused_unless_allowed() {
-        let ok = |e: bool, a: Option<&str>| elevation_check(Ok(e), a);
-        assert_eq!(ok(false, None), Ok(()));
-        assert_eq!(ok(false, Some("0")), Ok(()));
-        let refused = ok(true, None).unwrap_err();
-        assert!(
-            refused.contains("elevated") && refused.contains("ZOOKEEPR_ALLOW_ELEVATED"),
-            "{refused}"
-        );
-        assert!(ok(true, Some("0")).is_err());
-        assert!(ok(true, Some("")).is_err());
-        assert!(ok(true, Some("true")).is_err());
-        assert_eq!(ok(true, Some("1")), Ok(()));
-        // An unreadable token is refused like an elevated one.
-        assert!(
-            elevation_check(Err(io::Error::other("denied")), None)
-                .unwrap_err()
-                .contains("denied")
-        );
-        assert_eq!(elevation_check(Err(io::Error::other("denied")), Some("1")), Ok(()));
-    }
-
-    #[test]
-    fn hooks_are_ignored_without_the_feature() {
-        if !cfg!(feature = "test-hooks") {
-            assert_eq!(hook("PATH"), None);
-        }
-        assert!(real_wall_ms() > 1_700_000_000_000);
-    }
-}
+#[path = "daemon_tests.rs"]
+mod tests;

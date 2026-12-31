@@ -18,15 +18,17 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use zookeepr_proto::agent::{
-    AGENT_LIST, AGENT_MARK_UNREAD, AGENT_OUTPUT, AGENT_REPORT_SESSION, AGENT_SEND, AGENT_SPAWN, AGENT_WAIT, AgentList,
-    AgentSpawn, AgentWait, SessionReport,
+    AGENT_LIST, AGENT_MARK_UNREAD, AGENT_OUTPUT, AGENT_REPORT_SESSION, AGENT_RESTART, AGENT_SEND, AGENT_SPAWN,
+    AGENT_WAIT, AgentList, AgentSpawn, AgentWait, SessionReport,
 };
 use zookeepr_proto::app_ask::{APP_ANSWER, APP_ASK};
+use zookeepr_proto::clone::{PROJECT_CLONE, PROJECT_CLONE_CANCEL, PROJECT_CLONE_PLAN};
 use zookeepr_proto::closed::{TERMINAL_CLOSED, TERMINAL_REOPEN};
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::errors::{ERRORS_APP, ERRORS_CLEAR, ERRORS_LIST};
 use zookeepr_proto::files::{
-    CHANGES_BASES, CHANGES_DIFF, CHANGES_LIST, CHANGES_STAGE, FILES_FIND, FILES_LIST, FILES_READ,
+    CHANGES_BASES, CHANGES_DIFF, CHANGES_FILE, CHANGES_LIST, CHANGES_STAGE, FILES_FIND, FILES_ICON, FILES_LIST,
+    FILES_PART, FILES_READ,
 };
 use zookeepr_proto::handshake::{Caller, ConnState, Handshake, HelloDecision, Role};
 use zookeepr_proto::linger::CORE_LINGER;
@@ -36,7 +38,7 @@ use zookeepr_proto::msg::{
     APP_ACTIVATE, APP_VIEW, Activate, AppView, BadMessage, CORE_RESUME_ALL, CORE_SETTINGS, ClientMsg, DISPLAY_SET,
     Display, EVENTS_SUBSCRIBE, OP_RESULT, OpResultParams, Reply, Request, Response, STATUS, Settings, StatusCaller,
     StatusResult, TERMINAL_ATTACH, TERMINAL_CLOSE, TERMINAL_KILL, TERMINAL_LIST, TERMINAL_NEW, TERMINAL_READ,
-    TERMINAL_RESUME, decode_client_msg,
+    TERMINAL_RESUME,
 };
 use zookeepr_proto::notes;
 use zookeepr_proto::notify::{NOTIFY, Notify};
@@ -44,15 +46,15 @@ use zookeepr_proto::picture::TERMINAL_PICTURE;
 use zookeepr_proto::setup::{SETUP_ANSWER, SETUP_INSTALL, SETUP_REMOVE, SETUP_STATUS};
 use zookeepr_proto::skill::{SKILL_INSTALL, SKILL_REMOVE, SKILL_STATUS};
 use zookeepr_proto::terminal::{
-    TERMINAL_DETACHED, TERMINAL_LINE_EMPTY, TERMINAL_PUT_FILE, TERMINAL_PUT_PART, TERMINAL_SEND, TERMINAL_SEND_KEY,
-    TERMINAL_UPDATE, TERMINAL_WAIT, TerminalNewAt, TerminalScope,
+    TERMINAL_CLEAR, TERMINAL_DETACHED, TERMINAL_LINE_EMPTY, TERMINAL_LOCATE, TERMINAL_PUT_FILE, TERMINAL_PUT_PART,
+    TERMINAL_SEND, TERMINAL_SEND_KEY, TERMINAL_UPDATE, TERMINAL_WAIT, TerminalNewAt, TerminalScope,
 };
 use zookeepr_proto::update::{AGENT_SESSION_UPDATE, AGENT_UPDATE, AGENT_VERSIONS, SessionUpdateOp, VersionsParams};
 use zookeepr_proto::usage::{USAGE_CLAUDE_STATUSLINE, USAGE_REFRESH, USAGE_SHOW};
 use zookeepr_proto::workspace::{
     FS_COMPLETE, FsComplete, GROUP_CREATE, GROUP_REMOVE, GROUP_RENAME, PROJECT_ADD, PROJECT_LIST, PROJECT_REMOVE,
-    PROJECT_RENAME, PROJECT_UPDATE, WORKTREE_CURRENT, WORKTREE_HIDE, WORKTREE_LIST, WORKTREE_MOVE, WORKTREE_RENAME,
-    WORKTREE_UPDATE,
+    PROJECT_RENAME, PROJECT_UNDO_REMOVE, PROJECT_UPDATE, WORKTREE_CURRENT, WORKTREE_HIDE, WORKTREE_LIST, WORKTREE_MOVE,
+    WORKTREE_RENAME, WORKTREE_UPDATE,
 };
 use zookeepr_proto::worktree::{WORKTREE_BRANCHES, WORKTREE_CREATE, WORKTREE_REMOVE};
 
@@ -70,8 +72,11 @@ pub const TEST_CLOCK: &str = "test.clock";
 
 mod admission;
 mod ask;
+mod decode;
 mod errors;
 mod files;
+#[cfg(feature = "test-hooks")]
+mod hooks;
 mod known;
 mod long;
 mod replies;
@@ -83,6 +88,7 @@ mod usage;
 mod workspace;
 pub use admission::Admission;
 pub use ask::AskOp;
+pub use decode::{MAX_JSON_DEPTH, decode, within_depth};
 pub use errors::ErrorsOp;
 pub use files::{FilesOp, NoteOp};
 pub use long::LongOp;
@@ -92,62 +98,6 @@ pub use stop::StopKind;
 pub use term_op::TermOp;
 pub use usage::UsageOp;
 pub use workspace::ProjectOp;
-
-/// `test.clock` params.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
-pub struct TestClockParams {
-    pub advance_ms: u64,
-}
-
-/// `test.clock` result.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-pub struct TestClockResult {
-    pub now_ms: u64,
-}
-
-/// Deepest JSON nesting a client message may have. Decoding recurses per level, and client threads run on
-/// 128 KiB stacks (PLAN §Threading model); protocol messages nest only a few levels.
-pub const MAX_JSON_DEPTH: usize = 32;
-
-/// Whether `json` nests at most `max` arrays/objects deep. A linear scan that skips string contents (`"` and
-/// `\` never occur inside a multi-byte UTF-8 sequence); malformed input is left to the decoder.
-pub fn within_depth(json: &[u8], max: usize) -> bool {
-    let (mut depth, mut in_string, mut escaped) = (0usize, false, false);
-    for &byte in json {
-        if in_string {
-            match byte {
-                _ if escaped => escaped = false,
-                b'\\' => escaped = true,
-                b'"' => in_string = false,
-                _ => {}
-            }
-            continue;
-        }
-        match byte {
-            b'"' => in_string = true,
-            b'[' | b'{' => {
-                depth += 1;
-                if depth > max {
-                    return false;
-                }
-            }
-            b']' | b'}' => depth = depth.saturating_sub(1),
-            _ => {}
-        }
-    }
-    true
-}
-
-/// Decodes a client `MSG` payload, refusing nesting deeper than [`MAX_JSON_DEPTH`] before any recursion.
-pub fn decode(payload: &[u8]) -> Result<ClientMsg, BadMessage> {
-    if !within_depth(payload, MAX_JSON_DEPTH) {
-        return Err(BadMessage {
-            id: None,
-            error: ErrorBody::bad_request(format!("message nests deeper than {MAX_JSON_DEPTH} levels")),
-        });
-    }
-    decode_client_msg(payload)
-}
 
 /// A method the daemon handles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -178,6 +128,8 @@ pub enum Method {
     TerminalSend,
     TerminalSendKey,
     TerminalLineEmpty,
+    TerminalClear,
+    TerminalLocate,
     TerminalWait,
     TerminalPutFile,
     TerminalPutPart,
@@ -185,6 +137,7 @@ pub enum Method {
     ProjectAdd,
     ProjectList,
     ProjectRemove,
+    ProjectUndoRemove,
     ProjectUpdate,
     WorktreeList,
     WorktreeUpdate,
@@ -210,6 +163,7 @@ pub enum Method {
     SetupAnswer,
     AgentSpawn,
     AgentMarkUnread,
+    AgentRestart,
     AgentList,
     AgentSend,
     AgentOutput,
@@ -230,10 +184,12 @@ pub enum Method {
     AgentSessionUpdate,
     /// Every `files.*` and `changes.*`.
     Files,
+    /// Every `project.clone*`.
+    Clone,
 }
 
 /// The handler table: wire name → method. `test.clock` joins it in `test-hooks` builds only ([`Method::route`]).
-pub const METHODS: [(&str, Method); 88] = [
+pub const METHODS: [(&str, Method); 98] = [
     (CORE_STATUS, Method::CoreStatus),
     (CORE_STOP, Method::CoreStop),
     (CORE_RESTART, Method::CoreRestart),
@@ -258,6 +214,8 @@ pub const METHODS: [(&str, Method); 88] = [
     (TERMINAL_SEND, Method::TerminalSend),
     (TERMINAL_SEND_KEY, Method::TerminalSendKey),
     (TERMINAL_LINE_EMPTY, Method::TerminalLineEmpty),
+    (TERMINAL_CLEAR, Method::TerminalClear),
+    (TERMINAL_LOCATE, Method::TerminalLocate),
     (TERMINAL_WAIT, Method::TerminalWait),
     (TERMINAL_PUT_FILE, Method::TerminalPutFile),
     (TERMINAL_PUT_PART, Method::TerminalPutPart),
@@ -265,6 +223,7 @@ pub const METHODS: [(&str, Method); 88] = [
     (PROJECT_ADD, Method::ProjectAdd),
     (PROJECT_LIST, Method::ProjectList),
     (PROJECT_REMOVE, Method::ProjectRemove),
+    (PROJECT_UNDO_REMOVE, Method::ProjectUndoRemove),
     (PROJECT_UPDATE, Method::ProjectUpdate),
     (WORKTREE_LIST, Method::WorktreeList),
     (WORKTREE_UPDATE, Method::WorktreeUpdate),
@@ -290,6 +249,7 @@ pub const METHODS: [(&str, Method); 88] = [
     (SETUP_ANSWER, Method::SetupAnswer),
     (AGENT_SPAWN, Method::AgentSpawn),
     (AGENT_MARK_UNREAD, Method::AgentMarkUnread),
+    (AGENT_RESTART, Method::AgentRestart),
     (AGENT_LIST, Method::AgentList),
     (AGENT_SEND, Method::AgentSend),
     (AGENT_OUTPUT, Method::AgentOutput),
@@ -310,9 +270,12 @@ pub const METHODS: [(&str, Method); 88] = [
     (AGENT_SESSION_UPDATE, Method::AgentSessionUpdate),
     (FILES_LIST, Method::Files),
     (FILES_READ, Method::Files),
+    (FILES_PART, Method::Files),
+    (FILES_ICON, Method::Files),
     (FILES_FIND, Method::Files),
     (CHANGES_LIST, Method::Files),
     (CHANGES_DIFF, Method::Files),
+    (CHANGES_FILE, Method::Files),
     (CHANGES_BASES, Method::Files),
     (CHANGES_STAGE, Method::Files),
     (notes::CHANGES_NOTES, Method::Files),
@@ -322,22 +285,15 @@ pub const METHODS: [(&str, Method); 88] = [
     (notes::CHANGES_NOTE_MARK, Method::Files),
     (notes::CHANGES_SEND_NOTES, Method::Files),
     (notes::CHANGES_EXPLAIN, Method::Files),
+    (PROJECT_CLONE, Method::Clone),
+    (PROJECT_CLONE_PLAN, Method::Clone),
+    (PROJECT_CLONE_CANCEL, Method::Clone),
 ];
-
-/// Wire methods that exist only in `test-hooks` builds (never in a release binary, `just no-test-hooks`).
-#[cfg(feature = "test-hooks")]
-fn test_hook_route(name: &str) -> Option<Method> {
-    match name {
-        TEST_CLOCK => Some(Method::TestClock),
-        crate::ipc::hold::TEST_RELEASE => Some(Method::TestRelease),
-        _ => None,
-    }
-}
 
 impl Method {
     pub fn route(name: &str) -> Option<Method> {
         #[cfg(feature = "test-hooks")]
-        if let Some(method) = test_hook_route(name) {
+        if let Some(method) = hooks::route(name) {
             return Some(method);
         }
         METHODS
@@ -680,6 +636,14 @@ fn on_request(conn: &mut Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
             Err(ErrorBody::bad_request("only the user can say that his line is empty")),
         ),
         Method::TerminalLineEmpty => terminal(req, TermOp::LineEmpty),
+        Method::TerminalClear if conn.role() != Some(Role::App) => send(
+            req.id,
+            Err(ErrorBody::bad_request(
+                "only the user deletes what a terminal shows; `clear` in its shell does the same",
+            )),
+        ),
+        Method::TerminalClear => terminal(req, TermOp::Clear),
+        Method::TerminalLocate => terminal(req, TermOp::Locate),
         Method::TerminalWait => terminal(req, TermOp::Wait),
         Method::TerminalPutFile => terminal(req, TermOp::PutFile),
         Method::TerminalPutPart => terminal(req, TermOp::PutPart),
@@ -704,6 +668,7 @@ fn on_request(conn: &mut Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
         },
         Method::AgentSend => terminal(req, |p| TermOp::AgentSend(p, caller(conn).terminal)),
         Method::AgentMarkUnread => terminal(req, TermOp::MarkUnread),
+        Method::AgentRestart => terminal(req, TermOp::Restart),
         Method::AgentOutput => terminal(req, TermOp::AgentOutput),
         Method::AgentWait => match req.params::<AgentWait>().and_then(known::agent_wait) {
             Ok(params) => Action::Terminal {
@@ -726,9 +691,8 @@ fn on_request(conn: &mut Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
         },
         Method::TerminalReopen => terminal(req, TermOp::Reopen),
         Method::TerminalAttach => terminal(req, TermOp::Attach),
-        Method::TerminalUpdate => terminal(req, TermOp::Update),
+        Method::TerminalUpdate => terminal(req, |params| TermOp::Update(params, caller(conn))),
         Method::TerminalResume => terminal(req, TermOp::Resume),
-        // No params; unknown ones are ignored (additive protocol).
         Method::CoreResumeAll => Action::Terminal {
             id: req.id,
             op: TermOp::ResumeAll,
@@ -742,7 +706,8 @@ fn on_request(conn: &mut Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
             id: req.id,
             op: ProjectOp::List,
         },
-        Method::ProjectRemove => project(req, ProjectOp::Remove),
+        Method::ProjectRemove => project(req, |p| ProjectOp::Remove(p, caller(conn))),
+        Method::ProjectUndoRemove => project(req, ProjectOp::UndoRemove),
         Method::ProjectUpdate => project(req, ProjectOp::Update),
         Method::WorktreeList => project(req, ProjectOp::WorktreeList),
         Method::WorktreeUpdate => project(req, |p| ProjectOp::WorktreeUpdate(p, caller(conn))),
@@ -795,6 +760,7 @@ fn on_request(conn: &mut Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
         Method::SetupRemove => setup::remove(req),
         Method::SetupAnswer => setup::answer(req),
         Method::Files => files::on_request(conn, req),
+        Method::Clone => long::clone(conn, req),
     }
 }
 

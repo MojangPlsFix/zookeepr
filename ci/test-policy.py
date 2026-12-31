@@ -18,9 +18,11 @@ Rules (each violation prints `test-policy: <rule>: <message>`):
   test-areas       ci/test-areas.txt (the suites of `just test-int`) matches the targets: every integration target that
                    is not `fast_*`, an `e2e_*` journey or `ui` is in an area (a line not named `INT-nn`), every pattern
                    matches a target; the targets ci/affected.py reads from the manifests are cargo's
-  harness-names    no production Rust source names a harness of the core's table (`Harness::Claude`, or its key or
-                   OSC 7501 app id compared or matched as a string) outside the core's `agent/` and the app's icon
-                   table (HARNESS_OWNERS): other code asks the harness's `Spec` for the fact it needs
+  harness-names    no production Rust source names a harness of the core's table (`Harness::Claude`, `Icon::Claude`, its
+                   key or OSC 7501 app id compared or matched as a string, its quick launch `tab.new_claude`, a list of
+                   names) outside the two tables (HARNESS_OWNERS): other code asks the harness's `Spec`, or its row in
+                   the app, for the fact it needs. Every row of the app's table is a harness the core supports, by the
+                   core's name and in its order, with its mark in `assets/icons/`
   silent-skip      a skip is not a pass (testing/E2E.md §2.7): no bare `return` in a test (`#[test]`, `zk_journey!`),
                    closures included, and no hand-printed "skipped" message: a test that lacks a capability ends
                    with `return zookeepr_testkit::skip_without(cap, why)`
@@ -28,8 +30,21 @@ Rules (each violation prints `test-policy: <rule>: <message>`):
                    `contains`, a missing value passes
   agent-commands   every action of the app (`ACTIONS` in ui/actions.rs) has its line in ci/agent-commands.txt: the CLI
                    command an agent uses for it, which the guide names, or why there is none (AGENTS.md)
+  one-look         what the app says uses one word for one thing (`[words] avoid` in ui-spec.toml), and a colour as a
+                   number, the yellow of a waiting agent, the plug of a lost connection and a button's frame stand only
+                   in the files that own them (DECISIONS "One look for one thing"). The set of signs is closed:
+                   the app draws those of `[signs]` in the spec, and no dot of its own
+  site-demo        the window on the website (site/demo*) uses the app's words, colours, lengths and signs: the table of
+                   demo-words.js, the variables of the style sheets and the names of the signs are compared with the spec
+  whose-path       no source of the core looks at a path of a repository by itself, only through `files::here`, which asks no
+                   other computer for a link's sake; whose paths the other files look at is in ci/whose_path.py
+  front-door       in the root of the window (ui/root) the keyboard moves only through ui/root/keyboard.rs, and a task, a timer or
+                   a deferred turn reaches the root only by `by_itself`, so that what it brings asks whether something is
+                   his (`RootView::has_his`). Only what hears him says that he does something (`by_hand`): whatever says
+                   nothing is taken for what comes by itself. What he did a moment ago says so
   Exceptions sit on the line or the line above, with a reason: `// root-safe: <reason>`, `// sleep: <reason>`,
-  `// harness-name: <reason>`, `// not-a-skip: <reason>`, `// defaulted: <reason>`.
+  `// harness-name: <reason>`, `// not-a-skip: <reason>`, `// defaulted: <reason>`, `// one-look: <reason>`,
+  `// whose-path: <reason>`, `// his-hand: <reason>`.
 The testkit boundary rule (`just boundary-check`), `just no-test-hooks` and the `just e2e-coverage`/`just ui-coverage`
 lints (ci/e2e-coverage.py, ci/ui-coverage.py) run next to this script in the job; the quarantine checks join in M2.B1.
 """
@@ -39,9 +54,11 @@ import re
 import subprocess
 import sys
 import tempfile
+import tomllib
 from pathlib import Path
 
 import affected
+import whose_path
 from e2e_acs import block_end
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -63,12 +80,15 @@ GUIDE = "crates/zookeepr/src/skill/GUIDE.md"
 HARNESS_TABLE = Path("crates/zookeepr/src/agent/harness.rs")
 HARNESS_ROW = re.compile(r"^\s*(\w+) = \w+::SPEC,", re.M)
 HARNESS_IDS = re.compile(r'\bkey:\s*"([^"]+)"|\bapp_ids:\s*&\[([^\]]*)\]')
-# The core's harness module, and where the app says how each looks (its tabs' icon table, its skill rows' icons).
+HARNESS_FACTS = re.compile(r'^    (key|name|retired): (?:"([^"]+)"|(\w+))', re.M)
+# The app's table: how each harness looks.
+APP_HARNESSES = Path("crates/zookeepr-app/src/vm/tabs/harness.rs")
+APP_HARNESS_ROW = re.compile(r'^\s*(\w+) = "([^"]+)", "([^"]+)", skill \w+, keys \[', re.M)
+APP_ICONS = Path("crates/zookeepr-app/assets/icons")
 HARNESS_OWNERS = (
-    "crates/zookeepr/src/agent/",
-    "crates/zookeepr-app/src/vm/tabs.rs",
-    "crates/zookeepr-app/src/vm/tabs/harness.rs",
-    "crates/zookeepr-app/src/vm/skills.rs",
+    HARNESS_TABLE.as_posix(),
+    HARNESS_TABLE.with_suffix("").as_posix() + "/",
+    APP_HARNESSES.as_posix(),
 )
 
 
@@ -158,8 +178,13 @@ def harness_name_patterns(root: Path) -> list[re.Pattern]:
     if not variants or not ids:
         return []
     name = rf'"(?:{"|".join(map(re.escape, sorted(ids)))})"'
+    keys = "|".join(re.escape(facts["key"]) for facts in core_harnesses(root))
+    shown = "|".join(re.escape(facts["name"]) for facts in core_harnesses(root))
     return [
-        re.compile(rf"\bHarness::(?:{'|'.join(variants)})\b"),
+        re.compile(rf"\b(?:Harness|Icon)::(?:{'|'.join(variants)})\b"),
+        re.compile(rf'"tab\.new_(?:{keys})"'),
+        # Two names in one text: a list of the harnesses.
+        re.compile(rf'"[^"\n]*\b(?:{shown}), (?:{shown})\b'),
         # Compared: `== "x"`, `!= Some("x")`, `"x" ==`.
         re.compile(rf"[=!]=\s*(?:Some\()?&?{name}|{name}\)?\s*[=!]="),
         # Matched: `"x" =>`, `Some("x") | …`, `… | "x"`, `matches!(…, "x")`.
@@ -168,11 +193,39 @@ def harness_name_patterns(root: Path) -> list[re.Pattern]:
     ]
 
 
+def core_harnesses(root: Path) -> list[dict]:
+    """The facts `key`, `name` and `retired` of each entry of the core's table, in its order; of the test one too."""
+    table = root / HARNESS_TABLE
+    rows = re.findall(r"^\s*\w+ = (\w+)::SPEC,", table.read_text(encoding="utf-8"), re.M)
+    specs = [(table.with_suffix("") / f"{row}.rs").read_text(encoding="utf-8") for row in rows]
+    return [{fact: text or word for fact, text, word in HARNESS_FACTS.findall(spec)} for spec in specs]
+
+
+def check_app_harnesses(root: Path) -> list[str]:
+    """The app's rows against the core's table: what both say is the same."""
+    where = f"harness-names: {APP_HARNESSES}"
+    supported = [(h["key"], h["name"]) for h in core_harnesses(root) if h.get("retired") == "false"]
+    rows = APP_HARNESS_ROW.findall((root / APP_HARNESSES).read_text(encoding="utf-8"))
+    if not rows:
+        return [f"{where}: no row found in the table: update this rule with it"]
+    problems = [
+        f"{where}: the row `{variant}` is `{key}`, \"{name}\", which is no harness the core supports by that name: name it "
+        "as its `Spec` does, or take the row out (skill zk-add-harness)"
+        for variant, key, name in rows if (key, name) not in supported
+    ]
+    known = [(key, name) for _, key, name in rows if (key, name) in supported]
+    if known != [row for row in supported if row in known]:
+        problems.append(f"{where}: the rows are not in the order of {HARNESS_TABLE}")
+    problems += [f"{where}: `{key}` has no mark {APP_ICONS}/{key}.svg" for _, key, _ in rows
+                 if not (root / APP_ICONS / f"{key}.svg").is_file()]
+    return problems
+
+
 def check_harness_names(root: Path, files: list[Path]) -> list[str]:
     patterns = harness_name_patterns(root)
     if not patterns:
         return [f"harness-names: {HARNESS_TABLE}: no harness found in the table: update this rule with it"]
-    problems = []
+    problems = check_app_harnesses(root)
     for path in files:
         rel = path.relative_to(root)
         if is_test_file(rel) or rel.as_posix().startswith(HARNESS_OWNERS):
@@ -187,7 +240,7 @@ def check_harness_names(root: Path, files: list[Path]) -> list[str]:
                  if not any(start <= m.start() < end for start, end in tests)}
         problems += [
             f"harness-names: {rel.as_posix()}:{i + 1}: names a harness: ask its `agent::harness::Spec` for the fact "
-            "(add it there if it is missing); the app shows harnesses through `vm::tabs::Harness` (skill "
+            "(add it there if it is missing); the app takes it from the table of `vm::tabs::Harness` (skill "
             "zk-add-harness)"
             for i in sorted(found) if not exempt(lines, i, "harness-name")
         ]
@@ -382,6 +435,9 @@ def check_agent_commands(root: Path) -> list[str]:
         return found.group(1) if found else name
 
     actions = [text or named(name) for text, name in ACTION_DEF.findall(source)]
+    if "tabs::ACTIONS" in source:
+        # The quick launches of the app's harness table: one line for all of them.
+        actions.append("tab.new_<agent>")
     problems, listed = [], set()
     if not actions:
         problems.append(f"agent-commands: no action found in {ACTIONS}: the rule has to follow the table")
@@ -405,6 +461,194 @@ def check_agent_commands(root: Path) -> list[str]:
             problems.append(
                 f"agent-commands: agents cannot do `{action}`: give it a CLI command and its line in {AGENT_COMMANDS}, "
                 "or say there why not")
+    return problems
+
+# One look for one thing (DECISIONS "One look for one thing"). What the app says is checked against `[words]` of the
+# spec; a colour, a sign and a button's frame come from the one file that has them.
+LOOK_APP = "crates/zookeepr-app/src"
+LOOK_SPEC = "docs/ui/ui-spec.toml"
+LOOK_RULES = [
+    # (what, the pattern, the files that may, what to do instead)
+    ("a colour as a number", re.compile(r"\bColor::hex\(\s*0x|\brgb\(\s*0x"),
+     {"ui/theme.rs", "ui/files/look.rs", "ui/icon_picker.rs"}, "take it from `ui::theme` or, for code, `ui::files::look`"),
+    ("the yellow of an agent that waits", re.compile(r"\bBLOCKED\.color\b"),
+     {"ui/theme.rs", "ui/files/look.rs", "ui/status.rs", "ui/rail.rs", "ui/usage_popover.rs", "ui/tabs.rs",
+      "ui/projects/cells.rs"},
+     "yellow is an agent that waits and usage from 80 %; use `theme::FG` or, for what failed, `theme::ERROR`"),
+    ("the plug of a lost connection", re.compile(r"\bIcon::Disconnected\b"),
+     {"ui/root/bar.rs", "icons.rs"}, "give the bar a `vm::sign::Sign`"),
+    ("the grey of a button that cannot do anything now", re.compile(r"\btheme::DISABLED\b"),
+     {"ui/button.rs"}, "draw it with `ui::button::off`"),
+    ("a dot of its own", re.compile(r"\.rounded_full\(\)"),
+     {"ui/files/rows.rs", "ui/icon_picker.rs", "ui/rail.rs"},
+     "the set of signs is closed: draw one the app has, or show the user a picture and wait for his yes"),
+]
+LOOK_ICONS = f"{LOOK_APP}/icons.rs"
+LOOK_ICON = re.compile(r'^\s+\w+ = "([a-z_]+)"', re.MULTILINE)
+LOOK_BUTTON = re.compile(r"\.role\(Role::Button\)(?:(?!;)[\s\S])*?\.hairline_frame\(")
+
+
+def check_one_look(root: Path) -> list[str]:
+    app = root / LOOK_APP
+    spec = tomllib.loads((root / LOOK_SPEC).read_text(encoding="utf-8"))
+    words = spec.get("words", {}).get("avoid", [])
+    if not words:
+        return [f"one-look: {LOOK_SPEC}: `[words] avoid` is empty or gone: update this rule with it"]
+    words = [(re.compile(pattern), say) for pattern, say in words]
+    signs = set(spec.get("signs", {}).get("drawn", []))
+    icons = set(LOOK_ICON.findall((root / LOOK_ICONS).read_text(encoding="utf-8")))
+    if not icons:
+        return [f"one-look: no sign found in {LOOK_ICONS}: the rule has to follow the table"]
+    problems = [f"one-look: {LOOK_ICONS}: the sign `{sign}` is new: show the user a picture, and with his yes put it into "
+                f"`[signs]` of {LOOK_SPEC}" for sign in sorted(icons - signs)]
+    problems += [f"one-look: {LOOK_SPEC}: `[signs]` names `{sign}`, which is gone: delete it"
+                 for sign in sorted(signs - icons)]
+    for path in sorted(app.rglob("*.rs")):
+        rel = path.relative_to(app).as_posix()
+        _, bare, tests = test_code(root, path)
+        source = path.read_text(encoding="utf-8")
+        lines = source.splitlines()
+        found = []
+        for what, pattern, may, instead in LOOK_RULES:
+            if rel not in may:
+                found += [(m.start(), f"{what}: {instead}") for m in pattern.finditer(bare)]
+        if rel != "ui/button.rs":
+            found += [(m.start(), "a button with a frame of its own: draw it with `ui::button::button`")
+                      for m in LOOK_BUTTON.finditer(bare)]
+        for m in RUST_NONCODE.finditer(source):
+            text = m.group().lstrip("r#").strip('"#')
+            # A comment or a character; a key, an id or a word of the protocol is not read by the user.
+            if m.group().startswith(("/", "'", "b")) or " " not in text and not text[:1].isupper():
+                continue
+            found += [(m.start(), f"{hit.group(0)!r} in {text[:60]!r}: {say} (`[words]` in {LOOK_SPEC})")
+                      for pattern, say in words if (hit := pattern.search(text))]
+        for at, why in found:
+            line = source.count("\n", 0, at)
+            if any(start <= at < end for start, end in tests) or exempt(lines, line, "one-look"):
+                continue
+            problems.append(f"one-look: {LOOK_APP}/{rel}:{line + 1}: {why}")
+    return problems
+
+
+# What may move the front of the window, and where that stands (DECISIONS "What he does meanwhile stays").
+DOOR = "crates/zookeepr-app/src/ui/root"
+DOOR_RULES = [
+    (re.compile(r"\bwindow\s*\.focus\(|\bmirrors\s*\.focus\("), ("keyboard.rs", "mirrors.rs"),
+     "moves the keyboard: use `focus_shown`, `refocus` or `focus_opened`"),
+    (re.compile(r"\bfront\s*\.(?:by_hand|since\w*)\b"), ("front.rs",), "goes around the door: ask `may_come` or `may_ask`"),
+    (re.compile(r"\b(?:this|root)\s*\.update(?:_in)?\(\s*cx,"), (),
+     "may run in the moment he does something: use `by_itself` or `by_itself_in`"),
+    # What hears him: the keys, the pointer, and in front.rs what comes from outside the window.
+    (re.compile(r"\.by_hand\("), ("front.rs", "keyboard.rs", "keys.rs", "trail.rs"), "says that he does something"),
+    (re.compile(r"\.as_his\("), (), "says that he did it"),
+]
+
+
+def check_front_door(root: Path) -> list[str]:
+    door = root / DOOR
+    problems = []
+    for path in sorted(door.rglob("*.rs")):
+        rel = path.relative_to(door).as_posix()
+        _, bare, tests = test_code(root, path)
+        source = path.read_text(encoding="utf-8")
+        lines = source.splitlines()
+        for pattern, may, why in DOOR_RULES:
+            for m in pattern.finditer(bare):
+                line = source.count("\n", 0, m.start())
+                if rel in may or any(a <= m.start() < b for a, b in tests) or exempt(lines, line, "his-hand"):
+                    continue
+                problems.append(f"front-door: {DOOR}/{rel}:{line + 1}: {why}, or give the reason after `// his-hand:`")
+    return problems
+
+
+# The website's window follows the app (AGENTS.md "the website and its demo follow the app"). What can be compared without
+# drawing it: its words, colours, lengths and signs, each by the name it has in the spec. Not where things stand.
+SITE = "site"
+# What the website's window has already and the spec only gets with a branch that is not in yet. What the spec has by now is a
+# problem here, so that the list ends empty.
+SITE_AWAITED: set[str] = set()
+SITE_WORDS = re.compile(r"^Demo\.words = (\{.*?^\});", re.MULTILINE | re.DOTALL)
+SITE_LENGTH = re.compile(r"--([a-z][a-z-]*): (\d+)px;")
+SITE_COLOUR = re.compile(r"--([a-z][a-z-]*): (#[0-9a-f]{3,6});")
+SITE_HEX = re.compile(r"#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})\b")
+SITE_SIGN = re.compile(r"""\bid="i-([a-z-]+)"|^\s+\['([a-z-]+)', '[-\d. ]+', '<""", re.MULTILINE)
+SITE_TEXT = re.compile(r'"(?:[^"\\\n]|\\.)*"|`[^`]*`')
+
+
+def check_site_demo(root: Path, awaited: set[str] = SITE_AWAITED) -> list[str]:
+    site = root / SITE
+    spec = tomllib.loads((root / LOOK_SPEC).read_text(encoding="utf-8"))
+    files = {p.name: p.read_text(encoding="utf-8") for p in sorted(site.glob("*")) if p.suffix in (".js", ".css", ".html")}
+    problems = []
+
+    def found(name: str, at: int, why: str) -> None:
+        problems.append(f"site-demo: {SITE}/{name}:{files[name].count(chr(10), 0, at) + 1}: {why}")
+
+    table = SITE_WORDS.search(files.get("demo-words.js", ""))
+    if not table:
+        return [f"site-demo: {SITE}/demo-words.js has no `Demo.words`: this rule has to follow it"]
+    for key, said in json.loads(table.group(1)).items():
+        at = files["demo-words.js"].index(f'"{key}"')
+        real = spec["copy"].get(key)
+        if real is None and key in awaited:
+            continue
+        if real is None:
+            found("demo-words.js", at, f"`{key}` is not in `[copy]` of {LOOK_SPEC}: the app no longer says it")
+        elif key == "menu_rows":
+            for row in sorted(set(said) - set(real)):
+                found("demo-words.js", at, f"no menu of the app says {row!r} (`copy.menu_rows` in {LOOK_SPEC})")
+        elif said != real:
+            found("demo-words.js", at, f"`{key}` says {said!r}, the app {real!r}")
+
+    colours = {**spec["colors"], **{state: v["color"] for state, v in spec["status"].items() if isinstance(v, dict)}, **spec["swatches"]}
+    known = {v.lower() for v in [*colours.values(), *spec["colors"]["ansi"].values(), *spec["colors"]["code"].values()]
+             if isinstance(v, str) and v.startswith("#")}
+    whole = lambda hex_: "#" + "".join(c * 2 for c in hex_[1:]) if len(hex_) == 4 else hex_.lower()
+    lengths = {f"{t}-{k}".replace("_", "-"): v for t, keys in spec["metrics"].items() if isinstance(keys, dict)
+               for k, v in keys.items()} | {k.replace("_", "-"): v for k, v in spec["metrics"].items()}
+    for name in (n for n in files if n.endswith(".css")):
+        text = files[name]
+        for m in SITE_COLOUR.finditer(text):
+            real = colours.get(m.group(1).replace("-", "_"))
+            if real is None and m.group(1) in awaited:
+                continue
+            if real != whole(m.group(2)):
+                found(name, m.start(), f"--{m.group(1)} is {m.group(2)}, in {LOOK_SPEC} {real or 'there is none'}")
+        for m in SITE_LENGTH.finditer(text):
+            real = lengths.get(m.group(1))
+            if not name.startswith("demo") or real is None and m.group(1) in awaited:
+                continue
+            if real != int(m.group(2)):
+                found(name, m.start(), f"--{m.group(1)} is {m.group(2)}px, in {LOOK_SPEC} {real or 'there is none'}")
+        for m in SITE_HEX.finditer(text):
+            line = text.count("\n", 0, m.start())
+            if whole(m.group()) not in known and "site-demo:" not in text.splitlines()[line]:
+                found(name, m.start(), f"{m.group()} is no colour of the app")
+
+    icons = spec["icons"]
+    problems += [f"site-demo: the spec has `{name}` now: take it out of SITE_AWAITED" for name in sorted(awaited)
+                 if name in spec["copy"] or name in colours or name in lengths or name in icons]
+    signs = {*icons, *spec["signs"]["drawn"], *(g["name"] for g in icons["curated"])}
+    # The names the page has for two of them, and the mark of GitHub's button, which is not in the window.
+    signs |= {"files", "github"}
+    for name, text in files.items():
+        for m in SITE_SIGN.finditer(text):
+            sign = m.group(1) or m.group(2)
+            if sign.replace("-", "_") not in signs | awaited:
+                found(name, m.start(), f"the app has no sign `{sign}` (`[signs]` and `[icons]` in {LOOK_SPEC})")
+    words = [(re.compile(pattern), say) for pattern, say in spec["words"]["avoid"]]
+    for name in (n for n in files if n.startswith("demo") and n.endswith(".js") and n not in ("demo-icons.js", "demo-glyphs.js")):
+        # What the invented agents print is theirs; only what the window and the guide say is ours.
+        if name == "demo-data.js":
+            continue
+        for m in SITE_TEXT.finditer(files[name]):
+            text = m.group()[1:-1]
+            if " " not in text and not text[:1].isupper():
+                continue
+            line = files[name].count("\n", 0, m.start())
+            for pattern, say in words:
+                if (hit := pattern.search(text)) and "site-demo:" not in files[name].splitlines()[line]:
+                    found(name, m.start(), f"{hit.group()!r} in {text[:60]!r}: {say}")
     return problems
 
 
@@ -544,8 +788,10 @@ def selftest() -> int:
         table = root / HARNESS_TABLE
         table.with_suffix("").mkdir(parents=True)
         table.write_text("table! {\n    Claude = claude::SPEC,\n    Omp = omp::SPEC,\n}\n")
-        (table.with_suffix("") / "claude.rs").write_text('key: "claude",\napp_ids: &["claude-code"],\n')
-        (table.with_suffix("") / "omp.rs").write_text('key: "omp",\napp_ids: &["omp", "oh-my-pi"],\n')
+        (table.with_suffix("") / "claude.rs").write_text(
+            '    key: "claude",\n    name: "Claude Code",\n    app_ids: &["claude-code"],\n    retired: false,\n')
+        (table.with_suffix("") / "omp.rs").write_text(
+            '    key: "omp",\n    name: "omp",\n    app_ids: &["omp", "oh-my-pi"],\n    retired: false,\n')
         seeded = root / "crates/zookeepr/src/ipc/seeded.rs"
         seeded.parent.mkdir(parents=True)
         seeded.write_text(
@@ -562,20 +808,47 @@ def selftest() -> int:
             'fn i(p: &str) -> bool { p == "claude" }\n'
             '#[cfg(test)]\nmod tests {\n    fn t() { let h = Harness::Omp; }\n}\n'
             'fn j(s: Harness) { let _ = (s, Harness::Omp); }\n'
+            'const K: (&str, Icon) = ("tab.new_omp", Icon::Shell);\n'
+            'const L: &str = "Claude Code, omp";\n'
+            'const M: Icon = Icon::Claude;\n'
+            'const N: &str = "Claude Code sets the tab.new_ tone";\n'
         )
         (root / "crates/zookeepr/src/ipc/seeded_tests.rs").write_text("fn t() { let h = Harness::Claude; }\n")
-        (table.with_suffix("") / "claude_launch.rs").write_text("fn f() { let h = Harness::Claude; }\n")
+        (root / "crates/zookeepr/src/agent/launch.rs").write_text("fn f() { let h = Harness::Claude; }\n")
         app = root / "crates/zookeepr-app/src/vm"
         (app / "tabs").mkdir(parents=True)
-        (app / "tabs.rs").write_text("fn t() { let h = Harness::Claude; }\n")
-        (app / "tabs/harness.rs").write_text("fn t() { let h = Harness::Omp; }\n")
+        icons = root / APP_ICONS
+        icons.mkdir(parents=True)
+        (icons / "claude.svg").write_text("<svg/>")
+        (icons / "omp.svg").write_text("<svg/>")
+        claude = '    Claude = "claude", "Claude Code", skill Claude, keys ["Ctrl+Shift+2"];\n'
+        omp = '    Omp = "omp", "omp", skill Agents, keys [];\n'
+        (app / "tabs/harness.rs").write_text(claude + omp + "fn t() { let h = Harness::Omp; }\n")
         (app / "jump.rs").write_text("fn t() { let h = Harness::Omp; }\n")
         got = check_harness_names(root, test_sources(root))
         where = sorted(re.search(r"(\S+:\d+):", p).group(1) for p in got)
-        want = ["crates/zookeepr-app/src/vm/jump.rs:1"]
-        want += [f"crates/zookeepr/src/ipc/seeded.rs:{n}" for n in (1, 16, 2, 3, 4, 5, 6)]
+        want = ["crates/zookeepr-app/src/vm/jump.rs:1", "crates/zookeepr/src/agent/launch.rs:1"]
+        want += [f"crates/zookeepr/src/ipc/seeded.rs:{n}" for n in (1, 16, 17, 18, 19, 2, 3, 4, 5, 6)]
         if where != want:
             failures.append(f"harness-names flagged {where}, expected {want}")
+        for rows, says in [
+            (omp + claude, "not in the order"),
+            (claude.replace("Claude Code", "Claude"), "no harness the core supports by that name"),
+            (claude + omp.replace('"omp", "omp"', '"later", "Later"'), "no harness the core supports by that name"),
+            ("", "no row found"),
+        ]:
+            (app / "tabs/harness.rs").write_text(rows)
+            if not any(says in problem for problem in check_app_harnesses(root)):
+                failures.append(f"harness-names took the app rows {rows!r}")
+        (app / "tabs/harness.rs").write_text(claude)
+        if got := check_app_harnesses(root):
+            failures.append(f"harness-names refused a harness without a row in the app: {got}")
+        (icons / "claude.svg").unlink()
+        spec = table.with_suffix("") / "claude.rs"
+        spec.write_text(spec.read_text().replace("retired: false", "retired: true"))
+        got = check_app_harnesses(root)
+        if len(got) != 2 or "take the row out" not in got[0] or "has no mark" not in got[1]:
+            failures.append(f"harness-names with a retired harness in the app and no mark: got {got}")
         table.write_text("pub enum Harness {}\n")
         got = check_harness_names(root, test_sources(root))
         if len(got) != 1 or "no harness found" not in got[0]:
@@ -623,6 +896,81 @@ def selftest() -> int:
         want = [f"crates/s/tests/defaulted.rs:{n}" for n in (3, 7, 10, 13)]
         if where != want:
             failures.append(f"defaulted-assert flagged {where}, expected {want}")
+
+        app = root / LOOK_APP
+        (app / "ui/root").mkdir(parents=True)
+        (root / "docs/ui").mkdir(parents=True)
+        (root / LOOK_SPEC).write_text("[words]\navoid = [['\\bblocked\\b', \"say that it waits for you\"]]\n[signs]\ndrawn = [\"check\"]\n")
+        (app / "icons.rs").write_text('icons! {\n    Check = "check";\n    Play = "play";\n}\n')
+        (app / "ui/theme.rs").write_text("const BG: Color = Color::hex(0x000000);\nlet a = BLOCKED.color;\n")
+        (app / "ui/root/bar.rs").write_text("icon(Icon::Disconnected);\n")
+        (app / "ui/page.rs").write_text(
+            'let a = Color::hex(0xffffff);\n'
+            'let b = theme::BLOCKED.color;\n'
+            'let c = icon(Icon::Disconnected);\n'
+            'let d = div()\n    .role(Role::Button)\n    .hairline_frame(line, window);\n'
+            'let e = "The agent is blocked";\n'
+            'let f = "blocked"; // "a blocked one"\n'
+            '// one-look: what ssh itself calls it\nlet g = "A blocked port";\n'
+            'let h = div().role(Role::Button);\nlet i = div().hairline_frame(line, window);\n'
+            'fn sign() {}\nlet j = div().rounded_full();\n'
+            '#[cfg(test)]\nmod tests {\n    const J: &str = "a blocked one";\n}\n')
+        found = check_one_look(root)
+        where = sorted(int(at.group(1)) for p in found if (at := re.search(r"page\.rs:(\d+):", p)))
+        if where != [1, 2, 3, 5, 7, 14] or len(found) != 7 or "`play` is new" not in found[0]:
+            failures.append(f"one-look found {found}, expected the sign `play` and lines 1, 2, 3, 5, 7 and 14 of page.rs")
+        (root / LOOK_SPEC).write_text("")
+        if not check_one_look(root):
+            failures.append("one-look passed without its word list")
+
+        door = root / DOOR
+        door.mkdir(parents=True, exist_ok=True)
+        (door / "keyboard.rs").write_text("fn f() { window.focus(&h, cx); }\n")
+        (door / "tabs.rs").write_text(
+            "fn f() {\n    window.focus(&h, cx);\n    s.mirrors\n        .focus(id, window, cx);\n"
+            "    self.front.by_hand = true;\n    this.update_in(cx, |this, _, _| ());\n    this.by_itself(cx, |_, _| ());\n"
+            "    // his-hand: he pressed it\n    root.update(cx, |_, _| ());\n    self.as_his(|_| ());\n    self.by_hand(cx);\n"
+            "    view.update(cx, |_, _| ());\n}\n#[cfg(test)]\nmod tests {\n    fn g() { window.focus(&h, cx); }\n}\n")
+        got = [int(re.search(r"tabs\.rs:(\d+):", p).group(1)) for p in check_front_door(root)]
+        if sorted(got) != [2, 3, 5, 6, 10, 11]:
+            failures.append(f"front-door found lines {got}")
+
+        (root / SITE).mkdir()
+        (root / LOOK_SPEC).write_text(
+            '[words]\navoid = [["\\\\bblocked\\\\b", "say that it waits for you"]]\n[signs]\ndrawn = ["check"]\n'
+            '[icons]\ncurated = [{ name = "owl", cp = "f03d2" }]\n[copy]\nsave = "Save"\nmenu_rows = ["Pin"]\n'
+            '[colors]\nbg = "#000000"\n[colors.ansi]\n[colors.code]\n[status.done]\ncolor = "#65de9a"\n[swatches]\n'
+            '[metrics.rail]\nwidth = 44\n')
+        (root / "site/demo-words.js").write_text('Demo.words = {\n  "save": "Keep",\n  "gone": "Gone",\n  "menu_rows": ["Pin", "Fly"]\n};\n')
+        (root / "site/demo.css").write_text(
+            ".frame { --rail-width: 44px; }\n.a { --rail-width: 45px; }\n.b { --bg: #000; --done: #65de9a; }\n"
+            ".c { --bg: #111; }\n.d { color: #123456; } /* site-demo: the page's own */\n")
+        (root / "site/demo-icons.js").write_text("  ['owl', '0 0 9 9', '<path/>'],\n  ['play', '0 0 9 9', '<path/>'],\n")
+        (root / "site/demo-view.js").write_text('const a = "It waits for you";\nconst b = "It is blocked";\nconst c = "blocked";\n')
+        got = sorted(re.search(r"site/(\S+:\d+):", p).group(1) for p in check_site_demo(root, set()))
+        want = ["demo-icons.js:2", "demo-view.js:2", "demo-words.js:2", "demo-words.js:3", "demo-words.js:4",
+                "demo.css:2", "demo.css:4", "demo.css:4"]
+        if got != want:
+            failures.append(f"site-demo found {got}, expected {want}")
+        if not any("take it out" in p for p in check_site_demo(root, {"save"})):
+            failures.append("site-demo did not say that what it waits for has come")
+
+        core = root / whose_path.CORE
+        for name in ("changes", "files", "store"):
+            (core / name).mkdir(parents=True, exist_ok=True)
+        (core / "files/here.rs").write_text("fn f() { std::fs::read(p); }\n")
+        (core / "store/sys.rs").write_text("fn f() { std::fs::read(p); }\n")
+        (core / "changes/new.rs").write_text(
+            "fn f() {\n    std::fs::read(p);\n    // whose-path: git's own\n    fs::remove_file(p);\n"
+            "    let at = Path::new(view.root).join(rel);\n    Path::new(p).is_dir();\n    File::open(p);\n"
+            "    here.meta().is_ok_and(|meta| meta.is_file());\n    at.exists();\n    lines.join(x);\n}\n"
+            "#[cfg(test)]\nmod tests {\n    fn g() { fs::write(p, x); }\n}\n")
+        found = whose_path.check(root, test_sources(root), globals())
+        got = [m.group(1) for p in found if (m := re.search(r"src/(\S+:\d+):", p))]
+        if got != [f"changes/new.rs:{line}" for line in (2, 5, 6, 7, 9)]:
+            failures.append(f"whose-path found {got}")
+        if any("store/sys.rs" in p for p in found) or not any("log.rs looks at nothing" in p for p in found):
+            failures.append("whose-path does not hold its own table to the sources")
     for f in failures:
         print(f"test-policy: selftest: {f}", file=sys.stderr)
     if failures:
@@ -644,6 +992,10 @@ def main() -> int:
     problems += check_harness_names(ROOT, test_sources(ROOT))
     problems += check_silent_skip(ROOT, test_sources(ROOT))
     problems += check_defaulted_assert(ROOT, test_sources(ROOT))
+    problems += whose_path.check(ROOT, test_sources(ROOT), globals())
+    problems += check_one_look(ROOT)
+    problems += check_site_demo(ROOT)
+    problems += check_front_door(ROOT)
     for p in problems:
         print(f"test-policy: {p}", file=sys.stderr)
     if problems:

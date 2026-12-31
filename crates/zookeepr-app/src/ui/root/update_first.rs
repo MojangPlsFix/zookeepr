@@ -7,11 +7,12 @@ use std::time::Duration;
 use gpui::{Context, Window};
 use zookeepr_proto::update::SessionUpdateOp;
 
+use super::front::ByItself as _;
 use super::setup::{may_ask, serving};
 use super::{RootView, Session};
 use crate::conn::env::EnvConn;
 use crate::vm::close::Action;
-use crate::vm::remove::{Notice, NoticeKind};
+use crate::vm::notice::{Notice, NoticeKind};
 use crate::vm::session_updates::{self, Env, Named, SessionUpdates};
 
 /// The rail's environments that may ask now ([`may_ask`]) with what each core told of its updates with sessions.
@@ -75,14 +76,14 @@ impl RootView {
                     cx.background_executor().timer(wait).await;
                     crate::ui::press::released(cx).await;
                     // The window may be gone: another one asks when it opens.
-                    let _ = this.update_in(cx, |this, window, cx| this.open_waiting(window, cx));
+                    let _ = this.by_itself_in(cx, |this, window, cx| this.open_waiting(window, cx));
                 })
                 .detach();
             }
             Some(_) => {}
             // The core tells when it has read them.
             None if checking || self.covered() => {}
-            None if self.is_typing(window, cx) => {}
+            None if !self.may_question(window, cx) => {}
             None => {
                 self.open_dialog(question, window, cx);
             }

@@ -2,8 +2,9 @@
 //! for the harness the way the real one does. Claude Code: every `hooks.SessionStart` command handler of
 //! `settings.json` whose matcher takes `source`, through `sh -c` (Windows: PowerShell for `"shell": "powershell"`),
 //! with the `SessionStart` JSON on stdin. Codex: the same from `hooks.json`, only for a handler `config.toml`
-//! trusts (`hooks.state."<hooks.json>:session_start:<g>:<h>".trusted_hash`, Codex's hash). omp, Pi and OpenCode: what
-//! the installed extension or plugin runs, when it is installed. Config dirs: the harness's own variable, else the isolated
+//! trusts (`hooks.state."<hooks.json>:session_start:<g>:<h>".trusted_hash`, Codex's hash). Copilot: the
+//! handlers of its folder of hooks, by their `bash` or `powershell`, with a source of its own. omp, Pi and OpenCode: what the
+//! installed extension or plugin runs, when it is installed. Config dirs: the harness's own variable, else the isolated
 //! instance's `<h>/providers/<harness>`. Each run is logged to `<h>/fake/hooks.jsonl`.
 
 use std::fs;
@@ -170,6 +171,28 @@ pub fn run(home: &Path, harness: &str, id: &str, source: &str) -> Result<(), Str
                 }
                 let command = handler["command"].as_str().unwrap_or_default();
                 run_command(command, handler["shell"].as_str(), &input)?;
+                ran += 1;
+            }
+        }
+        "copilot" => {
+            // It names no transcript, and calls the start of a new session `new`.
+            let source = if source == "startup" { "new" } else { source };
+            let input = json!({
+                "hook_event_name": "SessionStart", "session_id": id, "cwd": cwd, "source": source,
+            })
+            .to_string();
+            let file = config_dir(home, "copilot", "COPILOT_HOME").join("hooks/zookeepr-session.json");
+            let root = fs::read_to_string(file).ok();
+            let root: Value = root
+                .and_then(|text| serde_json::from_str(&text).ok())
+                .unwrap_or_default();
+            let (entry, shell) = if cfg!(windows) {
+                ("powershell", Some("powershell"))
+            } else {
+                ("bash", None)
+            };
+            for handler in root["hooks"]["SessionStart"].as_array().into_iter().flatten() {
+                run_command(handler[entry].as_str().unwrap_or_default(), shell, &input)?;
                 ran += 1;
             }
         }

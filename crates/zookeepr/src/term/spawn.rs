@@ -14,7 +14,9 @@ use std::path::{Path, PathBuf};
 
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::EnvId;
+use zookeepr_proto::variables::{Named, Place, Variables};
 
+use crate::agent::harness::{folder_var, folders};
 use crate::core::info::VERSION;
 use crate::env::shell_integration;
 use crate::pty::win_plan;
@@ -49,6 +51,10 @@ const PICTURES: [(&str, &str); 3] = [
     ("PI_KITTY_PLACEHOLDERS", "1"),
     ("PI_IMAGE_PROTOCOL", "kitty"),
 ];
+
+/// omp would tell the Linux desktop of its turns itself, beside zookeepr and whatever the user chose there. His own value
+/// stands.
+const NOTICES: (&str, &str) = ("PI_NO_DESKTOP_NOTIFY", "1");
 
 /// Which OS's rules apply: shell choice, login flag, `PATH` separator and case of variable names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -247,6 +253,33 @@ pub fn with_login_path(
     out
 }
 
+/// Puts the user's `variables` for `place` into `base`, in the place of what has their name there. [`env`] still sets and
+/// strips what is zookeepr's. Those that move a harness's folder ([`folders`]) are `kept` instead, if given: a program that
+/// comes back to a conversation needs the ones it had, as they were. `home` is the user's ([`Variables::given`]). Returns the ones of them that it set.
+pub fn set_variables(
+    base: &mut Vec<(OsString, OsString)>,
+    variables: &Variables,
+    place: &Place,
+    kept: Option<&Named>,
+    (home, os): (&str, Os),
+) -> Named {
+    let windows = os == Os::Windows;
+    let mut set = |name: &str, value: &str| {
+        base.retain(|(key, _)| key.to_str().is_none_or(|key| !os.is(key, name)));
+        base.push((name.into(), value.into()));
+    };
+    for (name, value) in variables.given(place, home, windows) {
+        if kept.is_none() || folder_var(name, windows).is_none() {
+            set(name, value.reveal());
+        }
+    }
+    for (name, value) in kept.into_iter().flatten() {
+        set(name, value.reveal());
+    }
+    kept.cloned()
+        .unwrap_or_else(|| folders(variables, place, home, windows))
+}
+
 /// The file `program` runs from in the child environment `env`: a name with a directory part as given, a bare
 /// name the first `executable` match along `env`'s `PATH` (so `ZOOKEEPR_BIN_DIR` wins, D22). On Windows each
 /// candidate also gets `env`'s `PATHEXT` extensions ([`win_plan::resolve`]: `claude` is npm's `claude.cmd`), and a
@@ -356,7 +389,7 @@ pub fn tool_env(
 /// The child's whole environment: `base` [`cleaned`], then zookeepr's variables.
 pub fn env(base: impl IntoIterator<Item = (OsString, OsString)>, facts: &EnvFacts<'_>) -> Vec<(OsString, OsString)> {
     let mut out = cleaned(base, facts.os, facts.bin_dir);
-    for (key, value) in PICTURES {
+    for (key, value) in PICTURES.into_iter().chain([NOTICES]) {
         if !out
             .iter()
             .any(|(name, _)| name.to_str().is_some_and(|name| facts.os.is(name, key)))
@@ -560,5 +593,78 @@ mod tests {
             ..facts
         };
         assert_eq!(shell(&configured, &files), Ok(PathBuf::from("/bin/sh")));
+    }
+}
+
+#[cfg(test)]
+mod variables_tests {
+    use zookeepr_proto::variables::{Secret, refused};
+
+    use super::*;
+
+    #[test]
+    fn a_variable_takes_the_place_of_the_computers_own() {
+        // AC-CONFIG-24
+        let mut variables = Variables::default();
+        for (name, value) in [
+            ("EDITOR", "nvim"),
+            ("ZOOKEEPR_SOCKET", "/x"),
+            ("BAD", "a\0b"),
+            ("new", ""),
+            ("CODEX_HOME", "~/codex"),
+        ] {
+            variables.everywhere.insert(name.to_owned(), Secret::new(value));
+        }
+        let set = |os: Os| -> Vec<String> {
+            let base = [("Editor", "vi"), ("EDITOR", "vim"), ("HOME", "/h")];
+            let mut base: Vec<(OsString, OsString)> = base.map(|(name, value)| (name.into(), value.into())).into();
+            let folders = set_variables(&mut base, &variables, &Place::default(), None, ("/h", os));
+            assert_eq!(
+                folders["CODEX_HOME"].reveal(),
+                "/h/codex",
+                "where its conversations are looked for"
+            );
+            // One from before a `~` was read keeps the folder it made.
+            let kept = Named::from([("CODEX_HOME".to_owned(), Secret::new("~/codex"))]);
+            let again = set_variables(
+                &mut base.clone(),
+                &variables,
+                &Place::default(),
+                Some(&kept),
+                ("/h", os),
+            );
+            assert_eq!(again, kept);
+            let all = base.iter();
+            all.map(|(name, value)| format!("{}={}", name.to_string_lossy(), value.to_string_lossy()))
+                .collect()
+        };
+        assert_eq!(
+            set(Os::Unix),
+            ["Editor=vi", "HOME=/h", "CODEX_HOME=/h/codex", "EDITOR=nvim", "new="]
+        );
+        assert_eq!(
+            set(Os::Windows),
+            ["HOME=/h", "CODEX_HOME=/h/codex", "EDITOR=nvim", "new="]
+        );
+    }
+
+    /// What a terminal's environment never takes from outside is refused where the user sets it, too.
+    #[test]
+    fn zookeeprs_own_names_are_refused() {
+        for name in SET {
+            assert!(refused(name).is_some(), "{name}");
+        }
+        let stripped = [
+            "TERM_PROGRAM",
+            "TMUX",
+            "KITTY_X",
+            "GHOSTTY_X",
+            "WT_SESSION",
+            "WT_PROFILE_ID",
+            "VTE_VERSION",
+        ];
+        for name in stripped.into_iter().chain(["OSC7577_TOKEN", "PSModulePath"]) {
+            assert!(is_stripped(Os::Windows, name) && refused(name).is_some(), "{name}");
+        }
     }
 }

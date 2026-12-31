@@ -9,7 +9,7 @@
 // bindgen names C enum values `<Enum>_<VARIANT>`; they are matched as patterns here.
 #![allow(non_upper_case_globals)]
 
-use crate::anchor::Anchor;
+use crate::anchor::Place;
 use crate::callbacks::{self, HookState, Hooks};
 use crate::find::Finder;
 use crate::graphics::{Split, Stamped};
@@ -243,7 +243,9 @@ pub struct Terminal {
     pub(crate) split: Option<Split>,
     /// What came in of stamps: on the main screen and on the alternate one.
     pub(crate) stamped: [Stamped; 2],
-    pub(crate) anchor: Anchor,
+    pub(crate) anchor: Place,
+    /// The last cell of the selection.
+    pub(crate) selected: Place,
 }
 
 // SAFETY: libghostty keeps no thread-affine state in a terminal or its search (no thread-locals, no thread handles); it
@@ -287,6 +289,7 @@ impl Terminal {
             split: None,
             stamped: Default::default(),
             anchor: Default::default(),
+            selected: Default::default(),
         };
         terminal.configure(max_lines, max_bytes)?;
         Ok(terminal)
@@ -635,18 +638,23 @@ pub(crate) fn width(grid: &GhosttyGridRef) -> Result<CellWidth, Error> {
 }
 
 /// The style of the cell at `grid`, which must be current.
-fn style(grid: &GhosttyGridRef) -> Result<GhosttyStyle, Error> {
+/// The default style, for the library to write over.
+pub(crate) fn blank_style() -> GhosttyStyle {
     let none = GhosttyStyleColor {
         tag: 0,
         value: GhosttyStyleColorValue { palette: 0 },
     };
-    let mut style = GhosttyStyle {
+    GhosttyStyle {
         fg_color: none,
         bg_color: none,
         underline_color: none,
         flags: 0,
         reserved: 0,
-    };
+    }
+}
+
+fn style(grid: &GhosttyGridRef) -> Result<GhosttyStyle, Error> {
+    let mut style = blank_style();
     // SAFETY: `grid` is a valid ref and `style` a valid out pointer.
     check("ghostty_grid_ref_style", unsafe {
         ghostty_grid_ref_style(grid, &mut style)

@@ -7,6 +7,7 @@ use std::fmt;
 use std::str::FromStr;
 
 use crate::slug::slug;
+use crate::variables::Named;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::ids::{ProjectId, WorktreeId};
@@ -272,6 +273,16 @@ pub struct Group {
     pub color: Option<String>,
 }
 
+/// The icon and colour the user gave a worktree or a tab; without them it looks as it does by itself.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Style {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<Icon>,
+    /// A swatch name or `#rrggbb`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+}
+
 /// Persisted metadata of one worktree, keyed by path. A folder project has exactly one, at the project root.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorktreeMeta {
@@ -286,6 +297,9 @@ pub struct WorktreeMeta {
     /// an existing checkout again.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hidden: bool,
+    /// Kept in `marks.json`, not with the record; clients read it from [`Worktree`].
+    #[serde(skip)]
+    pub style: Style,
 }
 
 /// A project as stored in `workspace.json`.
@@ -391,6 +405,8 @@ pub struct Worktree {
     /// Removed from the app's list (`worktree.hide`); `worktree list` still shows it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hidden: bool,
+    #[serde(flatten)]
+    pub style: Style,
 }
 
 /// Hex digits of a detached HEAD's commit that [`Worktree::display_name`] shows.
@@ -441,6 +457,12 @@ pub enum TermKind {
     #[serde(other)]
     Unknown,
 }
+
+/// `stopped{reason}` of an agent tab whose harness its core does not support, told in place of the record's state, which
+/// stays as it was.
+pub const HARNESS_UNSUPPORTED: &str = "harness_unsupported";
+/// `stopped{reason}` of an agent tab that would come back with more access than it had.
+pub const RESTRICTION_LOST: &str = "restriction_lost";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -618,7 +640,8 @@ pub struct TypedAgent {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub resumed: bool,
     /// The options it was typed with that come back with it, as typed: those its harness lists as safe to repeat.
-    /// Filtered again before anything is launched. Kept in `tabs.json`, not with the record.
+    /// Filtered again before anything is launched. Kept in `tabs.json` and
+    /// `marks.json`, not with the record.
     #[serde(skip)]
     pub options: Vec<String>,
 }
@@ -633,6 +656,21 @@ pub struct Retry {
     pub failures: u32,
     pub next_at_ms: u64,
     pub eligible: bool,
+}
+
+/// What a core knows of a terminal's input and the next one cannot see.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct InputLeft {
+    /// The user had a line typed there and not entered: messages are kept out of it.
+    pub unfinished: bool,
+    /// The agent there took a turn.
+    pub worked: bool,
+    /// It showed its composer: where none is, something else reads.
+    pub composer: bool,
+    /// The text in its composer is a command's.
+    pub typed_for: bool,
+    /// A command's message was not taken yet: the next one would join it.
+    pub pending: bool,
 }
 
 /// A terminal tab record, owned by the worktree whose path is `worktree`.
@@ -657,11 +695,10 @@ pub struct TerminalRec {
     /// terminal's last run: the Unix duplicate guard, and the run whose OSC 7577 record may resume.
     #[serde(default)]
     pub pid_start: Option<(u32, u64)>,
-    /// Whether the user had a line typed there and not entered when the core handed the terminal over: the next core keeps
-    /// messages out of it. `None` when no core said so: it crashed, or was one that did not know. Kept in `tabs.json`,
-    /// not with the record.
+    /// What the core that handed the terminal over knew of its input. `None` when none said so: it crashed, or was one that
+    /// did not know. Kept in `tabs.json`, not with the record.
     #[serde(skip)]
-    pub line_unfinished: Option<bool>,
+    pub input_left: Option<InputLeft>,
     #[serde(default)]
     pub retry: Option<Retry>,
     /// A Codex resume without a captured id (`resume --last`, D40): its session is the latest in its directory, a
@@ -680,6 +717,24 @@ pub struct TerminalRec {
     /// seen until the tab has been left (`agent.mark_unread`, D39). The mark itself is `status.seen_gen`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unread_hold: bool,
+    /// The user pinned its tab: it stands on top of the app's list of agents. Kept in `marks.json`, not with the record.
+    #[serde(skip)]
+    pub pinned: bool,
+    /// The same as development builds before alpha 8 kept it, with the record, which alpha 7 refuses: read once.
+    #[serde(default, rename = "pinned", skip_serializing_if = "std::ops::Not::not")]
+    pub pinned_here: bool,
+    /// Kept in `marks.json`, not with the record.
+    #[serde(skip)]
+    pub style: Style,
+    /// What the user calls the program the tab was opened for ([`TerminalNew::program`](crate::msg::TerminalNew::program)). Kept
+    /// in `marks.json`.
+    #[serde(skip)]
+    pub program: Option<String>,
+    /// Those of the user's own variables that move a harness's folder, as its program was started with them: its agent finds
+    /// its conversation by them, whatever they are now. Empty where none was set, `None` where nobody knows. Kept in
+    /// `marks.json`.
+    #[serde(skip)]
+    pub folders: Option<Named>,
 }
 
 /// Model change events (`upsert` / `remove` of kind `project` or `worktree`).

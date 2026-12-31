@@ -11,7 +11,8 @@ use zookeepr_proto::workspace::{PROJECT_LIST, WORKTREE_HIDE};
 
 use super::*;
 use crate::vm::conn_state::{CONNECT_TIMEOUT_MS, Phase};
-use crate::vm::remove::{HideWorktree, NoticeKind};
+use crate::vm::notice::NoticeKind;
+use crate::vm::remove::HideWorktree;
 
 pub(super) fn conn() -> (EnvConn, Receiver<Vec<u8>>, u64) {
     let spec = EnvSpec {
@@ -85,18 +86,18 @@ pub(super) fn ok(id: u64, value: Value) -> Item {
     }))
 }
 
-fn event(body: EventBody) -> Item {
+pub(super) fn event(body: EventBody) -> Item {
     Item::Msg(DaemonMsg::Event(Event { seq: 1, body }))
 }
 
-fn op(id: u64, bits: u32) -> Item {
+pub(super) fn op(id: u64, bits: u32) -> Item {
     Item::Msg(DaemonMsg::Response(Response {
         id,
         reply: Reply::Op(zookeepr_proto::ids::OpId::from_u32(bits)),
     }))
 }
 
-fn op_done(bits: u32, outcome: zookeepr_proto::msg::OpOutcome) -> Item {
+pub(super) fn op_done(bits: u32, outcome: zookeepr_proto::msg::OpOutcome) -> Item {
     event(EventBody::OpDone(zookeepr_proto::msg::OpDone {
         op: zookeepr_proto::ids::OpId::from_u32(bits),
         outcome,
@@ -207,7 +208,7 @@ fn a_core_keeps_its_settings_while_the_app_has_none() {
 #[test]
 fn display_follows_the_attach_grid() {
     let (mut c, rx, link) = live();
-    c.show(Some("t_1"), (132, 41));
+    c.show(Some("t_1"), (132, 41), |_| false);
     let frames = sent(&rx);
     let names: Vec<String> = methods(&frames).into_iter().map(|(_, m)| m).collect();
     assert_eq!(names, [DISPLAY_SET, TERMINAL_ATTACH]);
@@ -218,7 +219,7 @@ fn display_follows_the_attach_grid() {
         (&display.p["grid"], &display.p["cell"]),
         (&json!([132, 41]), &json!([8, 17]))
     );
-    c.show(Some("t_2"), (132, 41));
+    c.show(Some("t_2"), (132, 41), |_| false);
     let names: Vec<String> = methods(&sent(&rx)).into_iter().map(|(_, m)| m).collect();
     assert_eq!(names, [TERMINAL_ATTACH], "the same grid is not sent again");
     c.on_item(link, Item::Ended("eof".into()), 3);
@@ -280,7 +281,7 @@ fn attach_routes_frames_and_detaches_overflow() {
     let (mut c, rx, link) = conn();
     c.on_item(link, welcome(Persistence::Durable), 1);
     sent(&rx);
-    assert!(c.show(Some("t_a"), (100, 30)).is_empty());
+    assert!(c.show(Some("t_a"), (100, 30), |_| false).is_empty());
     let frames = sent(&rx);
     let Ok(ClientMsg::Request(req)) = decode_client_msg(frames.last().expect("the attach").payload()) else {
         panic!()
@@ -307,10 +308,10 @@ fn attach_routes_frames_and_detaches_overflow() {
     assert!(c.on_item(link, unknown, 3).is_empty());
 
     for id in ["t_b", "t_c"] {
-        c.show(Some(id), (100, 30));
+        c.show(Some(id), (100, 30), |_| false);
     }
     sent(&rx);
-    assert_eq!(c.show(Some("t_d"), (100, 30)), ["t_a"]);
+    assert_eq!(c.show(Some("t_d"), (100, 30), |_| false), ["t_a"]);
     let frames = sent(&rx);
     let close = frames.iter().find(|f| f.kind() == Kind::Close).expect("CLOSE for t_a");
     assert_eq!(
@@ -333,11 +334,11 @@ fn detach_all_closes_every_stream_and_the_next_show_attaches_again() {
     let (mut c, rx, link) = conn();
     c.on_item(link, welcome(Persistence::Durable), 1);
     for (n, id) in ["t_a", "t_b"].into_iter().enumerate() {
-        c.show(Some(id), (80, 24));
+        c.show(Some(id), (80, 24), |_| false);
         let req = methods(&sent(&rx)).last().map(|(req, _)| *req).unwrap();
         c.on_item(link, ok(req, json!({"stream": 5 + n})), 2);
     }
-    assert_eq!(c.detach_all(), ["t_b", "t_a"]);
+    assert_eq!(c.detach_all(|_| false), ["t_b", "t_a"]);
     let closed: Vec<u32> = sent(&rx)
         .iter()
         .filter(|f| f.kind() == Kind::Close)
@@ -353,7 +354,7 @@ fn detach_all_closes_every_stream_and_the_next_show_attaches_again() {
         c.on_item(link, late, 3).is_empty(),
         "a closed stream's frames are dropped"
     );
-    c.show(Some("t_b"), (80, 24));
+    c.show(Some("t_b"), (80, 24), |_| false);
     assert_eq!(
         methods(&sent(&rx)).last().map(|(_, m)| m.clone()),
         Some(TERMINAL_ATTACH.to_owned())
@@ -364,7 +365,7 @@ fn detach_all_closes_every_stream_and_the_next_show_attaches_again() {
 fn attach_result_after_detach_closes_the_stream() {
     let (mut c, rx, link) = conn();
     c.on_item(link, welcome(Persistence::Durable), 1);
-    c.show(Some("t_a"), (80, 24));
+    c.show(Some("t_a"), (80, 24), |_| false);
     let id = methods(&sent(&rx)).last().map(|(id, _)| *id).unwrap();
     c.plan.forget("t_a");
     assert!(c.on_item(link, ok(id, json!({"stream": 3})), 2).is_empty());
@@ -378,10 +379,10 @@ fn attach_result_after_detach_closes_the_stream() {
 fn a_superseded_attach_reply_closes_its_stream() {
     for latest_first in [false, true] {
         let (mut c, rx, link) = live();
-        c.show(Some("t_a"), (80, 24));
+        c.show(Some("t_a"), (80, 24), |_| false);
         let first = last_request(&rx).id;
-        c.detach_all();
-        c.show(Some("t_a"), (80, 24));
+        c.detach_all(|_| false);
+        c.show(Some("t_a"), (80, 24), |_| false);
         let second = last_request(&rx).id;
         let (old, new) = (ok(first, json!({"stream": 3})), ok(second, json!({"stream": 4})));
         let (old, new) = if latest_first {
@@ -413,10 +414,10 @@ fn a_superseded_attach_reply_closes_its_stream() {
 #[test]
 fn a_superseded_attach_failure_keeps_the_later_attach() {
     let (mut c, rx, link) = live();
-    c.show(Some("t_a"), (80, 24));
+    c.show(Some("t_a"), (80, 24), |_| false);
     let first = last_request(&rx).id;
-    c.detach_all();
-    c.show(Some("t_a"), (80, 24));
+    c.detach_all(|_| false);
+    c.show(Some("t_a"), (80, 24), |_| false);
     let second = last_request(&rx).id;
     let refused = Item::Msg(DaemonMsg::Response(Response {
         id: first,
@@ -465,7 +466,7 @@ fn requests_need_a_live_connection() {
     let (mut c, rx, link) = conn();
     sent(&rx);
     assert_eq!(c.new_terminal(None, &[], None), None, "not welcomed yet");
-    c.show(Some("t_a"), (80, 24));
+    c.show(Some("t_a"), (80, 24), |_| false);
     assert!(sent(&rx).is_empty(), "attach waits for the connection");
     c.on_item(link, welcome(Persistence::Durable), 1);
     c.on_item(link, ok(3, json!({"seq": 0})), 1);
@@ -659,7 +660,7 @@ fn a_terminal_running_again_is_relaunched() {
     c.on_item(link, ok(3, json!({"seq": 0})), 2);
     c.on_item(link, ok(4, json!([info("t_1")])), 2);
     sent(&rx);
-    assert_eq!(c.show(Some("t_1"), (80, 24)), Vec::<String>::new());
+    assert_eq!(c.show(Some("t_1"), (80, 24), |_| false), Vec::<String>::new());
     let id = methods(&sent(&rx)).last().map(|(id, _)| *id).unwrap();
     c.on_item(link, ok(id, json!({"stream": 5})), 2);
     let upsert = |patch: Value| {
@@ -701,7 +702,7 @@ fn a_terminal_running_again_is_relaunched() {
         "a new terminal is not a relaunch"
     );
     // Showing the tab again sends the attach the relaunch needs.
-    assert!(c.show(Some("t_1"), (80, 24)).is_empty());
+    assert!(c.show(Some("t_1"), (80, 24), |_| false).is_empty());
     assert_eq!(
         methods(&sent(&rx)).last().map(|(_, m)| m.clone()),
         Some(TERMINAL_ATTACH.to_owned())

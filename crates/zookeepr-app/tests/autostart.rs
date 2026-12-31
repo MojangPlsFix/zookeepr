@@ -113,7 +113,7 @@ fn child_follows_config() {
 }
 
 /// AC-CONFIG-03: a `config.toml` that cannot be used at the app's start leaves the login registration as it is; the
-/// defaults standing in for it would register the app. A usable one is followed.
+/// defaults standing in for it would take the user's registration away. A usable one is followed.
 #[test]
 fn a_broken_config_leaves_start_at_login_alone() {
     let h = Temp::new();

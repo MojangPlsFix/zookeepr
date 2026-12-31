@@ -1,15 +1,17 @@
 //! The environments' links as the root runs them: an attempt, what follows a loss, the reconnect at its backoff time, and
 //! the actions of the banner that tells about it.
 
+use crate::ui::root::front::Wants;
 use std::time::Duration;
 
-use gpui::{ClipboardItem, Context, Window};
+use gpui::{Context, Window};
 
 use super::RootView;
+use super::front::ByItself as _;
 use crate::conn::{Before, Launch};
 use crate::ui::press::released;
 use crate::ui::window::AppConfig;
-use crate::vm::conn_state::{OPEN_LOGS, Phase, RESUME_ALL, SHOW_HERE};
+use crate::vm::conn_state::{Banner, OPEN_LOGS, Phase, RESUME_ALL, SHOW_HERE};
 use crate::vm::env_chooser;
 use crate::vm::rail::RailAction;
 use crate::vm::server::End;
@@ -29,11 +31,13 @@ impl RootView {
         if let Err(e) = s.envs[env].connect(&s.inbox, now) {
             tracing::error!(error = e, "a connection did not start");
             self.schedule_retry(env, cx);
+            self.refresh_rail(cx);
+            cx.notify();
         }
     }
 
     /// `env`'s link ended: a real distro's running state is asked first (one `wsl.exe -l --running -q`, off the UI
-    /// thread); a distro that stopped is drawn stopped and not booted again until a confirmed start, anything else
+    /// thread); a distro that stopped is drawn stopped and not booted again until the user starts it, anything else
     /// reconnects at its backoff time.
     pub(super) fn after_loss(&mut self, env: usize, cx: &mut Context<Self>) {
         // It was not reached again; another address of the same server may be.
@@ -51,11 +55,10 @@ impl RootView {
         let id = &s.envs[env].spec.id;
         let name = wsl_id::distro_of(id).unwrap_or(id).to_owned();
         let task = cx.spawn(async move |this, cx| {
-            let asked = name.clone();
-            let running = cx.background_executor().spawn(async move { query(&asked) }).await;
+            let running = cx.background_executor().spawn(async move { query() }).await;
             released(cx).await;
-            let _ = this.update(cx, |this, cx| {
-                if env_chooser::reconnects_after_loss(running) {
+            let _ = this.by_itself(cx, |this, cx| {
+                if env_chooser::reconnects_after_loss(env_chooser::runs(running.as_deref(), &name)) {
                     this.schedule_retry(env, cx);
                     return;
                 }
@@ -81,7 +84,7 @@ impl RootView {
         let task = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(wait).await;
             // The root may be gone; nothing is left to reconnect then.
-            let _ = this.update(cx, |this, cx| this.spawn_link(env, cx));
+            let _ = this.by_itself(cx, |this, cx| this.spawn_link(env, cx));
         });
         s.retry.insert(env, task);
     }
@@ -121,8 +124,11 @@ impl RootView {
                 }
                 cx.notify();
             }
-            Act::Copy(command) => cx.write_to_clipboard(ClipboardItem::new_string(command.clone())),
-            Act::RestartHere => self.ask_restart_here(cx),
+            Act::Copy(command) => self.copy_text(command.clone(), cx),
+            Act::RestartHere => {
+                self.note_asked(Wants::Deed, window, cx);
+                self.ask_restart_here(cx);
+            }
             Act::Read => {
                 if let Some(s) = self.session.as_mut() {
                     s.envs[s.selected].read_network();
@@ -144,8 +150,8 @@ impl RootView {
         }
     }
 
-    /// The banner's action `label`: "Restart core" retries at once (spawn-if-absent), "Open logs folder" opens
-    /// the state dir, the update banner's action restarts the core: a refusing one, or (the user's confirmation,
+    /// The banner's action `label`: `Start <distro>` starts a stopped one, "Restart core" and "Start again" connect at once
+    /// (spawn-if-absent; a click does not wait for the backoff), "Open logs folder" opens the state dir, the update banner's action restarts the core: a refusing one, or (the user's confirmation,
     /// D11) a connected one of another build.
     pub(super) fn banner_action(&mut self, label: &str, window: &mut Window, cx: &mut Context<Self>) {
         // The press took the keys from the terminal.
@@ -160,13 +166,20 @@ impl RootView {
         }
         if label == RESUME_ALL {
             if let Some(s) = self.session.as_mut() {
-                s.envs[s.selected].resume_all();
+                let env = s.selected;
+                let sent = s.envs[env].resume_all();
+                self.tell_unsent(env, sent, "resume the terminals", cx);
             }
             return;
         }
         let now = self.now_ms(cx);
         let Some(s) = self.session.as_mut() else { return };
         let env = s.selected;
+        if let Some(Banner::DistroStopped { .. }) = s.banner(now) {
+            let id = s.envs[env].spec.id.clone();
+            self.start_asked(&id, window, cx);
+            return;
+        }
         match s.envs[env].state.phase() {
             Phase::Refused { .. } => {
                 // The refusing core drains and exits; its link's end reconnects (AC-UPG-11). Already gone: now.
@@ -182,9 +195,10 @@ impl RootView {
                 s.envs[env].restart_core();
                 cx.notify();
             }
-            _ => {
-                s.envs[env].state.restart();
-                self.schedule_retry(env, cx);
+            Phase::NotDeployed | Phase::Starting | Phase::Disconnected { .. } => {
+                s.envs[env].state.again(now);
+                self.spawn_link(env, cx);
+                self.refresh_phase(window, cx);
             }
         }
     }

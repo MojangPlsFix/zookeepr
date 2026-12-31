@@ -18,6 +18,7 @@
 //! The model decides; `ui/skills.rs` paints it and `ui/root/skills.rs` sends what [`Page::activate`] asks for.
 
 use zookeepr_proto::setup::{SetupAction, SetupRow, SetupState, SetupStatus};
+use zookeepr_proto::skill::SkillTarget;
 
 use crate::vm::env_chooser;
 use crate::vm::harness_versions::{HarnessVersions, Note, Shown};
@@ -34,7 +35,7 @@ pub const TITLE: &str = "Agents";
 /// `copy.skills_about`: the line under it.
 pub const ABOUT: &str = "Set up, agents come back after a restart and can use zookeepr commands.";
 /// `copy.skills_hooks_off`, under the head of an environment.
-pub const HOOKS_OFF: &str = "harness_hooks = false in config.toml: agents you type yourself don't come back.";
+pub const HOOKS_OFF: &str = "harness_hooks = false in config.toml: agents you type yourself do not come back.";
 /// `copy.skills_older_core`, under the head of an environment.
 pub const OLDER_CORE: &str = "An older zookeepr core runs here: until it restarts, only the skill is shown.";
 /// `copy.skills_none`: an environment without a harness.
@@ -44,7 +45,7 @@ pub const NONE: &str = "No agents found here.";
 pub fn status_label(state: SetupState) -> &'static str {
     match state {
         SetupState::NotInstalled => "Not set up",
-        SetupState::Installed => "Set up",
+        SetupState::Installed => "Ready",
         SetupState::UpdateAvailable => "Setup outdated",
         SetupState::Modified => "Edited by you",
         SetupState::Failed => "Setup failed",
@@ -157,7 +158,7 @@ impl Row {
     /// The row's icons: its harness, or the harnesses that read an older core's skill root.
     pub fn icons(&self) -> Vec<Harness> {
         match self.key.as_str() {
-            "agents" => vec![Harness::Codex, Harness::Omp, Harness::Pi, Harness::OpenCode],
+            "agents" => Harness::readers(SkillTarget::Agents),
             key => vec![Harness::of_key(key)],
         }
     }
@@ -260,9 +261,11 @@ impl Section {
 /// A keyboard stop, and what a click or Enter on it means.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Stop {
+    /// `skills.close`, where the keyboard starts.
+    Close,
     /// A row's action button: `skills.row.action:<env>:<harness>`.
     Action { env: String, key: String },
-    /// A row without an action: `skills.row:<env>:<harness>`.
+    /// A row without an action, or one that was given a `Remove` while the keyboard stood there: `skills.row:<env>:<harness>`.
     Row { env: String, key: String },
     /// A row's `Update` of the harness itself: `skills.row.update:<env>:<harness>`.
     Update { env: String, key: String },
@@ -279,6 +282,7 @@ pub enum Stop {
 impl Stop {
     pub fn id(&self) -> String {
         match self {
+            Stop::Close => "skills.close".to_owned(),
             Stop::Action { env, key } => format!("skills.row.action:{env}:{key}"),
             Stop::Row { env, key } => format!("skills.row:{env}:{key}"),
             Stop::Update { env, key } => format!("skills.row.update:{env}:{key}"),
@@ -305,7 +309,7 @@ impl Stop {
             | Stop::Row { env, key }
             | Stop::Update { env, key }
             | Stop::Copy { env, key } => Some((env, key)),
-            Stop::Notice { .. } | Stop::UpdateAll | Stop::InstallAll => None,
+            Stop::Close | Stop::Notice { .. } | Stop::UpdateAll | Stop::InstallAll => None,
         }
     }
 }
@@ -313,6 +317,8 @@ impl Stop {
 /// What the root does after an activation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Command {
+    /// Close the page.
+    Close,
     /// Performs `action` on the row `key` in `env`'s daemon.
     Send { env: String, key: String, action: Action },
     /// Update these harnesses, by environment and key.
@@ -360,8 +366,11 @@ pub struct Page {
     sections: Vec<Section>,
     /// The focused stop's index in [`Page::stops`].
     focus: usize,
-    /// The user moved the focus: until then it stays on the first stop, whichever section's answer arrives first.
+    /// The user moved the focus: until then it stays on the close button.
     moved: bool,
+    /// The row, by environment and key, that was given its `Remove` while the focus was there: it is the stop in its place
+    /// until the focus moves.
+    held: Option<(String, String)>,
     /// What the last "Set up all" did, and whether that goes by itself.
     summary: Option<String>,
     passes: bool,
@@ -489,9 +498,9 @@ impl Page {
         self.sections.iter_mut().find(|s| s.env == env)
     }
 
-    /// The keyboard stops in section order, then the footer's.
+    /// The keyboard stops: the close button, those of the sections in their order, then the footer's.
     pub fn stops(&self) -> Vec<Stop> {
-        let mut stops = Vec::new();
+        let mut stops = vec![Stop::Close];
         for section in &self.sections {
             let env = section.env.clone();
             match &section.body {
@@ -499,9 +508,13 @@ impl Page {
                     for row in rows {
                         let at = || (env.clone(), row.key.clone());
                         let (env, key) = at();
+                        let held = self
+                            .held
+                            .as_ref()
+                            .is_some_and(|held| *held == (env.clone(), key.clone()));
                         stops.push(match row.action {
-                            Some(_) => Stop::Action { env, key },
-                            None => Stop::Row { env, key },
+                            Some(_) if !held => Stop::Action { env, key },
+                            _ => Stop::Row { env, key },
                         });
                         let shown = section.shown(&row.key).unwrap_or_default();
                         if shown.update_to.is_some() || shown.waits || shown.progress.is_some() {
@@ -534,22 +547,33 @@ impl Page {
 
     /// Moves the focus to `stop` (a click); false when it is not a stop now.
     pub fn focus_on(&mut self, stop: &Stop) -> bool {
+        let held = self.held.take();
         match self.stops().iter().position(|s| s == stop) {
             Some(at) => {
                 self.focus = at;
                 self.moved = true;
                 true
             }
-            None => false,
+            None => {
+                self.held = held;
+                false
+            }
         }
+    }
+
+    /// Whether `stop` is a row's `Remove`.
+    fn removes(&self, stop: &Stop) -> bool {
+        let Stop::Action { env, key } = stop else { return false };
+        let section = self.sections.iter().find(|section| section.env == *env);
+        let rows = section.map(|section| &section.body);
+        matches!(rows, Some(Body::Rows(rows)) if rows.iter().any(|row| row.key == *key && row.action == Some(Action::Remove)))
     }
 
     /// The next (`forward`) or previous stop, wrapping.
     pub fn step(&mut self, forward: bool) {
+        // As many as with a row that is held: that is one stop too.
         let count = self.stops().len();
-        if count == 0 {
-            return;
-        }
+        self.held = None;
         self.moved = true;
         self.focus = if forward {
             (self.focus + 1) % count
@@ -559,9 +583,11 @@ impl Page {
     }
 
     /// Runs `f`, which may change the stops; the focus stays on the same stop when it still exists, else in
-    /// its row, else on the stop at the same position (the last one at most).
+    /// its row, else on the stop at the same position (the last one at most). It never comes to stand on a `Remove` by that:
+    /// what set a row up or updated it is over then, and the next Enter would undo it. The row itself has it until he moves on.
     fn keeping_focus(&mut self, f: impl FnOnce(&mut Page)) {
         let was = self.focused();
+        let removed = was.as_ref().is_some_and(|stop| self.removes(stop));
         f(self);
         if !self.moved {
             self.focus = 0;
@@ -569,11 +595,17 @@ impl Page {
         }
         let stops = self.stops();
         self.focus = was
+            .as_ref()
             .and_then(|was| {
-                let same = stops.iter().position(|s| *s == was);
+                let same = stops.iter().position(|s| s == was);
                 same.or_else(|| stops.iter().position(|s| s.row().is_some() && s.row() == was.row()))
             })
             .unwrap_or_else(|| self.focus.min(stops.len().saturating_sub(1)));
+        let now = &stops[self.focus];
+        let chosen = removed && was.as_ref() == Some(now);
+        if !chosen && self.removes(now) {
+            self.held = now.row().map(|(env, key)| (env.to_owned(), key.to_owned()));
+        }
     }
 
     /// `call` of `env` answered with `status`: every harness found there, but from an older core (`skill_only`) only the
@@ -696,6 +728,7 @@ impl Page {
 
     fn command(&mut self, stop: &Stop) -> Option<Command> {
         match stop {
+            Stop::Close => Some(Command::Close),
             Stop::Notice { env } => {
                 let section = self.sections.iter().find(|s| s.env == *env)?;
                 matches!(section.body, Body::Stopped(_)).then(|| Command::Start(env.clone()))

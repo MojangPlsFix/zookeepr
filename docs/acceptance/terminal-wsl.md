@@ -305,6 +305,20 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 - **Source:** ROADMAP "Typing into a restored Windows tab before its prompt"
 - **Milestone:** M5
 
+#### AC-PTY-40 · A program gets every signal, whatever the core's caller ignores
+- **Statement:** A core started by a caller that ignores signals (`nohup`, a script's `&`, the autostart of a window manager) starts, and runs its programs with `HUP`, `INT`, `QUIT`, `TERM`, `TSTP`, `TTIN`, `TTOU`, `CHLD` and `PIPE` at their default and none blocked: `Ctrl+C` ends a program, and one ends with its closed tab. So do the programs the core runs itself. A program that ignores a signal by its own choice goes on doing so.
+- **Verify:** unit; integration
+- **Test:** `crates/zookeepr/tests/pty_unix.rs::a_program_ignores_no_signal_that_we_do`, `crates/zookeepr/tests/ignored_signals.rs`
+- **Source:** DECISIONS "Ignored signals stop at the core"
+- **Milestone:** M5
+
+#### AC-PTY-41 · A background program ends with its closed tab
+- **Statement:** `sleep 3203 &` in a bash or zsh that waits at its prompt is gone within 1 s after its tab was closed, 40 times of 40. The program of a closed tab is hung up once, and its terminal stays open until it has exited or 500 ms are over. What was taken off the terminal (`nohup`, `disown`, `setsid`, tmux) goes on.
+- **Verify:** integration
+- **Test:** `crates/zookeepr/tests/pty_unix.rs::a_background_program_ends_with_the_closed_tab`
+- **Source:** DECISIONS "A closed tab hangs its program up once"
+- **Milestone:** M5
+
 ---
 
 ## VT
@@ -414,9 +428,9 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 - **Milestone:** M1
 
 #### AC-VT-15 · OSC 7 and friends become the terminal's cwd
-- **Statement:** Writing `ESC]7;file://<hostname>/tmp/a%20b ESC\` sets the terminal's cwd (event `upsert` terminal `cwd`) to `/tmp/a b`, and `file://<hostname>/tmp/zk-%C3%BC` sets `/tmp/zk-ü`. `ESC]9;9;C:\x ESC\` sets `C:\x`, and `ESC]1337;CurrentDir=/srv ESC\` sets `/srv`. A malformed OSC 7 (`ESC]7;not a url ESC\`) leaves the cwd unchanged.
-- **Verify:** unit (`zookeepr-vt` hooks), secondary integration (daemon event)
-- **Test:** `crates/zookeepr-vt/tests/hooks.rs::osc7_9_9_1337_cwd_decoding`, `crates/zookeepr/tests/term_events.rs::cwd_event_from_osc7`
+- **Statement:** Writing `ESC]7;file://<hostname>/tmp/a%20b ESC\` sets the terminal's cwd (event `upsert` terminal `cwd`) to `/tmp/a b`, and `file://<hostname>/tmp/zk-%C3%BC` sets `/tmp/zk-ü`. `ESC]9;9;C:\x ESC\` sets `C:\x`, and `ESC]1337;CurrentDir=/srv ESC\` sets `/srv`. A malformed OSC 7 (`ESC]7;not a url ESC\`) leaves the cwd unchanged. On Windows a reported share (`\\server\share`, with either slash) is not taken: the cwd is then that of the program in front, as the system tells it.
+- **Verify:** unit (`zookeepr-vt` hooks), secondary integration (daemon event); windows
+- **Test:** `crates/zookeepr-vt/tests/hooks.rs::osc7_9_9_1337_cwd_decoding`, `crates/zookeepr/tests/term_events.rs::cwd_event_from_osc7`, `crates/zookeepr/tests/shell_integration_windows.rs::a_share_that_a_text_reports_is_no_folder_of_the_terminal`
 - **Source:** D21, D36; PLAN §`zookeepr-vt` usage
 - **Milestone:** M1
 
@@ -553,6 +567,13 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 - **Verify:** unit
 - **Test:** `crates/zookeepr-vt/tests/paint.rs::a_repaint_keeps_the_prompts`
 - **Source:** DECISIONS "Pictures in the terminals" (2026-12-27)
+- **Milestone:** M5
+
+#### AC-VT-35 · Clearing leaves the prompt and the program
+- **Statement:** Clearing a terminal takes its history and the rows above the prompt; a prompt of several rows and what is typed there go to the top, with the cursor at its place in them. Without a shell's marks the row of the cursor stays. On Windows what is typed next at the prompt of Windows PowerShell 5.1, PowerShell 7 and cmd stands behind it there, over several rows too, also beside a program of `start /b`; what a program that runs in cmd printed goes as in any other shell. A right prompt in the last row of a prompt does not cut off the rows before, also when a command prints the prompt; the user's prompt runs no more often than without zookeepr. A window whose size changes while a clear is on its way shows the same as the core afterwards. A terminal that an older holder runs is cleared as any other. What was selected in the rows that go is not selected any more. A program on the alternate screen, its hidden screen, and a program that has set margins, origin mode or a coloured pen keep their screen, and only the history goes. A mirror fed with the same bytes shows the same.
+- **Verify:** unit, e2e
+- **Test:** `crates/zookeepr-vt/tests/clear.rs`, `crates/zookeepr/tests/attach_e2e.rs::a_cleared_terminal_is_clear_for_everyone_and_runs_on`, `crates/zookeepr/tests/shell_integration_windows.rs::windows_powershell_goes_on_typing_behind_a_clear`, `crates/zookeepr/tests/shell_integration_windows.rs::a_program_in_cmd_is_cleared_and_goes_on`, `crates/zookeepr/tests/shell_integration.rs::a_right_prompt_begins_no_prompt`, `crates/zookeepr/tests/shell_integration.rs::zsh_runs_the_users_prompt_once`, `crates/zookeepr/tests/fast_attach_streams.rs::a_clear_that_meets_a_resize_leaves_the_mirror_equal`, `crates/zookeepr/src/term/session/clear_tests.rs::a_terminal_of_an_older_holder_is_cleared_too`
+- **Source:** DECISIONS "The hands on the terminal" (2026-12-29)
 - **Milestone:** M5
 
 ## WSL
@@ -740,7 +761,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 - **Milestone:** M1
 
 #### AC-WSL-25 · Running state is checked only at start and when the chooser opens
-- **Statement:** Over 10 min of injected time with no user action after app start and no registration changing, the spawn recorder shows exactly 1 `wsl.exe -l --running -q` (at start). Each opening of the environment chooser adds exactly 1. (A distro registered meanwhile is asked once, AC-RAIL-23.)
+- **Statement:** Over 10 min of injected time with no user action after app start and no registration changing, the spawn recorder shows exactly 1 `wsl.exe -l --running -q` (at start). Each opening of the step that adds a distro (AC-RAIL-29) adds exactly 1. (A distro registered meanwhile is not asked about, AC-RAIL-23.)
 - **Verify:** unit
 - **Test:** `crates/zookeepr-app/src/wsl.rs::tests::running_state_never_polled`
 - **Source:** D37; PLAN §WSL deploy, connect, keepalive
@@ -959,7 +980,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 ### Boot rule after reboot (D42)
 
 #### AC-WSL-53 · Only distros with live agents, plus the selected one, are booted
-- **Statement:** At app start, cached snapshots say `Ubuntu` `had_live_agents:true`, `Debian` `false`, `Arch` `false` and `Fedora` has no snapshot. All are stopped. With `ui.json` `selected_env:"wsl:Arch"`, the connect set is {`wsl:Ubuntu`, `wsl:Arch`}. With `selected_env:"native"` it is {`wsl:Ubuntu`}. Over 10 min of injected time with no user action, the spawn recorder shows 0 `wsl.exe` argv containing `-d Debian` or `-d Fedora`, and 0 file accesses under `\\wsl.localhost\Debian` or `\\wsl$\Debian`. This holds for both normal start and background (start-at-login, tray-only) start.
+- **Statement:** At app start, of distros that the user added (AC-RAIL-30; no other is ever connected), cached snapshots say `Ubuntu` `had_live_agents:true`, `Debian` `false`, `Arch` `false` and `Fedora` has no snapshot. All are stopped. With `ui.json` `selected_env:"wsl:Arch"`, the connect set is {`wsl:Ubuntu`, `wsl:Arch`}. With `selected_env:"native"` it is {`wsl:Ubuntu`}. Over 10 min of injected time with no user action, the spawn recorder shows 0 `wsl.exe` argv containing `-d Debian` or `-d Fedora`, and 0 file accesses under `\\wsl.localhost\Debian` or `\\wsl$\Debian`. This holds for both normal start and background (start-at-login, tray-only) start.
 - **Verify:** unit
 - **Test:** `crates/zookeepr-app/tests/wsl_boot_policy.rs::boots_live_agent_distros_and_selected_only`
 - **Source:** D42, D12, D37; PLAN §Tray and login lifecycle; ROADMAP M3.A13
@@ -1009,6 +1030,20 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 - **Verify:** unit; wsl (WSL2, automatable)
 - **Test:** `crates/zookeepr/src/ipc/launch/detach_tests.rs::a_terminals_windows_programs_start_outside_the_session_that_started_the_core`; `crates/zookeepr/src/ipc/launch/detach_tests.rs::the_inits_interop_server_is_found_through_systemds_link`; `crates/zookeepr-testkit/tests/wsl/e2e_21.rs::e2e_21_app_kill_wsl2_full`
 - **Source:** D7, D10; DECISIONS 2026-12-24 (Windows programs of WSL terminals)
+- **Milestone:** M5
+
+#### AC-WSL-61 · `zookeepr` is a command in every terminal of the distro
+- **Statement:** `check` and `deploy` link `~/.local/bin/zookeepr` to `~/.local/share/zookeepr/bin/zookeepr` and make the folder where it is missing. A file, a folder or a link of any other kind with that name, a dangling one too, stays as it is; nothing is linked beside a zookeepr installed in the distro itself or by an isolated instance; and a link that cannot be made fails no deploy. `install.ps1 -Uninstall`, with and without `-Purge`, takes this link away and nothing else of that name; one that leads to a zookeepr of the distro's own stays.
+- **Verify:** integration (secondary: wsl, automatable)
+- **Test:** `crates/zookeepr-app/tests/int_wsl_deploy.rs::every_terminal_finds_the_command`; `crates/zookeepr-app/tests/ssh_scripts.rs::an_uninstall_takes_the_command_out_of_a_distro`
+- **Source:** user 2026-12-28; D54
+- **Milestone:** M5
+
+#### AC-WSL-62 · A shell that does not look for `zookeepr` is told once
+- **Statement:** A core whose login shell's `PATH` has no folder with a `zookeepr`, while `~/.local/bin/zookeepr` is the app's link, says `command_hidden` in the `warnings` of `welcome`, `core.status` and the `core` event; without that link, or with a `zookeepr` anywhere on that `PATH`, it does not. For a distro and for a server the app then shows one notice (`copy.command_hidden`) when that environment is selected, once and never again; for this computer it shows none. No file of a shell is changed.
+- **Verify:** unit; interact; integration
+- **Test:** `crates/zookeepr/src/env/command.rs::tests::only_a_link_of_the_app_that_no_folder_offers_is_hidden`; `crates/zookeepr/src/core/info.rs::tests::a_command_no_shell_finds_is_a_warning_while_it_is_so`; `crates/zookeepr-app/tests/ui/command_notice.rs::a_shell_that_does_not_find_the_command_is_told_once`; `crates/zookeepr-app/tests/ssh_remove.rs::zookeepr_leaves_with_everything_it_brought_and_nothing_else`
+- **Source:** user 2026-12-28; DECISIONS "`zookeepr` in every terminal"
 - **Milestone:** M5
 
 ---
@@ -1137,7 +1172,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 ### Terminal environment (D22)
 
 #### AC-SHELL-18 · Required variables are set
-- **Statement:** In a native Linux terminal created by `terminal.new`, `env` shows `TERM=xterm-256color`, `COLORTERM=truecolor`, `TERM_PROGRAM=zookeepr`, and `TERM_PROGRAM_VERSION` equal to the version `zookeepr --version` prints. It also shows `ZOOKEEPR_TERMINAL_ID` equal to the returned `t_…` id, `ZOOKEEPR_ENV=native`, `ZOOKEEPR_SOCKET` equal to the daemon's resolved socket (`core.status.paths`), and `ZOOKEEPR_BIN_DIR` equal to `<state>/terminal-bin`, which is also the first entry of `PATH`. `PI_FORCE_IMAGE_PROTOCOL=kitty`, `PI_KITTY_PLACEHOLDERS=1` and `PI_IMAGE_PROTOCOL=kitty` are set unless the daemon's environment has them. On Windows (pwsh `$env:…`) the same holds. In WSL, `ZOOKEEPR_ENV` is `wsl:<$WSL_DISTRO_NAME>`. None of `ZOOKEEPR_ROOT_PATH`, `ZOOKEEPR_WORKTREE_PATH` or `ZOOKEEPR_WORKTREE_NAME` is set, in a linked worktree or anywhere else (`zookeepr worktree current` is the way to ask).
+- **Statement:** In a native Linux terminal created by `terminal.new`, `env` shows `TERM=xterm-256color`, `COLORTERM=truecolor`, `TERM_PROGRAM=zookeepr`, and `TERM_PROGRAM_VERSION` equal to the version `zookeepr --version` prints. It also shows `ZOOKEEPR_TERMINAL_ID` equal to the returned `t_…` id, `ZOOKEEPR_ENV=native`, `ZOOKEEPR_SOCKET` equal to the daemon's resolved socket (`core.status.paths`), and `ZOOKEEPR_BIN_DIR` equal to `<state>/terminal-bin`, which is also the first entry of `PATH`. `PI_FORCE_IMAGE_PROTOCOL=kitty`, `PI_KITTY_PLACEHOLDERS=1`, `PI_IMAGE_PROTOCOL=kitty` and `PI_NO_DESKTOP_NOTIFY=1` are set unless the daemon's environment has them. On Windows (pwsh `$env:…`) the same holds. In WSL, `ZOOKEEPR_ENV` is `wsl:<$WSL_DISTRO_NAME>`. None of `ZOOKEEPR_ROOT_PATH`, `ZOOKEEPR_WORKTREE_PATH` or `ZOOKEEPR_WORKTREE_NAME` is set, in a linked worktree or anywhere else (`zookeepr worktree current` is the way to ask).
 - **Verify:** integration (secondary: windows; wsl, automatable)
 - **Test:** `crates/zookeepr/tests/fast_spawn.rs::required_vars_set`
 - **Source:** D22, D7; PLAN §Terminal environment; ROADMAP M1.T11
@@ -1201,6 +1236,13 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 - **Source:** D21; Agent decisions (2026-12-20) "status of an agent that is gone"; Agent decisions (2026-12-21) "retest 5"
 - **Milestone:** M3
 
+#### AC-SHELL-27 · Tab completes the zookeepr command
+- **Statement:** In our terminals `Tab` behind `zookeepr` completes its commands, options and fixed values in bash, zsh (with and without `compinit`), fish and PowerShell; where a name or a path of the user's is wanted the shell offers files. The integration script registers it and asks `zookeepr core complete` (hidden, reaches no core), which walks the grammar itself. What the user has set for `zookeepr` himself in bash and zsh stays, none of his files is written, and without shell integration there is no completion.
+- **Verify:** integration; unit
+- **Test:** `crates/zookeepr/tests/shell_integration.rs::bash_completes_the_command_line`; `crates/zookeepr/tests/shell_integration.rs::zsh_completes_the_command_line`; `crates/zookeepr/tests/shell_integration.rs::zsh_completes_without_its_completion_system`; `crates/zookeepr/tests/shell_integration.rs::fish_completes_the_command_line`; `crates/zookeepr/tests/shell_integration.rs::pwsh_completes_the_command_line`; `crates/zookeepr/src/cli/complete.rs`
+- **Source:** DECISIONS "`Tab` completes zookeepr's commands (user, 2026-12-29)"
+- **Milestone:** M5
+
 ---
 
 ## Coverage
@@ -1215,7 +1257,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 | D22 (terminal env vars, stripped vars) | AC-SHELL-13, 18, 19, 20, 22; AC-PTY-15 | AC-SHELL-21 withdrawn: the worktree path variables are cut. |
 | D23 (scrollback 10,000 lines / 8 MiB in the daemon, pictures, 64 KiB read buffer, 4 MiB viewer repaint, memory-only scrollback) | AC-VT-06, 22, 23, 24, 27, 28, 31, 32; AC-PTY-36, 37 | Cursor blink and ligatures are fixed off with no config switch; rendering is covered in `docs/ui/`. The 64 KiB read buffer has no observable behaviour of its own; it is covered indirectly by the throughput criteria (AC-VT-06). |
 | D24 (default shells) | AC-SHELL-04, 12, 16, 23, 24, 25 | — |
-| D37, WSL part (all registered user distros except `docker-desktop*`; discovery never boots) | AC-WSL-20, 21, 22, 23, 24, 25, 59 | The plain-folder half of D37 belongs to the projects acceptance file. |
+| D37, WSL part (all registered user distros except `docker-desktop*` are found, and added by the user: AC-RAIL-29 to 31; discovery never boots) | AC-WSL-20, 21, 22, 23, 24, 25, 59 | The plain-folder half of D37 belongs to the projects acceptance file. |
 | D42 (boot only distros with live agents plus the selected one; daemons never autostart) | AC-WSL-53, 54, 55, 56 | The known headless limitation (an agent created while the app is closed only counts if the app saw it, PLAN §WSL deploy) is documented behaviour, not a criterion. |
 | D54 (deploy path, lazy deploy over the pipe, mkdir both dirs, length + SHA-256 before publishing, temp cleanup, link always reconciled) | AC-WSL-01, 02, 03, 04, 05, 26, 27, 28, 29, 30, 31, 57; AC-SHELL-11 | — |
 | S1 (libghostty-vt on Linux) | AC-VT-01, 02, 03, 04, 05, 06, 07 | The safe `zookeepr-vt` wrapper check (AC-VT-30) is M1, not an S1 gate. |
@@ -1239,6 +1281,7 @@ Supporting decisions referenced but owned by other acceptance files: D8, D10, D1
 | `crates/zookeepr-vt/tests/parse.rs` | AC-VT-30 | M1.T1 |
 | `crates/zookeepr-vt/tests/hooks.rs` (+ `fixtures/osc7501_*.bin`) | AC-VT-03, 15, 16, 19 | M0.S1 fixtures; M1.T1 |
 | `crates/zookeepr-vt/tests/paint.rs` | AC-VT-04, 20 | M0.S1; M1.T9 |
+| `crates/zookeepr-vt/tests/paint_modes.rs` | AC-VT-04, 20 | M1.T9 |
 | `crates/zookeepr-vt/tests/options.rs` | AC-VT-23, 24, 26 | M1.T1 |
 | `crates/zookeepr-vt/tests/input.rs` | AC-VT-25 | M1.T3 |
 | `crates/zookeepr-vt/tests/parse.rs` (`throughput_100mb_mixed_ansi`) | AC-VT-06 | M0.S1; M1.X2 |
@@ -1268,6 +1311,7 @@ Supporting decisions referenced but owned by other acceptance files: D8, D10, D1
 | `crates/zookeepr/tests/bridge.rs` | AC-WSL-33, 34, 35 | M1.W3 / M1.X4 |
 | `crates/zookeepr/tests/wsl_keepalive.rs` | AC-WSL-37 – 42 (AC-WSL-58 with M3.A1) | M1.W4 |
 | `crates/zookeepr/src/ipc/launch/detach_tests.rs` | AC-WSL-60 | alpha 5 |
+| `crates/zookeepr-app/tests/int_wsl_deploy.rs`, `crates/zookeepr-app/tests/ssh_scripts.rs` | AC-WSL-61 | alpha 8 |
 | `crates/zookeepr/benches/idle_processes.rs` | AC-WSL-44 | M1.X2; M5.X5 |
 | `crates/zookeepr/tests/env_probe.rs`, `crates/zookeepr/src/env/probe.rs` (unit tests) | AC-WSL-46, 47 | M1.W6 |
 | `crates/zookeepr-app/tests/wsl_paths.rs` | AC-WSL-48, 49, 50 | M1.W5 |

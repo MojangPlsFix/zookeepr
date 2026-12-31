@@ -1,4 +1,4 @@
-//! AC-TRAY-24 (unit): `app.start_at_login` defaults to true and registers the login launch `<exe> --background`,
+//! AC-TRAY-24 (unit): `app.start_at_login` defaults to false; true registers the login launch `<exe> --background`,
 //! which starts tray-only (no window) when a tray host exists; false removes the registration. Exercised with the
 //! app's own filesystem store at the isolated location (`ZOOKEEPR_HOME/autostart/`, AC-PKG-19), never the real
 //! login registration.
@@ -28,11 +28,11 @@ fn ac_tray_24_start_at_login_registers_a_tray_only_launch() {
         "unit",
         || {
             let defaults = config::Config::default();
-            assert!(defaults.app.start_at_login, "default true");
-            let off = config::check("[app]\nstart_at_login = false\n", &defaults, &[])
+            assert!(!defaults.app.start_at_login, "only for who turns it on");
+            let on = config::check("[app]\nstart_at_login = true\n", &defaults, &[])
                 .expect("config.toml")
                 .config;
-            assert!(!off.app.start_at_login);
+            assert!(on.app.start_at_login);
 
             let home = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
                 .join("ui-homes")
@@ -58,7 +58,7 @@ fn ac_tray_24_start_at_login_registers_a_tray_only_launch() {
             let mut store = LoginStore;
 
             // true: registered, with the background flag.
-            let step = autostart::reconcile(&mut store, OS, &at, defaults.app.start_at_login, exe).expect("write");
+            let step = autostart::reconcile(&mut store, OS, &at, on.app.start_at_login, exe).expect("write");
             assert_eq!(step, Step::Write);
             let text = std::fs::read_to_string(file).expect("the registration exists");
             // The folder is new here, which the Linux entry notes for the uninstaller.
@@ -90,8 +90,8 @@ fn ac_tray_24_start_at_login_registers_a_tray_only_launch() {
                 "a plain launch opens it"
             );
 
-            // false: removed.
-            let step = autostart::reconcile(&mut store, OS, &at, off.app.start_at_login, exe).expect("remove");
+            // The default: removed, also what a release registered by itself.
+            let step = autostart::reconcile(&mut store, OS, &at, defaults.app.start_at_login, exe).expect("remove");
             assert_eq!(step, Step::Remove);
             assert!(!file.exists(), "the registration is gone");
             assert_eq!(

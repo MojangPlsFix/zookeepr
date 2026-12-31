@@ -212,19 +212,28 @@ impl Host<'_> {
 }
 
 /// AC-TRAY-04 (platform side), AC-CORE-44: a session bus without a StatusNotifierWatcher has no tray host;
-/// nothing is registered.
+/// nothing is registered. One that comes after the app, as a panel at login can, gets the item.
 #[test]
-fn no_sni_host_registers_nothing() {
+fn an_sni_host_that_comes_later_gets_the_item() {
     let bus = match Bus::start() {
         Ok(bus) => bus,
         Err(why) => return zookeepr_testkit::skip_without("dbus", &why),
     };
     let (sink, events) = sink();
-    let tray = linux::start(Some(&bus.address), DevMark(false), sink).expect("bus");
-    assert!(tray.is_none());
+    let (tray, host) = linux::start(Some(&bus.address), DevMark(false), sink).expect("bus");
+    assert_eq!(host, TrayHost::Absent);
     let client = bus.connect();
     assert!(!has_owner(&client, &format!("{ITEM}-{}-1", std::process::id())));
     assert!(events.lock().unwrap_or_else(PoisonError::into_inner).is_empty());
+
+    let (_watcher, items) = watcher(&bus);
+    wait_for("the host", || {
+        events.lock().unwrap_or_else(PoisonError::into_inner).as_slice() == [TrayEvent::Host(TrayHost::Present)]
+    });
+    assert_eq!(
+        *items.lock().unwrap_or_else(PoisonError::into_inner),
+        [tray.name().to_owned()]
+    );
 }
 
 /// AC-TRAY-02, AC-TRAY-05, AC-TRAY-29, AC-TRAY-31 on the wire: the item registers with the watcher, serves the 16 px
@@ -238,9 +247,8 @@ fn sni_item_registers_serves_the_menu_and_follows_the_host() {
     };
     let (watcher_conn, items) = watcher(&bus);
     let (sink, events) = sink();
-    let tray = linux::start(Some(&bus.address), DevMark(false), sink)
-        .expect("bus")
-        .expect("a tray host");
+    let (tray, host) = linux::start(Some(&bus.address), DevMark(false), sink).expect("bus");
+    assert_eq!(host, TrayHost::Present);
     let name = tray.name().to_owned();
     assert_eq!(name, format!("{ITEM}-{}-1", std::process::id()));
     assert_eq!(

@@ -7,7 +7,7 @@ use gpui::{
     Window, div, px,
 };
 
-use super::{Tabs, TabsEvent, strip_ring, tooltip};
+use super::{Tabs, TabsEvent, below, strip_ring, tooltip};
 use crate::{
     ui::{fonts::ui_font, theme},
     vm::{a11y::Name, zoom_indicator::TOOLTIP_RESET_ZOOM},
@@ -37,9 +37,9 @@ impl Tabs {
             .font(ui_font(400))
             .text_size(px(title_size))
             .text_color(theme::MUTED)
-            .hover(|s| s.text_color(theme::FG_STRONG))
+            .hover(|s| s.bg(theme::FILL_HOVER).text_color(theme::FG_STRONG))
             .child(text.to_string())
-            .tooltip(|_, cx| tooltip(TOOLTIP_RESET_ZOOM, cx));
+            .tooltip(|window, cx| below(tooltip(TOOLTIP_RESET_ZOOM, cx), window, cx));
         Self::button(
             el,
             "tabs.zoom",

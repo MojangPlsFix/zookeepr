@@ -751,7 +751,9 @@ impl DirectWriteState {
                 0.0,
                 0.0,
             )?;
-            let width = px(renderer_context.width);
+            // zookeepr patch: the hair (`next_up`) by which every second run's size is larger adds as little to the width, and
+            // rounded up that is a whole pixel. 1/1024 px is less than anything drawn and more than that.
+            let width = px((renderer_context.width * 1024.0).round() / 1024.0);
             let runs = renderer_context.finish_runs();
 
             Ok(LineLayout {

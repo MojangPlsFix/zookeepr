@@ -1,31 +1,43 @@
 //! The notes of closed tabs (`workspace.json` `closed`, the last closed last): what is kept of a tab that is closed,
 //! how many and how long, and which of them can still be opened. Pure.
 
+use std::collections::HashSet;
 use zookeepr_proto::closed::{ClosedLimits, ClosedRec, ClosedTab};
-use zookeepr_proto::model::{AgentStatus, TermId, TermKind, TermState, TerminalRec};
 
-use crate::agent::harness::Harness;
+use zookeepr_proto::model::{AgentStatus, EnvPath, TermId, TermKind, TermState, TerminalRec};
+
+use crate::agent::harness::{Harness, name_of};
 use crate::agent::launch::start_flags;
+use crate::agent::options;
 
 const DAY_MS: u64 = 86_400_000;
 
 /// The note of the tab `rec` closed at `now_ms`: its session or folder, not its program. A command's tab comes back as a
-/// shell, and no command line is kept but an agent's that holds no prompt, whose options a session with nothing to
-/// resume starts with. `None` for a kind this build does not know.
+/// shell, and no command line is kept but an agent's: whole when it holds no prompt, as a session with nothing to resume
+/// starts with it, else the options that a resume repeats alone. `None` for a kind this build does not know.
 pub fn note(rec: &TerminalRec, now_ms: u64) -> Option<ClosedRec> {
     let (kind, argv) = match &rec.kind {
         TermKind::Shell | TermKind::Command { .. } => (TermKind::Shell, Vec::new()),
         TermKind::Agent { harness, .. } => {
-            let flags = Harness::from_key(harness).and_then(|harness| start_flags(harness, &rec.argv));
-            let argv = flags.map(|_| rec.argv.clone()).unwrap_or_default();
-            (rec.kind.clone(), argv)
+            let argv = Harness::from_key(harness).map(|harness| match start_flags(harness, &rec.argv) {
+                Some(_) => rec.argv.clone(),
+                None => {
+                    // What cannot be repeated is said when the tab is opened again.
+                    let mut argv = options::repeated(harness, &rec.argv, &|_| true)
+                        .unwrap_or_else(|_| vec![options::RESTRICTION_LOST.to_owned()]);
+                    // Alone when there is nothing to repeat: without it nobody would know.
+                    argv.insert(0, harness.program().to_owned());
+                    argv
+                }
+            });
+            (rec.kind.clone(), argv.unwrap_or_default())
         }
         TermKind::Unknown => return None,
     };
     Some(ClosedRec {
         closed_ms: now_ms,
         terminal: TerminalRec {
-            line_unfinished: None,
+            input_left: None,
             id: rec.id.clone(),
             worktree: rec.worktree.clone(),
             kind,
@@ -46,6 +58,11 @@ pub fn note(rec: &TerminalRec, now_ms: u64) -> Option<ClosedRec> {
             }),
             quiet: rec.quiet,
             unread_hold: false,
+            pinned: rec.pinned,
+            pinned_here: false,
+            program: rec.program.clone(),
+            folders: rec.folders.clone(),
+            style: rec.style.clone(),
         },
     })
 }
@@ -83,54 +100,55 @@ fn harness(rec: &TerminalRec) -> Option<&str> {
     }
 }
 
+/// What the tab of `rec` is called while nothing of its program is known: its own name, its agent's, else that of `folder`.
+pub(crate) fn title_of(rec: &TerminalRec, folder: &str) -> String {
+    let named = harness(rec).map(name_of);
+    let title = rec.title_user.as_deref().or(named);
+    title.unwrap_or_else(|| last_part(folder)).to_owned()
+}
+
+/// The name of the folder `path`.
+pub(crate) fn last_part(path: &str) -> &str {
+    let mut parts = path.rsplit(['/', '\\']);
+    parts.find(|part| !part.is_empty()).unwrap_or(path)
+}
+
 /// `note` as `terminal.closed` tells it; `None` when it cannot be opened.
-fn row(note: &ClosedRec, is_dir: &dyn Fn(&str) -> bool) -> Option<ClosedTab> {
+fn row(note: &ClosedRec, is_dir: &dyn Fn(&str) -> bool, listed: &HashSet<EnvPath>) -> Option<ClosedTab> {
     let cwd = folder(note, is_dir)?.to_owned();
     let rec = &note.terminal;
     let harness = harness(rec);
-    let named = harness.map(|key| Harness::from_key(key).map_or(key, |known| known.name()));
-    let title = rec.title_user.as_deref().or(named).map_or_else(
-        || {
-            cwd.rsplit(['/', '\\'])
-                .find(|part| !part.is_empty())
-                .unwrap_or(&cwd)
-                .to_owned()
-        },
-        str::to_owned,
-    );
     Some(ClosedTab {
         id: rec.id.clone(),
-        title,
+        title: title_of(rec, &cwd),
         worktree: rec.worktree.0.clone(),
         harness: harness.map(str::to_owned),
         cwd,
         closed_ms: note.closed_ms,
+        off_list: !listed.contains(&rec.worktree),
+        style: rec.style.clone(),
     })
 }
 
-/// The closed tabs that can be opened again, the last closed first.
-pub fn rows(closed: &[ClosedRec], now_ms: u64, limits: ClosedLimits, is_dir: &dyn Fn(&str) -> bool) -> Vec<ClosedTab> {
-    let mut kept = closed.to_vec();
-    prune(&mut kept, now_ms, limits);
-    kept.iter().rev().filter_map(|note| row(note, is_dir)).collect()
+/// The closed tabs `notes`, the last closed first, but for those without a folder; `listed`: the worktrees in the list.
+pub fn rows(notes: &[ClosedRec], is_dir: &dyn Fn(&str) -> bool, listed: &HashSet<EnvPath>) -> Vec<ClosedTab> {
+    let rows = notes.iter().rev();
+    rows.filter_map(|note| row(note, is_dir, listed)).collect()
 }
 
-/// The note `terminal.reopen` opens: the one of tab `id`, else the last closed one whose worktree is there.
+/// The note `terminal.reopen` opens: the one of tab `id`, else the last closed one whose worktree is there and in the list.
 pub fn choose<'a>(
-    closed: &'a [ClosedRec],
+    notes: &'a [ClosedRec],
     id: Option<&TermId>,
-    now_ms: u64,
-    limits: ClosedLimits,
     is_dir: &dyn Fn(&str) -> bool,
+    listed: &HashSet<EnvPath>,
 ) -> Option<&'a ClosedRec> {
-    let shown = rows(closed, now_ms, limits, is_dir);
-    let id = match id {
-        Some(id) => shown.iter().find(|row| row.id == *id),
-        None => shown.first(),
-    }?
-    .id
-    .clone();
-    closed.iter().rev().find(|note| note.terminal.id == id)
+    let mut last_first = notes.iter().rev();
+    last_first.find(|note| {
+        let rec = &note.terminal;
+        let meant = id.map_or_else(|| listed.contains(&rec.worktree), |id| rec.id == *id);
+        meant && folder(note, is_dir).is_some()
+    })
 }
 
 #[cfg(test)]

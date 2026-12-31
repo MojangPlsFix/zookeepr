@@ -21,6 +21,7 @@ use crate::harness::scenario::Fixture;
 // -----------------------------------------------------------------------------------------------------------
 // Through the real root and a real core.
 
+pub(crate) mod clone;
 mod no_git;
 mod wt_reuse;
 
@@ -51,22 +52,26 @@ fn dismiss(app: &mut App) {
     app.driver.keys("escape escape");
 }
 
-/// Adds `dir` through the palette, until its row and its checkout's are listed: they come in separate events, and the
-/// steps after it act on the current worktree.
+/// Adds `dir` through the palette, until it is current with its checkout listed: the steps after it act on the current
+/// worktree.
 fn add_project(app: &mut App, dir: &std::path::Path) {
-    let listed = |a: &mut App| {
+    let current = |a: &mut App| {
         a.read(|r, cx| {
-            let tree = r.projects().read(cx).tree();
-            (tree.projects().len(), tree.worktrees().len())
+            let project = r.projects().read(cx).tree().selected_project();
+            project.map(|p| p.project.id.as_str().to_owned())
         })
     };
-    let before = listed(app);
-    assert!(with_root(app, |r, w, cx| r.run_action("project.add", w, cx)));
+    let projects = |a: &mut App| {
+        a.read(|r, cx| {
+            let all = r.projects().read(cx).tree().projects().iter();
+            all.map(|p| p.project.id.as_str().to_owned()).collect::<Vec<_>>()
+        })
+    };
+    let before = projects(app);
+    assert!(with_root(app, |r, w, cx| r.hand(cx).run_action("project.add", w, cx)));
     app.driver.type_text(&dir.to_string_lossy()).keys("enter");
-    app.wait("the project", |a| {
-        let now = listed(a);
-        now.0 > before.0 && now.1 > before.1 && a.read(crate::conn::has_worktree)
-    });
+    // The core's list may come before its answer, which brings the project to the front.
+    app.wait("the project", |a| current(a).is_some_and(|id| !before.contains(&id)));
 }
 
 /// Main's rule for M2.U2: a palette lists an action exactly when the root runs it, so every listed row runs.
@@ -93,7 +98,11 @@ fn every_palette_row_runs() {
         let tree = r.projects().read(cx).tree();
         tree.selected().expect("the worktree").path.as_str().to_owned()
     });
-    assert!(with_root(&mut app, |r, w, cx| r.run_action("palette.open", w, cx)));
+    assert!(with_root(&mut app, |r, w, cx| r.hand(cx).run_action(
+        "palette.open",
+        w,
+        cx
+    )));
     let rows = listed(&mut app);
     for id in ["worktree.create", "session.goto", "project.add", "tab.rename"] {
         assert!(rows.iter().any(|r| r == id), "{id} is handled and listed: {rows:?}");
@@ -108,8 +117,25 @@ fn every_palette_row_runs() {
         assert_eq!(rows.iter().any(|r| r == action.id), handled, "{}", action.id);
     }
     dismiss(&mut app);
+    // What brings another tab to the front, or none, whenever the core answers, comes after the actions that need this one.
+    let turn = |id: &str| {
+        let fronts = ["tab.new", "tab.close", "tab.reopen"]
+            .iter()
+            .any(|of| id.starts_with(of));
+        if fronts {
+            1
+        } else {
+            2 * i32::from(!id.starts_with("tab."))
+        }
+    };
+    let mut rows = rows;
+    rows.sort_by_key(|id| turn(id));
     for id in &rows {
-        assert!(with_root(&mut app, |r, w, cx| r.run_action("palette.open", w, cx)));
+        assert!(with_root(&mut app, |r, w, cx| r.hand(cx).run_action(
+            "palette.open",
+            w,
+            cx
+        )));
         assert!(
             with_root(&mut app, |r, w, cx| r.run_row(id, w, cx)),
             "row {id} has no handler"
@@ -124,6 +150,26 @@ fn every_palette_row_runs() {
     );
 }
 
+/// AC-PAL-28: what was run from the palette stands on top of the next one, the last first, and Enter runs it again.
+#[test]
+fn ac_pal_28_the_palette_starts_with_what_was_used_last() {
+    let mut home = Home::new();
+    let mut app = App::open(&home);
+    app.connected(&mut home);
+    app.driver.keys("ctrl-shift-p");
+    assert!(!app.driver.text_dump().has("Last used"), "nothing was used yet");
+    let first = listed(&mut app)[0].clone();
+    app.driver.type_text("reset panel width").keys("enter ctrl-shift-p");
+    app.driver.type_text("reset panel sections").keys("enter ctrl-shift-p");
+    assert_eq!(
+        listed(&mut app)[..3],
+        ["panel.reset_sections", "panel.reset_width", first.as_str()]
+    );
+    assert!(app.driver.text_dump().has("Last used"));
+    app.driver.keys("down enter ctrl-shift-p");
+    assert_eq!(listed(&mut app)[..2], ["panel.reset_width", "panel.reset_sections"]);
+}
+
 /// AC-STATE-24 against a real core: the add-project step lists the folders `fs.complete` finds.
 #[test]
 fn ac_state_24_add_project_completes_through_the_core() {
@@ -135,7 +181,11 @@ fn ac_state_24_add_project_completes_through_the_core() {
     std::fs::write(src.join("zoo.txt"), b"x").expect("file");
     let mut app = App::open(&home);
     app.connected(&mut home);
-    assert!(with_root(&mut app, |r, w, cx| r.run_action("project.add", w, cx)));
+    assert!(with_root(&mut app, |r, w, cx| r.hand(cx).run_action(
+        "project.add",
+        w,
+        cx
+    )));
     let src = src.to_string_lossy().into_owned();
     app.driver.type_text(&format!("{src}/z"));
     let want = [format!("path:{src}/zebra"), format!("path:{src}/zookeepr")];
@@ -167,7 +217,11 @@ fn ac_state_24_add_project_relative_and_home_paths() {
     app.connected(&mut home);
     let added = |a: &mut App| a.read(|r, cx| r.projects().read(cx).tree().projects().len());
     // An empty field lists home's folders.
-    assert!(with_root(&mut app, |r, w, cx| r.run_action("project.add", w, cx)));
+    assert!(with_root(&mut app, |r, w, cx| r.hand(cx).run_action(
+        "project.add",
+        w,
+        cx
+    )));
     app.wait("home's folders", |a| {
         let rows = listed(a);
         ["path:src", "path:test", "path:tools"]
@@ -193,13 +247,21 @@ fn ac_state_24_add_project_relative_and_home_paths() {
     };
     assert_eq!(root(&mut app), [fake.join("test").to_string_lossy().into_owned()]);
     // `~/…` completes spelled with the `~/`, and adds the folder under home.
-    assert!(with_root(&mut app, |r, w, cx| r.run_action("project.add", w, cx)));
+    assert!(with_root(&mut app, |r, w, cx| r.hand(cx).run_action(
+        "project.add",
+        w,
+        cx
+    )));
     app.driver.type_text("~/src/");
     app.wait("the folder under ~", |a| listed(a) == ["path:~/src/app"]);
     app.driver.type_text("app").keys("enter");
     app.wait("the second project", |a| added(a) == 2);
     // A folder that does not exist: the not-found refusal names the resolved path, never "absolute".
-    assert!(with_root(&mut app, |r, w, cx| r.run_action("project.add", w, cx)));
+    assert!(with_root(&mut app, |r, w, cx| r.hand(cx).run_action(
+        "project.add",
+        w,
+        cx
+    )));
     app.driver.type_text("nope").keys("enter");
     let missing = fake.join("nope").to_string_lossy().into_owned();
     app.wait("the refusal", |a| palette_of(a).is_some_and(|p| p.error().is_some()));
@@ -341,7 +403,11 @@ fn unc_prefixes_complete_in_their_distro() {
     let src = src.to_string_lossy().into_owned();
     let mut app = open_envs(&home);
     app.connected(&mut home);
-    assert!(with_root(&mut app, |r, w, cx| r.run_action("project.add", w, cx)));
+    assert!(with_root(&mut app, |r, w, cx| r.hand(cx).run_action(
+        "project.add",
+        w,
+        cx
+    )));
     let typed = unc("Ubuntu", &format!("{src}/z"));
     app.driver.type_text(&typed);
     let want = [
@@ -364,7 +430,11 @@ fn add_project_to_an_unconnected_environment_says_so() {
     let mut home = Home::new();
     let mut app = open_envs(&home);
     app.connected(&mut home);
-    assert!(with_root(&mut app, |r, w, cx| r.run_action("project.add", w, cx)));
+    assert!(with_root(&mut app, |r, w, cx| r.hand(cx).run_action(
+        "project.add",
+        w,
+        cx
+    )));
     let path = unc("Arch", "/home/u/app");
     app.driver.type_text(&path).keys("enter");
     let p = palette_of(&mut app).expect("the step reopens");
@@ -425,6 +495,6 @@ fn new_worktree_lists_the_cores_branches() {
         .iter()
         .find(|i| i.id == "branch:feat/login-sso")
         .expect("local row");
-    assert_eq!(sso.end.as_deref(), Some("0m"), "a fresh tip, no counters");
+    assert_eq!(sso.end.as_deref(), Some("now"), "a fresh tip, no counters");
     assert!(p.headings(), "Local and Remote branches");
 }

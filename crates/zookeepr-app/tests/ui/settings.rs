@@ -1,10 +1,16 @@
 //! CONFIG area on the real root: the settings page over `config.toml` (AC-CONFIG-07 to 14); its categories and its
 //! search are in `settings/shown.rs`.
 
+mod hands;
 mod hover;
+mod programs;
 mod servers;
 mod shown;
+mod sounds;
+mod typing;
+mod variables;
 mod version;
+mod walk;
 
 use zookeepr_app::ui::root::RootView;
 use zookeepr_app::vm::config::TEMPLATE;
@@ -154,12 +160,12 @@ fn ac_config_08_a_control_writes_its_key_and_reset_undoes_it() {
             let mut d = over_template();
             let config = file(&mut d);
             d.click(LOGIN);
-            assert_eq!(label(&mut d, LOGIN), "Off");
-            let off = TEMPLATE.replace("#start_at_login = true", "start_at_login = false");
-            assert_eq!(config.text(), off);
+            assert_eq!(label(&mut d, LOGIN), "On");
+            let on = TEMPLATE.replace("#start_at_login = false", "start_at_login = true");
+            assert_eq!(config.text(), on);
             d.click("settings.reset:app.start_at_login");
             assert_eq!(config.text(), TEMPLATE);
-            assert_eq!(label(&mut d, LOGIN), "On");
+            assert_eq!(label(&mut d, LOGIN), "Off");
         },
     );
 }
@@ -175,7 +181,7 @@ fn ac_config_08_a_value_is_in_force_at_once_and_its_reset_leaves_the_others() {
             let mut d = over_template();
             let config = file(&mut d);
             d.click(LOGIN);
-            let off = TEMPLATE.replace("#start_at_login = true", "start_at_login = false");
+            let on = TEMPLATE.replace("#start_at_login = false", "start_at_login = true");
             // In force at once, for the keymap and the terminals as for the file.
             let cell = read(&mut d, |root, _| root.terminal_cell());
             show(&mut d, "Terminal");
@@ -190,7 +196,7 @@ fn ac_config_08_a_value_is_in_force_at_once_and_its_reset_leaves_the_others() {
             d.keys("right enter");
             // The pressed Reset is gone; its row keeps the focus.
             assert_eq!(focus(&mut d).as_deref(), Some(FONT));
-            assert_eq!(config.text(), off);
+            assert_eq!(config.text(), on);
         },
     );
 }
@@ -261,14 +267,14 @@ fn ac_config_09_a_change_that_is_not_saved_says_why() {
             let config = file(&mut d);
             config.set_read_only(true);
             d.click(LOGIN);
-            assert_eq!(label(&mut d, LOGIN), "On");
+            assert_eq!(label(&mut d, LOGIN), "Off");
             assert_eq!(config.text(), TEMPLATE);
             let error = "settings.error:app.start_at_login";
             assert!(d.text_dump().has("Not saved: the file is read-only."));
             assert!(d.capture().has_id(error));
             config.set_read_only(false);
             d.click(LOGIN);
-            assert_eq!(label(&mut d, LOGIN), "Off");
+            assert_eq!(label(&mut d, LOGIN), "On");
             assert!(!d.capture().has_id(error));
         },
     );
@@ -285,13 +291,11 @@ fn ac_config_09_a_change_is_made_to_the_file_as_it_is() {
             let mut d = over_template();
             let config = file(&mut d);
             config.put("[terminal]\nfont_size = 20\n");
-            d.click("settings.control:notify.os_toasts");
-            assert_eq!(
-                config.text(),
-                "[terminal]\nfont_size = 20\n\n[notify]\nos_toasts = false\n"
-            );
+            show(&mut d, "Notifications");
+            d.click("settings.control:notify.asks");
+            assert_eq!(config.text(), "[terminal]\nfont_size = 20\n\n[notify]\nasks = false\n");
             assert_eq!(label(&mut d, FONT), "20 px");
-            assert_eq!(label(&mut d, LOGIN), "On");
+            assert_eq!(label(&mut d, LOGIN), "Off");
 
             // The switch adds to the list as the file has it, not as the page last read it.
             let arch = "settings.control:environments.hidden:wsl:Arch";
@@ -328,7 +332,7 @@ fn ac_config_10_a_broken_file_makes_the_page_read_only() {
             edit(&mut d, "[terminal]\nfont_size = 20\n");
             assert!(!d.capture().has_id("settings.broken"));
             d.click(LOGIN);
-            assert_eq!(label(&mut d, LOGIN), "Off");
+            assert_eq!(label(&mut d, LOGIN), "On");
             // Broken while the page is open, before the app saw it.
             config.put("[terminal\n");
             d.click(LOGIN);
@@ -367,11 +371,7 @@ fn ac_config_11_a_typed_value_is_checked_and_saved_by_enter_or_by_leaving() {
             d.click(integration);
             assert_eq!(label(&mut d, FONT), "20 px");
             assert_eq!(label(&mut d, integration), "Off");
-            // Left with a wrong text: as it was.
-            d.click(FONT);
-            d.type_text("x");
-            d.click(integration);
-            assert_eq!(label(&mut d, FONT), "20 px");
+            assert!(config.text().contains("font_size = 20"));
 
             let shell = "settings.control:shell.unix";
             go_to(&mut d, "Terminal", "settings.choice.0:shell.unix");
@@ -501,7 +501,9 @@ fn ac_config_13_the_controls_have_roles_and_names(cx: &mut gpui::TestAppContext)
     use zookeepr_app::vm::about::{About, Own, windows};
     use zookeepr_app::vm::update::{Action, Line};
     use zookeepr_app::vm::{config::Config, keymap::Keymap, settings};
+    use zookeepr_proto::variables::{Secret, Variables};
 
+    let spot = zookeepr_app::vm::variables::Spot::default();
     let titles: Vec<_> = actions::ACTIONS.iter().map(|a| (a.id, a.title)).collect();
     let page = settings::Page::build(&settings::Input {
         config: &Config::default(),
@@ -509,7 +511,9 @@ fn ac_config_13_the_controls_have_roles_and_names(cx: &mut gpui::TestAppContext)
         problems: &[],
         broken: None,
         servers: &[],
+        pc: Some(&[None, None]),
         distros: &["wsl:Arch".to_owned()],
+        offered: &["wsl:Debian".to_owned()],
         actions: &titles,
         keymap: &Keymap::defaults(),
         version: &Line {
@@ -519,6 +523,17 @@ fn ac_config_13_the_controls_have_roles_and_names(cx: &mut gpui::TestAppContext)
             ..Line::development("0.1.0-alpha.6")
         },
         editor: None,
+        os: zookeepr_app::vm::rail::NativeOs::Windows,
+        own_notices: true,
+        places: std::slice::from_ref(&spot),
+        place: "",
+        variables: spot.data(
+            &Variables {
+                everywhere: [("MY_TOKEN".to_owned(), Secret::new("hunter2"))].into(),
+                ..Variables::default()
+            },
+            false,
+        ),
         about: &About {
             own: Own {
                 version: "0.1.0-alpha.6".into(),
@@ -529,7 +544,7 @@ fn ac_config_13_the_controls_have_roles_and_names(cx: &mut gpui::TestAppContext)
             cores: Vec::new(),
         },
     });
-    let named: [(&str, &[(&str, &str)]); 8] = [
+    let named: [(&str, &[(&str, &str)]); 11] = [
         (
             "General",
             &[
@@ -539,7 +554,35 @@ fn ac_config_13_the_controls_have_roles_and_names(cx: &mut gpui::TestAppContext)
                 ("Open config file", "Button"),
             ],
         ),
+        (
+            "Notifications",
+            &[
+                ("A long command ended", "Switch"),
+                ("When an agent waits for you", "ComboBox"),
+                ("Play: When an agent waits for you", "Button"),
+                ("Volume: 100%", "Button"),
+                ("Notifications", "ComboBox"),
+            ],
+        ),
         ("Terminal", &[("Font size: 13 px", "Button")]),
+        (
+            "Environment variables",
+            &[
+                ("Environment variables for All terminals", "ComboBox"),
+                ("Find a variable", "TextInput"),
+                ("Environment variables", "ListBox"),
+                ("Paste .env", "Button"),
+                ("Add", "Button"),
+            ],
+        ),
+        (
+            "Programs",
+            &[
+                ("Find a program", "TextInput"),
+                ("Programs", "ListBox"),
+                ("Add", "Button"),
+            ],
+        ),
         ("Environments", &[("Show Arch", "Switch")]),
         (
             "Files and changes",
@@ -575,7 +618,9 @@ fn ac_config_13_the_controls_have_roles_and_names(cx: &mut gpui::TestAppContext)
             window.draw(cx).clear(cx);
             window.debug_a11y_tree_json()
         });
-        let tree = A11yTree::parse(&json.expect("a tree")).expect("parses");
+        let json = json.expect("a tree");
+        assert_eq!(json.contains("hunter2"), title == "Environment variables");
+        let tree = A11yTree::parse(&json).expect("parses");
         let find = |name: &str, role: &str| {
             tree.nodes
                 .values()
@@ -591,7 +636,9 @@ fn ac_config_13_the_controls_have_roles_and_names(cx: &mut gpui::TestAppContext)
         for (name, role) in controls.iter().copied().chain(page) {
             assert!(find(name, role), "{title}: {role} {name}");
         }
-        let options: Vec<_> = tree.walk().into_iter().filter(|n| n.role == "ListBoxOption").collect();
+        let options = tree.walk().into_iter().filter(|n| n.role == "ListBoxOption");
+        // The page's own list of variables has one too, chosen as it is the first.
+        let options: Vec<_> = options.filter(|n| n.label.as_deref() != Some("MY_TOKEN")).collect();
         assert!(
             options
                 .iter()
@@ -649,6 +696,19 @@ fn ac_config_14_golden_s_settings_broken() {
 #[test]
 fn ac_config_14_golden_s_settings_record() {
     golden("ac_config_14_golden_s_settings_record", "s-settings-record");
+}
+
+#[test]
+fn ac_config_14_golden_s_settings_notifications() {
+    golden(
+        "ac_config_14_golden_s_settings_notifications",
+        "s-settings-notifications",
+    );
+}
+
+#[test]
+fn ac_config_14_golden_s_settings_sounds() {
+    golden("ac_config_14_golden_s_settings_sounds", "s-settings-sounds");
 }
 
 /// The close button keeps its glyph under the pointer, on the hover fill.

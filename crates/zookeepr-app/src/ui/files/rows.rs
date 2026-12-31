@@ -5,9 +5,9 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 use gpui::{
-    AnyElement, App, ClickEvent, Div, FocusHandle, InteractiveElement as _, IntoElement as _, KeyDownEvent,
-    ParentElement as _, Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, AppContext as _, ClickEvent, Context, Div, FocusHandle, HighlightStyle, InteractiveElement as _,
+    IntoElement, KeyDownEvent, ParentElement as _, Pixels, Point, Render, Role, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, StyledText, Window, div, prelude::FluentBuilder as _, px,
 };
 use zookeepr_proto::files::ChangeKind;
 use zookeepr_proto::model::LineCount;
@@ -15,13 +15,17 @@ use zookeepr_proto::text::hidden;
 
 use super::look;
 use crate::icons::Icon;
-use crate::ui::fonts::{mono_font, tabular_font};
+use crate::ui::button;
+use crate::ui::fonts::{mono_font, tabular_font, ui_font};
 use crate::ui::icons::icon;
-use crate::ui::tabs::{keep_focus, said_tooltip};
+use crate::ui::menu;
+use crate::ui::root::UiZoom;
+use crate::ui::tabs::{keep_focus, said_tooltip, text_width};
 use crate::ui::test_ids::{ui_focus_id, ui_id};
-use crate::ui::theme::{self, Color, RowState};
+use crate::ui::theme::{self, Color, Hairlines as _, RowState};
 use crate::vm::a11y::{Name, activates};
-use crate::vm::files::changes;
+use crate::vm::ahead::{Way, counters};
+use crate::vm::files::{changes, tree};
 use crate::vm::metrics::ZoomStep;
 
 /// `name` as it can be shown: nothing in it hides or turns the text around it.
@@ -91,6 +95,33 @@ pub fn counts(lines: LineCount, zoom: ZoomStep) -> Option<Div> {
     })
 }
 
+/// How wide [`counts`] are.
+pub fn counts_width(lines: LineCount, zoom: ZoomStep, window: &Window) -> f32 {
+    let side = |n: u32| match n {
+        0 => None,
+        _ => Some(text_width(window, &format!("+{n}"), zoom.scaled(look::SMALL_TEXT))),
+    };
+    match (side(lines.added), side(lines.removed)) {
+        (Some(added), Some(removed)) => added + look::LEAD_GAP + removed,
+        (added, removed) => added.or(removed).unwrap_or(0.0),
+    }
+}
+
+/// `text` with the counters of a branch in it coloured: what it is ahead of the other as added lines are, what it is behind
+/// as removed ones, as git's own short status does.
+pub fn ahead_behind(text: impl Into<SharedString>) -> StyledText {
+    let text = text.into();
+    let marks = counters(&text).into_iter().map(|(at, way)| {
+        let color = match way {
+            Way::Ahead => look::PLUS,
+            Way::Behind => look::MINUS,
+        };
+        (at, HighlightStyle::color(color.into()))
+    });
+    let marks: Vec<_> = marks.collect();
+    StyledText::new(text).with_highlights(marks)
+}
+
 /// The chevron of what opens and folds.
 pub fn chevron(open: bool) -> Div {
     let glyph = if open { Icon::ChevronDown } else { Icon::ChevronRight };
@@ -136,6 +167,53 @@ pub fn cursor(state: RowState, window: &Window) -> Option<Div> {
             .inset_0()
             .border(theme::hairline(window))
             .border_color(ink)
+    })
+}
+
+/// A file or folder of the worktree that is dragged out of the sidebar: a terminal takes its path.
+pub struct DraggedFile {
+    /// From the worktree's root.
+    pub path: String,
+}
+
+/// The name of what is dragged, beside the pointer.
+pub struct Ghost {
+    pub name: SharedString,
+    /// Where the row was pressed: GPUI draws this where the row would be.
+    pub pressed: Point<Pixels>,
+}
+
+impl Render for Ghost {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let zoom = UiZoom::get(cx);
+        let label = div()
+            .flex_none()
+            .h(px(zoom.scaled(look::ROW)))
+            .px(px(look::CODE_PADDING))
+            .flex()
+            .items_center()
+            .relative()
+            .bg(theme::FILL_SELECTED)
+            .font(ui_font(400))
+            .text_size(px(zoom.scaled(look::ROW_TEXT)))
+            .text_color(theme::FG_STRONG)
+            .whitespace_nowrap()
+            .child(self.name.clone())
+            .hairlines(theme::Sides::ALL, theme::LINE_STRONG, window);
+        div()
+            .flex()
+            .pl(self.pressed.x + px(look::PADDING))
+            .pt(self.pressed.y + px(look::CODE_PADDING))
+            .child(label)
+    }
+}
+
+/// `row` can be dragged as the file or folder `path`.
+pub fn dragged(row: Stateful<Div>, path: &str) -> Stateful<Div> {
+    let file = DraggedFile { path: path.to_owned() };
+    row.on_drag(file, |file, pressed, _, cx| {
+        let name = plain(tree::name(&file.path));
+        cx.new(|_| Ghost { name, pressed })
     })
 }
 
@@ -186,41 +264,64 @@ pub fn tool(
     let named = Name::of(&tip);
     TIPS.with_borrow_mut(|tips| tips.insert(id, tip.clone()));
     let focused = focus.is_focused(window);
-    let color = match (off, on) {
-        (true, _) => theme::FAINT,
-        (false, true) => theme::FG_STRONG,
-        (false, false) => theme::MUTED,
-    };
+    let tips =
+        move |_: &mut Window, cx: &mut App| said_tooltip(move || TIPS.with_borrow(|tips| tips.get(id).cloned()), cx);
+    if off {
+        let off = button::Off {
+            id: id.into(),
+            focus: Some(focus.clone()),
+            sign: glyph,
+            size: (look::TOOL, look::ICON),
+            label: tip,
+        };
+        return button::off(off, window, tips);
+    }
+    let color = if on { theme::FG_STRONG } else { theme::MUTED };
     let click = press.clone();
     let button = keep_focus(div().id(id))
         .role(Role::Button)
         .aria_label(named.label.to_owned())
         .aria_selected(on)
         .when_some(named.chord, |d, chord| d.aria_keyshortcuts(chord.to_owned()))
-        .track_focus(focus)
+        .track_focus(&focus.clone().tab_stop(true))
         .relative()
         .size(px(look::TOOL))
         .flex_none()
         .flex()
         .items_center()
         .justify_center()
-        .when(on && !off, |d| d.bg(theme::FILL_SELECTED))
-        .when(!off, |d| d.hover(|s| s.bg(theme::FILL_HOVER)))
+        .when(on, |d| d.bg(theme::FILL_SELECTED))
+        .hover(|s| s.bg(theme::FILL_HOVER))
         .child(icon(glyph, look::ICON, color))
         .when(focused && window.last_input_was_keyboard(), |d| {
             d.child(theme::focus_ring(window))
         })
         .on_key_down(move |event: &KeyDownEvent, window, cx| {
-            if !off && activates(&event.keystroke.key, !event.keystroke.modifiers.modified()) {
+            if activates(&event.keystroke.key, !event.keystroke.modifiers.modified()) {
                 cx.stop_propagation();
                 press(window, cx);
             }
         })
         .on_click(move |event: &ClickEvent, window, cx| {
-            if !off && !event.is_keyboard() {
+            if !event.is_keyboard() {
                 click(window, cx);
             }
         })
-        .tooltip(move |_, cx| said_tooltip(move || TIPS.with_borrow(|tips| tips.get(id).cloned()), cx));
+        .tooltip(tips);
     ui_focus_id(button, id, focused).into_any_element()
+}
+
+/// The button `id`, which opens a menu under itself.
+pub fn with_menu(id: &'static str, button: AnyElement, cx: &App) -> Div {
+    div()
+        .relative()
+        .flex_none()
+        .rounded(px(theme::RADIUS_MAX))
+        .bg(if menu::held(id, cx) {
+            theme::FILL_HOVER
+        } else {
+            theme::BG
+        })
+        .child(button)
+        .children(menu::stand(id, cx))
 }

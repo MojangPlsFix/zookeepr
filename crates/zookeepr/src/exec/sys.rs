@@ -2,7 +2,7 @@
 //! Decisions live in `plan` and `cap`.
 
 use std::io::{Read, Write};
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread;
@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use super::cap::Capped;
 use super::plan::{self, Gate, Poll};
-use super::{ExecError, ExecOutput, ExecRequest, MAX_CONCURRENT, MAX_FIRST, WORKERS};
+use super::{Dialogue, ExecError, ExecOutput, ExecRequest, MAX_CONCURRENT, MAX_FIRST, WORKERS};
 
 /// How long pipe readers get to hit EOF after the child is gone before stragglers (grandchildren holding
 /// the pipe) are killed with the group.
@@ -169,7 +169,7 @@ fn command(req: &ExecRequest) -> Command {
         cmd.env_remove(key);
     }
     cmd.envs(req.env.iter().map(|(k, v)| (k, v)));
-    cmd.stdin(if req.stdin.is_some() {
+    cmd.stdin(if req.stdin.is_some() || req.dialogue.is_some() {
         Stdio::piped()
     } else {
         Stdio::null()
@@ -240,11 +240,56 @@ enum Wait {
     TimedOut,
 }
 
-fn wait_child(child: &mut Child, timeout: Duration) -> Result<Wait, std::io::Error> {
+/// How long a program may take to end once it has answered everything ([`Dialogue`]).
+const LINGER: Duration = Duration::from_secs(1);
+
+/// A [`Dialogue`] under way.
+struct Talk<'a> {
+    dialogue: &'a Dialogue,
+    /// Dropped, and so closed, after the last answer.
+    stdin: Option<ChildStdin>,
+    said: Option<Arc<Mutex<Capped>>>,
+    /// How many requests were written.
+    sent: usize,
+    over: Option<Instant>,
+}
+
+impl Talk<'_> {
+    /// Writes the next request once the last one has its answer; whether the program should have ended by now.
+    fn go_on(&mut self) -> bool {
+        if let Some(over) = self.over {
+            return over.elapsed() >= LINGER;
+        }
+        let requests = &self.dialogue.requests;
+        if let Some((number, _)) = self.sent.checked_sub(1).and_then(|last| requests.get(last)) {
+            let said = self.said.as_ref().map(|said| lock(said).text()).unwrap_or_default();
+            if !(self.dialogue.answered)(&said, *number) {
+                return false;
+            }
+        }
+        let next = requests.get(self.sent);
+        self.sent += 1;
+        let wrote = next.zip(self.stdin.as_mut()).is_some_and(|((_, request), stdin)| {
+            let wrote = stdin.write_all(request).and_then(|()| stdin.flush());
+            wrote.is_ok()
+        });
+        if !wrote {
+            self.stdin = None;
+            self.over = Some(Instant::now());
+        }
+        false
+    }
+}
+
+fn wait_child(child: &mut Child, timeout: Duration, talk: &mut Option<Talk<'_>>) -> Result<Wait, std::io::Error> {
     let start = Instant::now();
     loop {
         if let Some(status) = child.try_wait()? {
             return Ok(Wait::Exited(status));
+        }
+        if talk.as_mut().is_some_and(Talk::go_on) {
+            kill_tree(child);
+            return child.wait().map(Wait::Exited);
         }
         match plan::poll(start.elapsed(), timeout) {
             Poll::Sleep(d) => thread::sleep(d),
@@ -261,6 +306,7 @@ fn execute(req: &ExecRequest) -> Result<ExecOutput, ExecError> {
     let mut child = command(req).spawn().map_err(|e| ExecError::Spawn(e.to_string()))?;
     let pid = child.id();
 
+    let asks = child.stdin.take_if(|_| req.dialogue.is_some());
     if let (Some(mut stdin), Some(bytes)) = (child.stdin.take(), req.stdin.clone()) {
         // A child that exits without reading its stdin breaks the pipe; that is not an error here.
         let _ = thread::Builder::new().name("exec-stdin".into()).spawn(move || {
@@ -270,7 +316,14 @@ fn execute(req: &ExecRequest) -> Result<ExecOutput, ExecError> {
     let out = child.stdout.take().map(|s| spawn_reader(s, req.max_output));
     let err = child.stderr.take().map(|s| spawn_reader(s, req.max_output));
 
-    let outcome = wait_child(&mut child, req.timeout);
+    let mut talk = req.dialogue.as_ref().map(|dialogue| Talk {
+        dialogue,
+        stdin: asks,
+        said: out.as_ref().map(|(said, _)| Arc::clone(said)),
+        sent: 0,
+        over: None,
+    });
+    let outcome = wait_child(&mut child, req.timeout, &mut talk);
     let elapsed = started.elapsed();
     let status = match outcome {
         Ok(Wait::Exited(status)) => status,

@@ -35,6 +35,8 @@ use crate::root_wiring::through_root::silent;
 use crate::state_banner::welcome;
 use crate::tree::{has_ink, part, row};
 
+mod jump;
+
 const WINDOW: (f32, f32) = (1280.0, 800.0);
 const ARCH_GUID: &str = "{0A0A0A0A-1111-4222-8333-444455556666}";
 
@@ -348,7 +350,7 @@ fn ac_state_25_stopped_distro_shows_its_cached_tree_muted() {
                 Some("wsl:Arch".into())
             );
             let shot = driver.capture();
-            assert!(shot.has_id("panel.notice:stopped") && shot.has_id("panel.notice.action:stopped"));
+            assert!(shot.has_id("panel.notice:stopped") && shot.has_id("term.banner.action:Start Arch"));
             for id in [row("p_0000000b"), row(w[0])] {
                 assert!(shot.has_id(&id), "{id}: the cached tree under the notice");
             }
@@ -368,106 +370,6 @@ fn ac_state_25_stopped_distro_shows_its_cached_tree_muted() {
             }
         },
     );
-}
-
-/// AC-PAL-18 through the root against a real core: the search on a tab of a stopped distro (listed from its
-/// snapshot) selects the distro and asks to start it; confirming starts its core, and once its lists arrive the
-/// jump is made to the chosen tab, not the distro's first one.
-#[test]
-fn ac_pal_18_go_to_session_in_a_stopped_distro_jumps_once_started() {
-    use std::process::{Command, Stdio};
-
-    use crate::conn::Home;
-    use crate::harness::{fake_core::Client, zookeepr_bin};
-
-    let mut home = Home::new();
-    let env = home.env();
-    let cli = |args: &[&str]| -> serde_json::Value {
-        let out = Command::new(zookeepr_bin())
-            .args(args)
-            .env_clear()
-            .envs(env.clone())
-            .stdin(Stdio::null())
-            .output()
-            .expect("zookeepr");
-        assert!(
-            out.status.success(),
-            "{args:?}: {}",
-            String::from_utf8_lossy(&out.stdout)
-        );
-        let reply: serde_json::Value = serde_json::from_slice(&out.stdout).expect("json");
-        reply["result"].clone()
-    };
-    // The core starts as the app starts one, through a `core connect` link in a job of its own, from which the daemon
-    // breaks away. The CLI's autostart from this process would break away from the test's job, which a job that
-    // forbids breakaway (a CI runner's, cargo's) refuses with `breakaway_denied` (D10).
-    let core = Client::open(&home.spec().launch.expect("launch"), home.state().join("core.log"));
-    home.pids.push(core.pid);
-    let project = home.add_project();
-    let project = project.to_str().expect("UTF-8");
-    let first = cli(&["terminal", "new", "--cwd", project])["id"]
-        .as_str()
-        .expect("id")
-        .to_owned();
-    let target = cli(&["terminal", "new", "--cwd", project])["id"]
-        .as_str()
-        .expect("id")
-        .to_owned();
-    let dir = state_dir("env-snapshot-goto-stopped");
-    seed_arch(
-        &dir,
-        (
-            Vec::new(),
-            Vec::new(),
-            vec![tab("wsl:Arch", &first, project), tab("wsl:Arch", &target, project)],
-        ),
-    );
-    let distros = vec![Distro {
-        name: "Arch".into(),
-        state: EnvState::Stopped,
-        guid: None,
-    }];
-    let (mut driver, root) = open(Backend::NoGpu, &dir, Some(config(distros)));
-    let mut arch_launch = home.spec().launch.expect("launch");
-    arch_launch.label = "Arch".into();
-    connect(
-        &mut driver,
-        &root,
-        vec![
-            spec("native", "native", None),
-            spec("wsl:Arch", "Arch", Some(arch_launch)),
-        ],
-    );
-    driver.keys("ctrl-shift-o");
-    driver.type_text(&format!("tab {target}"));
-    driver.keys("enter");
-    assert_eq!(
-        driver.cx.update(|cx| root.read(cx).selected_env().map(str::to_owned)),
-        Some("wsl:Arch".into())
-    );
-    let mode = driver
-        .cx
-        .update(|cx| root.read(cx).palette().map(|p| p.read(cx).palette().mode().clone()));
-    assert!(
-        matches!(mode, Some(Mode::Confirm { .. })),
-        "the start is asked first: {mode:?}"
-    );
-    assert_eq!(
-        active_tab(&mut driver, &root).as_deref(),
-        Some(first.as_str()),
-        "the distro's first tab shows until the jump"
-    );
-    driver.keys("enter");
-    let started = std::time::Instant::now();
-    while active_tab(&mut driver, &root).as_deref() != Some(target.as_str()) {
-        assert!(
-            started.elapsed() < Duration::from_secs(20),
-            "the jump never reached {target} (first {first}): active {:?}",
-            active_tab(&mut driver, &root)
-        );
-        driver.frame();
-        std::thread::sleep(Duration::from_millis(10));
-    }
 }
 
 /// The D42 boot rule through the root (M3.A13; the decision is AC-WSL-53 in `tests/wsl_boot_policy.rs`): at start,
@@ -721,7 +623,7 @@ fn a_renamed_distro_keeps_what_was_not_written_yet() {
                 state: EnvState::Connected,
                 guid: Some(ARCH_GUID.into()),
             }]);
-            config.set_distro_query(std::sync::Arc::new(|_| Some(false)));
+            config.set_distro_query(std::sync::Arc::new(|| Some(Vec::new())));
             let (mut driver, root) = open(Backend::NoGpu, &dir, Some(config));
             connect(
                 &mut driver,

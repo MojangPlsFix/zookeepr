@@ -1,16 +1,24 @@
 //! The requests only some cores take (`welcome.features`): offered only where they are listed.
 
 use serde_json::{Value, json};
-use zookeepr_proto::agent::AGENT_MARK_UNREAD;
+use zookeepr_proto::agent::{AGENT_MARK_UNREAD, AGENT_RESTART};
 use zookeepr_proto::closed::TERMINAL_CLOSED;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
+use zookeepr_proto::files::FILES_ICON;
 use zookeepr_proto::mgmt::CORE_STOP_RESUME;
+use zookeepr_proto::model::EnvId;
 use zookeepr_proto::msg::TERMINAL_JOBS;
 use zookeepr_proto::picture::{PictureKey, TERMINAL_PICTURE, TerminalPicture};
 use zookeepr_proto::since::WHEEL;
-use zookeepr_proto::terminal::{TERMINAL_LINE_EMPTY, TERMINAL_PUT_FILE, TERMINAL_PUT_PART, TerminalFilesPut};
+use zookeepr_proto::terminal::{
+    TERMINAL_CLEAR, TERMINAL_LINE_EMPTY, TERMINAL_LOCATE, TERMINAL_PIN, TERMINAL_PUT_FILE, TERMINAL_PUT_PART,
+    TERMINAL_UPDATE, TerminalFilesPut,
+};
+use zookeepr_proto::workspace::OWN_STYLES;
 
 use super::{EnvConn, Pending, Update, params};
+use crate::vm::conn_state::LINK_ENDED;
+use crate::vm::files::ask::{Ask, older_core};
 use crate::vm::paste::send::Part;
 
 /// The core's answer `value` to a part for `terminal`.
@@ -21,9 +29,6 @@ pub(super) fn part_put(terminal: String, value: Value) -> Update {
         result: put.map(|put| put.paths).map_err(|err| err.to_string()),
     }
 }
-
-/// What a request is told whose connection ended before its answer.
-pub(super) const LINK_ENDED: &str = "the connection ended";
 
 /// Why the core took no file. One that shuts down is busy with that alone, and the connection ends with it.
 pub(super) fn not_put(err: ErrorBody) -> String {
@@ -72,6 +77,12 @@ impl EnvConn {
         zookeepr_proto::since::feature(method).is_none_or(|feature| self.has_feature(feature))
     }
 
+    /// What helps when `ask` was not sent because the core is too old for it.
+    pub fn too_old(&self, ask: &Ask) -> Option<&'static str> {
+        let old = self.admits() && !self.core_takes(ask.method());
+        old.then(|| older_core(self.upgrade.banner().is_some()))
+    }
+
     /// Whether the core keeps closed tabs and opens them again.
     pub fn keeps_closed(&self) -> bool {
         self.has_feature(TERMINAL_CLOSED)
@@ -85,7 +96,7 @@ impl EnvConn {
         }
     }
 
-    pub(super) fn has_feature(&self, name: &str) -> bool {
+    pub fn has_feature(&self, name: &str) -> bool {
         self.welcome
             .as_ref()
             .is_some_and(|w| w.features.iter().any(|f| f == name))
@@ -100,6 +111,66 @@ impl EnvConn {
         )
     }
 
+    /// Whether the core takes `agent.restart`: only then is it offered.
+    pub fn restarts_agents(&self) -> bool {
+        self.has_feature(AGENT_RESTART)
+    }
+
+    /// `agent.restart {id, force}`; the core's `upsert`s tell of the end and the start.
+    pub fn restart_agent(&mut self, terminal: &str, force: bool) -> bool {
+        let pending = if force {
+            Pending::Fire(AGENT_RESTART)
+        } else {
+            let terminal = terminal.to_owned();
+            Pending::AgentRestart { terminal }
+        };
+        self.live_request(AGENT_RESTART, json!({ "id": terminal, "force": force }), pending)
+    }
+
+    /// `terminal.update {id, seen}`: the agent's result counts as looked at, as when its tab is shown. False without a live
+    /// connection.
+    pub fn mark_read(&mut self, terminal: &str) -> bool {
+        self.live_request(
+            TERMINAL_UPDATE,
+            json!({ "id": terminal, "seen": true }),
+            Pending::Fire(TERMINAL_UPDATE),
+        )
+    }
+
+    /// Whether the core keeps the icon and colour of a worktree or tab: an older one would drop them in silence.
+    pub fn keeps_styles(&self) -> bool {
+        self.has_feature(OWN_STYLES)
+    }
+
+    /// Whether a picture chosen as an icon there comes over the connection. This computer's own is read from its disk.
+    pub fn gives_icons(&self) -> bool {
+        self.spec.id != EnvId::Native.to_string() && self.has_feature(FILES_ICON)
+    }
+
+    /// Whether a picture of this computer can be chosen as an icon there: a server cannot read it, and an older core of a distro
+    /// cannot show it.
+    pub fn takes_picture(&self) -> bool {
+        match self.spec.id.parse() {
+            Ok(EnvId::Native) => true,
+            Ok(EnvId::Wsl(_)) => self.welcome.is_none() || self.gives_icons(),
+            Ok(EnvId::Ssh(_)) | Err(_) => false,
+        }
+    }
+
+    /// Whether the core keeps pins: an older one would drop the wish in silence.
+    pub fn pins(&self) -> bool {
+        self.has_feature(TERMINAL_PIN)
+    }
+
+    /// `terminal.update {id, pinned}`; the core's `upsert` moves the row. False without a live connection.
+    pub fn pin(&mut self, terminal: &str, pinned: bool) -> bool {
+        self.live_request(
+            TERMINAL_UPDATE,
+            json!({ "id": terminal, "pinned": pinned }),
+            Pending::Fire(TERMINAL_UPDATE),
+        )
+    }
+
     /// `terminal.line_empty {id}`: the messages that wait there go in. False without a live connection.
     pub fn line_empty(&mut self, terminal: &str) -> bool {
         self.live_request(
@@ -107,6 +178,27 @@ impl EnvConn {
             json!({ "id": terminal }),
             Pending::Fire(TERMINAL_LINE_EMPTY),
         )
+    }
+
+    /// Whether the core can take the history of a terminal away.
+    pub fn clears(&self) -> bool {
+        self.has_feature(TERMINAL_CLEAR)
+    }
+
+    /// `terminal.clear {id}`: what stood there goes with the terminal's own output. False without a live connection.
+    pub fn clear(&mut self, terminal: &str) -> bool {
+        self.live_request(TERMINAL_CLEAR, json!({ "id": terminal }), Pending::Fire(TERMINAL_CLEAR))
+    }
+
+    /// `terminal.locate`: which file one of `names` stands for that `terminal` shows; the answer comes as
+    /// [`Update::Located`]. False (nothing sent) without a live connection, and to a core that cannot tell.
+    pub fn locate(&mut self, terminal: &str, names: Vec<String>) -> bool {
+        let params = json!({ "id": terminal, "names": names });
+        let pending = Pending::Locate {
+            terminal: terminal.to_owned(),
+            names,
+        };
+        self.live_request(TERMINAL_LOCATE, params, pending)
     }
 
     /// `terminal.put_file {id, name, data}` of an image pasted into `terminal` (`data` already base64); the answer

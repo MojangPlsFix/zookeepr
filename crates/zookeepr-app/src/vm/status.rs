@@ -133,13 +133,22 @@ fn urgency(status: TabStatus) -> usize {
 }
 
 /// The tree's status marks (M3.U3): each worktree row's roll-up glyph (with the message of the tab it comes from)
-/// and each project's blocked count.
+/// and what waits in each project and group.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TreeStatus {
     /// Worktree id → the most urgent state of its tabs (AC-TREE-20) and that tab's message.
     glyphs: BTreeMap<String, (TabStatus, Option<String>)>,
-    /// Project id → blocked agents in its worktrees (AC-TREE-21).
-    blocked: BTreeMap<String, u32>,
+    /// Project id, or `<project id>/<group>` as `RowKey::ui_key` has it → what asks for the user in its worktrees.
+    folded: BTreeMap<String, Inside>,
+}
+
+/// What a folded project or group holds for the user (AC-TREE-21, AC-TREE-25).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Inside {
+    /// Blocked agents, unseen errors included.
+    pub blocked: u32,
+    /// Finished ones whose result was not looked at.
+    pub done: u32,
 }
 
 /// One tab as the tree counts it: the worktree path it belongs to (`vm::projects::tab_worktree`), its glyph and
@@ -163,9 +172,22 @@ impl TreeStatus {
                 out.glyphs
                     .insert(w.id.as_str().to_owned(), (*glyph, msg.map(str::to_owned)));
             }
-            let blocked = blocked_count(tabs.iter().map(|(s, _)| Some(*s)));
-            if blocked > 0 {
-                *out.blocked.entry(w.project.as_str().to_owned()).or_default() += blocked;
+            let of = |count: fn(&mut dyn Iterator<Item = Option<TabStatus>>) -> u32| {
+                count(&mut tabs.iter().map(|(s, _)| Some(*s)))
+            };
+            let inside = Inside {
+                blocked: of(|tabs| blocked_count(tabs)),
+                done: of(|tabs| done_count(tabs)),
+            };
+            if inside == Inside::default() {
+                continue;
+            }
+            let project = w.project.as_str().to_owned();
+            let group = w.group.as_ref().map(|group| format!("{project}/{group}"));
+            for key in group.into_iter().chain([project]) {
+                let sum = out.folded.entry(key).or_default();
+                sum.blocked += inside.blocked;
+                sum.done += inside.done;
             }
         }
         out
@@ -181,9 +203,9 @@ impl TreeStatus {
         self.glyphs.get(worktree).map(|(s, msg)| tooltip(*s, msg.as_deref()))
     }
 
-    /// A collapsed project's count text, absent at 0 (AC-TREE-21).
-    pub fn project_count(&self, project: &str) -> Option<String> {
-        self.blocked.get(project).map(u32::to_string)
+    /// What waits inside the project or group with the row key `key`.
+    pub fn inside(&self, key: &str) -> Inside {
+        self.folded.get(key).copied().unwrap_or_default()
     }
 }
 
@@ -191,7 +213,7 @@ impl TreeStatus {
 pub const fn name(status: TabStatus) -> &'static str {
     match status {
         TabStatus::Working => "Working",
-        TabStatus::Blocked => "Blocked",
+        TabStatus::Blocked => "Waits for you",
         TabStatus::Done => "Done",
         TabStatus::Idle => "Idle",
         TabStatus::Error => "Error",
@@ -425,13 +447,13 @@ mod tests {
         let tip = t.tooltip("w_a").expect("tooltip");
         assert_eq!(
             (tip.title.as_str(), tip.note.as_deref()),
-            ("Blocked", Some("Allow edit?"))
+            ("Waits for you", Some("Allow edit?"))
         );
         assert_eq!(t.tooltip("w_b").map(|t| t.note), Some(None));
         assert_eq!(t.tooltip("w_d"), None);
-        assert_eq!(t.project_count("p_1").as_deref(), Some("3"));
-        assert_eq!(t.project_count("p_2"), None, "no blocked agent: no count");
-        assert_eq!(t.project_count("p_x"), None);
+        assert_eq!(t.inside("p_1"), Inside { blocked: 3, done: 0 });
+        assert_eq!(t.inside("p_2"), Inside::default(), "no blocked agent: no count");
+        assert_eq!(t.inside("p_x"), Inside::default());
         let t = TreeStatus::new(
             &worktrees,
             [("/p2/d", Some(Working), None), ("/p2/d", Some(Idle), None)],
@@ -442,6 +464,35 @@ mod tests {
             TreeStatus::default()
         );
         assert_eq!(TreeStatus::new(&worktrees, []), TreeStatus::default());
+    }
+
+    /// AC-TREE-25: a folded project tells of everything in it, a folded group of its own worktrees alone; a result that was
+    /// looked at is idle and counts no more.
+    #[test]
+    fn a_folded_row_knows_what_waits_inside() {
+        use TabStatus::*;
+        let grouped = |id: &str, group: &str| Worktree {
+            group: Some(group.to_owned()),
+            ..worktree(id, "p_1", &format!("/p1/{id}"))
+        };
+        let worktrees = [
+            worktree("w_a", "p_1", "/p1/w_a"),
+            grouped("w_b", "tests"),
+            grouped("w_c", "old"),
+        ];
+        let t = TreeStatus::new(
+            &worktrees,
+            [
+                ("/p1/w_a", Some(Done), None),
+                ("/p1/w_b", Some(Done), None),
+                ("/p1/w_b", Some(Blocked), None),
+                ("/p1/w_c", Some(Idle), None),
+                ("/p1/w_c", Some(Working), None),
+            ],
+        );
+        assert_eq!(t.inside("p_1"), Inside { blocked: 1, done: 2 });
+        assert_eq!(t.inside("p_1/tests"), Inside { blocked: 1, done: 1 });
+        assert_eq!(t.inside("p_1/old"), Inside::default());
     }
 
     #[test]
@@ -455,8 +506,8 @@ mod tests {
             .iter()
             .filter_map(toml::Value::as_str)
             .collect();
-        let ours: Vec<String> = ROLLUP_PRIORITY.iter().map(|s| name(*s).to_lowercase()).collect();
-        assert_eq!(ours, order);
+        let ours = ROLLUP_PRIORITY.map(|s| format!("{s:?}").to_lowercase());
+        assert_eq!(ours[..], order[..]);
         let motion = &spec["motion"];
         let int = |k: &str| motion[k].as_integer().expect(k);
         assert_eq!(SPINNER_PERIOD_MS, int("spinner_period_ms") as u64);
@@ -472,7 +523,7 @@ mod tests {
     #[test]
     fn ac_stat_16_tooltip_names_the_state_then_the_message() {
         let t = tooltip(TabStatus::Blocked, Some("Allow edit to docs/PLAN.md?"));
-        assert_eq!(t.title, "Blocked");
+        assert_eq!(t.title, "Waits for you");
         assert_eq!(t.note.as_deref(), Some("Allow edit to docs/PLAN.md?"));
         assert_eq!(tooltip(TabStatus::Working, None).note, None);
         assert_eq!(
@@ -490,7 +541,7 @@ mod tests {
         ]
         .map(name)
         .to_vec();
-        assert_eq!(names, ["Working", "Blocked", "Done", "Idle", "Error", "Resuming"]);
+        assert_eq!(names, ["Working", "Waits for you", "Done", "Idle", "Error", "Resuming"]);
     }
 
     #[test]

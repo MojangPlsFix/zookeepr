@@ -61,7 +61,7 @@ impl Batch {
             let env = incoming.env;
             let Some(conn) = s.envs.get(env) else { continue };
             if trust::is_server(&conn.spec.id) {
-                let behind = env == s.selected && s.mirrors.waiting() >= BEHIND;
+                let behind = s.mirrors.waiting(env) >= BEHIND;
                 let over = self.begun.contains(&env) && !self.turn.more(Instant::now());
                 // In order: nothing of it overtakes what was held.
                 if behind || over || self.stopped.contains(&env) {
@@ -128,7 +128,13 @@ fn receive(s: &mut Session, incoming: Incoming, (now, unix_ms): (u64, u64), chan
     if server {
         // They fill what is open in the window, which is another environment's.
         if !selected {
-            updates.retain(|update| !matches!(update, Update::Completed { .. } | Update::BranchesFailed { .. }));
+            let fills = |update: &Update| {
+                matches!(
+                    update,
+                    Update::Completed { .. } | Update::ClonePlanned { .. } | Update::BranchesFailed { .. }
+                )
+            };
+            updates.retain(|update| !fills(update));
         }
     } else if updates.iter().any(|update| matches!(update, Update::Terminals)) {
         let others = before.iter_mut().chain(after.iter_mut());
@@ -212,11 +218,13 @@ fn redraws_itself(update: &Update) -> bool {
             | Update::Clipboard(_)
             | Update::Notify(_)
             | Update::Attention(_)
+            | Update::CommandEnded(_)
     )
 }
 
 impl RootView {
     pub(super) fn on_batch(&mut self, batch: Vec<Incoming>, window: &mut Window, cx: &mut Context<Self>) {
+        self.by_itself();
         let now = (self.now_ms(cx), self.clock.unix_ms());
         let mut changes = Changes::default();
         let mut batch = Batch::new(batch);
@@ -228,7 +236,8 @@ impl RootView {
             self.apply_updates(env, updates, &mut changes, window, cx);
         }
         self.settle(changes, window, cx);
-        self.flush_deferred_toasts(window.is_window_active(), cx);
+        self.tell_who_asks(window.is_window_active(), cx);
+        self.withdraw_toasts(false, cx);
         self.settle_questions(cx);
         self.settle_app_asks(cx);
         self.sync_files(window, cx);

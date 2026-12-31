@@ -31,37 +31,43 @@ if status is-interactive; and not set -q __zk_integrated
         if test -n "$ZOOKEEPR_BIN_DIR"; and test "$PATH[1]" != "$ZOOKEEPR_BIN_DIR"
             set -gx PATH $ZOOKEEPR_BIN_DIR $PATH
         end
+        # What the user's prompts print is taken first of all: they see $status and $pipestatus of the last command.
         if functions -q fish_prompt; and begin; set -q __zk_own_marks; or set -q __zk_own_b; end
             functions -c fish_prompt __zk_user_fish_prompt
             function fish_prompt
-                set -l last_status $status
+                set -l shown (__zk_user_fish_prompt $argv | string collect --no-trim-newlines)
                 if set -q __zk_own_marks
                     printf '\e]133;A\a'
                 end
-                # The user's prompt sees the status of the last command.
-                __zk_status $last_status
-                __zk_user_fish_prompt
+                printf '%s' "$shown"
                 if set -q __zk_own_b
                     printf '\e]133;B\a'
                 end
             end
         end
-        # A right prompt is part of the prompt, not of what is typed at it.
+        # A right prompt is not typed text. The end of a command makes it output and leaves the row the mark it has: it may be
+        # the last of several. zookeepr knows this code and ends no command.
         if functions -q fish_right_prompt
             functions -c fish_right_prompt __zk_user_fish_right_prompt
             function fish_right_prompt
-                set -l last_status $status
-                printf '\e]133;P;k=r\a'
-                __zk_status $last_status
-                __zk_user_fish_right_prompt
-                printf '\e]133;B\a'
+                set -l shown (__zk_user_fish_right_prompt $argv | string collect --no-trim-newlines)
+                printf '\e]133;D;-133\a%s\e]133;B\a' "$shown"
             end
         end
     end
 
-    function __zk_status
-        return $argv[1]
+    # Tab behind `zookeepr`: the words come from the program itself, and where it has none fish offers files.
+    function __zk_complete
+        set -l typed (commandline -ct)
+        set -l words (commandline -opc)
+        set -l offers (command zookeepr core complete "=$typed" $words[2..-1] 2>/dev/null)
+        if set -q offers[1]
+            printf '%s\n' $offers
+        else
+            __fish_complete_path $typed
+        end
     end
+    complete -c zookeepr -f -a '(__zk_complete)'
 
     if set -q __zk_own_marks
         function __zk_prompt --on-event fish_prompt
@@ -72,12 +78,22 @@ if status is-interactive; and not set -q __zk_integrated
             __zk_report_cwd
         end
 
+        # zookeepr hears none of a mark of over 2048 bytes: the begin of the command is said.
         function __zk_preexec --on-event fish_preexec
-            printf '\e]133;C\a'
+            set -l begins (string sub -l 160 -- "$argv" | string collect)
+            printf '\e]133;C;cmdline_url=%s\a' (string escape --style=url -- "$begins")
         end
 
         function __zk_postexec --on-event fish_postexec
             printf '\e]133;D;%s\a' $status
+        end
+    else
+        # fish's own mark has the whole command, and zookeepr hears none of over 2048 bytes: then one with its begin.
+        function __zk_preexec --on-event fish_preexec
+            if test (string length -- (string escape --style=url -- "$argv")) -gt 1920
+                set -l begins (string sub -l 160 -- "$argv" | string collect)
+                printf '\e]133;C;cmdline_url=%s\a' (string escape --style=url -- "$begins")
+            end
         end
     end
 end

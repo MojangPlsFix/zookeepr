@@ -362,6 +362,7 @@ fn harness_idle_check_catches_frames_and_timers() {
         "perf",
         || {
             let mut animating = driver_for(|cx| cx.new(|_| Busy));
+            animating.by_frame = true;
             animating.capture();
             let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| animating.assert_idle_quiescent(1)));
             assert!(

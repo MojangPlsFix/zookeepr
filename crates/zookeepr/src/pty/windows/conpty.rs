@@ -13,7 +13,7 @@ use windows_sys::Win32::System::LibraryLoader::{
     GetModuleHandleW, GetProcAddress, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
 };
 
-use super::{ClosePc, ConPty, CreatePc, Export, ResizePc, wide};
+use super::{ClearPc, ClosePc, ConPty, CreatePc, Export, ResizePc, wide};
 
 /// Test hook (E2E-13 b): `inbox` forces the inbox ConPTY, as when the bundle is missing.
 pub const CONPTY_HOOK: &str = "ZOOKEEPR_TEST_CONPTY";
@@ -83,12 +83,16 @@ fn entry_points(module: HMODULE, inbox: bool) -> Result<ConPty, String> {
         get(c"ResizePseudoConsole")?,
         get(c"ClosePseudoConsole")?,
     );
-    // SAFETY: these exports have exactly these signatures (consoleapi.h), in conpty.dll as in kernel32.
+    // Windows' own console has none.
+    let clear = get(c"ConptyClearPseudoConsole").ok();
+    // SAFETY: these exports have exactly these signatures (consoleapi.h; the clear: conpty-static.h of the bundled
+    // version), in conpty.dll as in kernel32.
     unsafe {
         Ok(ConPty {
             create: std::mem::transmute::<Export, CreatePc>(create),
             resize: std::mem::transmute::<Export, ResizePc>(resize),
             close: std::mem::transmute::<Export, ClosePc>(close),
+            clear: clear.map(|clear| std::mem::transmute::<Export, ClearPc>(clear)),
             inbox,
         })
     }

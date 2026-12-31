@@ -10,7 +10,7 @@ use zookeepr_proto::msg::{ClientMsg, DaemonMsg, Event, EventBody, Reply, Respons
 
 use super::super::tests::{last_request, live, ok, sent};
 use super::super::{EnvConn, Item, Update};
-use crate::vm::remove::{Notice, NoticeKind};
+use crate::vm::notice::{Notice, NoticeKind};
 
 fn kept(message: &str) -> KeptError {
     serde_json::from_value(
@@ -91,7 +91,7 @@ fn a_refusal_of_what_the_user_did_becomes_a_notice() {
         let notice = Notice::new(NoticeKind::Error, format!("Could not {what}: disk full"));
         assert_eq!(c.on_item(link, answer, 2), [Update::Refused(notice)]);
     };
-    c.show(Some("t_a"), (80, 24));
+    c.show(Some("t_a"), (80, 24), |_| false);
     refused(&mut c, "show the terminal");
     assert!(!c.plan.is_attached("t_a"));
     assert!(c.resume_all());

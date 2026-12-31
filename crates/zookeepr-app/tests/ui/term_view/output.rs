@@ -271,6 +271,7 @@ fn a_typed_key_draws_nothing_until_its_echo() {
             assert_eq!(notified(&t), before + 1, "the echo");
 
             t.wheel(3.0);
+            t.driver.layout();
             let scrolled = notified(&t);
             assert!(scrolled > before + 1);
             t.driver.keys("d");

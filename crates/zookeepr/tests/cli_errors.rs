@@ -114,3 +114,50 @@ fn the_app_hears_of_errors_and_of_clearing() {
     assert_eq!(app.ok("errors.list", json!({})), json!({"errors": []}));
     assert_eq!(errors(&inst), Vec::<Value>::new());
 }
+
+/// AC-PERSIST-40: files beside `workspace.json` that this build cannot read do not keep the core from starting. The error
+/// list says once what is missing, the files are kept, and what the user does from then on is not lost.
+#[test]
+fn an_unread_file_of_marks_or_comments_is_kept_and_told_once() {
+    let inst = Instance::builder().build();
+    fs::create_dir_all(inst.state()).unwrap();
+    let newer = r#"{"version":99}"#;
+    for name in ["marks.json", "notes.json"] {
+        fs::write(inst.state().join(name), newer).unwrap();
+    }
+    let dir = inst.path("src/w");
+    inst.start_daemon_direct();
+    inst.add_folder(&dir);
+    let ok = |args: &[&str]| inst.cli().args(args.iter().copied()).run().assert_ok().clone();
+    let t = ok(&["terminal", "new", "--cwd", &dir.to_string_lossy()]);
+    let t = t["id"].as_str().unwrap();
+    ok(&["terminal", "pin", t]);
+    ok(&["core", "stop"]);
+
+    let told: Vec<Value> = errors(&inst);
+    assert_eq!(told.len(), 2, "{told:?}");
+    for (error, name) in told.iter().zip(["marks.json", "notes.json"]) {
+        assert_eq!(error["count"], 1, "{error}");
+        assert!(told.iter().any(|error| {
+            let message = error["message"].as_str().unwrap();
+            message.starts_with(&format!("{name} cannot be read")) && message.contains("the file is kept")
+        }));
+    }
+    let kept = |name: &str| {
+        let files = fs::read_dir(inst.state()).unwrap();
+        let mut files = files.map(|file| file.unwrap());
+        let aside = files.find(|file| {
+            file.file_name()
+                .to_string_lossy()
+                .starts_with(&format!("{name}.corrupt-"))
+        });
+        aside.map(|file| fs::read_to_string(file.path()).unwrap())
+    };
+    assert_eq!(kept("marks.json").as_deref(), Some(newer));
+    assert_eq!(kept("notes.json"), None, "nobody commented");
+    assert_eq!(fs::read_to_string(inst.state().join("notes.json")).unwrap(), newer);
+
+    let list = ok(&["terminal", "list"]);
+    assert_eq!(list[0]["pinned"], true, "{list}");
+    ok(&["core", "stop"]);
+}

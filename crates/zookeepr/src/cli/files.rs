@@ -114,6 +114,9 @@ pub enum ChangesCmd {
     },
     /// List what the worktree can be compared with, and the branch it most likely left.
     Bases {
+        /// Also how many commits this branch lacks of the one it follows.
+        #[arg(long, value_name = "BRANCH")]
+        against: Option<String>,
         #[command(flatten)]
         tree: Tree,
     },
@@ -139,10 +142,11 @@ pub enum ChangesCmd {
         #[command(flatten)]
         tree: Tree,
     },
-    /// Leave a note on lines of a changed file. From an agent's terminal it is the agent's note, which the user reads
+    /// Leave a comment on lines of a changed file. From an agent's terminal it is the agent's comment, which the user reads
     /// beside the diff; from anywhere else it is "a command's". Neither goes into a message of the user's: only the app
     /// writes those.
-    Note {
+    #[command(alias = "note")]
+    Comment {
         /// PATH:LINE or PATH:FIRST-LAST, lines from 1, of the file as it is now.
         #[arg(value_name = "PATH:LINES", value_parser = lines)]
         at: Lines,
@@ -151,7 +155,7 @@ pub enum ChangesCmd {
         /// The lines are of the file as it was.
         #[arg(long)]
         old: bool,
-        /// The note is on the staged change: the lines are of the index (with --old, of the last commit).
+        /// The comment is on the staged change: the lines are of the index (with --old, of the last commit).
         #[arg(long, conflicts_with = "against")]
         staged: bool,
         #[command(flatten)]
@@ -159,27 +163,31 @@ pub enum ChangesCmd {
         #[command(flatten)]
         tree: Tree,
     },
-    /// The notes of the worktree with where their lines are now; without `at`, the lines are gone (outdated).
-    Notes {
+    /// The comments of the worktree with where their lines are now; without `at`, the lines are gone (outdated).
+    #[command(alias = "notes")]
+    Comments {
         #[command(flatten)]
         tree: Tree,
     },
-    /// Change the text of a note; an agent only of its own.
-    NoteEdit {
+    /// Change the text of a comment; an agent only of its own.
+    #[command(alias = "note-edit")]
+    CommentEdit {
         id: String,
         #[arg(required = true)]
         text: Vec<String>,
         #[command(flatten)]
         tree: Tree,
     },
-    /// Remove a note; an agent only one of its own.
-    NoteRemove {
+    /// Remove a comment; an agent only one of its own.
+    #[command(alias = "note-remove")]
+    CommentRemove {
         id: String,
         #[command(flatten)]
         tree: Tree,
     },
-    /// Mark a note as dealt with, after doing what it asks for.
-    NoteDone {
+    /// Mark a comment as dealt with, after doing what it asks for.
+    #[command(alias = "note-done")]
+    CommentDone {
         id: String,
         #[command(flatten)]
         tree: Tree,
@@ -404,13 +412,14 @@ pub(super) fn changes(cmd: ChangesCmd) -> Plan {
             paths: paths.into_iter().map(relative).collect(),
             context,
         }),
-        ChangesCmd::Bases { tree } => wire(
+        ChangesCmd::Bases { against, tree } => wire(
             CHANGES_BASES,
             &ChangesBases {
                 worktree: tree.worktree,
+                against,
             },
         ),
-        ChangesCmd::Note {
+        ChangesCmd::Comment {
             at,
             text,
             old,
@@ -440,13 +449,13 @@ pub(super) fn changes(cmd: ChangesCmd) -> Plan {
                 },
             )
         }
-        ChangesCmd::Notes { tree } => wire(
+        ChangesCmd::Comments { tree } => wire(
             CHANGES_NOTES,
             &NotesList {
                 worktree: tree.worktree,
             },
         ),
-        ChangesCmd::NoteEdit { id, text, tree } => wire(
+        ChangesCmd::CommentEdit { id, text, tree } => wire(
             CHANGES_NOTE_EDIT,
             &NoteEdit {
                 worktree: tree.worktree,
@@ -454,14 +463,14 @@ pub(super) fn changes(cmd: ChangesCmd) -> Plan {
                 text: text.join(" "),
             },
         ),
-        ChangesCmd::NoteRemove { id, tree } => wire(
+        ChangesCmd::CommentRemove { id, tree } => wire(
             CHANGES_NOTE_REMOVE,
             &NoteRemove {
                 worktree: tree.worktree,
                 id,
             },
         ),
-        ChangesCmd::NoteDone { id, tree } => wire(
+        ChangesCmd::CommentDone { id, tree } => wire(
             CHANGES_NOTE_MARK,
             &NoteMark {
                 worktree: tree.worktree,
@@ -600,6 +609,11 @@ mod tests {
             ),
             ("changes bases", "changes.bases", json!({"worktree": "current"})),
             (
+                "changes bases --against main",
+                "changes.bases",
+                json!({"worktree": "current", "against": "main"}),
+            ),
+            (
                 "changes stage a b",
                 "changes.stage",
                 json!({"worktree": "current", "paths": ["a", "b"], "stage": true}),
@@ -625,13 +639,13 @@ mod tests {
     }
 
     #[test]
-    fn a_note_names_its_lines_and_what_they_are_compared_with() {
+    fn a_comment_names_its_lines_and_what_they_are_compared_with() {
         let params = |argv: &str| match planned(argv) {
             Plan::Wire(call) => call.params,
             other => panic!("{argv} planned {other:?}"),
         };
         assert_eq!(
-            params("changes note ./a:b:3-7 two words"),
+            params("changes comment ./a:b:3-7 two words"),
             json!({"worktree": "current", "path": "a:b", "group": "unstaged", "against": "commit", "side": "new",
                 "first": 3, "last": 7, "text": "two words"})
         );
@@ -640,7 +654,7 @@ mod tests {
             (&old["group"], &old["side"], &old["last"]),
             (&json!("branch"), &json!("old"), &json!(3))
         );
-        assert_eq!(params("changes note a:3 x --staged")["group"], "staged");
+        assert_eq!(params("changes comment a:3 x --staged")["group"], "staged");
         for bad in ["a", "a:0", "a:3-2", ":3", "a:x"] {
             assert!(lines(bad).is_err(), "{bad}");
         }

@@ -1,21 +1,124 @@
 //! A picture the user chose as an icon. GPUI samples a big one with a few of its pixels, so it is scaled down once, when it
 //! is loaded and off the UI thread, to the device pixels it takes; the result is kept like any image of GPUI's.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use gpui::{App, Asset, ImageAssetLoader, ImageCacheError, Img, RenderImage, Resource, Styled as _, Window, img, px};
+use gpui::{
+    App, Asset, Global, ImageAssetLoader, ImageCacheError, Img, RenderImage, Resource, Styled as _, Window, img, px,
+};
 use image::imageops::{FilterType, resize};
 use image::{Frame, RgbaImage};
 
-/// The picture at `path`, at most `size` px wide and high and in the middle of that square.
+use crate::raster;
+use crate::svg::{Art, Fit};
+use crate::vm::far_picture;
+
+/// The picture at `path`, at most `size` px wide and high and in the middle of that square; one that is marked as elsewhere's
+/// ([`far_picture`]) as soon as it is here. Until then, and without it, the fallback is drawn.
 pub fn picture(path: &str, size: f32) -> Img {
-    let path: Arc<Path> = Path::new(path).into();
-    let source = move |window: &mut Window, cx: &mut App| {
-        let device = (size * window.scale_factor()).round().max(1.0) as u32;
-        window.use_asset::<Picture>(&(path.clone(), device), cx)
+    let device = move |window: &Window| (size * window.scale_factor()).round().max(1.0) as u32;
+    let img = if far_picture::parts(path).is_some() {
+        let name = path.to_owned();
+        img(move |window: &mut Window, cx: &mut App| {
+            let made = cx.has_global::<Far>().then(|| {
+                let far = cx.global_mut::<Far>();
+                far.at(&name, device(window))
+            });
+            Some(
+                made.flatten()
+                    .ok_or_else(|| ImageCacheError::Asset("it is not here".into())),
+            )
+        })
+    } else {
+        let path: Arc<Path> = Path::new(path).into();
+        img(move |window: &mut Window, cx: &mut App| window.use_asset::<Picture>(&(path.clone(), device(window)), cx))
     };
-    img(source).size(px(size)).flex_none()
+    img.size(px(size)).flex_none()
+}
+
+/// The pictures of other environments that are here, by their marked paths.
+#[derive(Default)]
+struct Far(HashMap<String, Held>);
+
+struct Held {
+    whole: Arc<RenderImage>,
+    /// By the device pixels it takes: one or two, for the zoom and the window it was in before.
+    sizes: HashMap<u32, Arc<RenderImage>>,
+}
+
+impl Global for Far {}
+
+impl Far {
+    fn at(&mut self, name: &str, size: u32) -> Option<Arc<RenderImage>> {
+        let Held { whole, sizes } = self.0.get_mut(name)?;
+        let made = sizes.entry(size).or_insert_with(|| {
+            small(whole, size).map_or_else(
+                || whole.clone(),
+                |small| Arc::new(RenderImage::new([Frame::new(small)])),
+            )
+        });
+        Some(made.clone())
+    }
+}
+
+/// The widest and highest an icon is kept: 16 px at 400 % on a screen of twice the pixels.
+const FAR_SIDE: u32 = 128;
+
+/// The picture whose file came from elsewhere, called `name`; `None` when it is none. It takes its time.
+pub fn far(name: &str, file: &[u8]) -> Option<Arc<RenderImage>> {
+    let whole = if name.to_ascii_lowercase().ends_with(".svg") {
+        let fit = Fit {
+            scale: f32::MAX,
+            least: 0.0,
+            width: FAR_SIDE,
+            height: FAR_SIDE,
+        };
+        drawn(crate::svg_sys::drawn(Art::Svg, std::str::from_utf8(file).ok()?, &fit).ok()?)?.image
+    } else {
+        decode(file)?
+    };
+    Some(small(&whole, FAR_SIDE).map_or(whole, |small| Arc::new(RenderImage::new([Frame::new(small)]))))
+}
+
+/// `whole` is the picture `name` from now on.
+pub fn hold_far(name: String, whole: Arc<RenderImage>, cx: &mut App) {
+    let held = Held {
+        whole,
+        sizes: HashMap::new(),
+    };
+    let old = cx.default_global::<Far>().0.insert(name, held);
+    drop_held(old, cx);
+}
+
+/// Of the pictures of environment `env` those that are `wanted` stay.
+pub fn keep_far(env: &str, wanted: impl Fn(&str) -> bool, cx: &mut App) {
+    if !cx.has_global::<Far>() {
+        return;
+    }
+    let gone = |name: &String| far_picture::parts(name).is_some_and(|(of, _)| of == env) && !wanted(name);
+    let gone: Vec<Held> = cx
+        .global_mut::<Far>()
+        .0
+        .extract_if(|name, _| gone(name))
+        .map(|(_, held)| held)
+        .collect();
+    drop_held(gone, cx);
+}
+
+fn drop_held(held: impl IntoIterator<Item = Held>, cx: &mut App) {
+    for image in held
+        .into_iter()
+        .flat_map(|held| held.sizes.into_values().chain([held.whole]))
+    {
+        cx.drop_image(image, None);
+    }
+}
+
+/// How many pictures of other environments are here.
+pub fn far_held(cx: &App) -> usize {
+    cx.try_global::<Far>().map_or(0, |far| far.0.len())
 }
 
 /// A picture file at a width and height in device pixels.
@@ -82,30 +185,80 @@ const ALLOC_MAX: u64 = 4 * PIXELS_MAX;
 /// A bigger one is shown scaled down to this.
 const SHOWN_MAX: u32 = 2_048;
 
+/// A picture made as wide as it is drawn.
+pub struct Made {
+    pub image: Arc<RenderImage>,
+    /// Its own size.
+    pub size: (f32, f32),
+    /// Its lines would be lost on the page.
+    pub ground: bool,
+    /// It has more pictures, which [`crate::ui::animation`] plays.
+    pub moves: bool,
+}
+
 /// The first picture of a picture file, whoever wrote it; `None` when it is none or beyond the limits. It takes its time.
 pub fn decode(file: &[u8]) -> Option<Arc<RenderImage>> {
-    let open = || {
-        image::ImageReader::new(std::io::Cursor::new(file))
-            .with_guessed_format()
-            .ok()
-    };
-    let (width, height) = open()?.into_dimensions().ok()?;
+    let pixels = read(file)?;
+    let longest = pixels.width().max(pixels.height());
+    Some(render(if longest > SHOWN_MAX {
+        scaled_down(pixels, SHOWN_MAX)
+    } else {
+        pixels
+    }))
+}
+
+/// [`decode`], at most `width` px wide.
+pub fn decode_to(file: &[u8], width: u32) -> Option<Made> {
+    let mut pixels = read(file)?;
+    let (wide, high) = pixels.dimensions();
+    let fit = f64::from(width.max(1)) / f64::from(wide);
+    let longest = (f64::from(wide.max(high)) * fit.min(1.0)).round().max(1.0) as u32;
+    if longest.min(SHOWN_MAX) < wide.max(high) {
+        pixels = scaled_down(pixels, longest.min(SHOWN_MAX));
+    }
+    let on_black: Vec<u8> = pixels
+        .pixels()
+        .flat_map(|pixel| {
+            let of = |channel: u8| (u32::from(channel) * u32::from(pixel[3]) / 255) as u8;
+            [of(pixel[0]), of(pixel[1]), of(pixel[2]), pixel[3]]
+        })
+        .collect();
+    Some(Made {
+        size: (wide as f32, high as f32),
+        ground: crate::svg::lost(&on_black),
+        image: render(pixels),
+        moves: crate::ui::animation::moves(file),
+    })
+}
+
+/// The SVG `drawing` as a picture.
+pub fn drawn(drawing: crate::svg::Drawing) -> Option<Made> {
+    let pixels = RgbaImage::from_raw(drawing.width, drawing.height, drawing.pixels)?;
+    Some(Made {
+        image: Arc::new(RenderImage::new([Frame::new(pixels)])),
+        size: drawing.size,
+        ground: drawing.ground,
+        moves: false,
+    })
+}
+
+fn render(mut pixels: RgbaImage) -> Arc<RenderImage> {
+    // GPUI's are BGRA.
+    pixels.pixels_mut().for_each(|pixel| pixel.0.swap(0, 2));
+    Arc::new(RenderImage::new([Frame::new(pixels)]))
+}
+
+fn read(file: &[u8]) -> Option<RgbaImage> {
+    let format = image::guess_format(file).ok()?;
+    let (width, height) = raster::dimensions(file, format).ok()?;
     if u64::from(width) * u64::from(height) > PIXELS_MAX {
         return None;
     }
-    let mut reader = open()?;
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(SIDE_MAX);
     limits.max_image_height = Some(SIDE_MAX);
     limits.max_alloc = Some(ALLOC_MAX);
-    reader.limits(limits);
-    let mut pixels = reader.decode().ok()?.into_rgba8();
-    if pixels.width().max(pixels.height()) > SHOWN_MAX {
-        pixels = scaled_down(pixels, SHOWN_MAX);
-    }
-    // GPUI's are BGRA.
-    pixels.pixels_mut().for_each(|pixel| pixel.0.swap(0, 2));
-    Some(Arc::new(RenderImage::new([Frame::new(pixels)])))
+    Some(raster::decode(file, format, limits).ok()?.into_rgba8())
 }
 
 #[cfg(test)]
@@ -147,6 +300,30 @@ mod tests {
         assert_eq!(decode(&file(4_096, 8)).expect("decoded").size(0).width.0, 2_048);
         assert!(decode(&file(20_000, 1)).is_none());
         assert!(decode(b"no picture").is_none());
+    }
+
+    #[test]
+    fn a_picture_is_made_as_wide_as_it_is_drawn_and_says_whether_it_needs_a_ground() {
+        let file = |color: [u8; 4]| {
+            let mut file = std::io::Cursor::new(Vec::new());
+            let pixels = RgbaImage::from_fn(400, 100, |x, _| if x < 100 { Rgba(color) } else { Rgba([0; 4]) });
+            pixels.write_to(&mut file, image::ImageFormat::Png).expect("png");
+            file.into_inner()
+        };
+        let of = |file: &[u8], width| {
+            let made = decode_to(file, width).expect("decoded");
+            (
+                made.image.size(0).width.0,
+                made.image.size(0).height.0,
+                made.size,
+                made.ground,
+            )
+        };
+        assert_eq!(of(&file([0, 0, 0, 255]), 40), (40, 10, (400.0, 100.0), true));
+        assert_eq!(
+            of(&file([240, 240, 240, 255]), 1_000),
+            (400, 100, (400.0, 100.0), false)
+        );
     }
 
     fn whole(width: u32, height: u32) -> RenderImage {
@@ -201,10 +378,7 @@ mod tests {
             file[29..33].copy_from_slice(&(!crc).to_be_bytes());
             file
         };
-        let dimensions = |file: &[u8]| {
-            let reader = image::ImageReader::new(std::io::Cursor::new(file));
-            reader.with_guessed_format().expect("read").into_dimensions().ok()
-        };
+        let dimensions = |file: &[u8]| raster::dimensions(file, image::ImageFormat::Png).ok();
         let big = sized(12_000, 10_000);
         assert_eq!(dimensions(&big), Some((12_000, 10_000)));
         assert!(decode(&big).is_none());

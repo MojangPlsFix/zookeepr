@@ -1,7 +1,8 @@
 //! The built-in harness table (M3.A3, D40, PLAN §Harness table). Everything zookeepr knows about one harness is its
 //! [`Spec`], in its own file under `harness/`. Lifecycle, IPC and UI code asks a [`Harness`] for the fact it needs
 //! and never compares it with a named one (`ci/test-policy.py` rule `harness-names`); adding one is the
-//! `zk-add-harness` skill. Code, not config: resume argv comes only from here (D41). Session ids are lowercase
+//! `zk-add-harness` skill, which also says how one is retired: its [`Spec::retired`], then its row in [`gone`]. Code,
+//! not config: resume argv comes only from here (D41). Session ids are lowercase
 //! UUIDv4 where zookeepr picks them. The table's argv never carries a permission-bypass flag; only the options a user
 //! typed himself come back with his hand-typed agent ([`Spec::options`]).
 
@@ -9,8 +10,10 @@ use crate::term::look::Composer;
 use crate::term::own_marks::Zones;
 use std::path::{Path, PathBuf};
 
+use zookeepr_proto::error::ErrorBody;
 use zookeepr_proto::handshake::HarnessDescriptor;
 use zookeepr_proto::skill::SkillTarget;
+use zookeepr_proto::variables::{Named, Place, Variables};
 
 use super::hooks::Roots;
 use super::options::Arg;
@@ -18,23 +21,25 @@ use super::update::version::Release;
 
 mod claude;
 mod codex;
+mod copilot;
+mod gone;
 mod omp;
 mod opencode;
 mod pi;
-#[cfg(all(feature = "test-hooks", not(test)))]
+#[cfg(any(feature = "test-hooks", test))]
 mod test_harness;
 
-/// Declares [`Harness`] and [`ALL`] from one row per harness.
+/// Declares [`Harness`] and [`TABLE`] from one row per harness.
 macro_rules! table {
     ($($(#[$only:meta])? $harness:ident = $spec:path,)+) => {
-        /// An agent harness zookeepr knows how to launch.
-        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        /// An agent harness of the table. Code beside this module gets only supported ones ([`supported`]).
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
         pub enum Harness {
             $($(#[$only])? $harness,)+
         }
 
-        /// Every harness, in the new-tab chooser's order.
-        pub const ALL: [Harness; [$($(#[$only])? (),)+].len()] = [$($(#[$only])? Harness::$harness,)+];
+        /// Every row, in the new-tab chooser's order, retired ones too.
+        const TABLE: [Harness; [$($(#[$only])? (),)+].len()] = [$($(#[$only])? Harness::$harness,)+];
 
         impl Harness {
             /// All that is known about it.
@@ -53,10 +58,67 @@ table! {
     Omp = omp::SPEC,
     Pi = pi::SPEC,
     OpenCode = opencode::SPEC,
-    // The extra harness that proves the seam, played by `zk-fake-harness`: in no release build, and in no unit test
-    // (those pin the real ones).
-    #[cfg(all(feature = "test-hooks", not(test)))]
+    Copilot = copilot::SPEC,
+    // The extra harness that proves the seam, played by `zk-fake-harness`: in no release build. Unit tests have it as a
+    // retired one.
+    #[cfg(any(feature = "test-hooks", test))]
     Test = test_harness::SPEC,
+}
+
+/// The harnesses zookeepr offers, starts and resumes, in the new-tab chooser's order.
+pub fn supported() -> impl DoubleEndedIterator<Item = Harness> + Clone {
+    TABLE.into_iter().filter(|harness| !harness.retired())
+}
+
+/// What is known of a harness whether zookeepr supports it or not: enough to name it and to take out what zookeepr
+/// wrote for it.
+#[derive(Clone, Copy)]
+pub struct Mark {
+    pub key: &'static str,
+    pub name: &'static str,
+    pub hook: Option<(Hook, HookDir)>,
+    pub skill: SkillTarget,
+}
+
+/// One mark per key.
+impl PartialEq for Mark {
+    fn eq(&self, other: &Mark) -> bool {
+        self.key == other.key
+    }
+}
+
+impl Eq for Mark {}
+
+impl std::fmt::Debug for Mark {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.key)
+    }
+}
+
+/// Every harness zookeepr knows or knew: a removal goes over these.
+pub fn marks() -> impl Iterator<Item = Mark> + Clone {
+    TABLE.into_iter().map(Harness::mark).chain(gone::GONE.iter().copied())
+}
+
+/// The marks of the harnesses zookeepr no longer supports.
+pub fn retired() -> impl Iterator<Item = Mark> + Clone {
+    marks().filter(|mark| Harness::from_key(mark.key).is_none())
+}
+
+/// The mark of a wire key.
+pub fn mark(key: &str) -> Option<Mark> {
+    marks().find(|mark| mark.key == key)
+}
+
+/// The display name of the harness `key`; the key of one this build never knew.
+pub fn name_of(key: &str) -> &str {
+    mark(key).map_or(key, |mark| mark.name)
+}
+
+/// What a user reads of the harness `key` that this build does not support: one of [`retired`], or one that only another
+/// release knows.
+pub fn no_longer(key: &str) -> String {
+    format!("zookeepr no longer supports {}", name_of(key))
 }
 
 /// Where the session id of an agent terminal comes from.
@@ -91,6 +153,8 @@ pub enum Hook {
     TrustedHooksJson,
     /// zookeepr's extension file in the extension dir.
     Extension,
+    /// zookeepr's own file in the folder of hooks ([`super::hooks::ext::HOOKS_FILE`]).
+    HooksFile,
     /// zookeepr's plugin in a folder of its own, listed in `tui.jsonc` ([`super::hooks::plugin`]).
     TuiPlugin,
 }
@@ -183,6 +247,9 @@ pub struct Spec {
     pub options: &'static [(&'static str, Arg)],
     /// The npm packages that install it, to know it run by `node` or `bun`.
     pub packages: &'static [&'static str],
+    /// The version its `--version` names, where another program has its name: `None` of it is that one, which is not offered
+    /// ([`super::own_sys`]).
+    pub own_version: Option<fn(&str) -> Option<Release>>,
     /// Where the session id of its agent terminals comes from.
     pub session_id: SessionId,
     /// Whether its session ids are UUIDs, not any plain word.
@@ -193,10 +260,18 @@ pub struct Spec {
     /// nothing to resume, so it starts fresh. `None`: it
     /// opens or creates the id itself, or zookeepr cannot tell.
     pub transcript: Option<Transcript>,
+    /// The variables that move the folder it keeps its settings, its login or its conversations in ([`folders`]): the names in
+    /// its own code (research/agents.md §Folders).
+    pub folder_vars: &'static [&'static str],
     /// Its session hook: how it is installed and where; `None`: it needs none.
     pub hook: Option<(Hook, HookDir)>,
     /// The skill root it reads ([`crate::skill`]); harnesses that name the same one share the file.
     pub skill: SkillTarget,
+    /// The folder under the home its own installer puts the program into, when it is none of
+    /// [`super::launch::INSTALL_DIRS`].
+    pub install_dir: Option<&'static str>,
+    /// Whether its parser takes a short option's value in the same word (`-sread-only`).
+    pub joined_values: bool,
     /// The variable a hook inherits that names the session of the harness process around it.
     pub parent_session_env: Option<&'static str>,
     /// Whether it takes zookeepr's statusline through `--settings` (D48).
@@ -205,11 +280,36 @@ pub struct Spec {
     pub shared_daemon: bool,
     /// The subcommands (and aliases) a whole operand still names after `--`.
     pub operand_commands: &'static [&'static str],
-    /// Whether it attaches a prompt that starts with `@` as a file, even after `--`.
-    pub at_prompt_is_file: bool,
+    /// The first characters that make its prompt something else than text: Pi attaches `@…` as a file even after `--`, Codex
+    /// and Copilot run `!…` in a shell without a question. In the others both are text (tried, `docs/research/agents.md` §2f).
+    pub prompt_signs: &'static [char],
+    /// Whether it runs a message typed into its composer without a question instead of reading it (tried,
+    /// `docs/research/agents.md` §2f).
+    pub runs: fn(&str) -> bool,
     /// Its version check and updater; `None`: neither is offered. The installed version is the first `x.y.z` its
     /// `--version` prints.
     pub updates: Option<Updates>,
+    /// zookeepr no longer supports it: it is neither offered nor started, its sessions do not resume, and a core's start
+    /// takes its hook out. A later release deletes the entry and keeps its mark in [`gone`].
+    pub retired: bool,
+}
+
+/// Of the user's own `variables` for `place`, those that move a folder of some harness ([`Spec::folder_vars`]) or the home
+/// itself, by the name of the table: what a program in a terminal there finds its conversations by.
+pub fn folders(variables: &Variables, place: &Place, home: &str, windows: bool) -> Named {
+    let given = variables.given(place, home, windows);
+    given
+        .filter_map(|(name, value)| Some((folder_var(name, windows)?.to_owned(), value)))
+        .collect()
+}
+
+/// `name` as the table writes it, when it moves such a folder.
+pub fn folder_var(name: &str, windows: bool) -> Option<&'static str> {
+    let home = if windows { "USERPROFILE" } else { "HOME" };
+    let every = supported().flat_map(|harness| harness.spec().folder_vars.iter().copied());
+    every
+        .chain([home])
+        .find(|var| *var == name || windows && var.eq_ignore_ascii_case(name))
 }
 
 /// The prompt as an operand after `--`, so none is read as an option, nor as a Codex or omp subcommand (clap and omp
@@ -229,14 +329,53 @@ impl Harness {
         self.spec().name
     }
 
-    /// The harness of a wire key.
+    /// The supported harness of a wire key.
     pub fn from_key(key: &str) -> Option<Harness> {
-        ALL.into_iter().find(|h| h.key() == key)
+        supported().find(|h| h.key() == key)
+    }
+
+    /// The supported harness a request names, or why there is none.
+    pub fn named(key: &str) -> Result<Harness, ErrorBody> {
+        Harness::from_key(key).ok_or_else(|| {
+            ErrorBody::bad_request(match mark(key) {
+                Some(_) => no_longer(key),
+                None => format!("unknown harness {key}"),
+            })
+        })
+    }
+
+    /// [`Spec::retired`]; `test-hooks` builds retire more with `ZOOKEEPR_TEST_RETIRED=<key>[,<key>…]`.
+    fn retired(self) -> bool {
+        #[cfg(feature = "test-hooks")]
+        {
+            static MORE: std::sync::LazyLock<String> =
+                std::sync::LazyLock::new(|| std::env::var("ZOOKEEPR_TEST_RETIRED").unwrap_or_default());
+            if MORE.split(',').any(|key| key == self.key()) {
+                return true;
+            }
+        }
+        self.spec().retired
+    }
+
+    /// What stays known of it once it is no longer supported.
+    pub fn mark(self) -> Mark {
+        let spec = self.spec();
+        Mark {
+            key: spec.key,
+            name: spec.name,
+            hook: spec.hook,
+            skill: spec.skill,
+        }
     }
 
     /// The executable looked up on `PATH`.
     pub fn program(self) -> &'static str {
         self.key()
+    }
+
+    /// Whether it would run the message `text` instead of reading it.
+    pub fn runs(self, text: &str) -> bool {
+        (self.spec().runs)(text)
     }
 
     /// Whether the process name `name` is this harness's own program (`claude`, `codex.exe`).
@@ -252,7 +391,7 @@ impl Harness {
 
     /// The harness behind an OSC 7501 `app` value; any other value is a generic program.
     pub fn from_app(app: &str) -> Option<Harness> {
-        ALL.into_iter().find(|h| h.app_ids().contains(&app))
+        supported().find(|h| h.app_ids().contains(&app))
     }
 
     /// The first version that reports a status, of the major version line `major` belongs to ([`Spec::min_versions`]).
@@ -385,7 +524,7 @@ fn words(items: &[&str]) -> Vec<String> {
     items.iter().map(|s| (*s).to_owned()).collect()
 }
 
-/// The launch of a harness that opens or creates the id given with `--session-id` (omp, Pi).
+/// The launch of a harness that opens or creates the id given with `--session-id` (omp, Pi, Copilot).
 fn session_id_launch(start: Start<'_>, _: &Options<'_>) -> Vec<String> {
     match start {
         Start::New { session, .. } => session.map_or_else(Vec::new, |id| words(&["--session-id", id])),
@@ -416,12 +555,13 @@ pub fn session_file(harness: Harness, dir: &Path, cwd: &str, id: &str) -> Option
     (harness.spec().transcript?.file)(dir, cwd, id)
 }
 
-/// The `harness_descriptors` of `welcome` / `core.status`: every harness of the table, in chooser order.
+/// The `harness_descriptors` of `welcome` / `core.status`: every harness with a name, in chooser order. Old tabs are
+/// still named after one that is no longer supported; [`available`] says what is offered.
 pub fn descriptors() -> Vec<HarnessDescriptor> {
-    ALL.into_iter()
-        .map(|h| HarnessDescriptor {
-            key: h.key().to_owned(),
-            name: h.name().to_owned(),
+    marks()
+        .map(|mark| HarnessDescriptor {
+            key: mark.key.to_owned(),
+            name: mark.name.to_owned(),
         })
         .collect()
 }
@@ -429,10 +569,17 @@ pub fn descriptors() -> Vec<HarnessDescriptor> {
 /// The `harnesses` list of `welcome` / `core.status`: the keys of the harnesses `found` reports installed, in
 /// chooser order.
 pub fn available(found: impl Fn(Harness) -> bool) -> Vec<String> {
-    ALL.into_iter()
-        .filter(|h| found(*h))
-        .map(|h| h.key().to_owned())
-        .collect()
+    supported().filter(|h| found(*h)).map(|h| h.key().to_owned()).collect()
+}
+
+/// `text` without the blanks and control characters in front, as the programs in JavaScript trim it (`\u{feff}` too).
+fn trimmed(text: &str) -> &str {
+    text.trim_start_matches(|c: char| c.is_whitespace() || c.is_control() || c == '\u{feff}')
+}
+
+/// For [`Spec::runs`]: `!…` behind any blank is a command for a shell.
+fn runs_bang(text: &str) -> bool {
+    trimmed(text).starts_with('!')
 }
 
 #[cfg(test)]

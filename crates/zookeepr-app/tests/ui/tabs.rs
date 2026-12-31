@@ -18,7 +18,7 @@ use zookeepr_app::{
     ui::tabs::{Tabs, TabsEvent},
     vm::tabs::{
         ADD_BUTTON, CAPTION_BUTTON_HEIGHT, CAPTION_BUTTON_WIDTH, COLLAPSED_TOGGLE_WIDTH, Chrome, HARNESS_ICON, HEIGHT,
-        Harness, Hit, ICON_SMALL, LayoutInput, Scroll, StripInput, TAB_GAP, TAB_MAX_WIDTH, TAB_MIN_WIDTH,
+        Harness, Hit, ICON_SMALL, LayoutInput, NAV_WIDTH, Scroll, StripInput, TAB_GAP, TAB_MAX_WIDTH, TAB_MIN_WIDTH,
         TAB_PADDING_X, TOOLTIP_CLOSE_TAB, TOOLTIP_MAX_WIDTH, TabInput, TabRequests, TabStatus, tab_width,
     },
 };
@@ -34,12 +34,15 @@ use crate::harness::{
 mod actions;
 mod cycle;
 mod keys;
+mod nav;
 mod zoom;
 
 /// The c3 work column: 1280 − rail 44 − hairline − panel 264 − hairline.
 const STRIP_WIDTH: f32 = 970.0;
 const WINDOW: (f32, f32) = (STRIP_WIDTH + 1.0, 120.0);
 const STRIP_X: f32 = 1.0;
+/// Where what is in it begins, behind the arrows.
+const FIRST_X: f32 = STRIP_X + NAV_WIDTH;
 
 fn token(name: &str) -> Rgb {
     Spec::get().color(name)
@@ -54,7 +57,6 @@ fn hex(name: &str) -> gpui::Rgba {
 #[derive(Clone, Debug, PartialEq)]
 enum Update {
     Order(String, usize),
-    Title(String, String),
 }
 
 #[derive(Clone, Default)]
@@ -63,10 +65,6 @@ struct FakeDaemon(Rc<RefCell<Vec<Update>>>);
 impl TabRequests for FakeDaemon {
     fn update_order(&mut self, id: &str, order: usize) {
         self.0.borrow_mut().push(Update::Order(id.into(), order));
-    }
-
-    fn update_title(&mut self, id: &str, title: &str) {
-        self.0.borrow_mut().push(Update::Title(id.into(), title.into()));
     }
 }
 
@@ -95,6 +93,8 @@ fn tab(id: &str, harness: Harness, name: &str) -> TabInput {
         user_title: None,
         status: None,
         msg: None,
+        pinned: false,
+        style: Default::default(),
     }
 }
 
@@ -364,7 +364,7 @@ fn ac_tabs_02_tabs_are_content_sized_within_88_200() {
         "layout",
         || {
             let shot = open("c3-main", c3_main()).driver.capture();
-            let mut x = STRIP_X;
+            let mut x = FIRST_X;
             for id in C3_TABS {
                 let t = shot.bounds_of(&format!("tabs.tab:{id}"));
                 let icon = shot.bounds_of(&format!("tabs.tab.icon:{id}"));
@@ -436,7 +436,7 @@ fn ac_tabs_02_long_title_is_capped_and_truncated() {
             );
             assert_near(&shot, "glyph → close gap", close.x - glyph.right(), TAB_GAP);
             let next = shot.bounds_of("tabs.tab:t_zsh");
-            assert_near(&shot, "next tab x", next.x, STRIP_X + TAB_MAX_WIDTH);
+            assert_near(&shot, "next tab x", next.x, FIRST_X + TAB_MAX_WIDTH);
         },
     );
 }
@@ -540,13 +540,16 @@ fn ac_tabs_05_close_on_active_and_hover_without_fill() {
             shot.assert_width("tabs.tab.close:t_update_ui_plan", ICON_SMALL);
             assert_ink(&shot, "tabs.tab.close:t_update_ui_plan", token("muted"));
             let before = shot.bounds_of("tabs.tab:t_zsh");
+            let title = shot.bounds_of("tabs.tab.title:t_zsh");
             opened.driver.hover("tabs.tab:t_zsh");
             let shot = opened.driver.capture();
             assert!(shot.has_id("tabs.tab.close:t_zsh"));
             shot.assert_absent("tabs.tab.close:t_nvim");
             assert_ink(&shot, "tabs.tab.close:t_zsh", token("muted"));
-            // The close slot is reserved: hover does not resize the tab, and adds no fill.
+            // The cross lies over the padding: hover changes neither the tab's width nor its title, and adds no fill.
             assert_eq!(shot.bounds_of("tabs.tab:t_zsh"), before);
+            assert_eq!(shot.bounds_of("tabs.tab.title:t_zsh"), title);
+            assert!(shot.bounds_of("tabs.tab.close:t_zsh").x >= title.right());
             shot.probe_region(
                 Rect {
                     x: before.x + 1.0,
@@ -712,11 +715,14 @@ fn ac_tabs_09_drawn_regions_match_the_hit_test_map() {
             let layout = LayoutInput {
                 chrome: Chrome::Windows,
                 add: true,
+                nav: NAV_WIDTH,
                 label_width: None,
                 zoom_width: None,
                 files: Default::default(),
                 content,
+                pinned: 0.0,
                 active: None,
+                edges: Default::default(),
             }
             .layout(STRIP_WIDTH, &mut Scroll::default());
             for (id, want) in [
@@ -752,7 +758,7 @@ fn ac_tabs_17_collapsed_label_precedes_tabs() {
             let shot = opened.driver.capture();
             let label = shot.bounds_of("tabs.worktree");
             let toggle = shot.bounds_of("tabs.show_panel");
-            assert_near(&shot, "label x", label.x, STRIP_X);
+            assert_near(&shot, "label x", label.x, FIRST_X);
             shot.assert_width("tabs.show_panel", COLLAPSED_TOGGLE_WIDTH);
             assert_near(&shot, "toggle x", toggle.x, label.x + 4.0);
             assert_near(
@@ -835,9 +841,14 @@ fn ac_tabs_28_hover_shows_the_whole_title_and_the_place() {
                 text.strings()
             );
             assert!(surface.w <= TOOLTIP_MAX_WIDTH, "wrapped: {}", surface.w);
+            assert!(
+                (HEIGHT..HEIGHT + 2.0).contains(&surface.y),
+                "below the strip, over none of its tabs: {}",
+                surface.y
+            );
             // The glyph and the close button say their own and nothing of the tab's.
             for (id, own) in [
-                ("tabs.tab.glyph:t_update_ui_plan", "Blocked"),
+                ("tabs.tab.glyph:t_update_ui_plan", "Waits for you"),
                 ("tabs.tab.close:t_update_ui_plan", TOOLTIP_CLOSE_TAB),
             ] {
                 let (_, text) = tooltip_of(d, id);

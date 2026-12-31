@@ -3,7 +3,7 @@
 //!
 //! Paints [`Edit`] over the scrim: `metrics.modal.width` wide at `metrics.modal.top` (higher in a window too short
 //! for it, so its buttons stay inside), centred, `padding` inside a `line_strong` edge; the title
-//! (`type.roles.dialog_title`), the name field (the tinted icon for projects and groups, then a [`TextInput`]) with
+//! (`type.roles.dialog_title`), the name field (the tinted icon, then a [`TextInput`]) with
 //! its error line directly under it (no space reserved, AC-MODAL-23), the info line, the Icon and Colour rows
 //! (`ui/icon_picker.rs`), and right-aligned Cancel and the primary button. Keys come from the root dispatcher
 //! ([`EditModal::handle_key`]); every decision is `vm/edit.rs`. The modal tells its host to close, send or open the
@@ -12,7 +12,7 @@
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement as _,
     IntoElement, MouseButton, ParentElement as _, Render, Role, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 
 use crate::icons::Icon;
@@ -20,18 +20,23 @@ use crate::ui::motion::{OverlaySlide, Slides};
 use crate::ui::rail::env_icon;
 use crate::ui::theme::Hairlines as _;
 use crate::ui::{
+    button::{self, Kind as ButtonKind, button},
     fonts::{mono_font, ui_font},
     icon_picker, icons,
     picture::picture,
+    press,
     scrollbar::scrollbar,
     test_ids::{ui_focus_id, ui_id},
     text_input::{TextInput, TextInputEvent, TextInputStyle},
     theme::{self, Color},
 };
-use crate::vm::edit::{Edit, GLYPHS, Hsv, IconPick, Info, Kind, ModalKey, Outcome, Request, Stop};
+use crate::vm::edit::{Edit, GLYPHS, Hsv, IconPick, Info, Kind, ModalKey, Outcome, Own, ProgramSave, Request, Stop};
 use crate::vm::env_look::EnvEdit;
 use crate::vm::keymap::{Chord, Key};
 use crate::vm::server_dialog::{ADDRESS, ADDRESS_PLACEHOLDER};
+use crate::vm::settings::sheet::steps::Write;
+
+mod second;
 
 /// `metrics.modal.*`.
 const WIDTH: f32 = 420.0;
@@ -47,12 +52,8 @@ const INFO_MARGIN_TOP: f32 = 4.0;
 const ERROR_PADDING_TOP: f32 = 4.0;
 const ERROR_LINE: f32 = 16.0;
 const STYLED_INDENT: f32 = 22.0;
-const BUTTONS_MARGIN_TOP: f32 = 24.0;
-const BUTTONS_GAP: f32 = 8.0;
-const BUTTON_HEIGHT: f32 = 28.0;
-const BUTTON_PADDING_X: f32 = 12.0;
-/// The rows of the body before those of [`icon_picker::rows`]: the address, the name, its error and the info line.
-const FIRST_ROW: usize = 4;
+/// The rows of the body before those of [`icon_picker::rows`]: the address, the name, its error, the info line and the second text.
+const FIRST_ROW: usize = 5;
 /// `metrics.icon_box`, `limits.custom_icon_px`.
 pub const ICON_BOX: f32 = 14.0;
 const CUSTOM_ICON: f32 = 16.0;
@@ -71,6 +72,10 @@ pub enum ModalEvent {
     Save(Request),
     /// Change environment `id` so; the modal waits for [`EditModal::refuse`] or to be closed.
     SaveEnv(String, EnvEdit),
+    /// Write this; likewise.
+    Write(Box<Write>),
+    /// Change the user's own programs so; likewise.
+    SaveProgram(ProgramSave),
     /// Open the file chooser for a PNG or SVG; answer with [`EditModal::chosen`].
     ChooseImage,
 }
@@ -81,6 +86,7 @@ pub fn modal_key(chord: Chord) -> Option<ModalKey> {
     match chord.key {
         Key::Tab if plain => Some(ModalKey::Next),
         Key::Tab if chord.shift && !chord.ctrl && !chord.alt => Some(ModalKey::Prev),
+        Key::Enter if chord == Chord::ctrl(Key::Enter) => Some(ModalKey::Save),
         _ if !plain => None,
         Key::Up => Some(ModalKey::Up),
         Key::Down => Some(ModalKey::Down),
@@ -104,6 +110,10 @@ pub struct EditModal {
     pub(crate) edit: Edit,
     address: Entity<TextInput>,
     name: Entity<TextInput>,
+    second: Entity<TextInput>,
+    second_scroll: ScrollHandle,
+    /// The caret and the text's length as the second text was drawn last: another one is brought into view.
+    caret: (usize, usize),
     query: Entity<TextInput>,
     hex: Entity<TextInput>,
     /// Keyboard focus for the grid, the colour row and the buttons.
@@ -136,6 +146,12 @@ impl EditModal {
             _ => String::new(),
         };
         let name = cx.new(|cx| TextInput::new(own, TextInputStyle::field(), cx).named("Name"));
+        let second = second::input(&edit, cx);
+        cx.subscribe(&second, |this, input, _: &TextInputEvent, cx| {
+            this.edit.set_second(input.read(cx).text());
+            cx.notify();
+        })
+        .detach();
         let query = cx.new(|cx| TextInput::new("", TextInputStyle::field(), cx).named("Glyph name or codepoint"));
         let hex = cx.new(|cx| TextInput::new("", TextInputStyle::field(), cx).named("Hex colour"));
         cx.subscribe(&address, |this, input, _: &TextInputEvent, cx| {
@@ -162,6 +178,9 @@ impl EditModal {
             edit,
             address,
             name,
+            second,
+            second_scroll: ScrollHandle::new(),
+            caret: (0, 0),
             query,
             hex,
             focus: cx.focus_handle(),
@@ -181,7 +200,7 @@ impl EditModal {
         &self.edit
     }
 
-    /// Puts the current name in the field, selected for a worktree (AC-MODAL-20), and the colour in the hex field.
+    /// Puts the current name in the field, selected for a worktree or tab (AC-MODAL-20), and the colour in the hex field.
     pub fn prefill(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(address) = self.edit.address().map(str::to_owned) {
             self.address
@@ -195,17 +214,23 @@ impl EditModal {
                 input.select_all_text(window, cx);
             }
         });
+        let shown = self.name.read(cx).text().to_owned();
+        self.edit.name_shown(&shown);
+        self.sync_second(window, cx);
         self.sync_hex(window, cx);
     }
 
     /// Whether the open modal takes `key` (the focused field gets the others: typing, caret moves, Space).
     pub fn takes(&self, key: ModalKey) -> bool {
         match key {
-            ModalKey::Next | ModalKey::Prev | ModalKey::Enter | ModalKey::Escape => true,
-            ModalKey::Up | ModalKey::Down => !matches!(self.edit.focus(), Stop::Address | Stop::Name | Stop::Hex),
-            ModalKey::Left | ModalKey::Right | ModalKey::Space => {
-                !matches!(self.edit.focus(), Stop::Address | Stop::Name | Stop::Hex | Stop::Glyphs)
+            ModalKey::Next | ModalKey::Prev | ModalKey::Enter | ModalKey::Escape | ModalKey::Save => true,
+            ModalKey::Up | ModalKey::Down => {
+                !matches!(self.edit.focus(), Stop::Address | Stop::Name | Stop::Second | Stop::Hex)
             }
+            ModalKey::Left | ModalKey::Right | ModalKey::Space => !matches!(
+                self.edit.focus(),
+                Stop::Address | Stop::Name | Stop::Second | Stop::Hex | Stop::Glyphs
+            ),
         }
     }
 
@@ -232,12 +257,15 @@ impl EditModal {
     pub(crate) fn after(&mut self, outcome: Outcome, window: &mut Window, cx: &mut Context<Self>) {
         match outcome {
             Outcome::Stay => {
+                self.sync_second(window, cx);
                 self.sync_focus(window, cx);
                 self.reveal_focus();
             }
             Outcome::Close => cx.emit(ModalEvent::Closed),
             Outcome::Save(request) => cx.emit(ModalEvent::Save(request)),
             Outcome::SaveEnv(id, change) => cx.emit(ModalEvent::SaveEnv(id, change)),
+            Outcome::Write(write) => cx.emit(ModalEvent::Write(Box::new(write))),
+            Outcome::SaveProgram(edit) => cx.emit(ModalEvent::SaveProgram(edit)),
             Outcome::ChooseImage => cx.emit(ModalEvent::ChooseImage),
         }
         cx.notify();
@@ -254,7 +282,7 @@ impl EditModal {
                 }
             }
             Stop::Hex => self.sync_hex(window, cx),
-            Stop::Address | Stop::Name | Stop::Icons | Stop::Colors | Stop::Cancel | Stop::Primary => {}
+            Stop::Address | Stop::Name | Stop::Second | Stop::Icons | Stop::Colors | Stop::Cancel | Stop::Primary => {}
         }
         let target = self.focus_handle(cx);
         if !target.is_focused(window) {
@@ -267,6 +295,7 @@ impl EditModal {
         let row = match self.edit.focus() {
             Stop::Address => 0,
             Stop::Name => 1,
+            Stop::Second => 4,
             Stop::Icons | Stop::Glyphs => FIRST_ROW + icon_picker::ICONS_ROW,
             Stop::Colors => FIRST_ROW + icon_picker::COLOURS_ROW,
             Stop::Hex => FIRST_ROW + icon_picker::PICKER_ROW,
@@ -333,7 +362,7 @@ impl EditModal {
         } else {
             theme::LINE
         };
-        let icon = self.edit.styled().then(|| {
+        let icon = self.edit.shows_icon().then(|| {
             ui_id(
                 div()
                     .min_w(px(ICON_BOX))
@@ -344,7 +373,8 @@ impl EditModal {
                     .justify_center()
                     .child(match (self.edit.icon(), self.edit.own_icon()) {
                         (IconPick::Folder, Some(own)) => {
-                            env_icon(own, self.edit.tint().map_or(theme::MUTED, Color::hex), window)
+                            let ink = self.edit.tint().map_or(theme::MUTED, Color::hex);
+                            own_icon(own, ICON_BOX, ink, window)
                         }
                         (icon, _) => icon_element(icon, self.edit.tint()),
                     }),
@@ -359,12 +389,18 @@ impl EditModal {
             .items_center()
             .gap(px(FIELD_GAP))
             .children(icon)
-            .child(div().flex_1().min_w_0().child(self.name.clone()))
+            .child(if self.edit.is_far() {
+                second::read_only(div().flex_1().min_w_0(), self.edit.initial_name())
+            } else {
+                div().flex_1().min_w_0().child(self.name.clone())
+            })
             .hairlines(theme::Sides::BOTTOM, line, window)
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, window, cx| this.field_clicked(Stop::Name, window, cx)),
-            );
+            .when(!self.edit.is_far(), |d| {
+                d.on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, window, cx| this.field_clicked(Stop::Name, window, cx)),
+                )
+            });
         ui_focus_id(field, "modal.name", focused)
     }
 
@@ -409,8 +445,9 @@ impl EditModal {
         )
     }
 
+    /// Where what stands under the name begins: under it.
     fn indent(&self) -> f32 {
-        if self.edit.styled() { STYLED_INDENT } else { 0.0 }
+        if self.edit.shows_icon() { STYLED_INDENT } else { 0.0 }
     }
 
     fn error_line(&self) -> Option<impl IntoElement> {
@@ -442,7 +479,12 @@ impl EditModal {
         let row = div()
             .h(px(INFO_HEIGHT))
             .mt(px(INFO_MARGIN_TOP))
-            .pl(px(self.indent()))
+            // The branch's glyph stands where the icon does.
+            .pl(px(if matches!(info, Info::Branch(_)) {
+                0.0
+            } else {
+                self.indent()
+            }))
             .flex()
             .items_center()
             .gap(px(FIELD_GAP))
@@ -451,7 +493,7 @@ impl EditModal {
             Info::Path(path) => row.child(mono(path)),
             Info::Text(text) => row.text_size(px(SMALL_SIZE)).child(text.clone()),
             Info::Branch(branch) => row
-                .child(icons::icon(Icon::BranchInfo, ICON_BOX, theme::MUTED))
+                .child(icons::icon(Icon::Branch, ICON_BOX, theme::MUTED))
                 .child(mono(branch)),
         };
         Some(ui_id(row, "modal.info"))
@@ -463,32 +505,12 @@ impl EditModal {
             _ => ("modal.btn:cancel", CANCEL, false),
         };
         let focused = self.edit.focus() == stop && self.focus.is_focused(window);
-        let border = if focused { theme::FG_STRONG } else { theme::LINE_STRONG };
-        let color = if primary || focused {
-            theme::FG_STRONG
-        } else {
-            theme::MUTED
-        };
-        let button = div()
-            .id(id)
-            .role(Role::Button)
-            .aria_label(SharedString::from(label.to_string()))
-            .relative()
-            .h(px(BUTTON_HEIGHT))
-            .px(px(BUTTON_PADDING_X))
-            .flex()
-            .items_center()
-            .rounded(px(theme::RADIUS_MAX))
-            .font(ui_font(if primary { 500 } else { 400 }))
-            .text_color(color)
-            .hover(|s| s.bg(theme::FILL_HOVER))
-            .child(label)
-            .hairline_frame(border, window)
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.edit.set_focus(stop);
-                let outcome = this.edit.handle(ModalKey::Enter);
-                this.after(outcome, window, cx);
-            }));
+        let kind = if primary { ButtonKind::Main } else { ButtonKind::Plain };
+        let button = button(id, label, kind, focused, window).on_click(cx.listener(move |this, _, window, cx| {
+            this.edit.set_focus(stop);
+            let outcome = this.edit.handle(ModalKey::Enter);
+            this.after(outcome, window, cx);
+        }));
         ui_focus_id(button, id, focused)
     }
 }
@@ -499,10 +521,20 @@ impl Focusable for EditModal {
         match self.edit.focus() {
             Stop::Address => self.address.focus_handle(cx),
             Stop::Name => self.name.focus_handle(cx),
+            Stop::Second => self.second.focus_handle(cx),
             Stop::Glyphs => self.query.focus_handle(cx),
             Stop::Hex => self.hex.focus_handle(cx),
             Stop::Icons | Stop::Colors | Stop::Cancel | Stop::Primary => self.focus.clone(),
         }
+    }
+}
+
+/// How a thing looks without an icon of the user's, `size` px; an environment's icon has a size of its own.
+pub(super) fn own_icon(own: Own, size: f32, ink: Color, window: &Window) -> AnyElement {
+    match own {
+        Own::Env(icon) => env_icon(icon, ink, window),
+        Own::Program(icon) => icons::icon(icon, size, ink).into_any_element(),
+        Own::Nothing => icons::icon(Icon::NoneColor, size, ink).into_any_element(),
     }
 }
 
@@ -543,17 +575,22 @@ impl Render for EditModal {
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
-            .child(div().children(self.address_field(window, cx)))
+            .child(
+                div()
+                    .children(self.address_field(window, cx))
+                    .children(self.name_label()),
+            )
             .child(self.name_field(window, cx))
             .child(div().children(self.error_line()))
             .child(div().children(self.info_line()))
+            .child(div().children(self.second_field(window, cx)))
             .children(pickers);
         let buttons = div()
             .flex_none()
-            .mt(px(BUTTONS_MARGIN_TOP))
+            .mt(px(button::MARGIN_TOP))
             .flex()
             .justify_end()
-            .gap(px(BUTTONS_GAP))
+            .gap(px(button::GAP))
             .child(self.button(Stop::Cancel, window, cx))
             .child(self.button(Stop::Primary, window, cx));
         let modal = div()
@@ -587,18 +624,17 @@ impl Render for EditModal {
             .child(scrollbar("modal.scrollbar", &self.scroll))
             .child(buttons)
             .hairline_frame(theme::LINE_STRONG, window);
-        let modal = self.slides.place(modal, cx);
+        let modal = self.slides.place(modal, window, cx);
         let scrim = div()
             .id("modal.scrim")
             .absolute()
             .inset_0()
             .bg(theme::SCRIM.alpha(theme::SCRIM_OPACITY))
-            // Modal: nothing under the scrim sees the pointer, so a press there only closes the modal.
+            // Modal: nothing under the scrim sees the pointer, so a click there only closes the modal.
             .occlude()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, window, cx| this.after(Outcome::Close, window, cx)),
-            );
+            .on_click(press::beside(cx, |this, window, cx| {
+                this.after(Outcome::Close, window, cx)
+            }));
         // `TOP` from the top while the window has room; in a short window that gap gives way first and then the rows
         // scroll, so the buttons stay inside the window, `PADDING` clear of its edges.
         div()

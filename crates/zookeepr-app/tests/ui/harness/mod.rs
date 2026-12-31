@@ -116,17 +116,9 @@ pub fn test_home() -> PathBuf {
     zookeepr_testkit::instance::unique_base_in(std::path::Path::new(zookeepr_testkit::instance::TMP_ROOTS))
 }
 
-/// Removes a home after its cores were killed: on Windows a killed core still holds its files for a moment, so
-/// the removal is retried for a few seconds (whatever stays is pruned by the next run).
+/// Removes a home after its cores were killed (whatever stays is pruned by the next run).
 pub fn remove_home(home: &Path) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    loop {
-        zookeepr_testkit::instance::remove_tree(home);
-        if !home.exists() || std::time::Instant::now() >= deadline {
-            return;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    }
+    zookeepr_testkit::remove::remove_left(home);
 }
 
 /// The whole environment of a real core under `home` (its `ZOOKEEPR_HOME`) with the fake user home `user_home`:
@@ -164,17 +156,6 @@ pub fn core_env(home: &Path, user_home: &Path) -> Vec<(OsString, OsString)> {
             ("SystemDrive".into(), root.get(..2).unwrap_or("C:").into()),
             ("ComSpec".into(), format!(r"{root}\System32\cmd.exe").into()),
             ("PATHEXT".into(), ".COM;.EXE;.BAT;.CMD".into()),
-            ("USERPROFILE".into(), user_home.into()),
-            (
-                "HOMEDRIVE".into(),
-                user_home.to_string_lossy().get(..2).unwrap_or("C:").into(),
-            ),
-            (
-                "HOMEPATH".into(),
-                user_home.to_string_lossy().get(2..).unwrap_or_default().into(),
-            ),
-            ("APPDATA".into(), user_home.join(r"AppData\Roaming").into()),
-            ("LOCALAPPDATA".into(), user_home.join(r"AppData\Local").into()),
             ("TEMP".into(), tmp.clone().into()),
             ("TMP".into(), tmp.into()),
             // An elevated developer shell is not the case the suite tests.
@@ -182,6 +163,7 @@ pub fn core_env(home: &Path, user_home: &Path) -> Vec<(OsString, OsString)> {
             // Nor is what the suite was started from: a kill-on-close job puts a banner above the terminal.
             ("ZOOKEEPR_TEST_OUTER_JOB".into(), "none".into()),
         ]);
+        env.extend(zookeepr_testkit::profile::vars(user_home).map(|(key, value)| (key.into(), value.into())));
         for key in [
             "USERNAME",
             "USERDOMAIN",

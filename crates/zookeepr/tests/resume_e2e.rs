@@ -255,7 +255,9 @@ fn resume_argv_only_from_table() {
     });
     kill9(&inst);
     let pwned = inst.path("pwned");
-    let evil = vec!["sh".to_owned(), "-c".to_owned(), format!("touch {}", s(&pwned))];
+    let planted = inst.path("claude");
+    std::os::unix::fs::symlink("/usr/bin/touch", &planted).unwrap();
+    let evil = vec![s(&planted), s(&pwned)];
     edit_workspace(&inst, |doc| {
         edit_record(doc, &good, |rec| rec["argv"] = json!(evil));
         edit_record(doc, &bad, |rec| {

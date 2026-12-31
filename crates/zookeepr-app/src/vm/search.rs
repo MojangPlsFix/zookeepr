@@ -14,7 +14,7 @@
 //!   worktrees. Matches are highlighted in both lines (R4).
 //! - The Attention `+N` entry opens the search on the items the strip does not show (AC-PANEL-21).
 
-use zookeepr_proto::model::{ProjectKind, ProjectView, Worktree};
+use zookeepr_proto::model::{ProjectKind, ProjectView, Style, Worktree};
 
 use crate::icons::Icon;
 use crate::vm::agents::{CRUMB, DOT, EnvLists, Session, by_recency};
@@ -53,6 +53,7 @@ pub fn item(session: &Session, now_ms: u64) -> PaletteItem {
         .lead(Lead::Found {
             status: session.status,
             icon: session.harness.icon(),
+            style: session.style.clone(),
         })
         .second(second, Vec::new())
         .keywords(format!("{} {}", session.harness.name(), session.harness.id()));
@@ -66,7 +67,11 @@ pub fn item(session: &Session, now_ms: u64) -> PaletteItem {
 fn place(key: String, name: &str, icon: Icon, second: String, end: &'static str) -> PaletteItem {
     PaletteItem::new(key, name.to_owned())
         .group(Group::Choices)
-        .lead(Lead::Found { status: None, icon })
+        .lead(Lead::Found {
+            status: None,
+            icon,
+            style: Style::default(),
+        })
         .second(second, Vec::new())
         .end(end)
         .typed_only()

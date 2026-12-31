@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use gpui::{Bounds, Pixels};
 use zookeepr_app::ui::test_ids::{UiIconRecord, UiIdRecord};
 
 use super::{render::Shot, spec::Spec};
@@ -48,11 +49,24 @@ impl Rect {
     }
 }
 
+impl From<Bounds<Pixels>> for Rect {
+    fn from(of: Bounds<Pixels>) -> Rect {
+        Rect {
+            x: f32::from(of.origin.x),
+            y: f32::from(of.origin.y),
+            w: f32::from(of.size.width),
+            h: f32::from(of.size.height),
+        }
+    }
+}
+
 /// One element id in a captured frame.
 #[derive(Clone, Debug, PartialEq)]
 pub struct IdBox {
     pub id: String,
     pub bounds: Rect,
+    /// The part of them that nothing around it clips.
+    pub seen: Rect,
     /// Prepaint order (z-order proxy: later paints over earlier).
     pub order: usize,
     pub visible: bool,
@@ -60,6 +74,8 @@ pub struct IdBox {
     pub focused: bool,
     /// The element has a click listener.
     pub click: bool,
+    /// A screen reader hears that it is disabled.
+    pub disabled: bool,
 }
 
 /// Grammar check: `<region>.<part>[.<sub>…][:<key>]`, lower-case ASCII before the first `:`; the key is free.
@@ -95,16 +111,13 @@ impl IdBox {
             .into_iter()
             .map(|r| IdBox {
                 id: r.id.to_string(),
-                bounds: Rect {
-                    x: f32::from(r.bounds.origin.x),
-                    y: f32::from(r.bounds.origin.y),
-                    w: f32::from(r.bounds.size.width),
-                    h: f32::from(r.bounds.size.height),
-                },
+                bounds: r.bounds.into(),
+                seen: r.seen.into(),
                 order: r.order,
                 visible: r.visible,
                 focused: r.focused,
                 click: r.click,
+                disabled: r.disabled,
             })
             .collect()
     }
@@ -122,12 +135,7 @@ impl IconBox {
     pub fn from_record(r: UiIconRecord) -> IconBox {
         IconBox {
             path: r.path.to_string(),
-            bounds: Rect {
-                x: f32::from(r.bounds.origin.x),
-                y: f32::from(r.bounds.origin.y),
-                w: f32::from(r.bounds.size.width),
-                h: f32::from(r.bounds.size.height),
-            },
+            bounds: r.bounds.into(),
             visible: r.visible,
         }
     }
@@ -148,8 +156,26 @@ impl Shot {
 
     /// Logical bounds of a visible id; panics with the known ids when absent.
     pub fn bounds_of(&self, id: &str) -> Rect {
+        self.shown(id).bounds
+    }
+
+    /// Where the pointer reaches `id`: the middle of what is in sight of it. A tab half beyond the strip's end has its own
+    /// middle under what stands beside the strip.
+    pub fn aim_at(&self, id: &str) -> (f32, f32) {
+        let at = self.shown(id).seen.center();
+        let over = self.ids_matching("tabs.more.");
+        let over = over
+            .iter()
+            .find(|b| id.starts_with("tabs.tab") && b.visible && b.bounds.contains_point(at));
+        if let Some(over) = over {
+            panic!("{}: {id} lies under {}", self.scenario, over.id);
+        }
+        at
+    }
+
+    fn shown(&self, id: &str) -> &IdBox {
         match self.id(id) {
-            Some(b) if b.visible => b.bounds,
+            Some(b) if b.visible => b,
             Some(_) => panic!("{}: {id} is recorded but not visible", self.scenario),
             None => panic!(
                 "{}: no element {id}; ids: {:?}",
@@ -291,10 +317,12 @@ mod tests {
         let record = UiIdRecord {
             id: "window.root".into(),
             bounds: Default::default(),
+            seen: Default::default(),
             order: 0,
             visible: true,
             focused: false,
             click: false,
+            disabled: false,
         };
         IdBox::from_records("t", vec![record.clone(), record]);
     }

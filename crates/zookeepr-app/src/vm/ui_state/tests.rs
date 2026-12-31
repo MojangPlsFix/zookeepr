@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, MutexGuard};
 
 use super::*;
+use crate::vm::files::state::{Side, shown};
 
 pub(crate) const PID: u32 = 4242;
 pub(crate) const NOW: u64 = 1_765_612_345;
@@ -214,7 +215,9 @@ fn new_state() -> UiState {
             visible: true,
             side: Side::Changes,
             split: true,
+            code: vec![shown::Kind::Markdown],
             open: BTreeMap::from([("native".into(), BTreeMap::from([("w_1".into(), vec!["src".into()])]))]),
+            ..FilesState::default()
         },
         collapsed_projects: vec!["p_1c2d3e4f".into()],
         zoom: -2,
@@ -230,6 +233,13 @@ fn new_state() -> UiState {
             },
         )]),
         last_new_tab_kind: Some("codex".into()),
+        last_used: vec!["tab.rename".into()],
+        pinned_order: vec!["native/t_7a01c3e2".into()],
+        command_told: vec!["wsl:Ubuntu".into()],
+        distros: Some(vec![Added {
+            name: "Ubuntu".into(),
+            guid: Some("{a}".into()),
+        }]),
         updates: serde_json::from_value(serde_json::json!({
             "offer": {"version": "0.1.0-alpha.4", "in_short": ["Tabs."]},
             "seen": "0.1.0-alpha.3",
@@ -428,7 +438,7 @@ fn recovery_from_bak_and_quarantine() {
 
 #[test]
 fn newer_or_unreadable_files_block_saving() {
-    for (primary, bak) in [(Some("{\"version\":4}"), None), (None, Some("{\"version\":9}"))] {
+    for (primary, bak) in [(Some("{\"version\":12}"), None), (None, Some("{\"version\":12}"))] {
         let fs = Fs::default();
         if let Some(p) = primary {
             fs.put(FILE_NAME, p.as_bytes());
@@ -475,7 +485,7 @@ fn quarantine_gives_up_after_1000_names() {
 #[test]
 fn parse_verdicts_and_defaults() {
     assert_eq!(parse(b"{\"version\":1}"), Kind::Ok(UiState::default()));
-    assert_eq!(parse::<UiState>(b"{\"version\":4}"), Kind::TooNew(4));
+    assert_eq!(parse::<UiState>(b"{\"version\":12}"), Kind::TooNew(12));
     assert_eq!(parse::<UiState>(b"{\"version\":99999999999}"), Kind::TooNew(u32::MAX));
     for bad in [
         &b"{}"[..],
@@ -884,7 +894,13 @@ fn a_forgotten_environment_is_gone_from_the_state() {
     for env in ["ssh:a", "ssh:b"] {
         state.record_worktree(env, "p_00000001", "w_00000001");
     }
+    state.command_told = vec!["ssh:a".into(), "ssh:b".into()];
+    state.pinned_order = vec!["ssh:a/t_1".into(), "ssh:b/t_1".into()];
+    state.last_used = vec!["env.select:ssh:b".into(), "env.select:ssh:a".into()];
     state.forget_env("ssh:b");
+    assert_eq!(state.pinned_order, ["ssh:a/t_1"]);
+    assert_eq!(state.last_used, ["env.select:ssh:a"]);
+    assert_eq!(state.command_told, ["ssh:a"], "a server added again is told again");
     assert_eq!(state.env_order, ["ssh:a", "native"]);
     assert_eq!(state.selected_env.as_deref(), Some("ssh:a"), "another one was selected");
     assert!(state.env_selection("ssh:a").is_some() && state.env_selection("ssh:b").is_none());

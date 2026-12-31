@@ -5,6 +5,10 @@
 
 pub mod agent;
 pub mod catalog;
+mod environments;
+pub use environments::{PC, PC_TOLD, Pc};
+pub mod select;
+pub mod sheet;
 pub mod shortcuts;
 pub mod shown;
 
@@ -13,16 +17,17 @@ use std::collections::BTreeMap;
 use toml::Value;
 
 use crate::vm::about::{About, COPY, NEWS};
-use crate::vm::close::CANCEL;
 use crate::vm::config::keys::{self, Kind, Word};
-use crate::vm::config::{Config, Problem, Section as Table, keys_path, same_env, servers};
-use crate::vm::env_chooser::CONNECT;
+use crate::vm::config::{Config, Problem, Show, keys_path};
 use crate::vm::keymap::Keymap;
-use crate::vm::rail::EnvState;
-use crate::vm::server_state::{self, ServerBanner};
+use crate::vm::programs;
+use crate::vm::rail::{EnvState, NativeOs};
+use crate::vm::server_state::ServerBanner;
+use crate::vm::sounds::{self, Ask, Moment};
 use crate::vm::update::{self, Line};
-use crate::vm::wsl_id;
-use catalog::{Action, Entry, Item, SECTIONS, SERVER_ADD, SHORTCUTS, SHORTCUTS_ABOUT};
+use crate::vm::variables::{self, Spot};
+use catalog::{Action, Entry, Item, SECTIONS, SERVER_ADD, SHORTCUTS, SHORTCUTS_ABOUT, TOLD, TOLD_SOUND, shown_by};
+use select::Choice;
 
 /// `copy.settings_title`.
 pub const TITLE: &str = "Settings";
@@ -124,6 +129,8 @@ pub enum Act {
         path: String,
         value: Option<Value>,
     },
+    /// Take these keys out of the file: a row with two of them.
+    Reset([&'static str; 2]),
     /// Show the environment `id`, or hide it.
     Show {
         id: String,
@@ -140,6 +147,13 @@ pub enum Act {
         id: String,
         what: ServerAct,
     },
+    /// Add the WSL distro `id`, or ask whether to remove it.
+    Distro {
+        id: String,
+        add: bool,
+    },
+    /// Prepare a Windows PC so that zookeepr reaches it.
+    Pc(Pc),
     /// Type a value for the key, starting from this text.
     Edit {
         path: &'static str,
@@ -147,6 +161,12 @@ pub enum Act {
     },
     /// Press the new shortcut of this action.
     Record(&'static str),
+    /// Open the list of these.
+    Select(Vec<Choice>),
+    /// Choose or play a sound.
+    Sound(sounds::Ask),
+    /// Show the environment variables of this place.
+    Place(String),
 }
 
 /// How a control is drawn.
@@ -161,6 +181,10 @@ pub enum Look {
     Field {
         set: bool,
     },
+    /// The value of a select box: a list opens at it.
+    Select,
+    /// Plays the sound beside it: a small icon.
+    Play,
     /// In the place of a value there is none of: a word without a frame.
     Unset,
     /// Runs an action, in the place of a value.
@@ -189,9 +213,11 @@ pub struct Cell {
 pub struct Row {
     /// The dotted path of its key; for an environment that of the list, with the id behind it; for an action its id.
     pub id: String,
+    /// The path of its second key.
+    pub second: Option<&'static str>,
     pub title: String,
     pub about: Option<String>,
-    /// The group of a shortcut.
+    /// The quiet heading it stands under with others.
     pub group: Option<&'static str>,
     /// The chords of a shortcut.
     pub keys: Option<String>,
@@ -212,6 +238,16 @@ impl Row {
         })
     }
 
+    /// Whether it is about the key at `path`, or is the entry or action of that id.
+    pub fn holds(&self, path: &str) -> bool {
+        self.id == path || self.second == Some(path)
+    }
+
+    /// Whether it is a shortcut's.
+    pub fn shortcut(&self) -> bool {
+        self.id.starts_with(&keys_path(""))
+    }
+
     /// Its focus stops, from left to right.
     fn stops(&self) -> impl Iterator<Item = &Cell> {
         self.cells.iter().chain(&self.reset).filter(|cell| cell.act.is_some())
@@ -223,6 +259,8 @@ pub struct Section {
     pub title: &'static str,
     pub about: Option<&'static str>,
     pub rows: Vec<Row>,
+    /// The list that stands behind the rows ([`Page::sheets`]).
+    pub sheet: Option<sheet::Kind>,
 }
 
 /// What the page is built from.
@@ -233,9 +271,13 @@ pub struct Input<'a> {
     pub problems: &'a [Problem],
     /// Why the whole file is unusable.
     pub broken: Option<&'a Problem>,
-    /// The ids of the WSL environments found.
+    /// The ids of the WSL distros the user added.
     pub distros: &'a [String],
+    /// Those of the others of this computer.
+    pub offered: &'a [String],
     pub servers: &'a [ServerRow],
+    /// On Windows: what came of preparing this PC and another one.
+    pub pc: Option<&'a [Option<String>; 2]>,
     /// Every action's id and title.
     pub actions: &'a [(&'static str, &'static str)],
     pub keymap: &'a Keymap,
@@ -243,6 +285,13 @@ pub struct Input<'a> {
     pub about: &'a About,
     /// The editor automatic has found.
     pub editor: Option<&'a str>,
+    pub os: NativeOs,
+    /// Whether this desktop has a place for zookeepr's own notifications.
+    pub own_notices: bool,
+    /// What environment variables can be for, the place they are shown for, and what is in force there.
+    pub places: &'a [Spot],
+    pub place: &'a str,
+    pub variables: sheet::Data,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -251,6 +300,8 @@ pub struct Page {
     pub broken: Option<String>,
     pub close: Cell,
     pub sections: Vec<Section>,
+    /// By [`sheet::Kind::ALL`].
+    pub sheets: [sheet::Data; 2],
     pub foot: Foot,
 }
 
@@ -312,8 +363,9 @@ fn word_label(word: Word) -> String {
 fn unit(path: &str) -> &'static str {
     match path {
         "terminal.font_size" => " px",
-        "terminal.scrollback_max_bytes" => " MiB",
+        "terminal.scrollback_max_bytes" => " MB",
         "terminal.closed_tab_days" => " days",
+        sounds::VOLUME => "%",
         _ => "",
     }
 }
@@ -321,7 +373,7 @@ fn unit(path: &str) -> &'static str {
 /// A number of the key at `path` as its field shows it, without its unit.
 fn shown_number(path: &str, value: &Value) -> String {
     match value {
-        Value::Integer(n) if unit(path) == " MiB" => number(*n as f64 / MIB),
+        Value::Integer(n) if unit(path) == " MB" => number(*n as f64 / MIB),
         Value::Integer(n) => n.to_string(),
         Value::Float(n) => number(*n),
         other => other.to_string(),
@@ -336,7 +388,13 @@ fn shown(path: &str, kind: Kind, value: &Value) -> String {
             .iter()
             .find(|word| word.value() == *value)
             .map_or_else(|| value.to_string(), |word| word_label(*word)),
+        (Kind::Select(all), value) => {
+            let named = all.iter().find(|(word, _)| value.as_str() == Some(word));
+            named.map_or_else(|| value.to_string(), |(_, label)| (*label).to_owned())
+        }
         (Kind::Whole { .. } | Kind::Decimal { .. }, value) => format!("{}{}", shown_number(path, value), unit(path)),
+        (Kind::Sound, Value::String(sound)) => sounds::label(sound).to_owned(),
+        (Kind::Sound, value) => value.to_string(),
         // A path is its field's to show.
         (Kind::Shell | Kind::Program, _) => AUTOMATIC.to_owned(),
         (Kind::Environments, _) => "all shown".to_owned(),
@@ -358,7 +416,7 @@ pub fn typed(path: &str, text: &str) -> Result<Value, String> {
     // A decimal comma is a decimal point.
     let decimal = text.replace(',', ".").parse::<f64>().ok().filter(|n| n.is_finite());
     match kind {
-        Some(Kind::Whole { max, .. }) if unit(path) == " MiB" => {
+        Some(Kind::Whole { max, .. }) if unit(path) == " MB" => {
             let (min, max, error) = range(0.0, max as f64 / MIB);
             let n = decimal.filter(|n| (min..=max).contains(n)).ok_or(error)?;
             Ok(Value::Integer((n * MIB).round() as i64))
@@ -408,10 +466,19 @@ impl Page {
         };
         let mut sections: Vec<Section> = SECTIONS
             .iter()
-            .map(|section| Section {
-                title: section.title,
-                about: None,
-                rows: section.items.iter().flat_map(|item| builder.rows(item)).collect(),
+            .map(|section| {
+                let sheet = sheet::Kind::ALL
+                    .into_iter()
+                    .find(|kind| kind.words().title == section.title);
+                let of_variables = sheet == Some(sheet::Kind::Variables);
+                let places = of_variables.then(|| variables::row(input.places, input.place));
+                let rows = section.items.iter().flat_map(|item| builder.rows(item));
+                Section {
+                    title: section.title,
+                    about: (sheet == Some(sheet::Kind::Programs)).then_some(sheet::PROGRAMS_ABOUT),
+                    rows: places.into_iter().chain(rows).collect(),
+                    sheet,
+                }
             })
             .collect();
         sections.push(Section {
@@ -421,6 +488,7 @@ impl Page {
                 .into_iter()
                 .map(|(group, id, title)| builder.shortcut(group, id, title))
                 .collect(),
+            sheet: None,
         });
         Page {
             broken: input.broken.map(ToString::to_string),
@@ -432,6 +500,10 @@ impl Page {
                 act: Some(Act::Close),
             },
             sections,
+            sheets: [
+                input.variables.clone(),
+                programs::data(&input.config.programs, input.broken.is_some()),
+            ],
             foot: foot(input.about),
         }
     }
@@ -517,7 +589,12 @@ impl Builder<'_> {
     }
 
     fn rows(&self, item: &Item) -> Vec<Row> {
+        let show = self.input.config.notify.show;
         match item {
+            // What decides nothing now is not there.
+            Item::Key(entry) if entry.path == sounds::VOLUME && !show.sounds() => Vec::new(),
+            Item::Told(..) if show == Show::Off => Vec::new(),
+            Item::Told(entry, sound) => self.told(entry, sound.as_ref()).into_iter().collect(),
             Item::Key(entry) => self.settings(entry),
             Item::Action(action) if action.id == SERVER_ADD => {
                 let servers = self.input.servers.iter().map(|server| self.server(server));
@@ -525,6 +602,7 @@ impl Builder<'_> {
                 std::iter::once(action_row(action))
                     .chain(servers)
                     .chain(wrong)
+                    .chain(self.pcs())
                     .collect()
             }
             Item::Action(action) if action.id == update::CHECK => vec![self.version(action)],
@@ -543,10 +621,18 @@ impl Builder<'_> {
             return Vec::new();
         };
         let default_text = shown(path, setting.kind, &default);
+        let about = match path {
+            keys::SHOW => {
+                let show = self.input.config.notify.show;
+                shown_by(show, self.input.os, self.input.own_notices).to_owned()
+            }
+            sounds::VOLUME => entry.about.to_owned(),
+            _ => format!("{} Default: {default_text}.{}", entry.about, entry.from.text()),
+        };
         let row = Row {
             id: path.to_owned(),
             title: entry.title.to_owned(),
-            about: Some(format!("{} Default: {default_text}.{}", entry.about, entry.from.text())),
+            about: Some(about),
             problem: self.problems.get(path).cloned(),
             cells: self.cells(entry, setting.kind, &value),
             reset: self.reset(path, entry.title, value != default),
@@ -557,6 +643,33 @@ impl Builder<'_> {
             rows.extend(self.environments());
         }
         rows
+    }
+
+    /// What the user is told of: its sound, while zookeepr plays one, and its switch.
+    fn told(&self, entry: &Entry, sound: Option<&Entry>) -> Option<Row> {
+        let heard = self.input.config.notify.show.sounds();
+        let sound = sound.filter(|_| heard);
+        let [mut row] = <[Row; 1]>::try_from(self.settings(entry)).ok()?;
+        row.group = Some(TOLD);
+        row.about = Some(match (sound, heard) {
+            (None, true) => format!("{}{TOLD_SOUND}", entry.about),
+            _ => entry.about.to_owned(),
+        });
+        let Some(sound) = sound else { return Some(row) };
+        let [own] = <[Row; 1]>::try_from(self.settings(sound)).ok()?;
+        row.second = Some(sound.path);
+        row.cells.splice(0..0, own.cells);
+        row.problem = row.problem.or(own.problem);
+        row.reset = match (row.reset, own.reset) {
+            (None, None) => None,
+            (Some(reset), _) | (None, Some(reset)) => Some(Cell {
+                id: format!("settings.reset:{}", entry.path),
+                name: format!("Reset {}", entry.title),
+                act: self.act(Act::Reset([entry.path, sound.path])),
+                ..reset
+            }),
+        };
+        Some(row)
     }
 
     /// The app's version, with what `action` found out about a newer one.
@@ -587,125 +700,6 @@ impl Builder<'_> {
             about: Some(line.about.clone()),
             cells: newer.or(news).into_iter().chain(check).collect(),
             ..action_row(action)
-        }
-    }
-
-    /// A server: to connect or disconnect it, to change its entry, to hide it and to remove it.
-    fn server(&self, server: &ServerRow) -> Row {
-        let ServerRow { id, name, address, .. } = server;
-        let cell = |what: ServerAct, label: &str, live: bool| Cell {
-            id: format!("settings.server.{}:{id}", what.key()),
-            label: label.to_owned(),
-            name: format!("{label} {name}"),
-            look: Look::Button,
-            act: live
-                .then(|| Act::Server { id: id.clone(), what })
-                .or_else(|| self.act(Act::Server { id: id.clone(), what })),
-        };
-        let hidden = self.input.config.environments.is_hidden(id);
-        let banner = server.banner.as_ref().filter(|_| !hidden);
-        let mut failed = None;
-        let (state, links) = match server.state {
-            _ if hidden => ("Hidden.".to_owned(), Vec::new()),
-            EnvState::Connected => (
-                "Connected.".to_owned(),
-                vec![cell(ServerAct::Disconnect, DISCONNECT, true)],
-            ),
-            EnvState::Starting => (
-                server_state::progress(name, server.installing),
-                vec![cell(ServerAct::Disconnect, CANCEL, true)],
-            ),
-            EnvState::Stopped | EnvState::Away => match banner {
-                None => (
-                    "Not connected.".to_owned(),
-                    vec![cell(ServerAct::Connect, CONNECT, true)],
-                ),
-                Some(banner) => {
-                    failed = Some(banner.text.clone());
-                    let steps = banner.actions.iter().filter_map(|(label, act)| {
-                        Some(match act {
-                            server_state::Act::Connect => cell(ServerAct::Connect, label, true),
-                            server_state::Act::Details => cell(ServerAct::Details, label, true),
-                            server_state::Act::Show(other) => Cell {
-                                act: Some(Act::Server {
-                                    id: other.clone(),
-                                    what: ServerAct::Show,
-                                }),
-                                ..cell(ServerAct::Show, label, true)
-                            },
-                            // The row has them, or they are about a connected server.
-                            server_state::Act::Remove
-                            | server_state::Act::Disconnect
-                            | server_state::Act::KeepRunning
-                            | server_state::Act::RestartHere
-                            | server_state::Act::Read
-                            | server_state::Act::Copy(_) => return None,
-                        })
-                    });
-                    // zookeepr keeps trying: that can be ended too.
-                    let away = server.state == EnvState::Away;
-                    let end = away.then(|| cell(ServerAct::Disconnect, DISCONNECT, true));
-                    (String::new(), steps.chain(end).collect())
-                }
-            },
-        };
-        let about = if state.is_empty() {
-            address.clone()
-        } else {
-            format!("{address}. {state}")
-        };
-        let shown = self.shown_switch(id, name, hidden);
-        let key = id.split_once(':').map_or(id.as_str(), |(_, key)| key);
-        Row {
-            id: format!("{SERVER_ADD}:{id}"),
-            title: name.clone(),
-            about: Some(self.with_core(id, about)),
-            problem: self.problems.get(servers::path(key).as_str()).cloned(),
-            failed,
-            cells: links
-                .into_iter()
-                .chain([cell(ServerAct::Edit, EDIT, false), shown])
-                .collect(),
-            reset: Some(cell(ServerAct::Remove, REMOVE, false)),
-            ..Row::default()
-        }
-    }
-
-    /// `about` of the environment `id`, with the version of its core when that is another one.
-    fn with_core(&self, id: &str, about: String) -> String {
-        match self.input.about.other_core(id) {
-            Some(core) if about.is_empty() => core,
-            Some(core) => format!("{about} {core}"),
-            None => about,
-        }
-    }
-
-    /// The entries of the file that are no server: each says what is wrong with it.
-    fn wrong_servers(&self) -> Vec<Row> {
-        let listed = |key: &str| self.input.config.servers.contains_key(key);
-        let problems = self.problems.iter().filter_map(|(path, problem)| {
-            let key = path.strip_prefix(Table::Servers.name())?.strip_prefix('.')?;
-            (!listed(key)).then(|| Row {
-                id: format!("{SERVER_ADD}:{path}"),
-                title: key.to_owned(),
-                problem: Some(problem.clone()),
-                ..Row::default()
-            })
-        });
-        problems.collect()
-    }
-
-    /// The switch that shows or hides the environment `id`, called `title`.
-    fn shown_switch(&self, id: &str, title: &str, hidden: bool) -> Cell {
-        Cell {
-            id: format!("settings.control:{HIDDEN}:{id}"),
-            label: if hidden { "Hidden" } else { "Shown" }.to_owned(),
-            name: format!("Show {title}"),
-            look: Look::Switch(!hidden),
-            act: self.act(Act::Show {
-                id: id.to_owned(),
-                shown: hidden,
-            }),
         }
     }
 
@@ -747,6 +741,28 @@ impl Builder<'_> {
                 .enumerate()
                 .map(|(i, word)| self.word(entry, i, word_label(*word), word.value(), value))
                 .collect(),
+            Kind::Select(all) => {
+                let choices = all.iter().map(|(word, label)| {
+                    let chosen = value.as_str() == Some(word);
+                    let set = Act::Set {
+                        path: path.to_owned(),
+                        value: Some(Value::from(*word)),
+                    };
+                    Choice {
+                        label: (*label).to_owned(),
+                        about: None,
+                        chosen,
+                        act: if chosen { Act::Keep } else { set },
+                    }
+                });
+                vec![Cell {
+                    id,
+                    name: entry.title.to_owned(),
+                    label: text,
+                    look: Look::Select,
+                    act: self.act(Act::Select(choices.collect())),
+                }]
+            }
             Kind::Shell | Kind::Program => {
                 let (none, what) = if kind == Kind::Shell {
                     (AUTO, "Path")
@@ -767,8 +783,48 @@ impl Builder<'_> {
                 let text = own.unwrap_or_default().to_owned();
                 vec![automatic, field(id, label, name, own.is_some(), text)]
             }
+            Kind::Sound => {
+                let now = value.as_str().unwrap_or_default();
+                let sound = Moment::of_path(path).map(|moment| self.sound(entry, moment, id, now));
+                sound.into_iter().flatten().collect()
+            }
             Kind::Environments => Vec::new(),
         }
+    }
+
+    /// The select box `id` of the sound for `moment`, now `now`, and the button that plays it.
+    fn sound(&self, entry: &Entry, moment: Moment, id: String, now: &str) -> [Cell; 2] {
+        let choice = |value: &str| Choice {
+            label: sounds::label(value).to_owned(),
+            about: sounds::about(value),
+            chosen: value == now,
+            act: Act::Sound(Ask::Use(moment, value.to_owned())),
+        };
+        let own = Choice {
+            label: sounds::OWN_TITLE.to_owned(),
+            about: None,
+            chosen: false,
+            act: Act::Sound(Ask::File(moment)),
+        };
+        let choices = sounds::values(moment, now).map(choice).chain([own]).collect();
+        let volume = self.input.config.notify.sound_volume;
+        let heard = sounds::play(now, volume, true).is_some();
+        [
+            Cell {
+                id,
+                name: entry.title.to_owned(),
+                label: sounds::label(now).to_owned(),
+                look: Look::Select,
+                act: self.act(Act::Select(choices)),
+            },
+            Cell {
+                id: format!("settings.play:{}", entry.path),
+                name: format!("{}: {}", sounds::PLAY, entry.title),
+                label: sounds::PLAY.to_owned(),
+                look: Look::Play,
+                act: self.act(Act::Sound(Ask::Play(moment))).filter(|_| heard),
+            },
+        ]
     }
 
     /// Word `i` of a choice, which sets `value`; `now` is the one in force.
@@ -785,38 +841,6 @@ impl Builder<'_> {
                 self.set(entry.path, value)
             },
         }
-    }
-
-    /// A switch for every environment found, then for every other id the list holds.
-    fn environments(&self) -> Vec<Row> {
-        let environments = &self.input.config.environments;
-        let (distros, hidden) = (self.input.distros, &environments.hidden);
-        let found = distros.iter().map(|id| (id, None));
-        let gone = hidden.iter().enumerate().filter(|(i, id)| {
-            let servers = self.input.servers.iter().map(|server| &server.id);
-            let mut before = distros.iter().chain(&hidden[..*i]).chain(servers);
-            !before.any(|other| same_env(other, id))
-        });
-        let gone = gone.map(|(_, id)| (id, Some("Not found on this computer.".to_owned())));
-        found
-            .chain(gone)
-            .map(|(id, about)| {
-                let own = wsl_id::distro_of(id).unwrap_or(id);
-                let title = self.input.config.name_of(id, own);
-                // Called something else, it says which distro it is.
-                let about = about.or_else(|| (title != own).then(|| format!("{own}.")));
-                let about = self.with_core(id, about.unwrap_or_default());
-                let is_hidden = environments.is_hidden(id);
-                Row {
-                    id: format!("{HIDDEN}:{id}"),
-                    about: (!about.is_empty()).then_some(about),
-                    problem: self.problems.get(servers::look_path(id).as_str()).cloned(),
-                    cells: vec![self.shown_switch(id, &title, is_hidden)],
-                    title,
-                    ..Row::default()
-                }
-            })
-            .collect()
     }
 
     fn shortcut(&self, group: &'static str, action: &'static str, title: &str) -> Row {

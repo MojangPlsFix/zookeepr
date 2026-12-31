@@ -11,6 +11,7 @@ use zookeepr_app::vm::remove::HostOs;
 use super::live::Repo;
 use crate::conn::{App, Home};
 use crate::harness::render::Driver;
+use crate::menus;
 
 /// The pointer goes from `from` to the middle of `id`, a frame every few px, and presses there. What a button needs to be
 /// there has to stay while the pointer is on its way and on it.
@@ -96,7 +97,7 @@ fn every_button_that_shows_under_the_pointer_can_be_pressed() {
     });
     let from = row(&mut repo, "changes.row:unstaged/a.txt");
     walk(&mut repo.app.driver, from, "changes.row:unstaged/a.txt.more");
-    assert!(repo.app.read(|r, _| r.palette().is_some()), "the menu of the file");
+    assert!(repo.app.read(|r, _| r.menu().is_some()), "the menu of the file");
     repo.app.driver.keys("escape");
     open(&mut repo);
 
@@ -282,7 +283,7 @@ fn a_window_too_narrow_for_the_sidebar_says_so() {
     assert!(dir.exists());
     app.driver.keys("ctrl-shift-g");
     let told = app.read(|r, _| r.notice().map(|notice| notice.text.clone()));
-    assert_eq!(told.as_deref(), Some("This window is too narrow for the sidebar"));
+    assert_eq!(told.as_deref(), Some("This window is too narrow for the sidebar."));
     crate::narrow::resize_to(&mut app.driver, (1280.0, 800.0));
     assert!(app.read(|r, _| r.notice().is_none()), "no longer true");
 }
@@ -314,7 +315,7 @@ fn what_an_agent_leaves_does_no_harm() {
 
     repo.app.driver.click(&format!("files.tree.row:{name}"));
     repo.wait("the program's page", |a| a.driver.layout().has_id("page.more"));
-    repo.app.driver.click("page.more").type_text("in editor").keys("enter");
+    repo.app.driver.click("page.more").click("menu.row:file.open_editor");
     let told = repo.app.read(|r, _| r.notice().map(|notice| notice.text.clone()));
     let told = told.expect("a refusal");
     assert!(told.contains("is a program") && !told.contains('\u{202e}'), "{told:?}");
@@ -350,9 +351,11 @@ fn ac_files_38_a_file_opens_in_the_editor_at_its_line() {
     // The app looks for the editor as it starts, which was before this one was there, and with every menu.
     repo.app.driver.hover("changes.row:unstaged/a.txt");
     repo.app.driver.click("changes.row:unstaged/a.txt.more").keys("escape");
-    let start = |repo: &mut Repo, row: &str| {
+    let start = |repo: &mut Repo, title: &str| {
         let want = opened.borrow().len() + 1;
-        repo.app.driver.type_text(row).keys("enter");
+        let titles = menus::titles(&mut repo.app.driver);
+        assert!(titles.iter().any(|row| row == title), "{titles:?}");
+        menus::choose(&mut repo.app.driver, "file.open_editor");
         repo.wait("the program", |_| opened.borrow().len() == want);
         opened.borrow().last().cloned().expect("one")
     };
@@ -367,7 +370,9 @@ fn ac_files_38_a_file_opens_in_the_editor_at_its_line() {
     repo.app.driver.keys("ctrl-shift-p");
     let menu = (on.0, on.1 + 40.0);
     crate::splitter::move_to(&mut repo.app.driver, menu, false);
-    assert_eq!(start(&mut repo, "Open in VS Code").args, at(under));
+    repo.app.driver.type_text("Open in VS Code").keys("enter");
+    repo.wait("the program", |_| opened.borrow().len() == 1);
+    assert_eq!(opened.borrow()[0].args, at(under));
 
     repo.app.driver.hover("changes.row:unstaged/a.txt");
     repo.app.driver.click("changes.row:unstaged/a.txt.more");
@@ -383,7 +388,7 @@ fn ac_files_38_a_file_opens_in_the_editor_at_its_line() {
     repo.app.driver.click("files.tree.row:p.png");
     repo.wait("the page", |a| a.driver.layout().has_id("page.more"));
     repo.app.driver.click("page.more");
-    let own = start(&mut repo, "Open file in editor");
+    let own = start(&mut repo, "Open in editor");
     assert!(own.program != top.program && own.args.len() == 1, "{own:?}");
 
     // Without that program it is not the file that is missing.
@@ -392,15 +397,11 @@ fn ac_files_38_a_file_opens_in_the_editor_at_its_line() {
         find: Arc::new(|_| Ok(None)),
     };
     repo.app.driver.cx.update(|cx| file_manager::install(cx, missing));
-    repo.app
-        .driver
-        .click("page.more")
-        .type_text("Open file in")
-        .keys("enter");
+    repo.app.driver.click("page.more").click("menu.row:file.open_editor");
     repo.wait("why not", |a| {
         a.read(|r, _| {
             r.notice()
-                .is_some_and(|told| told.text.ends_with("is not installed on this computer"))
+                .is_some_and(|told| told.text.ends_with("is not installed on this computer."))
         })
     });
 }
@@ -457,4 +458,18 @@ fn a_second_press_does_not_take_the_row_that_moved_there() {
     repo.app.driver.advance(std::time::Duration::from_millis(600));
     press(&mut repo);
     repo.wait("its own press", |a| staged(a, "src/b.txt"));
+}
+
+/// A tooltip with a path that is wider than the window goes on in the next line.
+#[test]
+fn the_tooltip_of_a_long_path_stays_in_the_window() {
+    let name = format!("{}.txt", "m".repeat(200));
+    let (mut app, _home) = super::live::reading(&name, "text", crate::harness::Backend::NoGpu);
+    crate::splitter::move_to(&mut app.driver, (400.0, 700.0), false);
+    app.driver.hover(&format!("files.tree.row:{name}"));
+    app.driver.advance(std::time::Duration::from_millis(600));
+    let shot = app.driver.layout();
+    shot.assert_inside("tooltip", "window");
+    let tip = shot.bounds_of("tooltip");
+    assert!(tip.w > 1000.0 && tip.h > 40.0, "{tip:?}");
 }

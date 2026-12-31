@@ -1,6 +1,7 @@
 //! Root wiring through a headless root with a scripted config: stopped distro notices, font and key reloads.
 
 use super::*;
+use zookeepr_app::vm::distro_list::DistroList;
 
 /// A root in a headless window with `config` as the app's [`AppConfig`].
 pub(super) fn open_root(scenario: &str, config: AppConfig) -> (Driver, Entity<RootView>) {
@@ -39,7 +40,7 @@ pub(crate) fn open_root_on(backend: Backend, scenario: &str, config: AppConfig) 
     (driver, root)
 }
 
-pub(crate) fn config(fs: &MemConfig, distros: Vec<Distro>) -> AppConfig {
+pub(crate) fn config(fs: &MemConfig, distros: impl Into<DistroList>) -> AppConfig {
     AppConfig::new(
         Box::new(fs.clone()),
         ConfigPaths::new(Path::new("/cfg"), Path::new("/state")),
@@ -107,8 +108,10 @@ fn ac_rail_22_a_reload_connects_an_unhidden_distro_and_drops_a_hidden_one() {
                 ("Arch", Some(false)),
             ])));
             let answers = running.clone();
-            config.set_distro_query(Arc::new(move |name| {
-                answers.lock().expect("answers").get(name).copied().flatten()
+            config.set_distro_query(Arc::new(move || {
+                let answers = answers.lock().expect("answers");
+                let runs = answers.iter().filter(|(_, runs)| **runs != Some(false));
+                runs.map(|(name, runs)| runs.map(|_| (*name).to_owned())).collect()
             }));
             let (u, a) = (ubuntu.clone(), arch.clone());
             config.set_distro_launch(Box::new(move |name| {
@@ -172,7 +175,10 @@ fn ac_rail_22_a_reload_connects_an_unhidden_distro_and_drops_a_hidden_one() {
             }
 
             // Arch was started outside the app while hidden.
-            running.lock().expect("answers").insert("Arch", Some(true));
+            running
+                .lock()
+                .expect("answers")
+                .extend([("Arch", Some(true)), ("Ubuntu", Some(false))]);
             reload(&mut driver, "");
             started(&mut driver, &arch);
             assert_eq!(state(&mut driver, "wsl:Arch"), Some(EnvState::Starting));
@@ -263,7 +269,8 @@ fn ac_state_06_07_stopped_distro_notice_through_the_root() {
                     "Environment: Ubuntu",
                     "Environment: Arch",
                     "Edit environment…",
-                    "Move environment down"
+                    "Move environment down",
+                    "Edit environment variables…"
                 ]
             );
             driver.keys("escape");
@@ -275,25 +282,18 @@ fn ac_state_06_07_stopped_distro_notice_through_the_root() {
                 Some(("wsl:Arch".into(), EnvState::Stopped))
             );
             let shot = driver.capture();
-            assert!(shot.has_id("panel.notice:stopped") && shot.has_id("panel.notice.action:stopped"));
+            assert!(shot.has_id("panel.notice:stopped") && shot.has_id("term.banner:distro_stopped"));
+            assert!(!shot.has_id("panel.notice.action:stopped"), "the start is there once");
             assert!(!marker.exists(), "selecting a stopped distro never starts it");
 
-            driver.click("panel.notice.action:stopped");
-            let mode = driver
-                .cx
-                .update(|cx| root.read(cx).palette().map(|p| p.read(cx).palette().mode().clone()));
-            assert!(matches!(mode, Some(Mode::Confirm { .. })), "{mode:?}");
-            assert_eq!(palette_titles(&mut driver, &root), ["Start Arch", "Cancel"]);
-            assert!(!marker.exists(), "the action only asks");
-            driver.keys("escape");
-            assert!(driver.cx.update(|cx| root.read(cx).palette().is_none()));
-            assert!(!marker.exists(), "Escape starts nothing");
-
-            driver.click("panel.notice.action:stopped");
-            driver.keys("enter");
+            driver.click("term.banner.action:Start Arch");
+            assert!(
+                driver.cx.update(|cx| root.read(cx).palette().is_none()),
+                "the click is the user's word"
+            );
             let start = Instant::now();
             while !marker.exists() {
-                assert!(start.elapsed() < PATIENCE, "the confirmed start never connected Arch");
+                assert!(start.elapsed() < PATIENCE, "the start never connected Arch");
                 std::thread::sleep(POLL);
             }
             assert_eq!(driver.cx.update(|cx| root.read(cx).phase()), Some(Phase::Starting));
@@ -304,6 +304,7 @@ fn ac_state_06_07_stopped_distro_notice_through_the_root() {
             let shot = driver.capture();
             assert!(shot.has_id("panel.notice:starting") && shot.has_id("panel.notice.line:starting"));
             assert!(!shot.has_id("panel.notice.action:starting") && !shot.has_id("panel.notice:stopped"));
+            assert!(shot.has_id("term.banner:distro_starting") && !shot.has_id("term.banner:distro_stopped"));
             let _ = std::fs::remove_dir_all(&dir);
         },
     );

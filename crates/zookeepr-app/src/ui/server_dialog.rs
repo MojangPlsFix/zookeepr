@@ -11,8 +11,10 @@ use gpui::{
 
 use crate::ui::edit_modal::{CANCEL, FIELD_HEIGHT, PADDING, SMALL_SIZE, TEXT_SIZE};
 use crate::ui::motion::{OverlaySlide, Slides};
+use crate::ui::press;
 use crate::ui::theme::Hairlines as _;
 use crate::ui::{
+    button::{self, Kind, button},
     fonts::ui_font,
     test_ids::{ui_focus_id, ui_id},
     text_input::{TextInput, TextInputEvent, TextInputStyle},
@@ -33,9 +35,6 @@ const HOST_HEIGHT: f32 = 24.0;
 const LINE_MARGIN_TOP: f32 = 12.0;
 /// Two lines are always kept, so that the buttons stay where they are while the text changes.
 const LINES_MIN: f32 = 2.0 * SMALL_LINE;
-const BUTTONS_MARGIN_TOP: f32 = 16.0;
-const BUTTON_HEIGHT: f32 = 28.0;
-const BUTTON_PADDING_X: f32 = 12.0;
 
 /// What the dialog asks of the root.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,10 +45,6 @@ pub enum ServerEvent {
     Done,
     /// Save what the fields hold.
     Submit,
-    /// Copy what prepares another Windows PC.
-    SetupCopy,
-    /// Prepare this PC, once Windows asked.
-    SetupHere,
 }
 
 /// The key of the dialog that `chord` is.
@@ -151,7 +146,7 @@ impl ServerDialogView {
         match self.dialog.focus() {
             Stop::Address => self.address.focus_handle(cx),
             Stop::Name => self.name.focus_handle(cx),
-            Stop::SetupCopy | Stop::SetupHere | Stop::Cancel | Stop::Primary => self.focus.clone(),
+            Stop::Cancel | Stop::Primary => self.focus.clone(),
         }
     }
 
@@ -178,8 +173,6 @@ impl ServerDialogView {
             Outcome::Cancel => cx.emit(ServerEvent::Cancel),
             Outcome::Done => cx.emit(ServerEvent::Done),
             Outcome::Submit => cx.emit(ServerEvent::Submit),
-            Outcome::SetupCopy => cx.emit(ServerEvent::SetupCopy),
-            Outcome::SetupHere => cx.emit(ServerEvent::SetupHere),
             Outcome::Fill(text) => self.address.update(cx, |input, cx| input.set_text(&text, window, cx)),
         }
         self.sync_focus(window, cx);
@@ -300,28 +293,6 @@ impl ServerDialogView {
         Some(gpui::deferred(ui_id(list, "server.hosts")).into_any_element())
     }
 
-    /// A quiet line that prepares a Windows PC.
-    fn setup(&self, stop: Stop, label: &'static str, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let id = if stop == Stop::SetupCopy {
-            "server.setup:copy"
-        } else {
-            "server.setup:here"
-        };
-        let focused = self.dialog.focus() == stop && self.focus.is_focused(window);
-        let line = small(label, if focused { theme::FG_STRONG } else { theme::MUTED })
-            .id(id)
-            .role(Role::Button)
-            .aria_label(label)
-            .underline()
-            .hover(|s| s.text_color(theme::FG_STRONG))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.dialog.set_focus(stop);
-                let outcome = this.dialog.handle(DialogKey::Enter);
-                this.after(outcome, window, cx);
-            }));
-        ui_focus_id(line, id, focused)
-    }
-
     fn button(&self, stop: Stop, label: &'static str, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let primary = stop == Stop::Primary;
         let id = if primary {
@@ -330,30 +301,12 @@ impl ServerDialogView {
             "server.btn:cancel"
         };
         let focused = self.dialog.focus() == stop && self.focus.is_focused(window);
-        let button = div()
-            .id(id)
-            .role(Role::Button)
-            .aria_label(label)
-            .relative()
-            .h(px(BUTTON_HEIGHT))
-            .px(px(BUTTON_PADDING_X))
-            .flex()
-            .items_center()
-            .rounded(px(theme::RADIUS_MAX))
-            .font(ui_font(if primary { 500 } else { 400 }))
-            .text_color(if primary || focused {
-                theme::FG_STRONG
-            } else {
-                theme::MUTED
-            })
-            .hover(|s| s.bg(theme::FILL_HOVER))
-            .child(label)
-            .hairline_frame(if focused { theme::FG_STRONG } else { theme::LINE_STRONG }, window)
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.dialog.set_focus(stop);
-                let outcome = this.dialog.handle(DialogKey::Enter);
-                this.after(outcome, window, cx);
-            }));
+        let kind = if primary { Kind::Main } else { Kind::Plain };
+        let button = button(id, label, kind, focused, window).on_click(cx.listener(move |this, _, window, cx| {
+            this.dialog.set_focus(stop);
+            let outcome = this.dialog.handle(DialogKey::Enter);
+            this.after(outcome, window, cx);
+        }));
         ui_focus_id(button, id, focused)
     }
 }
@@ -396,17 +349,9 @@ impl Render for ServerDialogView {
             .relative()
             .child(self.field(Stop::Address, window, cx))
             .children(self.hosts(window, cx));
-        let setups = self.dialog.setups();
-        let setups = (!setups.is_empty()).then(|| {
-            let lines: Vec<_> = setups
-                .iter()
-                .map(|&(stop, label)| self.setup(stop, label, window, cx).into_any_element())
-                .collect();
-            div().flex_none().mt(px(GAP)).flex().gap(px(PADDING)).children(lines)
-        });
         let buttons = div()
             .flex_none()
-            .mt(px(BUTTONS_MARGIN_TOP))
+            .mt(px(button::MARGIN_TOP))
             .flex()
             .justify_end()
             .gap(px(GAP))
@@ -442,25 +387,21 @@ impl Render for ServerDialogView {
             .child(div().mt(px(FIELDS_GAP)).child(address))
             .child(div().mt(px(FIELDS_GAP)).child(self.field(Stop::Name, window, cx)))
             .child(div().mt(px(LINE_MARGIN_TOP)).min_h(px(LINES_MIN)).child(line))
-            .children(setups)
             .child(buttons)
             .hairline_frame(theme::LINE_STRONG, window);
-        let modal = self.slides.place(modal, cx);
+        let modal = self.slides.place(modal, window, cx);
         let scrim = div()
             .id("server.scrim")
             .absolute()
             .inset_0()
             .bg(theme::SCRIM.alpha(theme::SCRIM_OPACITY))
             .occlude()
-            // A press beside it closes what is only being typed, never a connection on its way.
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, window, cx| {
-                    if !this.dialog.connecting() {
-                        this.handle_key(DialogKey::Escape, window, cx);
-                    }
-                }),
-            );
+            // A click beside it closes what is only being typed, never a connection on its way.
+            .on_click(press::beside(cx, |this, window, cx| {
+                if !this.dialog.connecting() {
+                    this.handle_key(DialogKey::Escape, window, cx);
+                }
+            }));
         div()
             .absolute()
             .inset_0()

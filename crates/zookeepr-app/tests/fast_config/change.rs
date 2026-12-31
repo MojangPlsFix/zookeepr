@@ -5,7 +5,7 @@ use std::path::Path;
 
 use toml::Value;
 use zookeepr_app::vm::config::{
-    ChangeError, Config, ConfigFs, ConfigLoader, ConfigPaths, Edit, Reload, Section, StdFs, TEMPLATE, Trigger,
+    ChangeError, Config, ConfigFs, ConfigLoader, ConfigPaths, Edit, Reload, Section, Show, StdFs, TEMPLATE, Trigger,
 };
 use zookeepr_app::vm::keymap::{Chord, KeyLayout};
 use zookeepr_app::vm::settings::shortcuts::Shortcuts;
@@ -46,6 +46,23 @@ fn a_change_is_written_and_applies_like_an_edit_by_hand() {
     loader.check(Trigger::Action);
     assert!(!loader.is_set(FONT));
     assert_eq!(loader.config().terminal.font_size, 13);
+}
+
+/// AC-NOTIF-07: a choice made on the page counts over what alpha 7 left in the file, and taking it back takes that along.
+#[test]
+fn the_choice_of_who_shows_notifications_replaces_the_switch_of_alpha_7() {
+    let fs = FakeFs::default();
+    fs.put(&file(), 1, "[notify]\nos_toasts = false\nasks = false\n");
+    let (mut loader, _) = started(&fs);
+    assert!(loader.is_set("notify.show") && loader.config().notify.show == Show::Off);
+    let sound = |_: &Config| Ok(Edit::Set(Value::from("sound")));
+    assert_eq!(loader.change("notify.show", sound), Ok(true));
+    loader.check(Trigger::Action);
+    assert_eq!(loader.config().notify.show, Show::Sound);
+    assert_eq!(loader.change("notify.show", |_| Ok(Edit::Reset)), Ok(true));
+    loader.check(Trigger::Action);
+    assert_eq!(loader.config().notify.show, Show::Zookeepr);
+    assert_eq!(fs.text(&file()).as_deref(), Some("[notify]\nasks = false\n"));
 }
 
 /// AC-SSH-39: a new server is written like any other change, and decided against the entries the file has now.
@@ -285,6 +302,50 @@ fn a_change_goes_to_the_file_behind_the_link_with_its_permissions() {
         .mode();
     assert_eq!(mode & 0o777, 0o640);
     assert_eq!(names(&real), ["zk.toml"], "nothing left beside it");
+}
+
+/// AC-CONFIG-24: other users of the computer cannot read a file with variables.
+#[cfg(unix)]
+#[test]
+fn a_file_with_variables_is_the_users_alone() {
+    use std::os::unix::fs::PermissionsExt;
+    use zookeepr_app::vm::settings::sheet::Kind;
+    use zookeepr_app::vm::settings::sheet::steps::{For, Write};
+    use zookeepr_app::vm::variables::Spot;
+    use zookeepr_proto::variables::Secret;
+    let dir = Dir::new("private");
+    let path = dir.0.join("config.toml");
+    std::fs::write(&path, "[app]\n").expect("write");
+    std::fs::set_permissions(&path, PermissionsExt::from_mode(0o644)).expect("mode");
+    let mode = || std::fs::metadata(&path).expect("stat").permissions().mode() & 0o777;
+    let mut loader = dir.loader();
+    let write = Write {
+        kind: Kind::Variables,
+        spot: Spot::default(),
+        of: For::Put {
+            of: None,
+            name: "A".to_owned(),
+            value: Some(Secret::new("hunter2")),
+        },
+    };
+    assert_eq!(loader.change_sheet(&write).map(|(written, _)| written), Ok(true));
+    assert_eq!(
+        std::fs::read_to_string(&path).expect("read"),
+        "[app]\n\n[variables]\nA = \"hunter2\"\n"
+    );
+    assert_eq!(mode(), 0o600);
+    // However they are written.
+    for text in [
+        "variables = { A = \"x\" }\n",
+        "variables.A = \"x\"\n",
+        "[ \"variables\" ]\nA = \"x\"\n",
+    ] {
+        std::fs::write(&path, text).expect("write");
+        std::fs::set_permissions(&path, PermissionsExt::from_mode(0o644)).expect("mode");
+        loader.check(Trigger::Focus);
+        assert_eq!(loader.change(FONT, sixteen), Ok(true), "{text}");
+        assert_eq!(mode(), 0o600, "{text}");
+    }
 }
 
 #[test]

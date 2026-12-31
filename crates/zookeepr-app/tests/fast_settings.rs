@@ -7,16 +7,24 @@ use std::collections::{BTreeMap, BTreeSet};
 use toml::Value;
 use zookeepr_app::vm::about::{About, COPIED, COPY, Core, NEWS, OLD_CORE, OTHER_CORE, Own, Place, windows};
 use zookeepr_app::vm::config::{Config, Edit, Environments, Unparsable, check, keys::SETTINGS};
+use zookeepr_app::vm::edit;
 use zookeepr_app::vm::keymap::{Chord, DEFAULT_KEYS, Key, KeyLayout, Keymap};
+use zookeepr_app::vm::rail::NativeOs;
 use zookeepr_app::vm::settings::catalog::{Item, SECTIONS};
+use zookeepr_app::vm::settings::sheet::{self, Data};
 use zookeepr_app::vm::settings::shortcuts::{GROUPS, PROGRAMS, RECORDING, REMOVE_LABEL, Shortcuts, grouped};
 use zookeepr_app::vm::settings::shown::{SEARCH_PLACEHOLDER, Shown};
 use zookeepr_app::vm::settings::{
     Act, Cell, Input, Look, Page, Row, ServerRow, Step, TITLE, cut_middle, entered, typed,
 };
-
+use zookeepr_app::vm::sounds::{Ask, Moment, OWN_TITLE, PLAY, SOUNDS, wav::NOT_WAV};
 use zookeepr_app::vm::update::{self, Line};
+use zookeepr_app::vm::variables::{self, Spot};
 
+#[path = "fast_settings/environments.rs"]
+mod environments;
+#[path = "fast_settings/notifications.rs"]
+mod notifications;
 #[path = "fast_settings/servers.rs"]
 mod servers;
 #[path = "fast_settings/shortcuts.rs"]
@@ -43,6 +51,11 @@ fn page(text: &str) -> Page {
 
 /// [`page`] with the servers the app lists.
 fn page_with(text: &str, servers: &[ServerRow]) -> Page {
+    page_offering(text, servers, &[])
+}
+
+/// [`page_with`] on a computer with the distros `offered` that the user has not added.
+fn page_offering(text: &str, servers: &[ServerRow], offered: &[String]) -> Page {
     let checked = check(text, &Config::default(), &ids());
     let broken = checked
         .as_ref()
@@ -63,12 +76,19 @@ fn page_with(text: &str, servers: &[ServerRow]) -> Page {
         problems: &problems,
         broken: broken.as_ref(),
         distros: &["wsl:Ubuntu".to_owned(), "wsl:Arch".to_owned()],
+        offered,
         servers,
+        pc: None,
         actions: &ACTIONS,
         keymap: &keymap,
         version: &version(),
         about: &about(),
         editor: Some("Zed"),
+        os: NativeOs::Windows,
+        own_notices: true,
+        places: &[Spot::default()],
+        place: "",
+        variables: Data::default(),
     })
 }
 
@@ -150,11 +170,61 @@ fn the_page_says_what_the_spec_says() {
     let items = SECTIONS.iter().flat_map(|s| s.items);
     let actions: Vec<Value> = items
         .filter_map(|item| match item {
-            Item::Key(_) => None,
+            Item::Key(_) | Item::Told(..) => None,
             Item::Action(action) => Some(vec![action.title, action.button].into()),
         })
         .collect();
     assert_eq!(copy("settings_actions"), Value::from(actions));
+    let sounds = SOUNDS
+        .iter()
+        .map(|sound| Value::from(vec![sound.id, sound.name, sound.line]));
+    assert_eq!(copy("sounds"), Value::from(sounds.collect::<Vec<_>>()));
+    assert_eq!(copy("settings_play"), Value::from(PLAY));
+    for (key, text) in [
+        ("variables_title", variables::TITLE),
+        ("variables_find", sheet::FIND),
+        ("variables_paste", sheet::PASTE),
+        ("variables_add", sheet::ADD),
+        ("variables_none", sheet::NONE),
+        ("variables_kept", sheet::KEPT),
+        ("variables_set_for", sheet::SET_FOR),
+        ("variables_own", sheet::OWN),
+        ("variables_undo", sheet::UNDO),
+        ("variables_no_text", sheet::NO_TEXT),
+        ("variables_name", sheet::NAME),
+        ("variables_value", sheet::VALUE),
+        ("variables_named", variables::NAMED),
+        ("variables_removed", sheet::steps::REMOVED),
+        ("variables_back", sheet::steps::TAKEN_BACK),
+        ("variables_stays", sheet::steps::STAYS),
+        ("programs_command", sheet::COMMAND),
+        ("variables_odd", sheet::ODD),
+    ] {
+        assert_eq!(copy(key), Value::from(text), "{key}");
+    }
+    let programs = &sheet::PROGRAMS;
+    for (key, text) in [
+        ("programs_title", programs.title),
+        ("programs_about", sheet::PROGRAMS_ABOUT),
+        ("programs_find", programs.find),
+        ("programs_none", programs.none),
+        ("programs_note", programs.note),
+    ] {
+        assert_eq!(copy(key), Value::from(text), "{key}");
+    }
+    assert_eq!(copy("variables_for"), Value::from(variables::FOR.to_vec()));
+    assert_eq!(copy("variables_gone"), Value::from(sheet::GONE.to_vec()));
+    assert_eq!(copy("variables_twins"), Value::from(sheet::TWINS.to_vec()));
+    let own = [
+        edit::ADD_VARIABLE,
+        edit::EDIT_VARIABLE,
+        edit::ADD_PROGRAM,
+        edit::EDIT_PROGRAM,
+    ];
+    assert_eq!(copy("modal_own"), Value::from(own.to_vec()));
+    assert_eq!(copy("variables_places"), Value::from(variables::PLACE_NAMES.to_vec()));
+    assert_eq!(copy("settings_sound_own"), Value::from(OWN_TITLE));
+    assert_eq!(copy("settings_sound_wrong"), Value::from(NOT_WAV));
 }
 
 /// The ids of the rows in view.
@@ -167,23 +237,18 @@ fn in_view(shown: &Shown) -> Vec<&str> {
 #[test]
 fn every_key_has_one_place_on_the_page() {
     let items = SECTIONS.iter().flat_map(|s| s.items);
-    let mut on_page: Vec<&str> = items
-        .filter_map(|item| match item {
-            Item::Key(entry) => Some(entry.path),
-            Item::Action(_) => None,
-        })
-        .collect();
+    let mut on_page: Vec<&str> = items.flat_map(Item::entries).map(|entry| entry.path).collect();
     let mut in_file: Vec<&str> = SETTINGS.iter().map(|s| s.path).collect();
     on_page.sort_unstable();
     in_file.sort_unstable();
     assert_eq!(on_page, in_file);
     let page = page("");
     for path in in_file {
-        let row = row(&page, path);
-        assert!(
-            row.about.as_deref().is_some_and(|about| about.contains(" Default: ")),
-            "{path}"
-        );
+        let row = page.rows().find(|row| row.holds(path));
+        let row = row.unwrap_or_else(|| panic!("no row {path}"));
+        // Those of the notifications have a picture of their own (DECISIONS "zookeepr's own notifications").
+        let said = row.about.as_deref().is_some_and(|about| about.contains(" Default: "));
+        assert_eq!(said, !path.starts_with("notify."), "{path}");
         assert!(row.reset.is_none(), "{path} is at its default");
     }
     assert_eq!(page.sections.last().map(|s| s.rows.len()), Some(ACTIONS.len()));
@@ -223,7 +288,7 @@ fn every_row_is_in_a_category_and_found_by_its_title() {
             ("logs.open", "logs.open", "settings.control:logs.open"),
         ]
     );
-    assert_eq!(page.sections[4].rows[0].id, "skills.open", "first of Agents");
+    assert_eq!(page.sections[7].rows[0].id, "skills.open", "first of Agents");
 }
 
 /// AC-CONFIG-16: a search goes by title, explanation, category, action and keys, in any case, as one run.
@@ -338,17 +403,22 @@ fn a_problem_brings_its_category_into_view() {
 #[test]
 fn values_read_as_words_and_a_change_offers_the_default_back() {
     let page = page(
-        "[app]\nstart_at_login = false\n[terminal]\nfont_size = 15\nline_height = 1.25\nscrollback_max_bytes = 1572864\n\
+        "[app]\nstart_at_login = true\n[terminal]\nfont_size = 15\nline_height = 1.25\nscrollback_max_bytes = 1572864\n\
          [shell]\nunix = \"/nix/store/abcdefghijklmnop-fish-4.0/bin/fish\"\n[agents]\ncodex_no_daemon = false\n\
-         [log]\nlevel = \"info\"\n",
+         [notify]\nsound_done = \"none\"\nsound_failed = \"/home/zk/ding.wav\"\n[log]\nlevel = \"info\"\n",
     );
     for (path, shown) in [
-        ("app.start_at_login", &["Off"][..]),
-        ("notify.os_toasts", &["On"]),
+        ("app.start_at_login", &["On"][..]),
+        ("notify.show", &["zookeepr"]),
+        ("notify.asks", &["Owl", "Play", "On"]),
+        ("notify.done", &["None", "Play", "On"]),
+        ("notify.failed", &["ding.wav", "Play", "On"]),
+        ("notify.commands", &["On"]),
+        ("notify.sound_volume", &["100%"]),
         ("terminal.font_size", &["15 px"]),
         ("terminal.line_height", &["1.25"]),
         ("terminal.scrollback_lines", &["10000"]),
-        ("terminal.scrollback_max_bytes", &["1.5 MiB"]),
+        ("terminal.scrollback_max_bytes", &["1.5 MB"]),
         ("shell.windows", &["Automatic", "Path"]),
         ("shell.unix", &["Automatic", "/nix/st…h-4.0/bin/fish"]),
         ("agents.codex_no_daemon", &["Automatic", "On", "Off"]),
@@ -364,7 +434,7 @@ fn values_read_as_words_and_a_change_offers_the_default_back() {
         ),
         (
             "terminal.scrollback_max_bytes",
-            "The most memory the kept lines of a terminal take. Default: 8 MiB. Applies to new terminals.",
+            "The most memory the kept lines of a terminal take. Default: 8 MB. Applies to new terminals.",
         ),
         (
             "usage.claude.poll",
@@ -383,16 +453,18 @@ fn values_read_as_words_and_a_change_offers_the_default_back() {
     ] {
         assert_eq!(row(&page, path).about.as_deref(), Some(about));
     }
-    // Written in the file but the default all the same: nothing to reset.
+    // Written in the file but the default all the same: nothing to reset. An environment has its `Remove` there.
     let resets: Vec<&str> = page
         .rows()
-        .filter(|row| row.reset.is_some())
+        .filter(|row| row.reset.is_some() && !row.entry())
         .map(|row| row.id.as_str())
         .collect();
     assert_eq!(
         resets,
         [
             "app.start_at_login",
+            "notify.done",
+            "notify.failed",
             "terminal.font_size",
             "terminal.line_height",
             "terminal.scrollback_max_bytes",
@@ -422,8 +494,27 @@ fn a_control_asks_for_its_change() {
             text: text.to_owned(),
         })
     };
-    assert_eq!(acts("app.start_at_login"), [set("app.start_at_login", false)]);
+    assert_eq!(acts("app.start_at_login"), [set("app.start_at_login", true)]);
     assert_eq!(acts("ui.reduce_motion"), [set("ui.reduce_motion", true)]);
+    for moment in Moment::ALL {
+        let row = page
+            .rows()
+            .find(|row| row.second == Some(moment.path()))
+            .expect("its row");
+        let [Some(Act::Select(choices)), Some(play), switch] = &acts(&row.id)[..] else {
+            panic!("a select box, the button that plays and the switch");
+        };
+        assert_eq!(switch, &set(&row.id, false));
+        assert_eq!(play, &Act::Sound(Ask::Play(moment)));
+        let chosen: Vec<&Act> = choices.iter().filter(|c| c.chosen).map(|c| &c.act).collect();
+        let now = Config::default().notify.sound_for(moment).to_owned();
+        assert_eq!(chosen, [&Act::Sound(Ask::Use(moment, now))]);
+        let last = choices.last().expect("the last entry");
+        assert_eq!(
+            (last.label.as_str(), &last.act),
+            (OWN_TITLE, &Act::Sound(Ask::File(moment)))
+        );
+    }
     assert_eq!(acts("terminal.line_height"), [edit("terminal.line_height", "1.5")]);
     assert_eq!(
         acts("terminal.scrollback_max_bytes"),
@@ -447,61 +538,7 @@ fn a_control_asks_for_its_change() {
     // The whole path for a screen reader, whatever the field shows.
     assert_eq!(row(&page, "shell.unix").cells[1].name, "Shell on Linux path: /bin/fish");
     assert_eq!(row(&page, "shell.windows").cells[1].look, Look::Field { set: false });
-    assert_eq!(row(&page, "app.start_at_login").cells[0].look, Look::Switch(true));
-}
-
-/// The environments found, and those the list still names, each with its own switch. A distro goes by its name in any
-/// case, as in the rail.
-#[test]
-fn environments_show_as_switches() {
-    let page = page("[environments]\nhidden = [\"wsl:Gone\", \"wsl:arch\", \"wsl:gone\"]\n");
-    let rows: Vec<_> = page
-        .rows()
-        .filter_map(|row| Some((row.id.strip_prefix("environments.hidden:")?, row)))
-        .collect();
-    let ids: Vec<&str> = rows.iter().map(|(id, _)| *id).collect();
-    assert_eq!(ids, ["wsl:Ubuntu", "wsl:Arch", "wsl:Gone"]);
-    let missing = Some("Not found on this computer.");
-    // The core of Arch is of another version.
-    let old = Some("Runs zookeepr 0.1.0-alpha.5 until Restart core.");
-    for ((id, row), (title, shown, about)) in
-        rows.into_iter()
-            .zip([("Ubuntu", true, None), ("Arch", false, old), ("Gone", false, missing)])
-    {
-        let cell = &row.cells[0];
-        assert_eq!((row.title.as_str(), row.about.as_deref()), (title, about));
-        assert_eq!(cell.label, if shown { "Shown" } else { "Hidden" });
-        assert_eq!(cell.look, Look::Switch(shown));
-        assert_eq!(cell.name, format!("Show {title}"));
-        let act = Act::Show {
-            id: id.to_owned(),
-            shown: !shown,
-        };
-        assert_eq!(cell.act, Some(act));
-    }
-    assert!(row(&page, "environments.hidden").reset.is_some());
-}
-
-/// Shown, a distro leaves the list however often and in whatever case it is there; hidden, it is there once.
-#[test]
-fn showing_an_environment_takes_every_way_it_is_listed() {
-    let listed = |ids: &[&str]| Environments {
-        looks: Default::default(),
-        hidden: ids.iter().map(|id| (*id).to_owned()).collect(),
-    };
-    let set = |ids: &[&str]| Edit::Set(ids.to_vec().into());
-    let hidden = listed(&["wsl:ubuntu", "Ubuntu", "wsl:Ubuntu", "wsl:Arch"]);
-    assert_eq!(hidden.show("wsl:Ubuntu", true), set(&["Ubuntu", "wsl:Arch"]));
-    assert_eq!(hidden.show("wsl:UBUNTU", false), Edit::Keep);
-    assert_eq!(
-        hidden.show("ubuntu", true),
-        Edit::Keep,
-        "no distro id: as it is written"
-    );
-    assert_eq!(
-        listed(&["wsl:Arch"]).show("wsl:Ubuntu", false),
-        set(&["wsl:Arch", "wsl:Ubuntu"])
-    );
+    assert_eq!(row(&page, "app.start_at_login").cells[0].look, Look::Switch(false));
 }
 
 #[test]
@@ -535,6 +572,9 @@ fn a_broken_file_leaves_nothing_to_change() {
             ][..],
         ),
         ("Terminal", &[]),
+        // Which place is shown changes nothing in the file.
+        ("Environment variables", &["settings.control:variables"]),
+        ("Programs", &[]),
         ("Agents", &["settings.control:skills.open"]),
         ("Log", &["settings.control:errors.open", "settings.control:logs.open"]),
         ("Keyboard shortcuts", &[]),
@@ -550,7 +590,7 @@ fn a_broken_file_leaves_nothing_to_change() {
         assert_eq!(shown.first_control(), first.copied());
     }
     assert_eq!(page.close.act, Some(Act::Close));
-    assert_eq!(labels(row(&page, "app.start_at_login")), ["On"], "still readable");
+    assert_eq!(labels(row(&page, "app.start_at_login")), ["Off"], "still readable");
 }
 
 #[test]
@@ -597,8 +637,8 @@ fn the_keys_move_by_line_and_within_one() {
     for (key, to) in [
         (Step::Up, None),
         (Step::Left, None),
-        (Step::Down, Some("Terminal")),
-        (Step::Right, Some("Terminal")),
+        (Step::Down, Some("Notifications")),
+        (Step::Right, Some("Notifications")),
         (Step::First, Some("General")),
         (Step::Last, Some("Keyboard shortcuts")),
     ] {

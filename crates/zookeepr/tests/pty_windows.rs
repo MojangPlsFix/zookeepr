@@ -17,17 +17,21 @@ use std::time::{Duration, Instant};
 
 use zookeepr::pty::{Exit, Processes, Pty, Size, Spawn};
 use zookeepr::term::registry::Terminals;
-use zookeepr::term::{Facts, Host, Records};
-use zookeepr_proto::error::{ErrorBody, ErrorCode};
+use zookeepr::term::{Facts, Host};
 use zookeepr_proto::frame::{Frame, Kind, Origin, SizeMsg, read_frame};
 use zookeepr_proto::handshake::{Persistence, Role};
-use zookeepr_proto::model::{AgentStatus, Creator, EnvId, EnvPath, TermId, TermState, TerminalRec};
+use zookeepr_proto::model::{Creator, EnvId, TermId};
 use zookeepr_proto::msg::{EventBody, Settings, TerminalAttach, TerminalNew, TerminalRead, TerminalTarget};
+use zookeepr_proto::variables::Secret;
 
+#[path = "pty_windows/book.rs"]
+mod book;
 #[path = "pty_windows/grown.rs"]
 mod grown;
 #[path = "pty_windows/left.rs"]
 mod left;
+#[path = "pty_windows/title.rs"]
+mod title;
 
 const SIZE: Size = Size::new(120, 30);
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -53,7 +57,7 @@ impl Temp {
 
 impl Drop for Temp {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        zookeepr_testkit::remove::remove_left(&self.0);
     }
 }
 
@@ -476,80 +480,6 @@ impl Host for Events {
     }
 }
 
-/// The terminals' records, in memory.
-#[derive(Default)]
-struct Book(Mutex<Vec<TerminalRec>>);
-
-impl Book {
-    fn edit(&self, id: &TermId, change: impl FnOnce(&mut TerminalRec)) -> Result<(), ErrorBody> {
-        let mut recs = self.0.lock().unwrap();
-        let rec = recs
-            .iter_mut()
-            .find(|rec| rec.id == *id)
-            .ok_or_else(|| ErrorBody::new(ErrorCode::TerminalNotFound, format!("no terminal {id}")))?;
-        change(rec);
-        Ok(())
-    }
-}
-
-impl Records for Book {
-    fn terminals(&self) -> Vec<TerminalRec> {
-        self.0.lock().unwrap().clone()
-    }
-
-    fn update_all(&self, change: &mut dyn FnMut(&mut TerminalRec) -> bool) -> Result<(), ErrorBody> {
-        self.0.lock().unwrap().iter_mut().for_each(|rec| _ = change(rec));
-        Ok(())
-    }
-
-    fn add(&self, rec: TerminalRec) -> Result<EnvPath, ErrorBody> {
-        let worktree = rec.worktree.clone();
-        self.0.lock().unwrap().push(rec);
-        Ok(worktree)
-    }
-
-    fn remove(&self, id: &TermId) -> Result<(), ErrorBody> {
-        self.edit(id, |_| {})?;
-        self.0.lock().unwrap().retain(|rec| rec.id != *id);
-        Ok(())
-    }
-
-    fn close(&self, id: &TermId, _: u64) -> Result<(), ErrorBody> {
-        self.remove(id)
-    }
-
-    fn end(&self, id: &TermId, state: TermState) -> Result<(), ErrorBody> {
-        self.edit(id, |rec| {
-            if rec.state == TermState::Running {
-                rec.state = state;
-            }
-        })
-    }
-
-    fn update(&self, id: &TermId, change: &mut dyn FnMut(&mut TerminalRec)) -> Result<(), ErrorBody> {
-        self.edit(id, change)
-    }
-
-    fn set_cwd(&self, _: &TermId, _: &str) {}
-
-    fn command_finished(&self, _: &TermId) {}
-
-    fn set_title(&self, id: &TermId, title: Option<&str>) -> Result<(), ErrorBody> {
-        self.edit(id, |rec| rec.title_user = title.map(str::to_owned))
-    }
-
-    fn move_to(&self, id: &TermId, _: usize) -> Result<(), ErrorBody> {
-        self.edit(id, |_| {})
-    }
-
-    fn set_status(&self, id: &TermId, status: &AgentStatus) {
-        let _ = self.edit(id, |rec| rec.status = status.clone());
-    }
-
-    // Only Unix Codex panes report a session id.
-    fn set_session(&self, _: &TermId, _: &str) {}
-}
-
 /// An attach stream's frames, decoded.
 #[derive(Default)]
 struct Collect(Mutex<Vec<u8>>);
@@ -605,8 +535,19 @@ fn terminals(temp: &Temp) -> Terminals {
             resume: None,
             files: None,
         },
-        Arc::new(Book::default()),
+        Arc::new(book::Book::default()),
     )
+}
+
+/// The default settings, for terminals whose profile is `temp`.
+fn settings(temp: &Temp) -> Settings {
+    let mut settings = Settings::default();
+    let vars = zookeepr_testkit::profile::vars(temp.path());
+    settings.variables.everywhere = vars
+        .into_iter()
+        .map(|(name, value)| (name.to_owned(), Secret::new(value)))
+        .collect();
+    settings
 }
 
 #[test]
@@ -615,7 +556,7 @@ fn terminal_new_and_attach_run_the_default_shell_through_the_registry() {
     let terms = terminals(&temp);
     let settings = Settings {
         shell_integration: false,
-        ..Settings::default()
+        ..settings(&temp)
     };
     // No argv: the default shell, PowerShell 7 or Windows PowerShell.
     let info = terms
@@ -679,6 +620,9 @@ fn terminal_new_and_attach_run_the_default_shell_through_the_registry() {
     });
     terms.close(&TerminalTarget { id: id.clone() }).unwrap();
     assert!(terms.list().is_empty());
+    let kept = temp.path().join(zookeepr_testkit::profile::HISTORY);
+    let kept = std::fs::read_to_string(kept).expect("its history is in its own profile");
+    assert!(kept.contains("'attach'"), "{kept}");
 }
 
 #[test]
@@ -695,7 +639,7 @@ fn terminal_new_finds_a_cmd_shim_by_bare_name() {
                 ..TerminalNew::default()
             },
             Creator::App,
-            &Settings::default(),
+            &settings(&temp),
             None,
         )
         .unwrap();
@@ -852,7 +796,7 @@ fn conpty_rows_are_the_visible_rows() {
         rows: Some(33),
         ..TerminalNew::default()
     };
-    let id = terms.create(new, Creator::App, &Settings::default(), None).unwrap().id;
+    let id = terms.create(new, Creator::App, &settings(&temp), None).unwrap().id;
     let read = || {
         terms
             .read(&TerminalRead {

@@ -26,6 +26,7 @@ crates/zookeepr-app/src/vm/config/edit.rs
 
 # Deletion, and what ends a user's programs.
 crates/zookeepr/src/worktree/**/*.rs
+crates/zookeepr/src/clone/**/*.rs
 crates/zookeepr/src/term/files.rs
 crates/zookeepr/src/term/uploads.rs
 crates/zookeepr/src/term/control.rs
@@ -50,6 +51,8 @@ crates/zookeepr/src/term/registry_resume.rs
 # Security: who may connect or ask, secrets, what is run with which words, the user's own files.
 crates/zookeepr-proto/src/layout.rs
 crates/zookeepr-proto/src/ssh_ask.rs
+# Which text git gets as an address, and which one holds a password.
+crates/zookeepr-proto/src/repo_address.rs
 crates/zookeepr-proto/src/errors/scrub.rs
 crates/zookeepr/src/layout/**/*.rs
 crates/zookeepr/src/ssh_ask/**/*.rs
@@ -59,6 +62,8 @@ crates/zookeepr/src/usage/http.rs
 crates/zookeepr/src/pty/win_plan.rs
 crates/zookeepr/src/agent/hooks/**/*.rs
 crates/zookeepr/src/files/path.rs
+# Where a link and a picture in a stranger's text lead.
+crates/zookeepr-app/src/vm/files/goes.rs
 # Writes the index: a wrong patch puts lines into a commit that nobody chose.
 crates/zookeepr/src/changes/part.rs
 # Who may change the user's words, and what of a file's text reaches an agent beside them.
@@ -69,4 +74,7 @@ crates/zookeepr-app/src/vm/ssh_deploy.rs
 crates/zookeepr-app/src/vm/ssh_windows.rs
 crates/zookeepr-app/src/vm/windows_setup.rs
 crates/zookeepr-app/src/vm/trust.rs
+# Which distros zookeepr goes into: those the user added.
+crates/zookeepr-app/src/vm/distro_list.rs
 crates/zookeepr/src/model/tabs_file.rs
+crates/zookeepr/src/model/marks_file.rs

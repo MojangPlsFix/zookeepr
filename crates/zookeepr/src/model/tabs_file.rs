@@ -4,10 +4,11 @@
 
 use serde::{Deserialize, Serialize};
 use zookeepr_proto::closed::ClosedRec;
-use zookeepr_proto::model::{TermId, TerminalRec, TypedAgent};
+use zookeepr_proto::model::{InputLeft, TermId, TerminalRec, TypedAgent};
 use zookeepr_proto::statefile::StateFile;
 
 use super::Workspace;
+use crate::agent::options;
 use crate::store::Schema;
 
 pub const FILE: &str = "tabs.json";
@@ -51,7 +52,7 @@ fn typed(ws: &Workspace) -> impl Iterator<Item = (&TermId, &TypedAgent)> {
 
 /// The terminals whose line was left `unfinished`, or not.
 fn lines(ws: &Workspace, unfinished: bool) -> impl Iterator<Item = &TermId> {
-    let left = move |rec: &&TerminalRec| rec.line_unfinished == Some(unfinished);
+    let left = move |rec: &&TerminalRec| rec.input_left.map(|left| left.unfinished) == Some(unfinished);
     ws.terminals.iter().filter(left).map(|rec| &rec.id)
 }
 
@@ -85,12 +86,24 @@ impl Tabs {
         }
     }
 
+    /// What `ws`, as read from `workspace.json`, lacks when the file cannot be read: nobody knows the options of the agents
+    /// typed by hand, and each says so when it comes back.
+    pub(super) fn lost(ws: &mut Workspace) {
+        for typed in ws.terminals.iter_mut().filter_map(|rec| rec.typed_agent.as_mut()) {
+            typed.options = options::unknown(Vec::new());
+        }
+    }
+
     /// Puts what the file held into `ws`, as read from `workspace.json`.
     pub(super) fn give(self, ws: &mut Workspace) {
         ws.closed = self.closed;
         for rec in &mut ws.terminals {
             let finished = self.finished.contains(&rec.id).then_some(false);
-            rec.line_unfinished = self.unfinished.contains(&rec.id).then_some(true).or(finished);
+            let unfinished = self.unfinished.contains(&rec.id).then_some(true).or(finished);
+            rec.input_left = unfinished.map(|unfinished| InputLeft {
+                unfinished,
+                ..InputLeft::default()
+            });
         }
         let notes = ws.closed.iter_mut().map(|note| &mut note.terminal);
         for rec in ws.terminals.iter_mut().chain(notes) {

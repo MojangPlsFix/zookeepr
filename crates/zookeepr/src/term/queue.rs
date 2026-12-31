@@ -14,8 +14,12 @@
 //! input may carry a tail (`terminal.send`'s Enter) written a delay after its head was written, counted from the
 //! writer's next ask: no other input goes between the two (replies still do), and the tail's bytes are counted
 //! from the admission, so it is never refused once its head was admitted.
+//! A guarded input is looked at before each of its parts ([`Guard`]): what is on the screen by then may no longer be what
+//! it was meant for.
 
 use std::collections::VecDeque;
+use std::fmt;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use zookeepr_proto::error::ErrorCode;
@@ -29,9 +33,49 @@ pub const INPUT_CAP: usize = 8 << 20;
 /// reading its input loses the replies past this, not the user's input.
 pub const REPLY_RESERVE: usize = 64 << 10;
 
+/// Whether a part of a guarded input may be written now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum May {
+    Go,
+    /// It cannot be told yet: ask again after the next output, or in a moment.
+    Later,
+    /// Neither it nor what follows it is written.
+    Stop,
+}
+
+/// Says of each part of an input, by its number, whether it may be written. It is asked without the queue's lock.
+#[derive(Clone)]
+pub struct Guard(Arc<dyn Fn(usize) -> May + Send + Sync>);
+
+impl Guard {
+    pub fn new(may: impl Fn(usize) -> May + Send + Sync + 'static) -> Guard {
+        Guard(Arc::new(may))
+    }
+
+    pub fn may(&self, part: usize) -> May {
+        (self.0)(part)
+    }
+}
+
+impl PartialEq for Guard {
+    fn eq(&self, other: &Guard) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for Guard {}
+
+impl fmt::Debug for Guard {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Guard")
+    }
+}
+
 /// What the writer does next.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Next {
+    /// Ask whether this part of a guarded input may be written, then [`Queue::told`] the answer.
+    Ask(Guard, usize),
     /// Write this item whole.
     Write(Vec<u8>),
     /// Nothing queued: wait for an input, a reply or the close.
@@ -53,6 +97,8 @@ enum Lane {
 struct Tail {
     parts: VecDeque<Vec<u8>>,
     delay: Duration,
+    /// Asked before each part, with the number of the next one and whether that may go.
+    guard: Option<(Guard, usize, bool)>,
 }
 
 /// The tail of the input whose head the writer took.
@@ -100,15 +146,46 @@ impl Queue {
     pub fn admit_parts(&mut self, parts: Vec<Vec<u8>>, delay: Duration) -> Result<(), RejectReason> {
         let mut parts = VecDeque::from(parts);
         let head = parts.pop_front().unwrap_or_default();
-        let tail = (!parts.is_empty()).then_some(Tail { parts, delay });
+        let tail = (!parts.is_empty()).then_some(Tail {
+            parts,
+            delay,
+            guard: None,
+        });
         self.push(head, tail)
+    }
+
+    /// `parts` as one input, the first at once and each other `delay` after the one before it, every one only when `guard`
+    /// says so.
+    pub fn admit_guarded(&mut self, parts: Vec<Vec<u8>>, delay: Duration, guard: Guard) -> Result<(), RejectReason> {
+        let tail = Tail {
+            parts: parts.into(),
+            delay,
+            guard: Some((guard, 0, false)),
+        };
+        self.push(Vec::new(), Some(tail))
+    }
+
+    /// The answer to [`Next::Ask`]; for [`May::Later`] it is asked again with the next [`Queue::take_next`].
+    pub fn told(&mut self, may: May) {
+        let Some(Held::Due(tail, _)) = self.held.as_mut() else {
+            return;
+        };
+        match may {
+            May::Go => tail.guard.iter_mut().for_each(|guard| guard.2 = true),
+            May::Later => {}
+            May::Stop => {
+                self.input_bytes -= tail.parts.iter().map(Vec::len).sum::<usize>();
+                self.held = None;
+            }
+        }
     }
 
     fn push(&mut self, bytes: Vec<u8>, tail: Option<Tail>) -> Result<(), RejectReason> {
         if self.closed {
             return Err(RejectReason::NotRunning);
         }
-        if bytes.len() > MAX_INPUT {
+        let mut parts = tail.iter().flat_map(|tail| &tail.parts);
+        if bytes.len() > MAX_INPUT || parts.any(|part| part.len() > MAX_INPUT) {
             return Err(RejectReason::TooLarge);
         }
         let len = bytes.len() + tail.as_ref().map_or(0, |tail| tail.parts.iter().map(Vec::len).sum());
@@ -157,7 +234,19 @@ impl Queue {
             return Next::Write(reply);
         }
         let item = match self.held.take() {
+            Some(Held::Due(
+                tail @ Tail {
+                    guard: Some((_, _, false)),
+                    ..
+                },
+                at,
+            )) if now >= at => {
+                let ask = tail.guard.clone();
+                self.held = Some(Held::Due(tail, at));
+                return ask.map_or(Next::Wait, |(guard, part, _)| Next::Ask(guard, part));
+            }
             Some(Held::Due(mut tail, at)) if now >= at => {
+                tail.guard = tail.guard.map(|(guard, part, _)| (guard, part + 1, false));
                 let part = tail.parts.pop_front().unwrap_or_default();
                 if !tail.parts.is_empty() {
                     self.held = Some(Held::Writing(tail));
@@ -169,6 +258,11 @@ impl Queue {
                 return Next::Until(at);
             }
             None | Some(Held::Writing(_)) => match self.inputs.pop_front() {
+                // Guarded from its first part on: nothing goes before that.
+                Some((_, Some(tail))) if tail.guard.is_some() => {
+                    self.held = Some(Held::Due(tail, now));
+                    return self.take_next(now);
+                }
                 Some((head, tail)) => {
                     self.held = tail.map(Held::Writing);
                     head
@@ -231,6 +325,18 @@ mod tests {
         assert_eq!(queue.admit(vec![b'a'; MAX_INPUT]), Ok(()));
         assert_eq!(queue.input_bytes(), MAX_INPUT);
         assert_eq!(write(&mut queue).len(), MAX_INPUT);
+        // A guarded one's first part is no less an input.
+        let guarded = |queue: &mut Queue, len: usize| {
+            queue.admit_guarded(
+                vec![vec![b'a'; len], vec![b'\r']],
+                Duration::ZERO,
+                Guard::new(|_| May::Go),
+            )
+        };
+        let mut queue = Queue::new();
+        assert_eq!(guarded(&mut queue, MAX_INPUT + 1), Err(RejectReason::TooLarge));
+        assert_eq!(queue.input_bytes(), 0);
+        assert_eq!(guarded(&mut queue, MAX_INPUT), Ok(()));
     }
 
     #[test]
@@ -270,6 +376,50 @@ mod tests {
         assert_eq!(write(&mut queue).len(), MAX_INPUT);
         assert_eq!(queue.input_bytes(), INPUT_CAP - MAX_INPUT);
         queue.admit(vec![b'b'; MAX_INPUT]).unwrap();
+    }
+
+    /// Every part is asked for before it is written, again where it cannot be told, and a stop takes the rest along.
+    #[test]
+    fn a_guarded_input_is_asked_for_before_each_part() {
+        let (delay, guard) = (Duration::from_millis(100), Guard::new(|_| May::Go));
+        let mut queue = Queue::new();
+        let t0 = Instant::now();
+        let parts = || vec![b"text".to_vec(), b"\r".to_vec()];
+        let ask = |part| Next::Ask(guard.clone(), part);
+        for stop in [false, true] {
+            queue.admit_guarded(parts(), delay, guard.clone()).unwrap();
+            queue.admit(b"next".to_vec()).unwrap();
+            assert_eq!(queue.input_bytes(), 9);
+            assert_eq!(queue.take_next(t0), ask(0));
+            queue.told(May::Later);
+            assert!(queue.reply(b"reply"));
+            assert_eq!(queue.take_next(t0), Next::Write(b"reply".to_vec()));
+            assert_eq!(queue.take_next(t0), ask(0));
+            queue.told(May::Go);
+            assert_eq!(queue.take_next(t0), Next::Write(b"text".to_vec()));
+            assert_eq!(queue.take_next(t0), Next::Until(t0 + delay));
+            assert_eq!(queue.take_next(t0 + delay), ask(1));
+            if stop {
+                queue.told(May::Stop);
+                assert_eq!(queue.input_bytes(), 4);
+            } else {
+                queue.told(May::Go);
+                assert_eq!(queue.take_next(t0 + delay), Next::Write(b"\r".to_vec()));
+            }
+            assert_eq!(queue.take_next(t0 + delay), Next::Write(b"next".to_vec()));
+            assert_eq!(queue.take_next(t0 + delay), Next::Wait);
+            assert_eq!(queue.input_bytes(), 0);
+        }
+        // Stopped before its first part, and closed meanwhile.
+        queue.admit_guarded(parts(), delay, guard.clone()).unwrap();
+        assert_eq!(queue.take_next(t0), ask(0));
+        queue.told(May::Stop);
+        assert_eq!((queue.take_next(t0), queue.input_bytes()), (Next::Wait, 0));
+        queue.admit_guarded(parts(), delay, guard.clone()).unwrap();
+        assert_eq!(queue.take_next(t0), ask(0));
+        queue.close();
+        queue.told(May::Go);
+        assert_eq!(queue.take_next(t0), Next::End);
     }
 
     #[test]

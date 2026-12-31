@@ -1,0 +1,18 @@
+# docs/ui/FIXTURES.md `s-markdown`: a README as it is read, in a window as high as most of it.
+id = "s-markdown"
+available = "M5"
+base = "c3-main"
+scene = "app-root"
+size = [1280.0, 1500.0]
+scales = [1.0, 1.5]
+
+[[delta]]
+op = "set"
+id = "w_ui_mockups"
+fields = { files = "handbook", git = { dirty = false, ahead = 0, behind = 0 } }
+
+[[step]]
+action = "files.toggle"
+
+[[step]]
+click = "files.tree.row:README.md"

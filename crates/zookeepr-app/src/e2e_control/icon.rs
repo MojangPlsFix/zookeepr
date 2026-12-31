@@ -30,22 +30,21 @@ impl Drop for Driven {
 
 /// The real tray when a session bus is given (Linux): `None` for the recorded one.
 #[cfg(target_os = "linux")]
-fn real(mailbox: &Mailbox) -> Option<Result<Option<Handle>, String>> {
+fn real(mailbox: &Mailbox) -> Option<Result<(Handle, TrayHost), String>> {
     std::env::var_os("DBUS_SESSION_BUS_ADDRESS")
         .filter(|v| !v.is_empty())
         .map(|_| crate::tray_sys::start(crate::vm::dev_mark::DevMark::default(), mailbox.sink()))
 }
 
 #[cfg(not(target_os = "linux"))]
-fn real(_: &Mailbox) -> Option<Result<Option<Handle>, String>> {
+fn real(_: &Mailbox) -> Option<Result<(Handle, TrayHost), String>> {
     None
 }
 
 /// The tray host, the kind of the icon as a query names it, and the icon.
 pub(super) fn start(mailbox: &Mailbox, exited: Rc<Cell<bool>>) -> (TrayHost, &'static str, Driven) {
     let (host, kind, real) = match real(mailbox) {
-        Some(Ok(Some(handle))) => (TrayHost::Present, "sni", Some(handle)),
-        Some(Ok(None)) => (TrayHost::Absent, "sni", None),
+        Some(Ok((handle, host))) => (host, "sni", Some(handle)),
         Some(Err(e)) => {
             tracing::error!(error = e, "no tray icon, closing the window quits");
             (TrayHost::Absent, "sni", None)

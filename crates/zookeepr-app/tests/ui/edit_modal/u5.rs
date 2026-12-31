@@ -361,21 +361,16 @@ fn ac_modal_12_buttons_right_aligned_with_borders() {
                 modal.right() - 1.0 - metric("modal", "padding"),
                 "right-aligned",
             );
-            near(
-                &shot,
-                save.x - cancel.right(),
-                metric("modal", "buttons_gap"),
-                "buttons_gap",
-            );
+            near(&shot, save.x - cancel.right(), metric("button", "gap"), "buttons_gap");
             near(&shot, cancel.y, save.y, "one row");
             near(
                 &shot,
                 cancel.y - colours.bottom(),
-                metric("modal", "buttons_margin_top"),
+                metric("button", "margin_top"),
                 "buttons_margin_top",
             );
-            shot.assert_height("modal.btn:cancel", metric("modal", "button_height"));
-            shot.assert_height("modal.btn:primary", metric("modal", "button_height"));
+            shot.assert_height("modal.btn:cancel", metric("button", "height"));
+            shot.assert_height("modal.btn:primary", metric("button", "height"));
             let dump = app.driver.text_dump();
             let (cancel_text, save_text) = (copy("modal_cancel"), copy("modal_save"));
             assert_eq!(
@@ -398,7 +393,7 @@ fn ac_modal_12_buttons_right_aligned_with_borders() {
                     &cancel_text,
                     role("button", "weight") as u16,
                     role("button", "size"),
-                    color("muted"),
+                    color("fg"),
                 );
                 assert_text_ink(
                     &shot,
@@ -599,7 +594,7 @@ fn ac_modal_25_rename_is_never_inline() {
             // Each rename runs from the palette action on its row and opens the modal.
             let (project, name) = GROUP.split_once('/').expect("group");
             let cases = [
-                ("worktree.rename", RowKey::Worktree(W_LOGIN.into()), "Rename worktree"),
+                ("worktree.rename", RowKey::Worktree(W_LOGIN.into()), "Edit worktree"),
                 ("project.rename", zk(), "Edit project"),
                 ("group.create", zk(), "New group in zookeepr"),
                 (
@@ -636,11 +631,15 @@ fn ac_modal_25_rename_is_never_inline() {
                 .filter(|id| !id.starts_with("panel.tree.row.actions"))
                 .collect();
             assert_eq!(before.len(), after.len(), "the tree's elements are unchanged");
-            // The palette's Rename worktree… runs the same modal on the current worktree.
-            assert!(with_root(&mut app, |r, w, cx| r.run_action("worktree.rename", w, cx)));
+            // The palette's Edit worktree… runs the same modal on the current worktree.
+            assert!(with_root(&mut app, |r, w, cx| r.hand(cx).run_action(
+                "worktree.rename",
+                w,
+                cx
+            )));
             assert_eq!(
                 edit(&app).map(|e| e.title().to_owned()).as_deref(),
-                Some("Rename worktree")
+                Some("Edit worktree")
             );
             assert!(requests(&app).is_empty(), "nothing sent");
         },

@@ -37,21 +37,21 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 #### AC-USE-01 — Statusline injected when none is configured
 - **Statement:** With `usage.claude.enabled` and `usage.claude.statusline` both true (the defaults), and no `statusLine` key in the **user-scoped** settings (`$CLAUDE_CONFIG_DIR/settings.json`, default `~/.claude/settings.json`), nor in the project (`<cwd>/.claude/settings.json`) or local (`<cwd>/.claude/settings.local.json`) settings, `agent spawn claude` launches argv containing `--settings` followed by exactly `{"statusLine":{"type":"command","command":"<state>/terminal-bin/zookeepr usage report-claude"}}`. The argv contains no `--chain`. (A project or local `statusLine` suppresses the injection altogether: AC-USE-46.)
 - **Verify:** unit; integration (a fake `claude` script on PATH records its argv)
-- **Test:** `crates/zookeepr/src/agent/harness.rs::tests::claude_statusline_injected_when_unset`; `crates/zookeepr/tests/usage_reporter.rs::spawn_passes_settings_argv`
+- **Test:** `crates/zookeepr/src/agent/harness/claude.rs::tests::the_statusline_is_injected_when_unset`; `crates/zookeepr/tests/usage_reporter.rs::spawn_passes_settings_argv`
 - **Source:** D48; PLAN §Usage › Sources and priority; M4.Q11
 - **Milestone:** M4
 
 #### AC-USE-02 — An existing statusLine is chained
 - **Statement:** When the **user-scoped** settings (`$CLAUDE_CONFIG_DIR/settings.json`) define `statusLine.command = "X"` and no project or local settings define a `statusLine`, the injected command is `<abs zookeepr> usage report-claude --chain <base64(X)>`. Decoding the argument yields `X` byte for byte. This includes commands containing quotes, `$`, newlines and non-ASCII text (`echo "ü $HOME"`). Only user-scoped commands are ever chained; a project or local command is never decoded into `--chain` (AC-USE-46).
 - **Verify:** unit
-- **Test:** `crates/zookeepr/src/agent/harness.rs::tests::claude_statusline_chains_user_scoped_setting`
+- **Test:** `crates/zookeepr/src/agent/harness/claude.rs::tests::the_statusline_chains_a_user_scoped_setting`
 - **Source:** D48; PLAN §Usage › Sources and priority
 - **Milestone:** M4
 
 #### AC-USE-03 — Injection is applied on auto-resume too
 - **Statement:** With statusline injection enabled (the default), a resumed Claude terminal (`claude --resume <uuid>`, from the D41 resume path) carries the same `--settings` argument that AC-USE-01 and AC-USE-02 would produce at resume time. The core resume criteria (AC-RESUME-01, -05, -23) disable injection in their fixtures and assert the exact `claude --resume U` argv; this criterion owns the enabled case.
 - **Verify:** unit
-- **Test:** `crates/zookeepr/src/agent/harness.rs::tests::claude_resume_argv_keeps_statusline`
+- **Test:** `crates/zookeepr/src/agent/harness/claude.rs::tests::its_arguments`
 - **Source:** D48; PLAN §Usage › Sources and priority; M4.Q11
 - **Milestone:** M4
 
@@ -65,7 +65,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 #### AC-USE-05 — Switches disable the injection
 - **Statement:** With either `usage.claude.enabled` or `usage.claude.statusline` set to false, the Claude argv contains no `--settings` argument added by zookeepr.
 - **Verify:** unit
-- **Test:** `crates/zookeepr/src/agent/harness.rs::tests::claude_statusline_respects_switches`
+- **Test:** `crates/zookeepr/src/agent/harness/claude.rs::tests::the_statusline_is_injected_when_unset`
 - **Source:** D50; PLAN §config.toml `[usage.claude]`
 - **Milestone:** M4
 
@@ -221,25 +221,40 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 - **Milestone:** M4
 
 #### AC-USE-19 — Copilot through `gh`
-- **Statement:**
-  - **Spawn.** The Copilot config fixture has login `Octo` on host `github.com`, and `gh` resolves on the daemon's PATH. The runner receives argv exactly `gh api --hostname github.com /copilot_internal/user`, with a timeout of 8 s and `GH_HOST` absent from the child's env.
+- **Statement:** Where the installed Copilot CLI gives no answer (AC-USE-49) for another reason than that it is signed out, that GitHub no longer takes its sign-in, or that GitHub was not reached:
+  - **Spawn.** The Copilot config fixture has login `Octo` on host `github.com`. The runner receives argv exactly `gh api --hostname github.com /copilot_internal/user`, with a timeout of 8 s and `GH_HOST` absent from the child's env. The program is looked for where the login shell looks.
   - **Login check.** A response whose `.login` is `octo` (case-insensitive match) yields these buckets: `AIC` (headline), `Chat` and `Completions`.
-  - **Bucket rules.** Unlimited shows as 0 %. A bucket with entitlement 0 is omitted.
+  - **Bucket rules.** A bucket without a limit, or with entitlement 0, is omitted: it has no share to show. One with `has_quota: false`, no limitless plan and `overage_permitted` not `true` is used up, whatever share it names: GitHub blocks further requests until the reset. An account with no other says so.
   - **No gh credentials.** zookeepr never opens `gh`'s `hosts.yml`.
 - **Verify:** unit
-- **Test:** `crates/zookeepr/src/usage/copilot.rs::tests::gh_api_path`
-- **Source:** D48; PLAN §Sources and priority; M4.Q12
+- **Test:** `crates/zookeepr/src/usage/copilot_tests.rs::gh_api_path`, `crates/zookeepr/src/usage/copilot_files_tests.rs::bucket_math`
+- **Source:** D48; user 2026-12-30; PLAN §Sources and priority; M4.Q12
 - **Milestone:** M4
 
-#### AC-USE-20 — Copilot cache fallback and unavailability
+#### AC-USE-20 — Copilot cache fallback, and what is missing
 - **Statement:**
-  - **Cache fallback.** If `gh` returns `ENOENT`, a different `.login`, or 401 stderr, the reading comes from `copilot-user-cache.json`, and its `source` is `CopilotCache`.
-  - **Cache rejected.** The cache entry is rejected, giving `unavailable`, when it has another login or host, when `retrievedAt` is 7 days old or older, or when its reset is in the past.
-  - **No login.** No Copilot login in the config gives `unavailable` with 0 runner calls.
+  - **Cache fallback.** If Copilot gives no answer, does not reach GitHub or is just being updated, and `gh` returns `ENOENT`, a different `.login`, or 401 stderr, the reading comes from `copilot-user-cache.json` as Copilot 1.0.129 writes it, and its `source` is `CopilotCache`. Its newest entry of the login and host counts.
+  - **Cache rejected.** The cache entry is rejected when it has another login or host, when `retrievedAt` is 7 days old or older, or when its reset is in the past.
+  - **No login.** Without a login in the config and an answer of Copilot, neither `gh` nor the cache is asked: no account is guessed.
+  - **It says why.** Where no way gives numbers the reading is an error with one sentence naming the step that failed. Only where Copilot is not there at all (no program, no account) it is `unavailable`, and nothing is shown. The log has the failed step without a name or a token.
+  - **A rate limit is none of those.** GitHub refuses with 403 there too: a text that names it means `rate_limited`, from Copilot and from `gh`, and asking goes on. Where `gh` was stopped by it and the cache has nothing, that is the reason told.
+  - **A sign-in that is gone is said.** Signed out, or refused by GitHub (401): neither `gh` nor older numbers stand in for it. It never holds the polling, so the numbers come back by themselves after the next sign-in, of the same account too.
   - **Parsing.** The JSONC config with comments and trailing commas parses.
+  - **Not a new sign-in.** Copilot rewrites its config at each fetch; only another login or host counts as a credential change (AC-USE-31).
 - **Verify:** unit
-- **Test:** `crates/zookeepr/src/usage/copilot.rs::tests::cache_fallback_rules`
-- **Source:** D48; PLAN §Sources and priority; M4.Q12
+- **Test:** `crates/zookeepr/src/usage/copilot_tests.rs::cache_fallback_rules`, `::what_is_missing_is_said`, `::a_sign_in_that_is_gone_is_said_and_not_hidden`, `::only_another_sign_in_is_a_credential_change`, `crates/zookeepr/src/usage/scheduler_tests.rs::a_sign_in_that_cannot_be_seen_to_return_is_asked_for_ever`, `crates/zookeepr/src/usage/copilot_files_tests.rs::what_the_real_program_writes_is_read`
+- **Source:** D48; user 2026-12-30; PLAN §Sources and priority; M4.Q12
+- **Milestone:** M4
+
+#### AC-USE-49 — Copilot itself is asked first
+- **Statement:**
+  - **Spawn.** The installed `copilot`, found where the user's terminals find it, runs through the login shell as `copilot --headless --stdio --no-auto-update --prefer-version <version> --log-dir <own folder>`, 30 s at most, where the version is the one that `copilot --version` names there at that moment: the one the user gets. The folder is removed afterwards, and no agent session is started. An isolated instance runs only one inside its own home. Not while it is being updated, and no other program named `copilot` (AC-AGENT-58).
+  - **Request.** `account.getQuota` for the account in use and for each other one of its `loggedInUsers`, then `account.getCurrentAuth`, each once the one before is answered. Its input stays open until the last answer: up to 1.0.117 it stops at the end of its input. Never `account.getAllUsers`, which answers with tokens, and no version before 1.0.82, whose answer has one: such a one is told to be too old.
+  - **Reading.** The account and buckets of the answer, with `source` `CopilotCli`. Copilot may answer from a copy it keeps: the numbers and their time are those of its newest cache entry where that is the same or from now, and the popover shows that age. Where it is signed out or GitHub refused, no other way is tried under its name.
+  - **Every account.** `others` has each other account of `loggedInUsers`, with its newest cache entry by the rules of AC-USE-20 and the time of that entry. One without such an entry is left out. An answer replaces them all, an error too, and a window past its reset goes. The user's account in Copilot is never switched.
+- **Verify:** unit, int
+- **Test:** `crates/zookeepr/src/usage/copilot_ask_tests.rs`, `crates/zookeepr/src/usage/copilot_tests.rs::copilot_itself_is_asked_first_and_needs_nothing_else`, `::every_account_copilot_is_signed_in_to_is_read`, `::numbers_have_the_age_they_really_have`, `crates/zookeepr/tests/fast_exec.rs::a_dialogue_goes_on_with_each_answer_and_ends_with_the_last`, `crates/zookeepr/src/usage/wire.rs::tests::a_copilot_that_is_being_updated_is_not_asked`, `crates/zookeepr/src/usage/merge_tests.rs::the_other_accounts_are_those_of_the_last_answer`, `crates/zookeepr/tests/usage_e2e.rs::copilot_is_asked_with_its_own_sign_in`, `::another_program_named_copilot_shows_nothing`
+- **Source:** user 2026-12-30; D48, D51
 - **Milestone:** M4
 
 ### Per-environment readings and token handling
@@ -419,7 +434,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 
 #### AC-USE-38 — `usage.changed` fires only on change
 - **Statement:**
-  - **No event.** A fetch whose result equals the stored reading, with `used_pct` compared after rounding to 1 % (42.2 vs 42.4), emits no event.
+  - **No event.** A fetch whose result equals the stored reading, with `used_pct` compared after rounding to 1 % (42.2 vs 42.4), emits no event. The answer of `usage.refresh` has the reading all the same, and the app takes it from there: after a reload the age is that of the new answer.
   - **Event.** A change in rounded `used_pct`, `resets_at_ms`, `status` or `failure` emits exactly one `usage.changed {env, readings}`.
 - **Verify:** unit
 - **Test:** `crates/zookeepr/src/usage/merge.rs::tests::changed_only_on_rounded_difference`
@@ -1001,7 +1016,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 - **Statement:**
   - **Installed.** `just hooks`, `just install-tools`, `ci/agent.sh new` and, in a checkout where `core.hooksPath` is unset, any other recipe set `core.hooksPath` to `.githooks`.
   - **pre-commit** (and **pre-merge-commit**). In a repository with the hooks, each of these stops `git commit` (or a non-conflicting `git merge`) with a message naming it: a staged misformatted Rust file (`cargo fmt --all -- --check`), a Rust file over 32 KB (`ci/file-size-check.py`), a byte-exact (`-text`) file that had CRs at `HEAD` and has none staged, an AC id defined twice (`ci/ac-ids-check.py`, also when each of the two merged branches adds it to a different file); a staged workflow, action or justfile change also runs `just ci-lint`. The same holds in a linked worktree.
-  - **pre-push.** `git push` runs `just precheck` (fmt, file sizes, AC ids, `ci-lint` with actionlint and shellcheck required, `ci/test-policy.py`, `agent-docs`, `e2e-coverage`, `ui-coverage`, `licenses-check`, the boundary rules, `mutants-scope-check`, `notices-check`, Linux clippy with all features and `just win-check`) and does not push when it fails. The outgoing commit must be checked out with no tracked changes. Annotated tags resolve to their commit. A push of deletions only runs nothing.
+  - **pre-push.** `git push` runs `just precheck` (fmt, file sizes, AC ids, `ci-lint` with actionlint and shellcheck required, `ci/test-policy.py`, `agent-docs`, `demo-walk`, `e2e-coverage`, `ui-coverage`, `licenses-check`, the boundary rules, `mutants-scope-check`, `notices-check`, Linux clippy with all features and `just win-check`) and does not push when it fails. The outgoing commit must be checked out with no tracked changes. Annotated tags resolve to their commit. A push of deletions only runs nothing.
   - **Dogfooding.** No command a hook runs sees a `ZOOKEEPR_*` variable of the environment git was started in, nor `ZOOKEEPR_BIN_DIR` on `PATH`.
   - **Escape hatch.** `SKIP_ZK_HOOKS=1` skips a hook and says so.
 - **Verify:** integration (CI script); manual (a Windows-only clippy error stops a push, recorded in the PR)
@@ -1016,14 +1031,14 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 - **Source:** Agent decisions 2026-12-21 (commit rules); docs/RULES.md `ac-id-duplicate`
 - **Milestone:** M5
 
-#### AC-BUILD-29 — Recurring CI failure classes open an issue
+#### AC-BUILD-29 — Recurring CI failure classes are flagged, and no workflow files issues
 - **Statement:**
-  - **Classes.** `ci/ci-failures.py` gives every failed job of the last N runs of a workflow its classes: by failed step name where it says what broke (`fmt` → `rustfmt`, `clippy` in a Windows job → `clippy-windows`, …), else from the job log (`test:<name>` from nextest `FAIL` lines or the panicking file, `missed-mutants`, `compile[-windows]`, the checkers' messages), skipping steps that only repeat other jobs. A class counts once per run, even across jobs and shards.
-  - **Recurring.** A class seen in 2 or more runs is flagged unless a row of `docs/RULES.md` names it (globs allowed) with an enforcer, or it has stopped: 15 green runs since its last failure. `infra:*` is never flagged. `just ci-failures [N]` prints the table.
-  - **Issues.** `ci-failures.yml` runs weekly and after a failed `ci.yml` push run on `main`, with top-level `permissions: {}` and a single job holding exactly `contents: read`, `actions: read` and `issues: write`. It opens an issue `recurring CI failure: <class>` per flagged class or updates its own open issue, linking to the job logs without repeating them. It closes its issue when the class stops or gets an enforcer, and leaves one closed by hand closed until the class fails again.
+  - **Classes.** `ci/ci-failures.py` gives every failed job of the last N runs of a workflow its classes: by failed step name where it says what broke (`fmt` → `rustfmt`, `clippy` in a Windows job → `clippy-windows`, …), else from the job log (`test:<name>` from nextest `FAIL` lines or the panicking file, `missed-mutants`, `compile[-windows]`, the checkers' messages), skipping steps that only repeat other jobs.
+  - **Recurring.** Failures of a class with no green run between them count as one time. A class that came 2 or more times is flagged unless a row of `docs/RULES.md` names it (globs allowed) with an enforcer, or it has stopped: 15 green runs since its last failure. `infra:*` is never flagged. `just ci-failures [N]` prints the table.
+  - **Issues.** The table links to the job logs and writes nothing on GitHub. `just ci-lint` fails on a workflow with `issues: write` or `write-all`.
 - **Verify:** integration (CI script, `ci-lint`)
-- **Test:** `ci/ci-failures.py --selftest` (run by `.github/workflows/ci.yml::test-policy/ci-failures selftest` and by `ci-failures.yml`); `justfile::ci-lint` (rule `ci-failures-shape`)
-- **Source:** Agent decisions 2026-12-21 (commit rules); docs/RULES.md
+- **Test:** `ci/ci-failures.py --selftest` (run by `.github/workflows/ci.yml::test-policy/ci-failures selftest`); `justfile::ci-lint` (rule `no-issues`)
+- **Source:** Agent decisions 2026-12-21 (commit rules); user 2026-12-31 (no issues); docs/RULES.md
 - **Milestone:** M5
 
 #### AC-BUILD-30 — Short release notes, one line per change
@@ -1119,9 +1134,9 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 
 #### AC-PKG-08 — Per-user install layout
 - **Statement:** A non-elevated `install.ps1` run:
-  - expands the zip to `%LOCALAPPDATA%\Programs\zookeepr`, with the contents of AC-PKG-01 and `install-options.json` (the Start-menu folder and registry root it used, for an update; AC-PKG-31);
+  - expands the zip to `%LOCALAPPDATA%\Programs\zookeepr`, with the contents of AC-PKG-01 and `install-options.json` (the Start-menu folder and registry root it used, and whether `-NoPath` was given, for an update; AC-PKG-31);
   - writes nothing under `HKLM`, `%ProgramFiles%` or `%SystemRoot%`;
-  - writes no file outside `%LOCALAPPDATA%\Programs\zookeepr`, the Start-menu shortcut and (with `-AddToPath`) `HKCU\Environment`.
+  - writes no file outside `%LOCALAPPDATA%\Programs\zookeepr`, the Start-menu shortcut and `HKCU\Environment` (AC-PKG-12).
   
   It then launches `zookeepr-app.exe`. An elevated run (without `ZOOKEEPR_ALLOW_ELEVATED=1`) installs the same way but launches nothing and says to start zookeepr from the Start menu: an app it started would be elevated too, and its core refuses that (AC-SEC-09).
 - **Verify:** windows (Pester with a before/after snapshot of those roots)
@@ -1140,7 +1155,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 - **Milestone:** M5
 
 #### AC-PKG-10 — Toasts use the Huddle mark
-- **Statement:** The toast identity follows D28a's conditional route, and the payload follows the UI template (`docs/ui/ui-spec.toml` `[copy]`: title `toast_title_blocked` = `{worktree} needs input`, attribution `toast_attribution` = `{harness} · {project} · {env}`).
+- **Statement:** The toast identity follows D28a's conditional route, and the payload follows the UI template (`docs/ui/ui-spec.toml` `[copy]`: title `toast_title_blocked` = `{worktree} waits for you`, attribution `toast_attribution` = `{harness} · {project} · {env}`).
   - **Windows route.** A verified registry AUMID `IconUri` (Huddle) is used first; the toast then carries no `appLogoOverride`. If `IconUri` cannot be verified, the toast carries `appLogoOverride` pointing at `icons\zookeepr-toast.png`. A unit test asserts the selected route for both injected registry states. On a clean Windows 11 VM after install, the toast shows the Huddle image and the app name "zookeepr" from the AUMID shortcut, and the Start-menu shortcut keeps the "On the terminal" icon.
   - **Linux route.** The `org.freedesktop.Notifications` `Notify` call carries the Huddle icon as `app_icon` (not `image-data`), with the template's title and attribution.
 - **Verify:** unit (Windows route selection, injected registry facts); manual (checklist: install → spawn a blocking agent → close window to tray → toast shows Huddle image and name "zookeepr"; status `human-pending` until recorded); integration (Linux: a D-Bus mock records `app_icon`, summary and body)
@@ -1157,14 +1172,15 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 - **Source:** D55, D11, User decisions 2026-12-20 (uninstall stops the app); M5.B2; ROADMAP M5 exit criteria
 - **Milestone:** M5
 
-#### AC-PKG-12 — PATH is changed only on request (Windows)
+#### AC-PKG-12 — One entry on the user's PATH, or none (Windows)
 - **Statement:**
-  - **Default.** Without `-AddToPath`, `HKCU\Environment\Path` is byte-identical before and after.
-  - **Opt-in.** With `-AddToPath`, the install dir appears exactly once, even after two runs.
-  - **Uninstall.** Uninstall removes that entry and leaves the other entries in order.
+  - **Default.** After an install, `HKCU\Environment\Path` is what it was plus the install dir, exactly once, even after two runs or where another spelling of it is there. Its type, unexpanded variables and every other entry stay, also in a value of more than 1024 characters. `-AddToPath` is accepted and changes nothing about this.
+  - **The way out.** With `-NoPath` the entry is not added, and one of an install before is removed.
+  - **Update.** An update from the app keeps `-NoPath`; an install that does not say (before 0.1.0-alpha.8) gets the entry.
+  - **Uninstall.** Uninstall removes that entry and leaves the value as it was before.
 - **Verify:** windows (Pester)
-- **Test:** `dist/tests/install_ps1.Tests.ps1::path_opt_in_idempotent`
-- **Source:** D55; PLAN §Release artifacts
+- **Test:** `dist/tests/install_ps1.Tests.ps1::path_gets_one_entry_or_none`; `dist/tests/install_ps1.Tests.ps1::update_waits_for_the_app_and_starts_it_again`
+- **Source:** D55, user 2026-12-28; PLAN §Release artifacts
 - **Milestone:** M5
 
 #### AC-PKG-13 — Uninstall and `-Purge`
@@ -1193,20 +1209,21 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   - writes `~/.local/share/applications/zookeepr.desktop`, which passes `desktop-file-validate` and has `Exec=` with the absolute path of `zookeepr-app`, `Icon=zookeepr` and `Terminal=false`;
   - installs the hicolor icons under `~/.local/share/icons/hicolor/`.
   
-  No file outside `~/.local/share` changes, including `~/.bashrc` and `~/.profile`, and `sudo` is never invoked.
+  No file outside `~/.local/share` changes but the links of AC-PKG-15, including `~/.bashrc` and `~/.profile`, and `sudo` is never invoked.
 - **Verify:** integration (container script)
 - **Test:** `dist/tests/install_sh.sh::case_layout_desktop_entry_no_outside_writes`; `dist/tests/install_sh.sh::case_rejects_checksum_mismatch`; `.github/workflows/ci.yml::test-policy/install.sh` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D55, D3; PLAN §Release artifacts; M5.B2
 - **Milestone:** M5
 
-#### AC-PKG-15 — `--global` symlinks are opt-in
+#### AC-PKG-15 — The commands are linked into `~/.local/bin`
 - **Statement:**
-  - **Default.** Without `--global`, `~/.local/bin/zookeepr` does not exist.
-  - **Opt-in.** With `--global`, `~/.local/bin/zookeepr` and `~/.local/bin/zookeepr-app` are symlinks to the installed binaries. Running the install twice is idempotent.
+  - **Default.** `~/.local/bin/zookeepr` and `~/.local/bin/zookeepr-app` are symlinks to the installed binaries; the folder is made where it is missing. Running the install twice is idempotent, and `--global` is accepted and changes nothing about this. A foreign file at such a path stays, and the installer says so.
+  - **The way out.** With `--no-link` no link is made, and ours of an install before are removed. An update from the app keeps that; an install that never said it gets the links.
+  - **Notice.** Where the shell does not look in `~/.local/bin`, the installer prints the line to add and the file it goes into (bash, zsh, fish, else `~/.profile`), and changes no such file. Where a login shell looks there now that the folder exists, it says that signing in again is enough.
   - **Uninstall.** Uninstall removes those links only if they still point into `~/.local/share/zookeepr`; a foreign file at that path is left untouched.
 - **Verify:** integration
-- **Test:** `dist/tests/install_sh.sh::case_global_symlinks_opt_in`; `dist/tests/install_sh.sh::case_default_install_not_on_path`
-- **Source:** D55; PLAN §Release artifacts
+- **Test:** `dist/tests/install_sh.sh::case_links_by_default`; `dist/tests/install_sh.sh::case_no_link_is_remembered`; `dist/tests/install_sh.sh::case_says_where_the_shell_does_not_look`
+- **Source:** D55, user 2026-12-28; PLAN §Release artifacts
 - **Milestone:** M5
 
 #### AC-PKG-16 — Window identity matches the desktop entry
@@ -1218,7 +1235,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 
 #### AC-PKG-17 — Start at login on Windows (HKCU Run)
 - **Statement:**
-  - **Registration.** With `app.start_at_login = true` (the default), app start writes `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` value `zookeepr` = `"<abs path of the running zookeepr-app.exe>" --background`. A stale value that points elsewhere is rewritten.
+  - **Registration.** With `app.start_at_login = true` (the default is `false`, DECISIONS 2026-12-29), app start writes `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` value `zookeepr` = `"<abs path of the running zookeepr-app.exe>" --background`. A stale value that points elsewhere is rewritten.
   - **Toggle off.** Setting the key to `false` and running "Reload config" deletes the value.
   - **Toggle on.** Setting it back to `true` recreates the value.
 - **Verify:** unit (registration logic against an injected registry store); windows (Pester on the ephemeral runner)
@@ -1286,13 +1303,13 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 - **Source:** D55, User decisions 2026-12-20; PLAN §Release artifacts; M5.O1
 - **Milestone:** M5
 
-#### AC-PKG-25 — `zookeepr` is on PATH only inside managed terminals
+#### AC-PKG-25 — `zookeepr` is a command in every terminal, and inside managed ones it is their core's
 - **Statement:**
   - **Inside.** In a managed terminal, the first `PATH` entry is `$ZOOKEEPR_BIN_DIR`, which is `<state>/terminal-bin`, and `zookeepr --version` there prints the daemon's `build`.
-  - **Outside, Linux.** After a default install, `bash -lc 'command -v zookeepr'` exits 1.
-  - **Outside, Windows.** After a default install, `where.exe zookeepr` in a new `cmd` window exits 1.
+  - **Outside, Linux.** After a default install, `bash -lc zookeepr` runs the installed one where the login shell looks in `~/.local/bin`.
+  - **Outside, Windows.** After a default install, `where.exe zookeepr` in a new `cmd` window names the installed one.
 - **Verify:** integration (managed terminal); windows / integration (default install)
-- **Test:** `dist/tests/install_ps1.Tests.ps1::default_install_not_on_path`; `crates/zookeepr/tests/shell_integration.rs::bin_dir_reprepended_after_rc`; `crates/zookeepr-testkit/tests/journeys/e2e_02.rs::e2e_02_agent_drives_window_closed`; `dist/tests/install_sh.sh::case_default_install_not_on_path`
+- **Test:** `dist/tests/install_ps1.Tests.ps1::default_install_is_a_command`; `crates/zookeepr/tests/shell_integration.rs::bin_dir_reprepended_after_rc`; `crates/zookeepr-testkit/tests/journeys/e2e_02.rs::e2e_02_agent_drives_window_closed`; `dist/tests/install_sh.sh::case_says_where_the_shell_does_not_look`
 - **Source:** D55, D22, D11
 - **Milestone:** M1 (terminal env), M5 (installers)
 
@@ -1411,6 +1428,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   - Symbols Nerd Font Mono (the audited licence set of the exact file);
   - libghostty-vt (MIT) and each Zig dependency listed in `deps/libghostty-vt.txt`;
   - ConPTY (MIT plus `NOTICE`).
+  It also covers the licence and notice files that shipped crates carry beside their own licence, and the copyright blocks of their protocol XML that are not MIT's (code from other projects inside them): each text is in `THIRD-PARTY-NOTICES` or `licenses/`, or `ci/licence-files-skipped.txt` says why not (rule `nested-texts`).
 - **Verify:** integration (CI)
 - **Test:** `justfile::licenses-check` (rule `licenses-folder`)
 - **Source:** D19, D28; PLAN §Repository layout; M0.B7, M5.B3
@@ -1589,7 +1607,7 @@ The method, profiles (P1 potato, P2 software), fixtures, warm/cold definitions a
 - **Milestone:** M0, M5
 
 #### AC-BUD-16 — Binary sizes
-- **Statement:** The release `zookeepr` (musl) is ≤ 11 MB. `zookeepr-app` is ≤ 32 MB on Windows and ≤ 42 MB on Linux, including fonts (DECISIONS 2026-12-27, "The programs back under their size budget"; GPUI's Linux platform links zbus, accesskit_unix, ashpd and both Wayland and X11 backends). `ci/size-check.py` fails when a limit is exceeded, on the binaries a release packs and once a week on a build with the same profile. A program that is over its budget for now is held at the size it had when that was recorded there, and the check names the budget and what is missing each time.
+- **Statement:** The release `zookeepr` (musl) is ≤ 11 MB. `zookeepr-app` is ≤ 54 MB on Windows and ≤ 62 MB on Linux, including fonts (DECISIONS 2026-12-28, "Diagrams in Markdown"; GPUI's Linux platform links zbus, accesskit_unix, ashpd and both Wayland and X11 backends). `ci/size-check.py` fails when a limit is exceeded, on the binaries a release packs and once a week on a build with the same profile. A program that is over its budget for now is held at the size it had when that was recorded there, and the check names the budget and what is missing each time.
 - **Verify:** integration (CI artifact check)
 - **Test:** `.github/workflows/release.yml::linux/binary-size`; `.github/workflows/release.yml::windows/binary-size`; `.github/workflows/test-weekly.yml::binary-size/binary-size`
 - **Source:** D13, D28; PLAN §Performance budgets
@@ -1668,7 +1686,7 @@ The method, profiles (P1 potato, P2 software), fixtures, warm/cold definitions a
 | D34 | Repository commands | AC-USE-46 | zookeepr chains statuslines only from user-scoped settings; a repo-defined statusline is never executed (sentinel test). |
 | D43 | Managed autostart | AC-SEC-07, AC-SEC-17, AC-BUD-14, AC-BUD-23 | In a managed terminal the CLI never autostarts; `ENOENT`, `ECONNREFUSED`, `EACCES` and `EPERM` all map to `sandbox_denied`. |
 | D45 | Security only | AC-SEC-01 to AC-SEC-09, AC-SEC-13 to AC-SEC-17 | The elevated-daemon refusal comes from PLAN/research (no D-number); its error shape is proposed here. |
-| D48 | Usage sources | AC-USE-01 to AC-USE-20, AC-USE-46, AC-LIC-09 | PLAN's chaining (`--chain <b64>`) is followed for user-scoped settings only. It supersedes research/usage-orca-parity.md's "`--chain` dropped". |
+| D48 | Usage sources | AC-USE-01 to AC-USE-20, AC-USE-46, AC-USE-49, AC-LIC-09 | PLAN's chaining (`--chain <b64>`) is followed for user-scoped settings only. It supersedes research/usage-orca-parity.md's "`--chain` dropped". |
 | D49 | Per-environment daemon readings | AC-USE-21, AC-USE-22, AC-USE-44 | Showing only the selected environment is UI (USAGE area). Cross-environment substitution is deferred and gets no criteria. |
 | D50 | Polling and manual reload | AC-USE-25 to AC-USE-35, AC-USE-37, AC-USE-38, AC-USE-45, AC-USE-47, AC-USE-48, AC-SEC-18, AC-BUD-03, AC-PKG-30 | AC-USE-24 and AC-USE-36 are withdrawn (disclosure notice, `usage show`). No master switch or disclosure exists; the ↻ button and palette action use the wire `usage.refresh`. |
 | D51 | Token handling and display data | AC-USE-12, AC-USE-14, AC-USE-17, AC-USE-22, AC-USE-23, AC-USE-35, AC-USE-39, AC-USE-40, AC-USE-41, AC-USE-42, AC-USE-43, AC-SEC-11, AC-SEC-12, AC-BUILD-09, AC-BUILD-19 | The popover, icons and short text line are UI (USAGE area). "Errors hide the value" is tested at the data level (AC-USE-40). |
@@ -1684,12 +1702,12 @@ The method, profiles (P1 potato, P2 software), fixtures, warm/cold definitions a
 | `crates/zookeepr/src/usage/merge.rs` (unit) | USE-11, USE-38, USE-39, USE-40, USE-47, USE-48 | M4.Q5 |
 | `crates/zookeepr/src/usage/claude.rs` (unit) | USE-12, USE-13, USE-14 | M4.Q8 |
 | `crates/zookeepr/src/usage/codex.rs` (unit) | USE-16, USE-17, USE-18 | M4.Q9 |
-| `crates/zookeepr/src/usage/copilot.rs` (unit) | USE-19, USE-20 | M4.Q12 |
+| `crates/zookeepr/src/usage/copilot.rs`, `copilot_files.rs`, `copilot_ask.rs` (unit) | USE-19, USE-20, USE-49 | M4.Q12 |
 | `crates/zookeepr/src/usage/scheduler.rs` (unit, injected clock) | USE-15, USE-25 to USE-35 (incl. USE-29, USE-35 strike classes), USE-45 | M4.Q4, M4.Q6, M4.Q14 |
 | `crates/zookeepr/src/usage/http.rs` (unit) | USE-42, SEC-11 | M4.Q7 |
 | `crates/zookeepr/tests/usage_http.rs` (local TLS server, recording proxy) | USE-42, SEC-11, SEC-12 | M4.Q7 |
 | `crates/zookeepr/src/usage/store.rs` (unit) | USE-44 | M4.Q13 |
-| `crates/zookeepr/tests/usage_e2e.rs` (`test-hooks`) | USE-21, USE-22, USE-23, USE-30, USE-31, USE-32, USE-34, USE-37, USE-44 | M4.Q14 |
+| `crates/zookeepr/tests/usage_e2e.rs` (`test-hooks`) | USE-21, USE-22, USE-23, USE-30, USE-31, USE-32, USE-34, USE-37, USE-44, USE-49 | M4.Q14 |
 | `crates/zookeepr-proto/src/usage.rs` (unit) | USE-41 | M4.Q1 |
 | `crates/zookeepr-proto/src/layout.rs` (unit) | USE-21, SEC-02, SEC-04, SEC-06 | M1.D1 |
 | `crates/zookeepr/tests/security_network.rs` | USE-43, SEC-08, SEC-14 | M1.X1 (SEC-08), M4.Q7 (USE-43), M4 (SEC-14) |

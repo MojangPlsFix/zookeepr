@@ -240,10 +240,10 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 - **Milestone:** M2
 
 #### AC-PROJ-23 · Worktree alias keeps git info
-- **Statement:** `worktree rename app/feat-login "Login rework"` returns `{name:"Login rework", branch:"feat/login", path:"…/app.worktrees/feat-login"}`. The directory name and `git worktree list` are unchanged. `worktree rename app/feat-login ""` restores `name:"feat-login"` (R3). `worktree rename app/feat-login X --icon md-owl` exits 2, because worktrees take no icon or colour.
+- **Statement:** `worktree rename app/feat-login "Login rework"` returns `{name:"Login rework", branch:"feat/login", path:"…/app.worktrees/feat-login"}`. The directory name and `git worktree list` are unchanged. `worktree rename app/feat-login ""` restores `name:"feat-login"` (R3).
 - **Verify:** integration
 - **Test:** `crates/zookeepr/tests/project_metadata.rs::worktree_alias_keeps_its_path` (partly: see ci/test-pointer-allow.txt)
-- **Source:** D31 (alias on worktrees; icons only for projects and groups)
+- **Source:** D31 (alias on worktrees)
 - **Milestone:** M2
 
 #### AC-PROJ-24 · Metadata is never written to git
@@ -394,6 +394,62 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 - **Source:** user 2026-12-27; D37
 - **Milestone:** M5
 
+#### AC-PROJ-37 · What is the address of a repository
+- **Statement:** `https://`, `http://` and `ssh://` addresses and `user@host:path` are addresses; so are `host/owner/repo` without a scheme on github.com, gitlab.com, bitbucket.org and codeberg.org, a `git clone <address>`, and a page in a repository of these four, which is cut to the repository (on GitLab in groups of any depth, up to `/-/`). `owner/repo`, `~/x`, `C:\x`, `C:/x` and `\\wsl.localhost\…` are folders. Any other scheme or transport helper (`file://`, `ext::`), a host or user that begins with `-`, and an address with a password or a token are refused, the last without repeating it in the answer, the log or an event; the user of an SSH address is no token for its length alone. An address whose folder would be a Git directory (`.git` in any case, with dots or spaces behind it, `git~1`, `.git:…`), `.` or `..` is refused too, decoded and without its `.git`. The core decides, whatever the app thought.
+- **Verify:** unit · integration
+- **Test:** `crates/zookeepr-proto/src/repo_address.rs`; `crates/zookeepr/tests/project_clone.rs::{what_is_no_address_of_a_repository_is_refused_and_a_secret_is_nowhere, no_checkout_becomes_a_git_directory}`
+- **Source:** user 2026-12-28; D51
+- **Milestone:** M5
+
+#### AC-PROJ-38 · Where a clone goes
+- **Statement:** Nothing is suggested. `project.clone_plan` answers for the folder the user chose: one that is there gets the repository in it, under the name git gives it, spaces and umlauts included, an empty folder too; one that is not there is the repository's own. A checkout of the same repository (over whichever protocol), as the folder or in it, is `exists` and only added (`cloned: false`); where anything else is it is the next free name (`zoo-2`). `project.clone` takes its path as it is, not there or empty, or refuses it (`path_exists`, `detail: "folder"` as for every fault of the folder); with `into` the path is the folder around it. A folder that is or lies in a Git directory, by its path or behind a link, is refused, once more when it is made. What comes into the folder while git runs is left alone and ends the clone. The finished clone, an empty repository too, is added as `project add` adds it.
+- **Verify:** integration · unit
+- **Test:** `crates/zookeepr/tests/project_clone.rs::{a_repository_goes_into_the_folder_that_is_chosen, a_command_without_a_folder_clones_into_its_own, a_folder_that_was_there_is_filled_or_left_alone, no_checkout_becomes_a_git_directory, a_repository_may_be_called_anything_else}`; `crates/zookeepr/src/clone/target.rs`, `crates/zookeepr/src/clone/sys_tests.rs`
+- **Source:** user 2026-12-28
+- **Milestone:** M5
+
+#### AC-PROJ-39 · A clone signs in with what git has
+- **Statement:** When an `http(s)` address wants a sign-in that git does not have, the same repository is tried over SSH; `origin` is then the address that worked. `ssh` runs with `BatchMode=yes` and no word about host keys, so an unknown host fails; a `core.sshCommand` (also one that counts for that folder or address only), `GIT_SSH_COMMAND` or `GIT_SSH` of the user's, in his login shell too, runs unchanged instead. When both fail the answer is one sentence (`needs_user`); git's own words are in the log only. Git may use only `https`, `ssh` and, for an `http` address, `http`, after a redirect too; it fetches no submodules, and the address stands behind `--`.
+- **Verify:** integration · unit
+- **Test:** `crates/zookeepr/tests/project_clone.rs::{a_private_repository_is_cloned_over_ssh_by_itself, when_both_ways_fail_one_sentence_says_so, the_users_own_ssh_is_respected}`; `crates/zookeepr/tests/project_clone.rs::submodules_are_not_fetched`; `crates/zookeepr/src/clone/git.rs`, `crates/zookeepr/src/clone/failure.rs`
+- **Source:** user 2026-12-28; D34, D51
+- **Milestone:** M5
+
+#### AC-PROJ-40 · A clone that ends early leaves nothing
+- **Statement:** Git works in a folder of the clone's own (`.zookeepr-clone-<8 hex>` beside the target, or in it when it is an empty folder), which becomes the target only when git is done. A cancel, a failure, a stop or restart of the core (which waits at most 3 s) ends git with all it started and deletes that folder and the folders made for it, and nothing that was there before. A file held open for a moment, which stops a move on Windows, does not end it. After a core that was killed the next one does so, by `clones.json`.
+- **Verify:** integration · unit
+- **Test:** `crates/zookeepr/tests/project_clone.rs::{a_clone_is_cancelled_with_everything_it_began, a_restart_ends_a_clone_and_a_silent_one_waits_for_it, the_next_core_cleans_up_after_one_that_was_killed, a_folder_that_was_there_is_filled_or_left_alone}`; `crates/zookeepr/src/clone/sys_tests.rs`
+- **Source:** user 2026-12-28
+- **Milestone:** M5
+
+#### AC-PROJ-41 · One clone per target, and no silent one
+- **Statement:** The same clone asked for twice is one, and both requests get its end; another repository to that target is refused (`conflict`). A clone has no total limit, but one from which nothing came for 5 minutes ends with a sentence (`timeout`); before the server's first word that is 15. A running clone is pending work: `core restart --if-idle` answers `busy`. The `core` event and the snapshot tell every window of the clones a window asked for; one that failed while there was none is told to the next, once.
+- **Verify:** integration
+- **Test:** `crates/zookeepr/tests/project_clone.rs::{one_target_has_one_clone, a_silent_server_ends_the_clone_after_minutes, a_window_that_comes_later_is_told, a_failure_waits_for_the_next_window_once}`
+- **Source:** user 2026-12-28; D11
+- **Milestone:** M5
+
+#### AC-PROJ-42 · A removal from the list is undone
+- **Statement:** After `Remove from list`, `Remove project…` and `Remove group` the notice says `{name} removed.` with `Undo` for 10 s, and the palette has `Undo last removal` until it was used or something else is removed; pressed while the core is not connected it is not used up. `project.undo_remove {id}` puts the project back in its place with its id, name, icon, colour, groups and the names and order of its worktrees, or shows the worktree again, or puts the group back in its place with those of its worktrees that are in no other one, and opens the tabs the removal closed as `terminal.reopen` does: an agent with its conversation, a shell in its folder, in their order and all of them, whatever `closed_tabs` says; the comments on its changes are there again, and a name that another project has by now gets a number; one that cannot be opened stays among the closed tabs. The core keeps the last ten removals while it runs: after that it is `project_not_found`, and `conflict` when the folder is in the list again; both are told in the notice. A core without the feature `project.undo_remove` is not asked, and no `Undo` is offered. Taken off by a command (`project remove`, `group remove`), the notice names the terminal that did it and how many tabs were closed (`copy.agent_taken_off`), has the same `Undo`, stays until it is dismissed and takes no focus; the palette can undo it too. `Delete worktree`, and so `worktree remove`, has no undo. Until the removal is undone or the project is added again, `terminal closed` lists its tabs with `off_list: true`, and `terminal reopen` of one is `worktree_not_found`; without a name it passes them by.
+- **Verify:** e2e; interact; unit
+- **Test:** `crates/zookeepr/tests/closed_tabs.rs::{a_removed_project_comes_back_with_its_tabs, the_tabs_of_a_removed_project_are_told, an_undone_removal_brings_back_all_tabs_and_the_comments}`; `crates/zookeepr-app/tests/ui/undo.rs`; `crates/zookeepr/src/model/workspace_undo_tests.rs`; `crates/zookeepr-app/src/conn/env/ops_tests.rs::what_is_off_the_list_can_be_brought_back`
+- **Source:** DECISIONS "The small things of the panel" (user, 2026-12-29)
+- **Milestone:** M5
+
+#### AC-PROJ-44 · A picture chosen as an icon elsewhere
+- **Statement:** A `.png` or `.svg` that is the icon of a project, a group, a worktree or a tab in a WSL distro or on a server is drawn like one of this computer. The core there gives it out over the connection (`files.icon`), 64 KiB at a time, up to 6 MiB; no path from elsewhere is opened here. On Windows a picture that a link leads to on another computer is refused; one chosen on a share by its own path is not. It is asked for once per connection, one after the other, at most 64 for an environment. Until it is here, and where it cannot be drawn, the icon is the thing's own. With a core that does not give it out there is none, and `Choose image…` is not offered in a distro; for a server it is not, as before.
+- **Verify:** unit; integration; e2e
+- **Test:** `crates/zookeepr-app/src/vm/far_picture.rs`; `crates/zookeepr/tests/git_files.rs::an_icon_is_given_out_and_nothing_else`, `::nothing_of_a_repository_leads_to_a_share`; `crates/zookeepr-app/tests/ui/own_icons.rs::ac_tree_32_a_picture_of_a_distro_or_a_server_is_drawn`; E2E-42
+- **Source:** DECISIONS "One window to edit a project, group, worktree or tab"
+- **Milestone:** M5
+
+#### AC-PROJ-43 · A worktree has an icon and a colour
+- **Statement:** `worktree rename app/fix --icon md-rocket --color teal` returns the worktree with `icon` and `color`, by the rules of AC-PROJ-13 to 17; its name stays. Both survive a new core, are nowhere in `workspace.json`, and go with the worktree: one created again at the same place has none.
+- **Verify:** integration; unit
+- **Test:** `crates/zookeepr/tests/cli_styles.rs::a_worktree_keeps_its_icon_until_it_goes`; `crates/zookeepr/src/model/groups_tests.rs::a_worktree_takes_an_icon_and_a_colour`
+- **Source:** DECISIONS "One window to edit a project, group, worktree or tab" (user, 2026-12-29)
+- **Milestone:** M5
+
 ---
 
 ## GIT — git CLI, parsing, refresh
@@ -427,7 +483,7 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 - **Milestone:** M1
 
 #### AC-GIT-04 · Concurrency limits
-- **Statement:** With `SHIM_GATE`, 5 projects are refreshed at once. The shim log shows at most 2 git processes alive at any moment (overlapping `start_ns`..`end_ns` intervals), and all 5 refreshes complete after the gate is released. Two mutations in the **same** project never overlap. Mutations in different projects may overlap, but the total stays ≤ 2. Beside these, at most 2 more read what somebody looks at and waits for: the files and changes of a worktree, its line count's questions and the status of AC-GIT-33.
+- **Statement:** With `SHIM_GATE`, 5 projects are refreshed at once. The shim log shows at most 2 git processes alive at any moment (overlapping `start_ns`..`end_ns` intervals), and all 5 refreshes complete after the gate is released. Two mutations in the **same** project never overlap. Mutations in different projects may overlap, but the total stays ≤ 2. Beside these, at most 2 more read what somebody looks at and waits for: the files and changes of a worktree, its line count's questions and the status of AC-GIT-33. A clone (AC-PROJ-40) runs beside all of these.
 - **Verify:** integration
 - **Test:** `crates/zookeepr/tests/concurrent_cli.rs::sixteen_clients_mix_reads_and_mutations`; `crates/zookeepr/tests/worktree_create.rs::concurrent_creates_serialized_and_idempotent` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D15 (small worker pool); PLAN §Git command table ("≤ 2 concurrent git processes, 1 mutation per project at a time")
@@ -597,7 +653,7 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 - **Milestone:** M2
 
 #### AC-GIT-18 · Refresh never mutates the repository
-- **Statement:** Over the whole `git_status.rs` and `git_refresh_e2e.rs` suites, the git subcommands invoked by refresh and listing paths are only `--version`, `rev-parse`, `worktree list`, `for-each-ref`, and `status`, and for the line count of the dirty worktree selected in a focused window (AC-GIT-28) `diff-index`, `diff-files` and `ls-files`, each with `--no-optional-locks` and `core.fsmonitor=false`, the two comparisons with `--no-ext-diff` and `--no-textconv`. These never appear: `fetch`, `gc`, `prune`, `worktree add`, `worktree remove`, `worktree prune`, `branch`, `checkout`, `reset`, `clean`, `stash`, `rev-list --left-right` and `config`.
+- **Statement:** Over the whole `git_status.rs` and `git_refresh_e2e.rs` suites, the git subcommands invoked by refresh and listing paths are only `--version`, `rev-parse`, `worktree list`, `for-each-ref`, and `status`, and for the line counts of dirty worktrees while a window is focused (AC-GIT-28, AC-GIT-34) `diff-index`, `diff-files` and `ls-files`, each with `--no-optional-locks` and `core.fsmonitor=false`, the two comparisons with `--no-ext-diff` and `--no-textconv`. These never appear: `fetch`, `gc`, `prune`, `worktree add`, `worktree remove`, `worktree prune`, `branch`, `checkout`, `reset`, `clean`, `stash`, `rev-list --left-right` and `config`.
 - **Verify:** integration
 - **Test:** `crates/zookeepr/tests/git_refresh_e2e.rs::refresh_runs_read_only_commands`
 - **Source:** D35 (nothing automatic), D34; PLAN §Git command table; DECISIONS "Files and changes" (agent, 2026-12-27)
@@ -660,21 +716,28 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 - **Milestone:** M5
 
 #### AC-GIT-27 · The files of a worktree
-- **Statement:** `files.list` gives one folder, folders first, without `.git`, with what git ignores marked. `files.read` gives text, a picture or says binary, cuts a large file with `more`, and refuses a FIFO, a device and a path out of the worktree without waiting. `files.find` gives at most 100 of the tracked and new files git does not ignore, a match in the name first, and walks a folder without git.
+- **Statement:** `files.list` gives one folder, folders first, without `.git`, with what git ignores marked. `files.read` gives text, a picture or says binary, cuts a large file with `more`, and refuses a FIFO, a device and a path out of the worktree without waiting. `files.part` gives any file whole in parts of 4 MiB; a file that is written meanwhile begins anew, and one that is as the asker knows it costs no part. `files.find` gives at most 100 of the tracked and new files git does not ignore, a match in the name first, and walks a folder without git.
 - **Verify:** integration; unit
 - **Test:** `crates/zookeepr/tests/git_files.rs`; `crates/zookeepr/src/files/path.rs::tests`; `crates/zookeepr/src/files/rank.rs::tests`
 - **Source:** DECISIONS "Files and changes"
 - **Milestone:** M5
 
 #### AC-GIT-28 · The line count of a status
-- **Statement:** The dirty worktree selected in a focused window has `status.lines`: what `changes.list` against the last commit adds up to, staged and not staged together, new files counted within the bounds of that list. The status is published first. While that window is visible without the focus a refresh keeps the number and counts nothing. A clean worktree and one not selected have no `lines` and run no command for them. A window that selects the worktree while a refresh of it is under way gets the number all the same. A project whose count took more than 1.5 s keeps the number it got and is not counted again for a pause of 20 times as long (30 s to 10 min); one quick count ends it. Longer than 4 s is no count.
+- **Statement:** The dirty worktree selected in a focused window has `status.lines`: what `changes.list` against the last commit adds up to, staged and not staged together, new files counted within the bounds of that list. The status is published first. While a window is visible without the focus a refresh keeps the numbers and counts nothing. A clean worktree has no `lines` and runs no command for them. (The other worktrees: AC-GIT-34.) A window that selects the worktree while a refresh of it is under way gets the number all the same. A project whose count took more than 1.5 s keeps the number it got and is not counted again for a pause of 20 times as long (30 s to 10 min); one quick count ends it. Longer than 4 s is no count.
 - **Verify:** e2e; unit
 - **Test:** `crates/zookeepr/tests/cli_changes.rs::files_and_changes_of_the_callers_worktree`; `crates/zookeepr/tests/git_lines.rs`; `crates/zookeepr/src/ipc/server/git/lines.rs::tests`
 - **Source:** DECISIONS "Files and changes" (user; agent, 2026-12-27)
 - **Milestone:** M5
 
+#### AC-GIT-34 · The line counts of the other worktrees
+- **Statement:** While a window is focused the dirty worktrees that none has selected get `status.lines` too, of every project of the environment: after the refresh that found them dirty, and those without a number, or with one from before their last change, as soon as the window has the focus. One is counted at a time, each at most every 10 s, and git works for them at most a tenth of the time; what changed in the meantime is counted when its time comes. Without a focused window what waits is dropped and nothing is counted; while one is visible a refresh keeps the numbers. The pause of a slow project (AC-GIT-28) holds for them too.
+- **Verify:** e2e; unit
+- **Test:** `crates/zookeepr/tests/git_lines.rs::the_other_worktrees_are_counted_in_their_turn`; `crates/zookeepr/src/ipc/server/git/lines/others.rs::tests`; `crates/zookeepr/src/ipc/server/git/lines.rs::tests::a_number_from_before_a_change_is_counted_anew`
+- **Source:** DECISIONS "The small things of the panel" (user, 2026-12-29)
+- **Milestone:** M5
+
 #### AC-GIT-29 · Lines of a file into the index and out
-- **Statement:** `changes.stage` with a `part` moves the chosen changed lines of one file into the index, or out of it, by `git apply --cached` of a patch made from git's bytes of a fresh diff: CRLF, a missing final newline and bytes that are no UTF-8 stay as the file has them, a new, deleted or renamed file in part; no file on disk changes. A diff that no longer fits the file is `conflict` with `stale_diff`; lines beside a difference the view left out (spacing, line endings), and binary files, links and submodules, are refused. `FileDiff.stamp` is absent where nothing can be taken alone.
+- **Statement:** `changes.stage` with a `part` moves the chosen changed lines of one file into the index, or out of it, by `git apply --cached` of a patch made from git's bytes of a fresh diff: CRLF, a missing final newline and bytes that are no UTF-8 stay as the file has them, a new, deleted or renamed file in part; they stand in the index where the view has them, also beside a last line whose newline changed; no file on disk changes. A diff that no longer fits the file is `conflict` with `stale_diff`; lines beside a difference the view left out (spacing, line endings), and binary files, links and submodules, are refused. `FileDiff.stamp` is absent where nothing can be taken alone.
 - **Verify:** integration; unit
 - **Test:** `crates/zookeepr/tests/git_parts.rs`; `crates/zookeepr/src/changes/part.rs::tests`
 - **Source:** DECISIONS "Files and changes" (user: `+` and `−`, in a second step one block)
@@ -695,7 +758,7 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 - **Milestone:** M5
 
 #### AC-GIT-31 · The notes go into the agent
-- **Statement:** `changes.send_notes` types the user's draft notes into an agent as one message, by file and line, with the quoted code in a fence it cannot close and without escape or control characters; a note is `sent` only once delivered. Several lines into a terminal without bracketed paste are refused (`prompt_unencodable`). An agent that asks something is refused (`target_blocked`); `when:"idle"` waits for the end of its turn, gives up after ten minutes and sends nothing then. One of a kind waits per terminal and worktree: another is `conflict`, and one sent `now` takes its place. `changes.explain` asks an agent the same way to leave notes with `zookeepr changes note`.
+- **Statement:** `changes.send_notes` types the user's draft notes into an agent as one message, by file and line, with the quoted code in a fence it cannot close and without escape or control characters; a note is `sent` only once delivered. Several lines into a terminal without bracketed paste are refused (`prompt_unencodable`). An agent that asks something is refused (`target_blocked`); `when:"idle"` waits for the end of its turn, gives up after ten minutes and sends nothing then. One of a kind waits per terminal and worktree: another is `conflict`, and one sent `now` takes its place. `changes.explain` asks an agent the same way to leave notes with `zookeepr changes comment`.
 - **Verify:** integration; unit
 - **Test:** `crates/zookeepr/tests/cli_notes.rs::drafts_reach_the_agent_and_only_then_are_sent`; `crates/zookeepr/src/notes/message.rs::tests`
 - **Source:** DECISIONS "Files and changes" (sending, "explain your changes")
@@ -908,7 +971,7 @@ PLAN leaves the following points open. The criteria below fix them so they can b
   | The caller's own worktree, by `ZOOKEEPR_TERMINAL_ID` of a terminal in it | `caller_inside` | Yes |
   | The caller's own worktree, by cwd inside it with no terminal id | `caller_inside` | Yes |
   | A dirty worktree with 1 staged, 1 unstaged, 1 untracked and 1 conflicted file, without `--force` | `dirty_worktree`, `message` containing `1 staged`, `1 unstaged`, `1 untracked`, `1 conflicted` | — |
-  | A worktree with an agent displaying `working` or `blocked`, without `--force` (wire: `stop_busy`, checked after the rows above, so a dirty or locked refusal stops no agent; M3; also `worktree.hide` without `force`, consistency fix 2026-12-16) | `busy` | — |
+  | A worktree with an agent displaying `working` or `blocked`, in one of its tabs or in its folder from a tab that was moved to another worktree (`crates/zookeepr/tests/cli_worktree.rs::a_worktree_stays_while_an_agent_works_in_it_from_another_tab`), without `--force` (wire: `stop_busy`, checked after the rows above, so a dirty or locked refusal stops no agent; M3; also `worktree.hide` without `force`, consistency fix 2026-12-16) | `busy` | — |
 
   After every refusal:
   - the worktree's `tree_digest` is unchanged;

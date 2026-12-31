@@ -12,10 +12,10 @@ use zookeepr_proto::msg::Settings;
 use crate::conn::{App, Home};
 use crate::harness::{Backend, report::untimed, zookeepr_bin};
 
-pub(super) struct Repo {
-    pub(super) app: App,
-    pub(super) home: Home,
-    pub(super) dir: PathBuf,
+pub(crate) struct Repo {
+    pub(crate) app: App,
+    pub(crate) home: Home,
+    pub(crate) dir: PathBuf,
 }
 
 /// The changes of a repository with `files` files of `lines` lines each that all changed, in a window that `backend`
@@ -57,7 +57,27 @@ pub(crate) fn large(files: usize, lines: usize, backend: Backend) -> (App, Home)
     (app, home)
 }
 
-pub(super) fn git(home: &Home, dir: &Path, args: &[&str]) -> String {
+/// A folder with the one file `name` of `text` in it, open on the page, in a window that `backend` draws.
+pub(crate) fn reading(name: &str, text: impl AsRef<[u8]>, backend: Backend) -> (App, Home) {
+    let mut home = Home::new();
+    let dir = home.root.join("fakehome").join("work");
+    std::fs::create_dir_all(&dir).expect("the folder");
+    std::fs::write(dir.join(name), text).expect("a file");
+    let mut app = App::open_in(vec![home.spec()], None, Settings::default(), backend, (1280.0, 800.0));
+    app.connected(&mut home);
+    untimed(|| home.cli(&["project", "add", "--folder", dir.to_str().expect("UTF-8")], &[]));
+    app.wait("the worktree", |a| a.read(crate::conn::has_worktree));
+    app.driver.keys("ctrl-shift-g");
+    let row = format!("files.tree.row:{name}");
+    app.wait("the file", |a| a.driver.layout().has_id(&row));
+    app.driver.click(&row);
+    app.wait("the page", |a| {
+        a.read(|r, cx| r.files_hub().read(cx).at_rest() && r.files_page_shown())
+    });
+    (app, home)
+}
+
+pub(crate) fn git(home: &Home, dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
         .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.autocrlf=false"])
         .args(args)
@@ -81,24 +101,24 @@ fn lines(range: std::ops::Range<u32>) -> String {
 
 impl Repo {
     /// `a.txt` and `src/b.txt` are committed, and in both one line is changed since. `git`: whether it is a repository.
-    pub(super) fn start(repository: bool) -> Repo {
+    pub(crate) fn start(repository: bool) -> Repo {
         Repo::start_in(Home::new(), repository)
     }
 
     /// [`Repo::start`] with `text` in `a.txt`.
-    pub(super) fn start_with(text: &str) -> Repo {
+    pub(crate) fn start_with(text: &str) -> Repo {
         let repo = Repo::start(true);
         std::fs::write(repo.dir.join("a.txt"), text).expect("a file");
         repo.refresh();
         repo
     }
 
-    pub(super) fn start_in(home: Home, repository: bool) -> Repo {
+    pub(crate) fn start_in(home: Home, repository: bool) -> Repo {
         Repo::start_as(home, repository, None)
     }
 
     /// [`Repo::start_in`] in an app with settings.
-    pub(super) fn start_as(mut home: Home, repository: bool, config: Option<AppConfig>) -> Repo {
+    pub(crate) fn start_as(mut home: Home, repository: bool, config: Option<AppConfig>) -> Repo {
         let dir = home.root.join("fakehome").join("work");
         std::fs::create_dir_all(dir.join("src")).expect("the folder");
         let write = |name: &str, text: String| std::fs::write(dir.join(name), text).expect("a file");
@@ -132,13 +152,13 @@ impl Repo {
     }
 
     /// Until `done` is so, with nothing asked of the core any more.
-    pub(super) fn wait(&mut self, what: &str, mut done: impl FnMut(&mut App) -> bool) {
+    pub(crate) fn wait(&mut self, what: &str, mut done: impl FnMut(&mut App) -> bool) {
         self.app.wait(what, |a| {
-            a.read(|r, cx| r.files_open(cx) && r.files_hub().read(cx).files().at_rest()) && done(a)
+            a.read(|r, cx| r.files_open(cx) && r.files_hub().read(cx).at_rest()) && done(a)
         });
     }
 
-    pub(super) fn changes(&mut self) {
+    pub(crate) fn changes(&mut self) {
         self.wait("git's answer", |a| a.driver.layout().has_id("files.side.changes"));
         self.app.driver.click("files.side.changes");
         self.wait("the changes", |a| {
@@ -147,7 +167,7 @@ impl Repo {
     }
 
     /// The core looks at the repository again, as after a command in a terminal.
-    pub(super) fn refresh(&self) {
+    pub(crate) fn refresh(&self) {
         self.home.cli(&["worktree", "list", "--refresh"], &[]);
     }
 
@@ -155,7 +175,7 @@ impl Repo {
         git(&self.home, &self.dir, &["status", "--porcelain"])
     }
 
-    pub(super) fn page(&mut self) -> Option<Page> {
+    pub(crate) fn page(&mut self) -> Option<Page> {
         self.app.read(|r, cx| r.files_hub().read(cx).files().page().cloned())
     }
 
@@ -168,7 +188,7 @@ impl Repo {
     }
 
     /// `zookeepr <args>` in terminal `terminal` of this worktree, the window drawing until it answered.
-    pub(super) fn run(&mut self, terminal: &str, args: &[&str]) -> Value {
+    pub(crate) fn run(&mut self, terminal: &str, args: &[&str]) -> Value {
         let mut command = Command::new(zookeepr_bin());
         command
             .args(args)
@@ -373,7 +393,7 @@ fn a_file_is_given_to_the_agent() {
     repo.wait("the file", |a| a.driver.layout().has_id("page.code"));
     let (root, window) = (repo.app.root.clone(), repo.app.driver.window);
     let gave = repo.app.driver.cx.update_window(window, |_, window, cx| {
-        root.update(cx, |r, cx| r.run_action("file.give", window, cx))
+        root.update(cx, |r, cx| r.hand(cx).run_action("file.give", window, cx))
     });
     assert_eq!(gave.ok(), Some(true));
     repo.app
@@ -416,8 +436,8 @@ fn another_base_is_compared_with_however_it_is_chosen() {
     };
     type Way = (&'static str, fn(&mut App));
     let ways: [Way; 4] = [
-        ("typed", |a| {
-            a.driver.click("changes.against").type_text("main").keys("enter");
+        ("its letter", |a| {
+            a.driver.click("changes.against").keys("m enter");
         }),
         ("arrows", |a| {
             let at = a.read(|r, cx| {
@@ -432,13 +452,11 @@ fn another_base_is_compared_with_however_it_is_chosen() {
             a.driver.keys("enter");
         }),
         ("click", |a| {
-            a.driver
-                .click("changes.against")
-                .type_text("main")
-                .click("palette.row:base:main");
+            a.driver.click("changes.against").click("menu.row:base:main");
         }),
-        ("the button again", |a| {
-            a.driver.click("changes.against").type_text("main").keys("enter");
+        ("the palette", |a| {
+            a.driver.keys("ctrl-shift-p").type_text("compare changes").keys("enter");
+            a.driver.type_text("main").click("palette.row:base:main");
         }),
     ];
     repo.app.driver.click("changes.against");
@@ -449,8 +467,7 @@ fn another_base_is_compared_with_however_it_is_chosen() {
         repo.app
             .driver
             .click("changes.against")
-            .type_text("origin/main")
-            .keys("enter");
+            .click("menu.row:base:origin/main");
         repo.wait("nothing against origin/main", |a| {
             shown(a) == ("Branch(\"origin/main\")".to_owned(), 0)
         });

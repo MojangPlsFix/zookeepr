@@ -159,12 +159,18 @@ fn terminal_shapes() {
         exit_code: Some(3),
         persistence: Persistence::Durable,
         foreground: None,
+        program: None,
+        file: None,
         jobs: Vec::new(),
         resumable: false,
         status: None,
         state: None,
         last_active_ms: None,
         sessions: 0,
+        command: None,
+        pinned: false,
+        quiet: false,
+        style: Default::default(),
     };
     let value = json!({"id":"t_00000001","title":"sh","env":"native","cwd":"/tmp","worktree":"/w/app",
                        "kind":"command","running":false,"exit_code":3,"persistence":"durable"});
@@ -229,12 +235,18 @@ fn terminal_info_worktree_round_trips_and_defaults_when_absent() {
         exit_code: None,
         persistence: Persistence::Durable,
         foreground: None,
+        program: None,
+        file: None,
         jobs: Vec::new(),
         resumable: false,
         status: None,
         state: None,
         last_active_ms: None,
         sessions: 0,
+        command: None,
+        pinned: false,
+        quiet: false,
+        style: Default::default(),
     };
     let event = EventBody::Upsert {
         kind: RecordKind::Terminal,
@@ -302,7 +314,20 @@ fn what_does_not_come_back_is_lost() {
             "agent claude",
             "agent claude",
         ),
+        // An older core does not say what the tab was opened for.
         (json!({"kind": "command"}), "tab", "tab"),
+        (
+            json!({"kind": "command", "title": "~/s/shop", "program": "fish"}),
+            "fish",
+            "fish",
+        ),
+        (
+            json!({"kind": "command", "program": "fish", "foreground": "make"}),
+            "make",
+            "make",
+        ),
+        // The sessions of a tmux go on.
+        (json!({"kind": "command", "program": ""}), "", ""),
         (json!({"kind": "command", "foreground": "make"}), "make", "make"),
         (json!({"kind": "command", "running": false}), "", ""),
     ] {

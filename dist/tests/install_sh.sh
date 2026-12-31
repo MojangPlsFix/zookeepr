@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # dist/install.sh against a fake release tarball (AC-PKG-14, AC-PKG-15, AC-PKG-25, AC-PKG-28, AC-PKG-31, AC-PKG-33): checksum refusal, layout,
-# desktop entry, no write outside the data directory, opt-in links, upgrade, uninstall and the piped one-line install.
+# desktop entry, no write outside the data directory but the links, upgrade, uninstall and the piped one-line install.
 # Every case runs under a throwaway HOME; downloads come from a local directory (ZOOKEEPR_RELEASE_URL, `zk_release`),
 # never the network. `desktop-file-validate` is used when installed (CI_REQUIRE_DESKTOP_VALIDATE=1 makes its absence an
 # error).
@@ -115,24 +115,71 @@ case_layout_desktop_entry_no_outside_writes() {
         [[ -f $d/icons/hicolor/$s/apps/zookeepr.png ]] || bad "icon $s"
     done
     [[ -f $d/icons/hicolor/scalable/apps/zookeepr.svg ]] || bad "scalable icon"
+    [[ $(ls -A "$home/.local/bin") == $'zookeepr\nzookeepr-app' ]] || bad "more than the links in ~/.local/bin"
+    rm -r "$home/.local/bin"
     [[ $(outside) == "$before" ]] || bad "files outside the data dir changed"
-    [[ ! -e $home/.local/bin ]] || bad "created ~/.local/bin without --global"
     [[ ! -e $home/sudo.log ]] || bad "sudo was invoked"
     if compgen -G "$work/zookeepr-install.*" >/dev/null; then bad "temp dir left behind"; fi
 }
 
-case_default_install_not_on_path() {
+case_says_where_the_shell_does_not_look() {
     new_home; make_release "$work/rel-$case_name"
-    run "$work/rel-$case_name/install.sh" >/dev/null 2>&1 || { bad "install failed"; return; }
-    env -i HOME="$home" PATH=/usr/bin:/bin bash -lc 'command -v zookeepr' >/dev/null 2>&1 && bad "zookeepr is on PATH"
-    [[ ! -e $home/.local/bin/zookeepr ]] || bad "link without --global"
+    local rel=$work/rel-$case_name out dotfiles shell file line
+    dotfiles=$(cat "$home/.bashrc" "$home/.profile")
+    while IFS='|' read -r shell file line; do
+        out=$(run_in "$shell" "$rel/install.sh" 2>&1) || bad "install failed: $out"
+        [[ $out == *"add this line to $home/$file:"*"$line"* ]] || bad "$shell: $out"
+    done <<'EOF'
+/bin/bash|.bashrc|export PATH="$HOME/.local/bin:$PATH"
+/nowhere/zsh|.zshrc|export PATH="$HOME/.local/bin:$PATH"
+/nowhere/fish|.config/fish/config.fish|fish_add_path ~/.local/bin
+EOF
+    [[ $(cat "$home/.bashrc" "$home/.profile") == "$dotfiles" && ! -e $home/.zshrc && ! -e $home/.config ]] || bad "changed a file of the shell"
+    # As on Ubuntu, whose login looks there once the folder exists: nothing to add.
+    # shellcheck disable=SC2016
+    echo 'if [ -d "$HOME/.local/bin" ]; then PATH="$HOME/.local/bin:$PATH"; fi' >>"$home/.profile"
+    rm -r "$home/.local/bin"
+    out=$(run_in /bin/bash "$rel/install.sh" 2>&1) || bad "install failed: $out"
+    [[ $out == *'once you have signed in again'* && $out != *'add this line'* ]] || bad "a login that looks there: $out"
+    [[ $(env -i HOME="$home" PATH=/usr/bin:/bin bash -lc zookeepr) == 'zookeepr v1' ]] || bad "a login shell does not find zookeepr"
+    # And where it looks there already.
+    out=$(env -i HOME="$home" PATH="$home/.local/bin:/usr/bin:/bin" TMPDIR="$work" bash "$rel/install.sh" 2>&1)
+    [[ $out != *'add this line'* && $out != *'signed in'* ]] || bad "a PATH that has the folder: $out"
+}
+run_in() { SHELL_IS=$1; shift; env -i HOME="$home" SHELL="$SHELL_IS" PATH="$home/bin-stub:/usr/bin:/bin" TMPDIR="$work" bash "$@"; }
+
+case_no_link_is_remembered() {
+    new_home; make_release "$work/rel-$case_name"
+    local rel=$work/rel-$case_name b=$home/.local/bin dir=$work/up-$case_name
+    run "$rel/install.sh" --no-link >/dev/null 2>&1 || { bad "install --no-link failed"; return; }
+    [[ ! -e $b ]] || bad "--no-link made links"
+    update() {
+        rm -rf "$dir"; make_release "$dir" v2; rm -rf "${dir:?}/$tree_name"
+        run "$dir/install.sh" --update "$dir" >/dev/null 2>&1 || bad "update failed"
+    }
+    update
+    [[ ! -e $b ]] || bad "an update made links after --no-link"
+    # A plain install makes them, --no-link takes them away again, and only them.
+    run "$rel/install.sh" >/dev/null 2>&1 || bad "install failed"
+    [[ -L $b/zookeepr && -L $b/zookeepr-app ]] || bad "a plain install made no links"
+    rm "$b/zookeepr-app"; echo mine >"$b/zookeepr-app"
+    run "$rel/install.sh" --no-link >/dev/null 2>&1 || bad "install --no-link failed"
+    [[ ! -L $b/zookeepr && $(cat "$b/zookeepr-app") == mine ]] || bad "--no-link: $(ls -l "$b")"
+    # An update of an install that never said (0.1.0-alpha.7) brings them.
+    rm -r "$b"; rm "$home/$share/zookeepr/.no-link"
+    update
+    [[ -L $b/zookeepr ]] || bad "an update from an older version made no links"
+    run "$rel/install.sh" --uninstall --no-link >/dev/null 2>&1 && bad "--uninstall --no-link was accepted"
+    run "$rel/install.sh" --no-link >/dev/null 2>&1
+    run "$rel/install.sh" --uninstall >/dev/null 2>&1 || bad "uninstall failed"
+    [[ ! -e $home/$share/zookeepr ]] || bad "uninstall left $(find "$home/$share/zookeepr")"
 }
 
-case_global_symlinks_opt_in() {
+case_links_by_default() {
     new_home; make_release "$work/rel-$case_name"
     local rel=$work/rel-$case_name d=$home/$share/zookeepr b=$home/.local/bin
-    run "$rel/install.sh" --global >/dev/null 2>&1 || { bad "install --global failed"; return; }
-    run "$rel/install.sh" --global >/dev/null 2>&1 || { bad "second --global install failed"; return; }
+    run "$rel/install.sh" >/dev/null 2>&1 || { bad "install failed"; return; }
+    run "$rel/install.sh" --global >/dev/null 2>&1 || { bad "a second install, with the --global of old, failed"; return; }
     for n in zookeepr zookeepr-app; do
         [[ -L $b/$n && $(readlink "$b/$n") == "$d/bin/$n" ]] || bad "$n is not a link to the installed binary"
     done
@@ -142,9 +189,8 @@ case_global_symlinks_opt_in() {
     [[ ! -e $d ]] || bad "uninstall left $d: $(find "$d")"
     [[ ! -e $home/$share/applications/zookeepr.desktop && ! -e $home/$share/icons ]] || bad "uninstall left desktop entry or icons"
     # A foreign file or a foreign link is left alone on install and on uninstall.
-    run "$rel/install.sh" >/dev/null 2>&1
     mkdir -p "$b"; echo mine >"$b/zookeepr"; ln -s /etc/hostname "$b/zookeepr-app"
-    run "$rel/install.sh" --global >/dev/null 2>&1 || bad "install --global next to foreign files failed"
+    run "$rel/install.sh" >/dev/null 2>&1 || bad "install next to foreign files failed"
     [[ $(cat "$b/zookeepr") == mine && $(readlink "$b/zookeepr-app") == /etc/hostname ]] || bad "install touched foreign files"
     run "$rel/install.sh" --uninstall >/dev/null 2>&1
     [[ $(cat "$b/zookeepr") == mine && $(readlink "$b/zookeepr-app") == /etc/hostname ]] || bad "uninstall touched foreign files"
@@ -475,7 +521,7 @@ case_uninstall_stops_the_core_and_removes_the_hooks() {
     [[ $(cat "$home/stop.log" 2>/dev/null) == $'core stop --no-resume\ncore stop\nagent hooks remove' ]] ||
         bad "an older program: $(cat "$home/stop.log" 2>/dev/null)"
     # A core that `core stop` did not reach still holds core.lock: nothing is removed under it.
-    run "$rel/install.sh" --global >/dev/null 2>&1 || { bad "install failed"; return; }
+    run "$rel/install.sh" >/dev/null 2>&1 || { bad "install failed"; return; }
     stub_core
     local lock=$home/.local/state/zookeepr/core.lock holder _ said
     mkdir -p "${lock%/*}"; echo kept >"${lock%/*}/workspace.json"
@@ -686,7 +732,7 @@ os.waitpid(pid, 0)'
     rm -rf "$home/rt" "$home/bin-stub/systemd-run"
     # A plain uninstall with --force detaches too, and keeps the data; nothing goes while a core still runs.
     rm -f "$home/stop.log"
-    run "$rel/install.sh" --global >/dev/null 2>&1 || { bad "reinstall failed"; return; }
+    run "$rel/install.sh" >/dev/null 2>&1 || { bad "reinstall failed"; return; }
     mkdir -p "$terminal_bin" "$versioned"
     stub_core
     local lock=$home/.local/state/zookeepr/core.lock core log _

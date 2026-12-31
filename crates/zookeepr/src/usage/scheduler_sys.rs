@@ -106,11 +106,7 @@ impl Usage {
         let _one = self.checks.lock().unwrap_or_else(PoisonError::into_inner);
         for implementation in self.providers() {
             let provider = implementation.provider();
-            let signatures: Vec<_> = implementation
-                .credential_files()
-                .iter()
-                .map(|file| signature_of(file))
-                .collect();
+            let signatures = implementation.signatures(&signature_of);
             let mut inner = self.lock();
             if inner.sched.observe(provider, &signatures) {
                 let delta = inner.state.forget(provider);

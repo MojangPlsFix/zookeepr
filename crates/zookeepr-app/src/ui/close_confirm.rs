@@ -12,12 +12,13 @@ use gpui::{
     px,
 };
 
-use crate::icons::Icon;
 use crate::ui::motion::{OverlaySlide, Slides};
+use crate::ui::press;
 use crate::ui::theme::Hairlines as _;
 use crate::ui::{
+    button::{self, Kind, button},
+    check_box::check_box,
     fonts::ui_font,
-    icons::icon,
     test_ids::{ui_focus_id, ui_id},
     theme,
 };
@@ -30,21 +31,13 @@ const TOP: f32 = 248.0;
 /// `metrics.dialog.edge`: kept free above and below it.
 const EDGE: f32 = 16.0;
 const BODY_MARGIN_TOP: f32 = 8.0;
-const BUTTONS_MARGIN_TOP: f32 = 24.0;
-const BUTTONS_GAP: f32 = 8.0;
-const BUTTON_HEIGHT: f32 = 28.0;
-const BUTTON_PADDING_X: f32 = 12.0;
 /// `metrics.dialog.option_*`: the checkbox row.
 const OPTION_MARGIN_TOP: f32 = 12.0;
-const OPTION_BOX: f32 = 14.0;
 const OPTION_GAP: f32 = 8.0;
-/// The checked mark (`icons.check`, `status.done.glyph`) size.
-const CHECK_SIZE: f32 = 12.0;
-/// `type.roles.dialog_title` / `dialog_body` / `button`.
+/// `type.roles.dialog_title` / `dialog_body`.
 const TITLE_SIZE: f32 = 15.0;
 const BODY_SIZE: f32 = 13.0;
 const LINE_HEIGHT: f32 = 20.0;
-const BUTTON_SIZE: f32 = 13.0;
 /// `type.weight_emphasis`: dialog titles.
 const TITLE_WEIGHT: u16 = 600;
 const REGULAR: u16 = 400;
@@ -118,20 +111,8 @@ impl ConfirmView {
     /// checked, then its label.
     fn option(&self, label: String, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focused = self.state.focus() == Button::Option;
-        let mark = div()
-            .relative()
-            .size(px(OPTION_BOX))
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(theme::RADIUS_MAX))
-            .children(
-                self.state
-                    .checked()
-                    .then(|| icon(Icon::Check, CHECK_SIZE, theme::FG_STRONG)),
-            )
-            .hairline_frame(if focused { theme::FG_STRONG } else { theme::LINE_STRONG }, window);
+        let frame = if focused { theme::FG_STRONG } else { theme::LINE_STRONG };
+        let mark = check_box(self.state.checked(), frame, window);
         ui_focus_id(
             div()
                 .id("dialog.option")
@@ -164,16 +145,16 @@ impl ConfirmView {
         }
     }
 
-    fn button(&self, button: Button, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn button(&self, stop: Button, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let question = self.dialog.decline.is_some();
-        let (id, label, ink) = match button {
+        let (id, label, kind) = match stop {
             Button::Cancel | Button::Option => (
                 "dialog.btn:cancel",
                 self.dialog
                     .decline
                     .as_ref()
                     .map_or(crate::vm::close::CANCEL.into(), |a| SharedString::from(a.label.clone())),
-                theme::FG,
+                Kind::Plain,
             ),
             Button::Alternate => (
                 "dialog.btn:alternate",
@@ -185,37 +166,18 @@ impl ConfirmView {
                         .unwrap_or_default(),
                 ),
                 // Neutral: `Remove from list` deletes nothing; only the red button is destructive.
-                theme::FG,
+                Kind::Plain,
             ),
             Button::Confirm => (
                 "dialog.btn:action",
                 SharedString::from(self.dialog.confirm.clone()),
-                if question { theme::FG } else { theme::ERROR.color },
+                if question { Kind::Main } else { Kind::Danger },
             ),
         };
-        let focused = self.state.focus() == button;
-        let ink = if focused && (question || button != Button::Confirm) {
-            theme::FG_STRONG
-        } else {
-            ink
-        };
+        let focused = self.state.focus() == stop;
         ui_focus_id(
-            div()
-                .id(id)
-                .role(Role::Button)
-                .aria_label(label.clone())
-                .relative()
-                .h(px(BUTTON_HEIGHT))
-                .px(px(BUTTON_PADDING_X))
-                .flex()
-                .items_center()
-                .rounded(px(theme::RADIUS_MAX))
-                .text_size(px(BUTTON_SIZE))
-                .text_color(ink)
-                .hover(|s| s.bg(theme::FILL_HOVER))
-                .child(label)
-                .hairline_frame(if focused { theme::FG_STRONG } else { theme::LINE_STRONG }, window)
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.activate(button, cx))),
+            button(id, label, kind, focused, window)
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.activate(stop, cx))),
             id,
             focused && self.focus.is_focused(window),
         )
@@ -262,11 +224,11 @@ impl Render for ConfirmView {
         );
         let buttons = div()
             .flex_none()
-            .mt(px(BUTTONS_MARGIN_TOP))
+            .mt(px(button::MARGIN_TOP))
             .flex()
             .flex_wrap()
             .justify_end()
-            .gap(px(BUTTONS_GAP))
+            .gap(px(button::GAP))
             .child(self.button(Button::Cancel, window, cx))
             .children(
                 self.dialog
@@ -300,7 +262,7 @@ impl Render for ConfirmView {
             .children(option)
             .child(buttons)
             .hairline_frame(theme::LINE_STRONG, window);
-        let dialog = self.slides.place(dialog, cx);
+        let dialog = self.slides.place(dialog, window, cx);
         div()
             .absolute()
             .inset_0()
@@ -314,7 +276,7 @@ impl Render for ConfirmView {
                         .bg(theme::SCRIM.alpha(theme::SCRIM_OPACITY))
                         // The dialog is modal: nothing under the scrim sees the pointer, so a click there only cancels.
                         .occlude()
-                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.activate(Button::Cancel, cx))),
+                        .on_click(press::beside(cx, |this, _, cx| this.activate(Button::Cancel, cx))),
                     "dialog.scrim",
                 )),
             )

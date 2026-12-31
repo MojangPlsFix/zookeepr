@@ -46,6 +46,8 @@ jobs:
             grep -vE '^([a-z]+:|#)' | sort -u)
           (cd site/fonts && sha256sum --check --quiet SHA256SUMS)
           exit "$missing"
+      - name: walk through the demo
+        run: node ci/demo-walk/walk.js
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:

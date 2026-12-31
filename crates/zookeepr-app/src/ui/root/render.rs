@@ -7,11 +7,12 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 
+use super::bar::{action, bar, bar_action, bar_text, sign};
 use super::batch::Drawn;
+use super::panes::{Edge, cut};
 use super::{
-    BANNER_HEIGHT, COLLAPSED_LABEL_PADDING_LEFT, COLLAPSED_LABEL_PADDING_RIGHT, COLLAPSED_TOGGLE_WIDTH, HEAD_HEIGHT,
-    ICON_BOX, PANEL_TOOL, RAIL_WIDTH, RootView, Session, TERM_PADDING_X, TERM_PADDING_Y, UI_TEXT_SIZE, UiZoom, bar,
-    bar_action, dim, search,
+    COLLAPSED_LABEL_PADDING_LEFT, COLLAPSED_LABEL_PADDING_RIGHT, COLLAPSED_TOGGLE_WIDTH, HEAD_HEIGHT, ICON_BOX,
+    PANEL_TOOL, RAIL_WIDTH, RootView, Session, TERM_PADDING_X, TERM_PADDING_Y, UI_TEXT_SIZE, UiZoom, search,
 };
 use crate::icons::Icon;
 use crate::ui::env_chooser::notice_row;
@@ -24,15 +25,14 @@ use crate::ui::window::dev_mark;
 use crate::ui::{fonts, panel, panel_search, press, tabs, theme, titlebar};
 use crate::vm::a11y::{Name, activates};
 use crate::vm::conn_state::Banner;
-use crate::vm::palette::NEW_TAB_PLACEHOLDER;
 use crate::vm::rail::TOOLTIP_ENV_MENU;
 use crate::vm::rail::env_label;
 use crate::vm::resume::{self, Bar, BarKind};
 use crate::vm::server_state::ServerBanner;
+use crate::vm::sign::Sign;
+use crate::vm::tabs::NEW_TAB;
 use crate::vm::tabs::{TOOLTIP_HIDE_PANEL, TOOLTIP_NEW_TAB, TOOLTIP_SHOW_PANEL};
 
-/// Above and below the lines of a banner that wraps.
-const BANNER_PADDING_Y: f32 = 4.0;
 /// Between the line and the action of a work column without a project.
 const EMPTY_GAP: f32 = 4.0;
 
@@ -51,21 +51,22 @@ impl RootView {
                 bar_action(
                     id,
                     label,
+                    window,
                     cx.listener(move |this, _, window, cx| this.banner_action(&action, window, cx)),
                 )
             })
             .collect();
         ui_id(
             bar(window)
-                .child(banner_glyph())
-                .child(div().flex_1().text_color(theme::FG).child(banner.text()))
+                .children(banner.sign().map(|of| sign(of, "term.banner.sign", cx)))
+                .child(bar_text(banner.text(), self.panes.sides.hold))
                 .children(actions),
             format!("term.banner:{}", banner.key()),
         )
         .into_any_element()
     }
 
-    /// The banner of a server, whose text wraps: it has a reason and a next step.
+    /// The banner of a server.
     fn server_banner(
         &self,
         banner: &ServerBanner,
@@ -80,23 +81,15 @@ impl RootView {
                 bar_action(
                     format!("term.banner.action:{label}"),
                     (*label).to_owned(),
+                    window,
                     cx.listener(move |this, _, window, cx| this.server_banner_act(&act, window, cx)),
                 )
             })
             .collect();
         ui_id(
             bar(window)
-                .h_auto()
-                .min_h(px(BANNER_HEIGHT))
-                .py(px(BANNER_PADDING_Y))
-                .child(banner_glyph())
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_color(theme::FG)
-                        .child(banner.text.clone()),
-                )
+                .children(banner.sign.map(|of| sign(of, "term.banner.sign", cx)))
+                .child(bar_text(banner.text.clone(), self.panes.sides.hold))
                 .children(actions),
             format!("term.banner:{}", banner.key),
         )
@@ -117,19 +110,17 @@ impl RootView {
                 bar_action(
                     format!("{action_id}:{label}"),
                     label.to_owned(),
+                    window,
                     cx.listener(move |this, _, window, cx| this.exited_action(label, &tab, window, cx)),
                 )
             })
             .collect();
-        let row = match tab_bar.kind {
-            BarKind::Exited => bar(window),
-            BarKind::Banner(_) => bar(window).child(banner_glyph()),
-        };
-        ui_id(
-            row.child(div().flex_1().text_color(theme::FG).child(tab_bar.text))
-                .children(actions),
-            root_id,
-        )
+        let failed = matches!(tab_bar.kind, BarKind::Banner(_));
+        let row = bar(window)
+            .children(failed.then(|| sign(Sign::Failed, "term.tab.sign", cx)))
+            .child(bar_text(tab_bar.text, self.panes.sides.hold))
+            .children(actions);
+        ui_id(row, root_id)
     }
 
     /// The work column's terminal slot once connected: the connection banner, the exited bar of the visible tab
@@ -149,6 +140,7 @@ impl RootView {
         if let Some(notice) = self.notice() {
             term = term.child(self.notice_row(notice, window, cx));
         }
+        term = term.children(self.clone_row(s, window, cx));
         term = term.children(self.setup_bar(s, window, cx));
         let visible = s
             .active
@@ -159,14 +151,17 @@ impl RootView {
         {
             term = term.child(self.tab_bar(info.id.as_str(), tab_bar, window, cx));
         }
-        // The terminal area, measured each frame: a new tab's terminal starts at the grid it will show.
-        let area = s.area.clone();
-        let body = div().relative().flex_1().min_h_0().w_full().child(
+        // The terminal area, measured each frame: a new tab's terminal starts at the grid it will show, also while a side
+        // pane is on its way.
+        let (area, to_end) = (s.area.clone(), self.panes.sides.to_end);
+        let body = div().relative().flex_1().min_h_0().w_full();
+        // What stands here is laid out wider than its place while a side pane is on its way.
+        let body = body.when(self.panes.moving(), |d| d.overflow_hidden()).child(
             canvas(
                 move |bounds, window, _| {
                     let size = bounds.size;
                     area.set(Some((
-                        f32::from(size.width),
+                        f32::from(size.width) - to_end,
                         f32::from(size.height),
                         window.scale_factor(),
                     )));
@@ -183,7 +178,9 @@ impl RootView {
         }
         // So does the page of a file or the changes.
         if self.files_page_shown() {
-            let body = body.child(self.files.page.clone()).children(self.zoom_pill(window, cx));
+            let body = body
+                .child(self.files.page.clone())
+                .children(self.pill(false, window, cx));
             let body = body.children(self.held_note(s, window, cx));
             return ui_id(term.child(body), "term");
         }
@@ -191,14 +188,14 @@ impl RootView {
             Some(view) => body.child(view),
             None => body.py(px(TERM_PADDING_Y)).px(px(TERM_PADDING_X)),
         }
-        .children(self.zoom_pill(window, cx))
+        .children(self.pill(false, window, cx))
         .children(self.held_note(s, window, cx));
         // A current worktree without tabs (AC-STATE-05): one centred text action, its chord in the tooltip.
         let body = if s.active.is_none() && self.projects.read(cx).tree().selected_id().is_some() {
             body.flex()
                 .items_center()
                 .justify_center()
-                .child(self.new_tab_action(cx))
+                .child(Self::new_tab_action(window, cx))
         } else if !self.panel_shown() && self.projects.read(cx).tree().count().is_none() {
             // The panel says so while it is shown.
             body.flex()
@@ -207,13 +204,13 @@ impl RootView {
                 .justify_center()
                 .gap(px(EMPTY_GAP))
                 .child(ui_id(div().text_color(theme::MUTED).child(EMPTY_LINE), "term.empty"))
-                .child(Self::add_project_action(cx))
+                .child(Self::add_project_action(window, cx))
         } else {
             body
         };
         // Frozen frames are dimmed under the banner; the banner itself keeps its glyph colour (AC-STATE-08).
         let body = if s.env().state.frozen() || s.taken().is_some() {
-            body.relative().child(dim())
+            body.relative().child(theme::dim())
         } else {
             body
         };
@@ -221,34 +218,21 @@ impl RootView {
     }
 
     /// `New tab` (`term.new_tab`): runs `tab.new`; the tooltip carries the chord (`copy.tooltip_new_tab`).
-    fn new_tab_action(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn new_tab_action(window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let run = cx.listener(|this, _: &ClickEvent, window, cx| {
+            this.run_action("tab.new", window, cx);
+        });
+        let button = action("term.new_tab".to_owned(), NEW_TAB.to_owned(), window, run);
         ui_id(
-            div()
-                .id("term.new_tab")
-                .text_color(theme::FG)
-                .hover(|s| s.text_color(theme::FG_STRONG))
-                .child(NEW_TAB_PLACEHOLDER)
-                .tooltip(|_, cx| tabs::tooltip(TOOLTIP_NEW_TAB, cx))
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.run_action("tab.new", window, cx);
-                })),
+            button.tooltip(|_, cx| tabs::tooltip(TOOLTIP_NEW_TAB, cx)),
             "term.new_tab",
         )
     }
 
     /// `Add project…` (`term.add_project`) while the panel, which has it otherwise, is hidden.
-    fn add_project_action(cx: &mut Context<Self>) -> impl IntoElement {
-        ui_id(
-            div()
-                .id("term.add_project")
-                .role(Role::Button)
-                .aria_label(EMPTY_ACTION)
-                .text_color(theme::FG)
-                .hover(|s| s.text_color(theme::FG_STRONG))
-                .child(EMPTY_ACTION)
-                .on_click(cx.listener(|this, _, window, cx| this.open_add_project(window, cx))),
-            "term.add_project",
-        )
+    fn add_project_action(window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let open = cx.listener(|this, _: &ClickEvent, window, cx| this.open_add_project(window, cx));
+        bar_action("term.add_project".to_owned(), EMPTY_ACTION.to_owned(), window, open)
     }
 
     /// The panel toggle (`panel.head.hide`, or `tabs.show_panel` while disconnected).
@@ -371,8 +355,8 @@ impl RootView {
             .into_any_element()
     }
 
-    /// The panel body of the selected environment: the notice of a stopped or starting distro (`Arch is stopped`
-    /// with `Start Arch`, `Starting Arch`; AC-STATE-06, AC-STATE-07) over its cached tree when it has one
+    /// The panel body of the selected environment: the notice of a stopped or starting distro (`Arch is stopped`, whose
+    /// start is in the banner, or `Starting Arch`; AC-STATE-06, AC-STATE-07) over its cached tree when it has one
     /// (AC-STATE-25), else the project list.
     fn panel_body(
         &self,
@@ -388,9 +372,11 @@ impl RootView {
         let body = match notice {
             Some(notice) => {
                 let root = cx.entity().downgrade();
+                let id = id.clone();
                 let row = notice_row(&notice, &self.notice_focus, window, move |window, cx| {
-                    // The root may be gone with its window; then nothing is asked.
-                    let _ = root.update(cx, |root, cx| root.ask_to_start(window, cx));
+                    // The root may be gone with its window; then nothing is started.
+                    // his-hand: he pressed it.
+                    let _ = root.update(cx, |root, cx| root.start_asked(&id, window, cx));
                 });
                 // Without a snapshot there is no tree to show, and no project can be added to a stopped distro.
                 let cached = (!s.env().projects().is_empty()).then(|| self.projects.clone());
@@ -406,9 +392,10 @@ impl RootView {
             }
             None => self.project_list(search, cx),
         };
-        // Without projects the panel shows only its empty state (no Attention or Agents).
+        // Without projects the panel shows only its empty state (no Attention or Agents) below what is pinned elsewhere.
         if self.projects.read(cx).tree().count().is_none() {
-            return body;
+            let column = div().w_full().flex_1().min_h_0().flex().flex_col();
+            return column.child(self.lists.pinned.clone()).child(body).into_any_element();
         }
         // The sections never shrink below their minimums: past that the panel scrolls (AC-PANEL-28).
         let filter = self.filter_height(window, cx);
@@ -420,6 +407,7 @@ impl RootView {
                     .min_h(px(filter + layout.min_body))
                     .flex()
                     .flex_col()
+                    .child(self.lists.pinned.clone())
                     .child(body)
                     .child(self.lists.agents.clone()),
             ),
@@ -428,48 +416,24 @@ impl RootView {
         .into_any_element()
     }
 
-    /// The running panel slide: whether it opens, and how far left of its place the panel is drawn now. A slide
-    /// that has ended is dropped.
-    fn panel_slide_now(&mut self, cx: &Context<Self>) -> Option<(bool, f32)> {
-        let width = self.shown_panel_width() as f32;
-        match &self.panel_slide {
-            Some(p) if p.slide.running(cx) => {
-                let left = p.slide.remaining(width, cx);
-                Some((p.opening, if p.opening { left } else { width - left }))
-            }
-            _ => {
-                self.panel_slide = None;
-                None
-            }
-        }
-    }
-
-    /// The panel `slot` as it slides (`motion.panel_slide_ms`). Opening, the slot takes its width at once and
-    /// the panel moves in from the left inside it, so the terminal resizes once; collapsing, the work column has
-    /// the room at once and the panel moves out over its left edge, drawn after the work column, on `bg`, taking
-    /// the pointer. Collapsing, the clip is only as wide as the part of the panel still in: the terminal shows to its
-    /// right in every frame, not only once the slide ends (the user's "smooth then abruptly stopped").
-    fn sliding(&self, slot: impl IntoElement, slide: Option<(bool, f32)>) -> AnyElement {
-        let Some((opening, offset)) = slide else {
-            return slot.into_any_element();
-        };
-        let width = self.shown_panel_width() as f32;
-        let panel = div().relative().left(px(-offset)).w(px(width)).h_full().child(slot);
-        let clip = div().h_full().flex_none().overflow_hidden().child(panel);
-        if opening {
-            clip.w(px(width)).into_any_element()
-        } else {
-            ui_id(
-                clip.w(px((width - offset).max(0.0)))
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .left(px(RAIL_WIDTH + theme::HAIRLINE))
-                    .bg(theme::BG)
-                    .occlude(),
-                "panel.closing",
+    /// The panel in its place in the row, as much of it as is in.
+    fn panel_place(&self, slot: impl IntoElement) -> AnyElement {
+        let slot = div()
+            .relative()
+            .h_full()
+            .flex_none()
+            .track_focus(&self.panel_focus)
+            .child(slot);
+        if self.panes.panel.moving() {
+            cut(
+                slot,
+                Edge::Right,
+                self.shown_panel_width() as f32,
+                self.panes.sides.panel,
             )
             .into_any_element()
+        } else {
+            slot.into_any_element()
         }
     }
 
@@ -510,6 +474,7 @@ impl Render for RootView {
         self.sync_spinner(window, cx);
         self.fit_panel(window, cx);
         self.sync_files(window, cx);
+        self.move_panes(window, cx);
         self.time_notice(cx);
         self.fit_settings(window, cx);
         self.sync_cell(window.scale_factor());
@@ -527,7 +492,6 @@ impl RootView {
             .on_modifiers_changed(cx.listener(Self::modifiers_changed))
             .capture_key_down(cx.listener(Self::capture_key))
             .capture_key_up(cx.listener(Self::capture_key_up))
-            .capture_any_mouse_down(cx.listener(Self::note_press))
             // Nor does a press on what has no focus of its own (a banner's button, an empty place) take the keys away.
             // On the settings page it ends the typing in a field.
             .on_any_mouse_down(cx.listener(|this, _, window, _| {
@@ -538,7 +502,8 @@ impl RootView {
             .on_key_down(cx.listener(Self::key_down))
             .size_full()
             .bg(theme::BG)
-            .child(press::watch());
+            .child(press::watch())
+            .child(Self::watch_pointer(cx));
         if !self.snapshot {
             return ui_id(root, "window.root").into_any_element();
         }
@@ -566,17 +531,10 @@ impl RootView {
                     .flex_none()
                     .child(theme::right_hairline(window)),
             );
-        let slide = self.panel_slide_now(cx);
-        let mut closing = None;
-        if self.panel_shown() || slide.is_some() {
+        if self.panes.panel.drawn() {
             let search = self.projects.read(cx).tree().count().is_some();
             let body = self.project_list(search, cx);
-            let slot = self.sliding(self.panel(None, search, body, window, cx), slide);
-            if self.panel_shown() {
-                row = row.child(slot);
-            } else {
-                closing = Some(slot);
-            }
+            row = row.child(self.panel_place(self.panel(None, search, body, window, cx)));
         }
         let work = div()
             .flex_1()
@@ -593,31 +551,31 @@ impl RootView {
                     .w_full()
                     .py(px(TERM_PADDING_Y))
                     .px(px(TERM_PADDING_X))
-                    .children(self.zoom_pill(window, cx)),
+                    .children(self.pill(false, window, cx)),
                 "term",
             ));
-        row = row.child(work).children(closing);
+        row = row.child(work);
         if self.panel_shown() {
             row = row.child(panel::resize_handle(
-                self.panel_width(),
+                self.panes.sides.panel,
                 cx.listener(Self::resize_press),
             ));
         }
-        row = row.children(Leaving::drawn(&mut self.leaving, cx));
+        row = row.children(Leaving::drawn(&mut self.leaving, window, cx));
         if let Some(palette) = &self.palette {
             row = row.child(palette.clone());
         }
         if let Some(modal) = self.edit_modal() {
             row = row.child(modal.clone());
         }
-        let row = row.children(self.drag_layer(cx));
+        let row = row.children(self.drag_layer(cx)).children(self.menu().cloned());
         ui_id(row, "window.root").into_any_element()
     }
 }
 
 impl RootView {
-    /// The layout once connected: the rail view, the panel, the tab strip view over the terminal; frozen and
-    /// dimmed while the selected environment is disconnected.
+    /// The layout once connected: the rail view, the panel, the tab strip view over the terminal. While the selected
+    /// environment is disconnected the terminal and the tree are frozen and dimmed, and nothing that can be used.
     fn render_connected(
         &mut self,
         root: gpui::Stateful<gpui::Div>,
@@ -639,28 +597,13 @@ impl RootView {
             .font(fonts::ui_font(400))
             .text_size(UiZoom::px(cx, UI_TEXT_SIZE))
             .child(s.rail.clone());
-        let slide = self.panel_slide_now(cx);
-        let mut closing = None;
-        if self.panel_shown() || slide.is_some() {
+        if self.panes.panel.drawn() {
             let env = env_label(&s.env().spec.id, &s.env().spec.name);
             let layout = self.layout_sections(window, cx);
             let search = search::searchable(s, cx);
-            let mut slot = div().relative().h_full().flex_none().child(self.panel(
-                Some(env.into()),
-                search,
-                self.panel_body(s, search, layout, window, cx),
-                window,
-                cx,
-            ));
-            if frozen {
-                slot = slot.child(dim());
-            }
-            let slot = self.sliding(slot, slide);
-            if self.panel_shown() {
-                row = row.child(slot);
-            } else {
-                closing = Some(slot);
-            }
+            let body = self.panel_body(s, search, layout, window, cx);
+            let panel = self.panel(Some(env.into()), search, body, window, cx);
+            row = row.child(self.panel_place(panel));
         }
         let term = div()
             .relative()
@@ -671,7 +614,7 @@ impl RootView {
             .flex_col()
             .child(self.connected_term(s, banner, window, cx));
         // Under the strip, which goes on over the sidebar.
-        let beside = div().w(px(self.files_width(cx) as f32)).flex_none();
+        let beside = div().w(px(self.panes.sides.files)).flex_none();
         let term = div().flex_1().min_h_0().w_full().flex().child(term).child(beside);
         let work = div()
             .relative()
@@ -683,11 +626,10 @@ impl RootView {
             .child(s.tabs.clone())
             .child(term)
             .children(self.files_sidebar(s, cx));
-        let closing_over = closing.is_some();
-        row = row.child(work).children(closing);
+        row = row.child(work);
         if self.panel_shown() {
             row = row.child(panel::resize_handle(
-                self.panel_width(),
+                self.panes.sides.panel,
                 cx.listener(Self::resize_press),
             ));
         }
@@ -697,12 +639,11 @@ impl RootView {
         row = row.children(self.update_card().cloned());
         // Everything that can be over the terminal while the pointer still reaches it: a link there tells its address. What
         // follows covers the window and takes the pointer.
-        let leaving = Leaving::drawn(&mut self.leaving, cx);
+        let leaving = Leaving::drawn(&mut self.leaving, window, cx);
         let floated = frozen
             || s.taken().is_some()
-            || closing_over
             || !leaving.is_empty()
-            || self.zoom_pill.is_some()
+            || self.pill.is_some()
             || self.usage_popover().is_some()
             || self.update_card().is_some();
         if let Some(view) = s.active.as_deref().and_then(|id| s.mirrors.view(id)) {
@@ -716,7 +657,8 @@ impl RootView {
         if let Some(palette) = &self.palette {
             row = row.child(palette.clone());
         }
-        row = row.children(self.server_dialog().cloned());
+        // A question about the server that is added stands in the place of its dialog, never over it.
+        row = row.children(self.server_dialog().filter(|_| self.dialog.is_none()).cloned());
         if let Some(dialog) = &self.dialog {
             row = row.child(dialog.clone());
         }
@@ -724,7 +666,8 @@ impl RootView {
             row = row.child(modal.clone());
         }
         row = row.children(self.ask_view().cloned());
-        let row = row.children(self.drag_layer(cx));
+        row = row.children(self.pill(true, window, cx));
+        let row = row.children(self.drag_layer(cx)).children(self.menu().cloned());
         ui_id(row, "window.root").into_any_element()
     }
 
@@ -732,9 +675,4 @@ impl RootView {
         let elapsed = cx.background_executor().now().saturating_duration_since(s.epoch);
         u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
     }
-}
-
-/// The icon at the start of a banner (`icons.disconnected` in `colors.error`).
-pub(super) fn banner_glyph() -> impl IntoElement {
-    icon(Icon::Disconnected, ICON_BOX, theme::ERROR.color)
 }

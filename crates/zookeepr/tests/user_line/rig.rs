@@ -69,6 +69,12 @@ pub fn advance(inst: &Instance, ms: u64) {
     assert!(matches!(reply, Reply::Ok(_)), "{reply:?}");
 }
 
+/// Lets an agent's first composer stand for long enough to be more than its first frame.
+#[cfg(target_os = "linux")]
+pub fn stood(inst: &Instance) {
+    advance(inst, 1_000);
+}
+
 /// Lets the terminal be left alone long enough for an empty input on its screen to be believed.
 pub fn leave_alone(inst: &Instance) {
     advance(inst, 2_000);

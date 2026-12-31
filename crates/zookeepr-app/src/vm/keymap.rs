@@ -3,7 +3,7 @@
 //! [`DEFAULT_KEYS`] is the canonical table from PLAN §Keybindings (mirrored in ui-spec.toml `[keys]`). `[keys]`
 //! in config.toml rebinds an action to another chord or disables it with `"none"`; rebinding is the only fix
 //! for harness collisions such as Pi's `Ctrl+Shift+P`/`Ctrl+Shift+O` on Linux. Only `Ctrl+Shift+<key>` and
-//! `Ctrl+Tab`/`Ctrl+Shift+Tab` may be global, plus the zoom chords and `Ctrl+V` ([`GLOBAL_EXCEPTIONS`], the D29
+//! `Ctrl+Tab`/`Ctrl+Shift+Tab` may be global, plus the zoom chords, `Ctrl+V` and `F11` ([`GLOBAL_EXCEPTIONS`], the D29
 //! exceptions); every other chord belongs to the terminal (D29).
 //!
 //! Layout rule (PLAN §Keybindings): letters are matched by character and so are the zoom chords, while
@@ -13,6 +13,8 @@
 //! [`dispatch`] is the one root matcher: palette → global → focused list → terminal.
 
 use std::{collections::BTreeMap, fmt};
+
+use crate::vm::tabs::{self, AGENTS, around};
 
 /// A key without modifiers. Letters are stored lowercase; `Shift` is a separate flag.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -220,7 +222,7 @@ impl fmt::Display for Chord {
     }
 }
 
-/// The D29 exceptions, app-global like in any app although D29 leaves `Ctrl+<key>` to the program
+/// The D29 exceptions, app-global like in any app although D29 leaves `Ctrl+<key>` and `F1`-`F24` to the program
 /// (ui-spec.toml `keys.rules.global_exceptions`). `[keys]` rebinds or unbinds them like any other chord.
 ///
 /// The zoom chords (user decision 2026-12-14): `Ctrl+=` and `Ctrl++` zoom in, `Ctrl+-` out and `Ctrl+0` reset. They
@@ -229,36 +231,44 @@ impl fmt::Display for Chord {
 ///
 /// `Ctrl+V` pastes like in Windows Terminal (user decision 2026-12-18); binding `edit.paste` to `"none"` or to one
 /// chord gives it back to the program (`^V`).
-pub const GLOBAL_EXCEPTIONS: [Chord; 5] = [
+///
+/// `F11` is full screen, as in a browser and in Windows Terminal (user decision 2026-12-29); a program that wants it gets it
+/// back the same way.
+pub const GLOBAL_EXCEPTIONS: [Chord; 6] = [
     Chord::ctrl(Key::Char('=')),
     Chord::ctrl(Key::Char('+')),
     Chord::ctrl(Key::Char('-')),
     Chord::ctrl(Key::Char('0')),
     Chord::ctrl(Key::Char('v')),
+    Chord::bare(Key::F(11)),
 ];
 
 /// What D29 allows, as a reason after "… cannot be a shortcut".
-pub const ALLOWED_CHORDS: &str = "only Ctrl+Shift with a key, Ctrl+Tab and the zoom keys can";
+pub const ALLOWED_CHORDS: &str = "only Ctrl+Shift with a key, Ctrl+Tab, F11 and the zoom keys can";
 
 /// The canonical default keymap (PLAN §Keybindings; ui-spec.toml `[keys]`): each action's chords, the first one
 /// shown on its palette row. Empty = palette only.
-pub const DEFAULT_KEYS: [(&str, &[&str]); 43] = [
+/// Quick launch (user decision 2026-12-14) has one chord per program, fixed whatever the chooser shows; the agents' are
+/// in their table (`vm::tabs`).
+pub const DEFAULT_KEYS: [(&str, &[&str]); KEYS_BEFORE.len() + AGENTS + KEYS_AFTER.len()] =
+    around(&KEYS_BEFORE, &tabs::KEYS, &KEYS_AFTER);
+
+const KEYS_BEFORE: [(&str, &[&str]); 3] = [
     ("palette.open", &["Ctrl+Shift+P"]),
     ("tab.new", &["Ctrl+Shift+T"]),
-    // Quick launch (user decision 2026-12-14): one chord per program, fixed whatever the chooser shows.
     ("tab.new_shell", &["Ctrl+Shift+1"]),
-    ("tab.new_claude", &["Ctrl+Shift+2"]),
-    ("tab.new_codex", &["Ctrl+Shift+3"]),
-    ("tab.new_omp", &["Ctrl+Shift+4"]),
-    ("tab.new_pi", &["Ctrl+Shift+5"]),
-    // No chord: `Ctrl+Shift+6` is `Ctrl+^` to the programs of everyone, whether they have OpenCode or not.
-    ("tab.new_opencode", &[]),
+];
+
+const KEYS_AFTER: [(&str, &[&str]); 39] = [
     ("tab.close", &["Ctrl+Shift+W"]),
     // A letter, so every layout has it where the letter is.
     ("tab.reopen", &["Ctrl+Shift+R"]),
     ("tab.closed", &[]),
     ("tab.next", &["Ctrl+Tab"]),
     ("tab.prev", &["Ctrl+Shift+Tab"]),
+    // The side buttons of a mouse do both; `Alt+Left` belongs to the terminal's programs.
+    ("nav.back", &[]),
+    ("nav.forward", &[]),
     ("worktree.next", &["Ctrl+Shift+]"]),
     ("worktree.prev", &["Ctrl+Shift+["]),
     ("worktree.create", &["Ctrl+Shift+N"]),
@@ -273,6 +283,7 @@ pub const DEFAULT_KEYS: [(&str, &[&str]); 43] = [
     ("edit.copy", &["Ctrl+Shift+C"]),
     ("edit.paste", &["Ctrl+Shift+V", "Ctrl+V"]),
     ("edit.find", &["Ctrl+Shift+F"]),
+    ("terminal.clear", &["Ctrl+Shift+L"]),
     // Keyboard scrolling of the visible terminal (user decision 2026-12-22).
     ("scroll.page_up", &["Ctrl+Shift+PageUp"]),
     ("scroll.page_down", &["Ctrl+Shift+PageDown"]),
@@ -282,7 +293,7 @@ pub const DEFAULT_KEYS: [(&str, &[&str]); 43] = [
     ("scroll.prompt_next", &[]),
     ("project.add", &[]),
     ("tab.rename", &[]),
-    ("agent.next_blocked", &[]),
+    ("agent.next_blocked", &["Ctrl+Shift+J"]),
     ("tab.move_left", &[]),
     ("tab.move_right", &[]),
     ("config.reload", &[]),
@@ -290,6 +301,7 @@ pub const DEFAULT_KEYS: [(&str, &[&str]); 43] = [
     ("zoom.in", &["Ctrl+=", "Ctrl++"]),
     ("zoom.out", &["Ctrl+-"]),
     ("zoom.reset", &["Ctrl+0"]),
+    ("window.full_screen", &["F11"]),
 ];
 
 /// The config value that unbinds an action.
@@ -527,6 +539,8 @@ pub enum ListKey {
     Down,
     Left,
     Right,
+    First,
+    Last,
     Activate,
     Leave,
     EnvPrev,
@@ -580,6 +594,8 @@ fn list_key(chord: Chord) -> Option<ListKey> {
         Key::Down => Some(ListKey::Down),
         Key::Left => Some(ListKey::Left),
         Key::Right => Some(ListKey::Right),
+        Key::Home => Some(ListKey::First),
+        Key::End => Some(ListKey::Last),
         Key::Enter => Some(ListKey::Activate),
         Key::Escape => Some(ListKey::Leave),
         Key::Char('[') => Some(ListKey::EnvPrev),

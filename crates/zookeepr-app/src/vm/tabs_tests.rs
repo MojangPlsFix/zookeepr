@@ -30,9 +30,6 @@ impl TabRequests for Sent {
     fn update_order(&mut self, id: &str, order: usize) {
         self.0.push((id.into(), format!("order={order}")));
     }
-    fn update_title(&mut self, id: &str, title: &str) {
-        self.0.push((id.into(), format!("title={title}")));
-    }
 }
 
 fn tab(id: &str, harness: Harness, name: &str) -> TabInput {
@@ -44,6 +41,8 @@ fn tab(id: &str, harness: Harness, name: &str) -> TabInput {
         user_title: None,
         status: None,
         msg: None,
+        pinned: false,
+        style: Style::default(),
     }
 }
 
@@ -94,6 +93,8 @@ fn metrics_icons_and_copy_equal_ui_spec() {
         ("tab_max_width", TAB_MAX_WIDTH),
         ("add_button", ADD_BUTTON),
         ("caption_button_width", CAPTION_BUTTON_WIDTH),
+        ("front_min_width", FRONT_MIN_WIDTH),
+        ("narrow_drag_gap", NARROW_DRAG_GAP),
         ("caption_button_height", CAPTION_BUTTON_HEIGHT),
         ("collapsed_toggle_width", COLLAPSED_TOGGLE_WIDTH),
         ("collapsed_label_padding_left", COLLAPSED_LABEL_PADDING_LEFT),
@@ -132,7 +133,6 @@ fn metrics_icons_and_copy_equal_ui_spec() {
         ("caption_minimize", CAPTION_NAMES[0]),
         ("caption_maximize", CAPTION_NAMES[1]),
         ("caption_close", CAPTION_NAMES[2]),
-        ("palette_rename_tab_path", RENAME_TAB_PATH),
     ] {
         assert_eq!(copy[key].as_str(), Some(ours), "copy.{key}");
     }
@@ -152,25 +152,26 @@ fn harness_ids_round_trip() {
     for harness in Harness::ALL {
         assert_eq!(Harness::from_id(harness.id()), Some(harness));
     }
-    assert_eq!(Harness::from_id("copilot"), None);
+    assert_eq!(Harness::from_id("gemini"), None);
 }
 
 #[test]
 fn ac_tabs_02_width_is_content_clamped_to_88_200() {
-    // 12 + 14 + 8 + title + 12 + 1 = title + 47; a status glyph adds 8 + 14, the active close 8 + 12.
+    // 12 + 14 + 8 + title + 8 + 12 + 1 = title + 55, the last gap for a close button under the pointer; a status glyph adds
+    // 8 + 14, the active close 12.
     assert_eq!(tab_width(0.0, false, false), TAB_MIN_WIDTH);
     assert_eq!(
-        tab_width(41.0, false, false),
+        tab_width(33.0, false, false),
         TAB_MIN_WIDTH,
-        "88 exactly at a 41 px title"
+        "88 exactly at a 33 px title"
     );
-    assert_eq!(tab_width(42.0, false, false), 89.0);
-    assert_eq!(tab_width(41.2, false, false), 89.0, "rounded up to whole px");
-    assert_eq!(tab_width(42.0, true, false), 111.0);
+    assert_eq!(tab_width(34.0, false, false), 89.0);
+    assert_eq!(tab_width(33.2, false, false), 89.0, "rounded up to whole px");
+    assert_eq!(tab_width(42.0, true, false), 119.0);
     assert_eq!(tab_width(42.0, false, true), 109.0);
     assert_eq!(tab_width(42.0, true, true), 131.0);
-    assert_eq!(tab_width(153.0, false, false), TAB_MAX_WIDTH);
-    assert_eq!(tab_width(152.0, false, false), 199.0);
+    assert_eq!(tab_width(145.0, false, false), TAB_MAX_WIDTH);
+    assert_eq!(tab_width(144.0, false, false), 199.0);
     assert_eq!(tab_width(111.0, true, true), TAB_MAX_WIDTH);
     assert_eq!(tab_width(110.0, true, true), 199.0);
     assert_eq!(tab_width(500.0, true, true), TAB_MAX_WIDTH);
@@ -323,31 +324,31 @@ fn scroll_into_view_scrolls_least() {
 fn ac_tabs_22_scroll_reveals_active_then_wheel_is_free() {
     let mut scroll = Scroll::default();
     let last = Span { x: 1500.0, w: 100.0 };
-    assert_eq!(scroll.fit(600.0, 1600.0, Some(("t18", last))), 1000.0);
+    assert_eq!(scroll.fit(600.0, 1600.0, [0.0; 2], Some(("t18", last))), 1000.0);
     // The wheel moves freely while the active tab, its span and the viewport stay put.
     scroll.scroll_by(-400.0);
     assert_eq!(scroll.offset(), 600.0);
-    assert_eq!(scroll.fit(600.0, 1600.0, Some(("t18", last))), 600.0);
+    assert_eq!(scroll.fit(600.0, 1600.0, [0.0; 2], Some(("t18", last))), 600.0);
     scroll.scroll_by(-1000.0);
     assert_eq!(scroll.offset(), 0.0);
     scroll.scroll_by(5000.0);
     assert_eq!(scroll.offset(), 1000.0);
     // A new active tab is brought into view.
     let first = Span { x: 0.0, w: 120.0 };
-    assert_eq!(scroll.fit(600.0, 1600.0, Some(("t1", first))), 0.0);
+    assert_eq!(scroll.fit(600.0, 1600.0, [0.0; 2], Some(("t1", first))), 0.0);
     // So is the same tab once its span or the viewport changes.
     scroll.scroll_by(300.0);
     let moved = Span { x: 100.0, w: 120.0 };
-    assert_eq!(scroll.fit(600.0, 1600.0, Some(("t1", moved))), 100.0);
+    assert_eq!(scroll.fit(600.0, 1600.0, [0.0; 2], Some(("t1", moved))), 100.0);
     scroll.scroll_by(300.0);
-    assert_eq!(scroll.fit(500.0, 1600.0, Some(("t1", moved))), 100.0);
+    assert_eq!(scroll.fit(500.0, 1600.0, [0.0; 2], Some(("t1", moved))), 100.0);
     // Without an active tab the offset is only clamped, and a returning tab is revealed again even with
     // the same span and viewport as before.
     let far = Span { x: 900.0, w: 100.0 };
-    assert_eq!(scroll.fit(500.0, 1600.0, Some(("t1", far))), 500.0);
+    assert_eq!(scroll.fit(500.0, 1600.0, [0.0; 2], Some(("t1", far))), 500.0);
     scroll.scroll_by(-500.0);
-    assert_eq!(scroll.fit(500.0, 400.0, None), 0.0);
-    assert_eq!(scroll.fit(500.0, 1600.0, Some(("t1", far))), 500.0);
+    assert_eq!(scroll.fit(500.0, 400.0, [0.0; 2], None), 0.0);
+    assert_eq!(scroll.fit(500.0, 1600.0, [0.0; 2], Some(("t1", far))), 500.0);
 }
 
 #[test]
@@ -364,14 +365,14 @@ fn layout_scrolls_active_into_view_and_maps_pointer() {
     assert_eq!(input.content, 18.0 * 88.0);
     let mut scroll = Scroll::default();
     let l = input.layout(970.0, &mut scroll);
-    assert_eq!(l.viewport.w, 754.0);
-    assert_eq!(l.offset, 18.0 * 88.0 - 754.0);
+    assert_eq!(l.viewport.w, 690.0);
+    assert_eq!(l.offset, 18.0 * 88.0 - 690.0);
     assert_eq!(l.content_x(l.viewport.x), l.offset);
-    assert_eq!(l.content_x(100.0), 100.0 + l.offset);
+    assert_eq!(l.content_x(NAV_WIDTH + 36.0), 36.0 + l.offset);
     // The label shifts the viewport and the mapping.
     s.set_title_widths(vec![21.0; 18]);
     let l = s.layout_input(Some(50.0)).layout(970.0, &mut Scroll::default());
-    assert_eq!(l.content_x(50.0), l.offset);
+    assert_eq!(l.content_x(NAV_WIDTH + 50.0), l.offset);
 }
 
 #[test]
@@ -425,7 +426,7 @@ fn active_tone_and_close() {
     assert!(s.hover("t_nvim", false));
     assert!(!s.shows_close(&s.tabs()[2].clone()));
     assert!(!s.hover("t_nvim", false));
-    // A new snapshot keeps the hover and drops a drag.
+    // A new snapshot of the same tabs keeps the hover and a drag; one with another tab ends it.
     s.hover("t_nvim", true);
     s.begin_drag("t_zsh", 0.0);
     let moved = StripInput {
@@ -434,7 +435,11 @@ fn active_tone_and_close() {
     };
     s.set_title_widths(vec![90.0, 20.0, 30.0]);
     assert!(s.set_input(moved.clone()));
-    assert!(!s.dragging());
+    assert!(s.dragging(), "a sign may change meanwhile");
+    let mut more = moved.clone();
+    more.tabs.push(tab("t_more", Harness::Shell, "zsh"));
+    assert!(s.set_input(more) && !s.dragging());
+    assert!(s.set_input(moved.clone()));
     // The widths measured for the tabs before it go: they are measured again.
     let fresh = TabStrip::new(moved.clone());
     assert_eq!(s.layout_input(None), fresh.layout_input(None));
@@ -459,6 +464,29 @@ fn active_tone_and_close() {
     assert_eq!(no_active.layout_input(None).active, None);
 }
 
+/// AC-TABS-14: a title that changes while a tab is dragged leaves the others their widths until it is measured, so the tab still
+/// drops where the pointer is.
+#[test]
+fn a_change_during_a_drag_keeps_the_widths() {
+    let mut s = TabStrip::new(c3());
+    s.set_title_widths(vec![90.0, 120.0, 120.0]);
+    let [first, second] = [s.width(0), s.width(1)];
+    s.begin_drag("t_nvim", second / 2.0);
+    let mut input = c3();
+    input.tabs[0].user_title = Some("another".into());
+    assert!(s.set_input(input));
+    assert!(s.dragging());
+    s.drag_to(first + second / 2.0);
+    let mut sent = Sent::default();
+    assert_eq!(s.end_drag(&mut sent), DragEnd::Moved(Moved::Order));
+    assert_eq!(s.tabs()[1].id, "t_nvim");
+    // Other tabs are measured first.
+    let mut input = c3();
+    input.tabs.pop();
+    assert!(s.set_input(input));
+    assert_eq!(s.width(1), TAB_MIN_WIDTH);
+}
+
 #[test]
 fn ac_tabs_14_drag_reorders_and_sends_order() {
     // Widths 179 (claude, blocked, active), 88, 88.
@@ -479,7 +507,7 @@ fn ac_tabs_14_drag_reorders_and_sends_order() {
     assert!(s.drag_to(250.0));
     assert_eq!(drawn(&s), ["t_zsh", "t_nvim", "t_update_ui_plan"]);
     assert!(!s.drag_to(5000.0));
-    assert_eq!(s.end_drag(&mut sent), DragEnd::Moved);
+    assert_eq!(s.end_drag(&mut sent), DragEnd::Moved(Moved::Order));
     assert!(!s.dragging());
     assert_eq!(ids(&s), ["t_zsh", "t_nvim", "t_update_ui_plan"]);
     assert_eq!(sent.0, [("t_update_ui_plan".to_string(), "order=2".to_string())]);
@@ -494,7 +522,7 @@ fn ac_tabs_14_drag_reorders_and_sends_order() {
     s.begin_drag("t_update_ui_plan", 0.0);
     assert!(s.drag_to(44.0));
     assert_eq!(drawn(&s), ["t_update_ui_plan", "t_zsh", "t_nvim"]);
-    assert_eq!(s.end_drag(&mut sent), DragEnd::Moved);
+    assert_eq!(s.end_drag(&mut sent), DragEnd::Moved(Moved::Order));
     assert_eq!(sent.0[1], ("t_update_ui_plan".to_string(), "order=0".to_string()));
     // An unknown id starts nothing.
     s.begin_drag("t_gone", 0.0);
@@ -531,28 +559,28 @@ fn ac_tabs_24_move_active_left_right() {
     let mut s = TabStrip::new(c3());
     let mut sent = Sent::default();
     assert!(
-        !s.move_active(Move::Left, &mut sent),
+        s.move_active(Move::Left, &mut sent).is_none(),
         "first tab: Move left sends nothing"
     );
     assert!(sent.0.is_empty());
-    assert!(s.move_active(Move::Right, &mut sent));
-    assert!(s.move_active(Move::Right, &mut sent));
+    assert_eq!(s.move_active(Move::Right, &mut sent), Some(Moved::Order));
+    assert_eq!(s.move_active(Move::Right, &mut sent), Some(Moved::Order));
     assert_eq!(ids(&s), ["t_zsh", "t_nvim", "t_update_ui_plan"]);
     assert!(
-        !s.move_active(Move::Right, &mut sent),
+        s.move_active(Move::Right, &mut sent).is_none(),
         "last tab: Move right sends nothing"
     );
-    assert!(s.move_active(Move::Left, &mut sent));
+    assert_eq!(s.move_active(Move::Left, &mut sent), Some(Moved::Order));
     assert_eq!(ids(&s), ["t_zsh", "t_update_ui_plan", "t_nvim"]);
     let orders: Vec<&str> = sent.0.iter().map(|(_, o)| o.as_str()).collect();
     assert_eq!(orders, ["order=1", "order=2", "order=1"]);
     assert!(sent.0.iter().all(|(id, _)| id == "t_update_ui_plan"));
     let mut none = TabStrip::new(StripInput { active: None, ..c3() });
-    assert!(!none.move_active(Move::Right, &mut sent));
+    assert!(none.move_active(Move::Right, &mut sent).is_none());
     // Measured widths move with the tab.
     let mut m = TabStrip::new(c3());
     m.set_title_widths(vec![90.0, 20.0, 30.0]);
-    assert!(m.move_active(Move::Right, &mut sent));
+    assert_eq!(m.move_active(Move::Right, &mut sent), Some(Moved::Order));
     let widths: Vec<f32> = m.spans().into_iter().map(|(_, s)| s.w).collect();
     assert_eq!(widths, [88.0, 179.0, 88.0]);
 }
@@ -570,66 +598,8 @@ fn the_tab_list_follows_the_strip_order() {
     assert_eq!(list, ["c", "y", "a", "x", "b"], "an id the list lacks is skipped");
 }
 
-/// A pending tab is keyed by its request, ends with its answer or its environment's link, and restores the
-/// tab that was visible before it.
 #[test]
-fn pending_tabs_follow_their_requests() {
-    let mut p = PendingTabs::default();
-    let a = p.open(0, 7, Some("t_a".into()));
-    let b = p.open(0, 8, None);
-    let c = p.open(1, 7, Some("t_c".into()));
-    assert_eq!(
-        (a.as_str(), b.as_str(), c.as_str()),
-        ("pending:0:7", "pending:0:8", "pending:1:7")
-    );
-    assert!(p.contains(&a) && p.contains(&c) && !p.contains("t_a"));
-    let keys = |p: &PendingTabs, env| p.of_env(env).map(|t| t.key.clone()).collect::<Vec<_>>();
-    assert_eq!(keys(&p, 0), [a.clone(), b.clone()]);
-    assert_eq!(p.take(0, 9), None, "unknown request");
-    assert_eq!(p.take(1, 8), None, "request of another environment");
-    let taken = p.take(0, 7).expect("pending");
-    assert_eq!((taken.key, taken.previous.as_deref()), (a.clone(), Some("t_a")));
-    assert!(!p.contains(&a));
-    assert_eq!(p.take(0, 7), None, "answered once");
-    let agent = p.open_agent(0, 9, None, Some("t_old".into()));
-    let spawned = p.take(0, 9).expect("agent pending");
-    assert_eq!(
-        (spawned.key, spawned.agent, spawned.replaces.as_deref()),
-        (agent, true, Some("t_old"))
-    );
-    assert!(
-        !taken.agent && taken.replaces.is_none(),
-        "terminal.new opens plain tabs"
-    );
-    let lost: Vec<String> = p.take_env(0).into_iter().map(|t| t.key).collect();
-    assert_eq!(lost, [b]);
-    assert_eq!(keys(&p, 1), std::slice::from_ref(&c));
-    p.clear();
-    assert!(!p.contains(&c));
-}
-
-#[test]
-fn ac_tabs_23_rename_sends_one_title_update() {
-    let mut s = TabStrip::new(c3());
-    let mut sent = Sent::default();
-    let prompt = s.rename_prompt("t_zsh").expect("tab");
-    assert_eq!(
-        prompt,
-        RenamePrompt {
-            id: "t_zsh".into(),
-            path: "Rename tab ›",
-            query: "zsh".into(),
-        }
-    );
-    assert_eq!(s.rename_prompt("t_gone"), None);
-    assert!(!s.rename("t_zsh", "   ", &mut sent), "an empty name sends nothing");
-    assert!(!s.rename("t_zsh", "⠋", &mut sent));
-    assert!(!s.rename("t_gone", "x", &mut sent));
-    assert!(sent.0.is_empty());
-    assert!(s.rename("t_zsh", "  build\n", &mut sent));
-    assert_eq!(sent.0, [("t_zsh".to_string(), "title=build".to_string())]);
-    assert_eq!(s.tabs()[1].title, "build");
-    assert_eq!(s.rename_prompt("t_zsh").map(|p| p.query), Some("build".into()));
+fn ac_tabs_23_the_users_name_beats_the_programs() {
     // A restart reads `title_user` back, which beats any OSC title.
     let mut zsh = tab("t_zsh", Harness::Shell, "zsh");
     zsh.user_title = Some("build".into());
@@ -703,10 +673,8 @@ fn chooser_entries_follow_the_reported_harnesses() {
         kinds(&["omp", "codex", "claude", "claude", "emacs"]),
         [Harness::Shell, Harness::Claude, Harness::Codex, Harness::Omp]
     );
-    assert_eq!(
-        kinds(&["opencode", "pi"]),
-        [Harness::Shell, Harness::Pi, Harness::OpenCode]
-    );
+    let reversed: Vec<&str> = Harness::ALL.iter().skip(1).rev().map(|h| h.id()).collect();
+    assert_eq!(kinds(&reversed), Harness::ALL);
     assert!(chooser_entries(&[]).iter().all(|e| e.on_path));
     let reported = vec!["codex".to_owned()];
     assert!(available(Harness::Shell, &[]) && available(Harness::Codex, &reported));

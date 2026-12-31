@@ -10,6 +10,11 @@ use crate::unknown::Unrecognized;
 pub const FILES_LIST: &str = "files.list";
 /// `files.read` [`FilesRead`] → [`FileContent`].
 pub const FILES_READ: &str = "files.read";
+/// `files.part` [`FilesPart`] → [`FilePart`]: a file as it is on the disk, however large, in parts.
+pub const FILES_PART: &str = "files.part";
+/// `files.icon` [`FilesIcon`] → [`FilePart`]: a picture chosen as an icon, wherever it is where the core runs, for an app that
+/// runs elsewhere.
+pub const FILES_ICON: &str = "files.icon";
 /// `files.find` [`FilesFind`] → [`FoundFiles`]: files whose path fits a typed text, the best first.
 pub const FILES_FIND: &str = "files.find";
 /// `changes.list` [`ChangesList`] → [`Changes`]: which files changed and by how many lines.
@@ -18,8 +23,26 @@ pub const CHANGES_LIST: &str = "changes.list";
 pub const CHANGES_DIFF: &str = "changes.diff";
 /// `changes.bases` [`ChangesBases`] → [`Bases`]: what the worktree can be compared with.
 pub const CHANGES_BASES: &str = "changes.bases";
+/// The `welcome.features` entry of a daemon that takes [`ChangesBases::against`]; an older one leaves it out in silence.
+pub const CHANGES_COMPARED: &str = "changes.bases.against";
 /// `changes.stage` [`ChangesStage`] → `{}`: into the index or out of it. No file on disk changes.
 pub const CHANGES_STAGE: &str = "changes.stage";
+
+/// `changes.file` [`ChangesFile`] → [`FileContent`]: what a changed file was, or is, as the comparison names its two
+/// sides.
+pub const CHANGES_FILE: &str = "changes.file";
+
+/// `changes.file` params: `against` as in the `changes.list` the file is from.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangesFile {
+    pub worktree: String,
+    #[serde(default)]
+    pub against: Against,
+    pub file: ChangeId,
+    /// The side it was; else the side it is.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub old: bool,
+}
 
 /// `files.list` params: `worktree` is a worktree selector, `dir` empty for its root.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -62,6 +85,10 @@ pub struct FileEntries {
 pub struct FilesRead {
     pub worktree: String,
     pub path: String,
+    /// Not through a link that leads out of the worktree: a file names this one, not the user. A core before alpha 8
+    /// does not know it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -86,12 +113,51 @@ pub enum FileContent {
     Unknown,
 }
 
+/// `files.part` params: the bytes of `path` from `from` on, when it still has the `stamp` that came with those before; else
+/// from its beginning. Asked at its end, it says whether the file changed.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FilesPart {
+    pub worktree: String,
+    pub path: String,
+    #[serde(default)]
+    pub from: u64,
+    #[serde(default)]
+    pub stamp: String,
+}
+
+/// The largest picture given out.
+pub const MAX_PICTURE: usize = 6 << 20;
+/// The bytes of one [`FILES_ICON`] part: it comes unasked, and what is typed passes between two.
+pub const ICON_PART: usize = 64 << 10;
+
+/// `files.icon` params: as [`FilesPart`], of the `.png` or `.svg` at the absolute `path`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FilesIcon {
+    pub path: String,
+    #[serde(default)]
+    pub from: u64,
+    #[serde(default)]
+    pub stamp: String,
+}
+
+/// `data`, base64, stands at `from` in a file of `size` bytes, which has another `stamp` once it is written again.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FilePart {
+    pub stamp: String,
+    pub size: u64,
+    pub from: u64,
+    pub data: String,
+}
+
 /// `files.find` params.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FilesFind {
     pub worktree: String,
     pub text: String,
 }
+
+/// The most paths one answer has.
+pub const FOUND_MAX: usize = 100;
 
 /// `partial` when the folder was too large to look through whole.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -284,6 +350,9 @@ pub struct FileDiff {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChangesBases {
     pub worktree: String,
+    /// The branch it is compared with now, for [`Bases::compared`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub against: Option<String>,
 }
 
 /// `usual` is what a new branch most likely left: the remote's default branch, else `main` or `master`; absent where the
@@ -296,6 +365,9 @@ pub struct Bases {
     /// The local branch of `usual`'s name, where its remote's is further.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub behind: Option<Behind>,
+    /// The branch asked about, where the one it follows is further. An older core never says so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compared: Option<Behind>,
 }
 
 /// `branch` lacks `count` commits of `of`.

@@ -1,5 +1,6 @@
 //! The full set of glyphs: the bundled table of their names, and the search over it (AC-MODAL-14, AC-MODAL-15).
 
+use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::OnceLock;
 
@@ -56,16 +57,17 @@ impl GlyphTable {
 /// The bundled table (Symbols Nerd Font 3.5.1).
 pub static GLYPHS: GlyphTable = GlyphTable::new(include_bytes!("../../../assets/glyphnames.deflate"));
 
+/// The bundled glyph called exactly `name`, such as `md-rocket_launch`. Indexed once: an icon is asked for at every frame.
+pub fn glyph(name: &str) -> Option<char> {
+    static BY_NAME: OnceLock<HashMap<&str, char>> = OnceLock::new();
+    let by_name = BY_NAME.get_or_init(|| GLYPHS.lines().lines().filter_map(entry).collect());
+    by_name.get(name).copied()
+}
+
 /// `name<TAB>hex` → (name, glyph).
 pub(super) fn entry(line: &str) -> Option<(&str, char)> {
     let (name, hex) = line.split_once('\t')?;
     Some((name, char::from_u32(u32::from_str_radix(hex, 16).ok()?)?))
-}
-
-/// The glyph called exactly `name` in `lines`.
-pub fn glyph_named(lines: &str, name: &str) -> Option<char> {
-    let mut entries = lines.lines().filter_map(entry);
-    entries.find(|(known, _)| *known == name).map(|(_, glyph)| glyph)
 }
 
 /// The codepoint a query names: `U+F1617`, `u+f1617` or `f1617` (4–6 hex digits).

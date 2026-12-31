@@ -20,19 +20,19 @@ fn an_agent_that_does_not_tell_what_it_does_is_never_ended() {
         (Some("zz_future"), false, false),
         (None, false, false),
     ] {
-        let at = session(&info("command", state), Some(Back::Session));
+        let at = session(&info("command", state), Some(Back::Session), false);
         assert_eq!(
             (at.busy, at.returns, at.empty, at.in_shell),
             (busy, returns, false, false),
             "{state:?}"
         );
         // One nobody has written to is ended only while it rests.
-        let at = session(&info("command", state), Some(Back::Empty));
+        let at = session(&info("command", state), Some(Back::Empty), false);
         assert_eq!((at.returns, at.empty), (false, returns && !busy), "{state:?}");
     }
-    let gone = session(&info("command", Some("idle")), None);
+    let gone = session(&info("command", Some("idle")), None, false);
     assert!(!gone.returns && !gone.empty, "its session would not come back");
-    assert!(session(&info("shell", None), Some(Back::Session)).in_shell);
+    assert!(session(&info("shell", None), Some(Back::Session), false).in_shell);
 }
 
 #[test]
@@ -44,6 +44,7 @@ fn one_that_would_not_come_back_or_works_decides_for_all() {
         returns,
         empty: false,
         in_shell: false,
+        limited: false,
     };
     let empty = RunningIn {
         empty: true,
@@ -66,4 +67,27 @@ fn one_that_would_not_come_back_or_works_decides_for_all() {
     let several = [works, at("c", false, false), at("d", true, false)];
     assert_eq!(stuck(&several), "“c”, “d” have no session to come back to");
     assert_eq!(stuck(&several[..2]), "“c” has no session to come back to");
+    // AC-AGENT-54: one that would have more access than now is told apart.
+    let limited = |title: &str| RunningIn {
+        limited: true,
+        ..at(title, false, false)
+    };
+    let one = "the limits “x” was started with cannot be set again, so it keeps running as it is";
+    assert_eq!(stuck(&[limited("x")]), one);
+    assert_eq!(
+        stuck(&[limited("x"), limited("y")]),
+        "the limits “x”, “y” were started with cannot be set again, so they keep running as they are"
+    );
+    let both = format!("“c” has no session to come back to; {one}");
+    assert_eq!(stuck(&[limited("x"), at("c", false, false)]), both);
+    let hint = |running: &[RunningIn]| match seen(running, 7, &[]) {
+        Seen::Stuck(error) => error.hint,
+        _ => None,
+    };
+    assert_eq!(
+        hint(&[limited("x")]).as_deref(),
+        Some("close it, then update"),
+        "no message helps"
+    );
+    assert_eq!(hint(&[limited("x"), at("c", false, false)]), hint(&several));
 }

@@ -34,14 +34,14 @@ mod os;
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]
-pub use os::{foreground_of, sys_pid_start, sys_process, sys_process_cwd, sys_resume_user};
+pub use os::{foreground_of, sys_pid_start, sys_process, sys_process_command, sys_process_cwd, sys_resume_user};
 #[cfg(unix)]
-pub use unix::{Kill, Pty, hostname, sys_new_session};
+pub use unix::{Kill, Pty, hostname, sys_default_signals, sys_new_session};
 pub mod win_plan;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub use windows::process::{sys_pid_start, sys_process, sys_process_cwd, sys_resume_user};
+pub use windows::process::{sys_pid_start, sys_process, sys_process_command, sys_process_cwd, sys_resume_user};
 #[cfg(all(windows, test))]
 pub(crate) use windows::snapshots;
 #[cfg(windows)]
@@ -51,6 +51,12 @@ pub use windows::{Kill, Processes, Pty, detached, foreground_of, hostname, jobs_
 /// ConPTY. A terminal that grows then gets its rows below, where the host has them ([`Terminal::
 /// set_resize_pulls_scrollback`](zookeepr_vt::Terminal::set_resize_pulls_scrollback)).
 pub const CONSOLE_HOST: bool = cfg!(windows);
+
+/// The title the console of `program` has from the start: its name. Without one Windows takes the program's path, and a shell
+/// puts back what it began with after every command, so it is none that the program set itself. `None` without a console host.
+pub fn console_title(program: &std::ffi::OsStr) -> Option<String> {
+    CONSOLE_HOST.then(|| win_plan::program_name(&program.to_string_lossy()).to_owned())
+}
 
 /// The bytes of an OS string for the PTY holder's wire: Unix, exactly its bytes; Windows, its UTF-8 (an unpaired
 /// surrogate becomes U+FFFD).
@@ -280,5 +286,7 @@ mod tests {
         }
         assert_eq!(sys_process(u32::MAX - 1), Proc::Gone);
         assert!(sys_process_cwd(me).is_some_and(|cwd| !cwd.is_empty()));
+        let command = sys_process_command(me).map(|front| front.cmdline);
+        assert_eq!(command, Some(std::env::args().collect()));
     }
 }

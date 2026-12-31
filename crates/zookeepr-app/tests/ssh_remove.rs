@@ -32,6 +32,8 @@ fn launch(sshd: &Sshd) -> Launch {
     ssh.bundle = bin_dir().join("zookeepr");
     ssh.root = ".local/share/zookeepr".to_owned();
     ssh.isolated = false;
+    // The user said yes to setting it up there (AC-SSH-104).
+    ssh.agreed = true;
     launch
 }
 
@@ -115,6 +117,22 @@ fn zookeepr_leaves_with_everything_it_brought_and_nothing_else() {
         DaemonMsg::Welcome(welcome) => Some(welcome.pid),
         _ => None,
     });
+    // AC-WSL-62, AC-SSH-103: the command is there, and the core finds out that this login shell does not look for it.
+    let command = home.join(".local/bin/zookeepr");
+    assert_eq!(
+        fs::read_link(&command).must("the command"),
+        home.join(".local/share/zookeepr/bin/zookeepr")
+    );
+    let mut id = 100;
+    eventually("the core says so", PATIENCE, || {
+        id += 1;
+        link.wire.request(id, "core.status", json!({}));
+        until(&inbox, |msg| match msg {
+            DaemonMsg::Response(answer) if answer.id == id => Some(format!("{:?}", answer.reply)),
+            _ => None,
+        })
+        .contains("command_hidden")
+    });
     link.wire.request(1, "setup.install", json!({"harnesses": ["claude"]}));
     let set_up = until(&inbox, |msg| match msg {
         DaemonMsg::Response(answer) if answer.id == 1 => Some(format!("{:?}", answer.reply)),
@@ -167,6 +185,7 @@ fn zookeepr_leaves_with_everything_it_brought_and_nothing_else() {
     let mut again = launch.clone();
     if let Some(Before::Server(ssh)) = again.deploy.as_mut() {
         ssh.known = true;
+        ssh.agreed = false;
     }
     let inbox = Inbox::default();
     let link = Link::spawn(&again, &inbox, 0, 1).must("start the link");

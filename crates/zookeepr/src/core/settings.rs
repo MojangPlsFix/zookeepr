@@ -111,6 +111,10 @@ fn write<T: serde::Serialize + serde::de::DeserializeOwned>(
         rest.insert(key.to_owned(), new);
         return Ok(());
     };
+    // Those a user took away are gone, not a newer build's.
+    if let Some(stored) = stored.as_object_mut() {
+        stored.remove("variables");
+    }
     let seen = T::deserialize(&*stored).ok().map(|seen| json(&seen)).transpose()?;
     merge(stored, seen.as_ref(), new);
     Ok(())

@@ -15,13 +15,19 @@ Rules (docs/acceptance/usage-build.md):
   allowlist-sync    D19        about.toml `accepted` equals deny.toml `[licenses].allow`
   herdr-headers     AC-LIC-08  the .rs files under crates/ whose header says `Derived from herdr-<app|core>` are exactly the
                                "Herdr-derived files" list of THIRD-PARTY-NOTICES (about.hbs)
+  nested-texts      AC-LIC-05  a licence or notice file that a crate of THIRD-PARTY-NOTICES ships beside its own licence, and
+                               a <copyright> block of an XML file there that is not MIT's, is in THIRD-PARTY-NOTICES or
+                               licenses/, or listed in ci/licence-files-skipped.txt with why not
   zig-deps          AC-LIC-05  every package of deps/libghostty-vt.txt (in the fetched libghostty-vt source, when present)
                                has a licence text in licenses/libghostty-vt-deps/
 M4.O1 adds the Orca rule, notices-cover-tree stays with its own task.
 """
 
+import fnmatch
 import hashlib
+import html
 import json
+import os
 import re
 import subprocess
 import sys
@@ -39,6 +45,15 @@ REQUIRED_TEXTS = ("libghostty-vt-MIT.txt", "ConPTY-MIT.txt", "ConPTY-NOTICE.md",
 # Files in licenses/ that are not licence texts.
 NOT_TEXTS = {"README.md", "SHA256SUMS", "fonts.toml"}
 NERD_FONT_MIN = (3, 5, 1)
+# What a crate ships a licence or notice under; its own at its top (LICENSE, LICENSE-MIT, COPYING, …) is cargo-about's.
+LICENCE_NAME = re.compile(r"licen[sc]e|copying|notice|copyright", re.I)
+OWN_LICENCE = re.compile(
+    r"^(un)?(licen[sc]e|copying|notice|copyright)([-_.](apache|mit|bsd|zlib|isc|boost|unicode|cc0|0bsd|2\.0|md|txt|markdown)[\w.-]*)?$",
+    re.I,
+)
+SKIPPED = "ci/licence-files-skipped.txt"
+# A protocol's copyright block with this grant is MIT, the licence its crate is listed under.
+MIT_GRANT = "Permission is hereby granted, free of charge"
 
 errors: list[str] = []
 
@@ -110,6 +125,59 @@ def check_licenses_folder() -> dict[str, str]:
 def version_tuple(version: str) -> tuple[int, ...]:
     m = re.match(r"(\d+)\.(\d+)\.(\d+)", version)
     return tuple(int(x) for x in m.groups()) if m else ()
+
+
+def nested_texts(crate: Path) -> list[tuple[str, str]]:
+    """What `crate` ships beside its own licence, each as its path in the crate and the text: licence files, and the
+    copyright blocks of protocol descriptions (XML) that are not MIT's."""
+    found = []
+    for folder, _, files in os.walk(crate):
+        top = Path(folder) == crate
+        for name in files:
+            path = (Path(folder) / name).relative_to(crate).as_posix()
+            if LICENCE_NAME.search(name) and not name.endswith((".rs", ".a")) and not (top and OWN_LICENCE.match(name)):
+                found.append((path, (crate / path).read_text(encoding="utf-8", errors="replace")))
+            elif name.endswith(".xml"):
+                xml = (crate / path).read_text(encoding="utf-8", errors="replace")
+                for block in re.findall(r"<copyright>(.*?)</copyright>", xml, re.S):
+                    text = html.unescape(block.replace("<![CDATA[", "").replace("]]>", ""))
+                    if MIT_GRANT not in " ".join(text.split()):
+                        found.append((path, text))
+    return sorted(found)
+
+
+def check_nested_texts(sums: dict[str, str]) -> None:
+    rule = "nested-texts"
+    listed = re.findall(r"^- (\S+) (\d\S*)", NOTICES.read_text(encoding="utf-8"), re.M)
+    out = subprocess.run(
+        ["cargo", "metadata", "--format-version", "1", "--locked"],
+        cwd=ROOT, check=True, capture_output=True, text=True, encoding="utf-8",
+    ).stdout
+    sources = {
+        (p["name"], p["version"]): Path(p["manifest_path"]).parent
+        for p in json.loads(out)["packages"] if p["source"]
+    }
+    lines = (ROOT / SKIPPED).read_text(encoding="utf-8").splitlines()
+    skipped = [line.split()[0] for line in lines if line and not line.startswith("#")]
+    used = set()
+    # Where a text may already be: the notices, which cargo-about fills with most, and the copies in licenses/.
+    ours = [html.unescape(NOTICES.read_text(encoding="utf-8"))]
+    ours += [(LICENSES / rel).read_text(encoding="utf-8") for rel in sums if (LICENSES / rel).is_file()]
+    ours = [" ".join(text.split()) for text in ours]
+    for name, version in sorted(set(listed) & sources.keys()):
+        crate = sources[name, version]
+        for path, text in nested_texts(crate):
+            key = f"{name}/{path}"
+            matches = [p for p in skipped if fnmatch.fnmatchcase(key, p)]
+            used.update(matches)
+            if matches:
+                continue
+            text = " ".join(text.split())
+            if not any(text in one for one in ours):
+                err(rule, f"{name} {version} ships {path}: copy it to licenses/ and name it in about.hbs, "
+                          f"or list it in {SKIPPED} with why it needs none")
+    for pattern in sorted(set(skipped) - used):
+        err(rule, f"{SKIPPED}: {pattern} matches no file of a shipped crate")
 
 
 def check_fonts(sums: dict[str, str]) -> None:
@@ -223,11 +291,12 @@ def main() -> int:
     check_allowlist_sync()
     check_herdr_headers()
     check_zig_deps()
+    check_nested_texts(sums)
     for e in errors:
         print(e, file=sys.stderr)
     if errors:
         return 1
-    print("licenses-check: ok (project-license, licenses-folder, font-hashes, allowlist-sync, herdr-headers, zig-deps)")
+    print("licenses-check: ok (project-license, licenses-folder, font-hashes, allowlist-sync, herdr-headers, zig-deps, nested-texts)")
     return 0
 
 

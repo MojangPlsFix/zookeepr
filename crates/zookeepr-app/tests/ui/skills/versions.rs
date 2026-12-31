@@ -163,7 +163,7 @@ fn ac_panel_55_a_row_says_why_it_was_not_updated() {
             assert_eq!(parts(&t.driver.capture()), [true, false, false]);
             // A core that cannot tell says nothing of sessions.
             t.versions("native", |versions| versions.older = Some(OlderCore { restart: true }));
-            let older = "Runs in “fix login” and “api”. Click “Restart core” above the terminal, then update here with them open.";
+            let older = "Runs in “fix login” and “api”. Click Restart core above the terminal, then update here with them open.";
             assert!(says(&mut t, older) && !says(&mut t, why));
             t.versions("native", |versions| versions.older = None);
             answer(&mut t, "native", json!([newer("claude", json!({}))]));
@@ -207,7 +207,7 @@ fn ac_panel_55_a_managed_install_shows_its_command_to_copy() {
             assert_eq!(parts(&shot), [true, false, true]);
             assert!(!shot.has_id("skills.update_all"));
             assert!(says(&mut t, "Installed with npm for all users.") && says(&mut t, command));
-            t.driver.keys("down enter");
+            t.driver.keys("down down enter");
             assert_eq!(t.focused_id(), Some(format!("skills.row.copy:{CLAUDE}")));
             let copied = t.driver.cx.update(|cx| cx.read_from_clipboard().and_then(|c| c.text()));
             assert_eq!(copied.as_deref(), Some(command));
@@ -261,7 +261,7 @@ fn ac_panel_56_the_setup_and_the_update_stay_apart_in_the_smallest_window() {
                 assert!(right(one) < all.x && one.y == all.y && right(all) <= right(page));
                 // Every stop is reached, and seen when it is.
                 let stops: Vec<String> = t.page().expect("the page").stops().iter().map(|s| s.id()).collect();
-                assert_eq!(stops.len(), 8, "{stops:?}");
+                assert_eq!(stops.len(), 9, "{stops:?}");
                 for stop in &stops {
                     assert_eq!(t.focused_id().as_ref(), Some(stop));
                     let shot = t.driver.capture();
@@ -413,7 +413,7 @@ pub(super) fn launched(fake: &FakeHarness, wanted: impl Fn(&Value) -> bool) -> u
 pub(super) fn open_page(app: &mut App) {
     let (root, window) = (app.root.clone(), app.driver.window);
     let ran = app.driver.cx.update_window(window, |_, window, cx| {
-        root.update(cx, |r, cx| r.run_action("skills.open", window, cx))
+        root.update(cx, |r, cx| r.hand(cx).run_action("skills.open", window, cx))
     });
     assert!(ran.expect("a window"));
 }
@@ -522,7 +522,7 @@ fn ac_panel_53_the_open_page_follows_the_check_setting() {
         file.put(text);
         let (root, window) = (app.root.clone(), app.driver.window);
         let ran = app.driver.cx.update_window(window, |_, window, cx| {
-            root.update(cx, |r, cx| r.run_action("config.reload", window, cx))
+            root.update(cx, |r, cx| r.hand(cx).run_action("config.reload", window, cx))
         });
         assert!(ran.expect("a window"));
     };

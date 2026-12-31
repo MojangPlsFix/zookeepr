@@ -53,8 +53,10 @@ pub(super) const SPEC: Spec = Spec {
             ("--verbose", false),
         ],
     }),
+    folder_vars: &["CLAUDE_CONFIG_DIR"],
     hook: Some((Hook::SettingsJson, hook_dir)),
     packages: &["@anthropic-ai/claude-code"],
+    own_version: None,
     options: &[
         ("--model", Arg::Name),
         ("--fallback-model", Arg::Name),
@@ -101,6 +103,8 @@ pub(super) const SPEC: Spec = Spec {
         ("--remote-control-session-name-prefix", Arg::Skipped),
     ],
     skill: SkillTarget::Claude,
+    install_dir: None,
+    joined_values: false,
     parent_session_env: None,
     statusline: true,
     shared_daemon: false,
@@ -138,12 +142,14 @@ pub(super) const SPEC: Spec = Spec {
         "update",
         "upgrade",
     ],
-    at_prompt_is_file: false,
+    prompt_signs: &[],
+    runs: |text| text.starts_with('!'),
     updates: Some(Updates {
         source: published,
         settings: Some(|roots| config_dir(roots).join("settings.json")),
         argv: &["update"],
     }),
+    retired: false,
 };
 
 /// Between two rules, behind its prompt: tried with 2.1.358. `!` puts it into another mode with another prompt.
@@ -216,4 +222,142 @@ fn transcript(config: &Path, cwd: &str, id: &str) -> Option<PathBuf> {
         })
         .collect();
     (name.len() <= PROJECT_MAX).then(|| config.join("projects").join(name).join(format!("{id}.jsonl")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{Case, NPM_FILE, U, kept, new, plays, s, source};
+    use super::super::*;
+    use crate::usage::inject;
+
+    const H: Harness = Harness::Claude;
+
+    fn injection(user: Option<&str>, project: Option<&str>, enabled: bool) -> Option<String> {
+        inject::settings(&inject::Inputs {
+            enabled,
+            exe: "/z/zookeepr",
+            windows: false,
+            user,
+            project,
+            local: None,
+        })
+    }
+
+    #[test]
+    fn its_arguments() {
+        let extra = s(&["--model", "opus"]);
+        let all = Options {
+            codex_no_daemon: true,
+            settings: Some("{}"),
+            extra: &extra,
+        };
+        let plain = Options::default();
+        let go = new(Some(U), Some("fix it"));
+        let cases: &[Case] = &[
+            (go, &plain, &["--session-id", U, "--", "fix it"]),
+            (new(None, None), &plain, &[]),
+            (
+                go,
+                &all,
+                &["--session-id", U, "--settings", "{}", "--model", "opus", "--", "fix it"],
+            ),
+            (Start::Resume(U), &plain, &["--resume", U]),
+            (
+                Start::Resume(U),
+                &all,
+                &["--resume", U, "--settings", "{}", "--model", "opus"],
+            ),
+            (Start::Continue, &plain, &["--continue"]),
+        ];
+        for (start, opts, want) in cases {
+            assert_eq!(argv(H, *start, opts), [&["claude"], *want].concat(), "{start:?}");
+        }
+    }
+
+    #[test]
+    fn its_facts() {
+        // `claude` is its program; its reports say `claude-code`.
+        assert_eq!(Harness::from_app("claude-code"), Some(H));
+        assert_eq!(Harness::from_app("claude"), None);
+        for major in [1, 2, 3] {
+            assert_eq!(H.min_version(major), Version(2, 1, 295));
+        }
+        assert!(H.owns_session_id() && H.missing_transcript_is_fresh() && reports_done(Some("claude-code")));
+        assert_eq!(H.unrecorded(), Unrecorded::Fresh);
+        assert_eq!(typed_argv(H, SessionRef::Path("/s.jsonl")), None);
+        assert!(H.operand_commands().contains(&"mcp"));
+    }
+
+    #[test]
+    fn its_composer() {
+        plays(H, include_str!("../../../tests/fixtures/composers/claude.json"));
+    }
+
+    #[test]
+    fn the_statusline_is_injected_when_unset() {
+        let json = injection(None, None, true).unwrap();
+        assert_eq!(
+            json,
+            r#"{"statusLine":{"type":"command","command":"/z/zookeepr usage report-claude"}}"#
+        );
+        let opts = Options {
+            settings: Some(&json),
+            ..Options::default()
+        };
+        assert_eq!(
+            argv(H, new(Some(U), Some("p")), &opts),
+            ["claude", "--session-id", U, "--settings", &json, "--", "p"]
+        );
+        assert_eq!(
+            argv(H, Start::Continue, &opts),
+            ["claude", "--continue", "--settings", &json]
+        );
+        assert_eq!(injection(None, None, false), None);
+    }
+
+    #[test]
+    fn the_statusline_chains_a_user_scoped_setting() {
+        let user = r#"{"statusLine":{"type":"command","command":"echo hi"}}"#;
+        let json = injection(Some(user), None, true).unwrap();
+        assert!(json.contains("usage report-claude --chain ZWNobyBoaQ=="), "{json}");
+        assert_eq!(injection(Some(user), Some(user), true), None);
+    }
+
+    #[test]
+    fn its_session_file_follows_its_project_store_name() {
+        // Agent decisions 2026-12-21, retest 5: the transcript a resume of a spawned Claude Code agent needs.
+        let dir = std::path::Path::new("/c");
+        let file = |cwd: &str| session_file(H, dir, cwd, U);
+        let stored = |name: &str| Some(dir.join("projects").join(name).join(format!("{U}.jsonl")));
+        assert_eq!(file("/home/u/zk-wt/.tmp/w1"), stored("-home-u-zk-wt--tmp-w1"));
+        assert_eq!(file(r"C:\Users\fabro\Desktop"), stored("C--Users-fabro-Desktop"));
+        // One dash per UTF-16 unit, as Claude Code's JavaScript replaces them: `ü` is one, `🦒` two.
+        assert_eq!(file("/a ü🦒"), stored("-a----"));
+        let at_most = format!("/{}", "a".repeat(199));
+        assert!(file(&at_most).is_some());
+        assert_eq!(file(&format!("{at_most}b")), None, "a shortened name is not derived");
+    }
+
+    #[test]
+    fn its_version_source_follows_the_install_and_its_channel() {
+        let stable = Some(r#"{"autoUpdatesChannel":"stable"}"#);
+        let release = "https://downloads.claude.ai/claude-code-releases/";
+        let native = "/home/u/.local/share/claude/versions/2.1.355";
+        for (settings, channel) in [(None, "latest"), (Some("{broken"), "latest"), (stable, "stable")] {
+            let want = (format!("{release}{channel}"), None);
+            assert_eq!(source(H, native, "", settings), want, "{settings:?}");
+            assert_eq!(source(H, NPM_FILE, "", settings).1, Some(channel), "{settings:?}");
+        }
+    }
+
+    #[test]
+    fn its_restrictions_come_back() {
+        for typed in [
+            &["--settings", "locked.json", "--strict-mcp-config"][..],
+            &["--setting-sources", "project", "--permission-mode", "plan"],
+            &["--disable-slash-commands", "--no-chrome"],
+        ] {
+            assert_eq!(kept(H, typed), typed);
+        }
+    }
 }

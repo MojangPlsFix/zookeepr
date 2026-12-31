@@ -1,38 +1,30 @@
-//! Copilot provider (M4.Q12; D48, PLAN §Usage): the quota of the account the Copilot CLI is logged in as.
+//! Copilot provider (M4.Q12; D48, PLAN §Usage): the quota of the account the Copilot CLI is signed in as.
 //!
-//! Order: the Copilot CLI login and host from its JSONC `config.json` (none → `unavailable`, no spawn), then
-//! `gh api --hostname <host> /copilot_internal/user` when `gh` is on PATH and answers for that same login, then the
-//! CLI's own `copilot-user-cache.json`. zookeepr never opens `gh`'s `hosts.yml` and never sees a token.
+//! Order: Copilot itself ([`super::copilot_ask`]: its own sign-in, so no token passes here and `gh` is not needed), then
+//! for the account its `config.json` names `gh api --hostname <host> /copilot_internal/user`, when `gh` answers for that
+//! same login, then the CLI's own `copilot-user-cache.json`. zookeepr never opens `gh`'s `hosts.yml` or a keychain. What
+//! cannot be read says why in one sentence ([`Why`]); only where Copilot is not there at all is nothing said.
 //!
-//! Everything here is pure over two injected seams: [`Files`] (reads) and [`GhRunner`] (the one command). The real
-//! ones live in `copilot_sys`.
+//! Everything here is pure over one injected seam, [`System`]; the real one lives in `copilot_sys`.
 
-use std::iter::Peekable;
-use std::path::{Path, PathBuf};
-use std::str::Chars;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use serde_json::Value;
 use zookeepr_proto::model::EnvId;
-use zookeepr_proto::usage::{AccountKey, Failure, Provider, Reading, Source, Status, WinKind, Window};
+use zookeepr_proto::usage::{AccountKey, Failure, OtherAccount, Provider, Reading, Source, Status};
 
+use super::copilot_ask::{Answer, parse, rate_limited};
+use super::copilot_files::{CacheMiss, Login, Quota, newest, parse_logins, parse_quota, pick_cache};
+use super::creds::Signature;
 use super::provider::{FetchCtx, FetchError, UsageProvider};
-use super::time::{epoch_to_ms, parse_iso_ms};
 
+/// How long before a fetch began a copy of Copilot's can be from and still be its answer: clocks and rounding.
+const JUST_NOW_MS: i64 = 60_000;
 /// Deadline of the `gh` call.
 pub const GH_TIMEOUT: Duration = Duration::from_secs(8);
-/// A cache entry this old or older is rejected.
-pub const CACHE_MAX_AGE_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 /// Variables removed from the `gh` child: `GH_HOST` would override `--hostname`.
 pub const GH_UNSET: &[&str] = &["GH_HOST"];
-/// The window length of every Copilot bucket (monthly), in minutes.
-const MONTH_MIN: u32 = 30 * 24 * 60;
-const DEFAULT_HOST: &str = "github.com";
-
-/// Text file reads; `None` when the file is absent or unreadable.
-pub trait Files: Send + Sync {
-    fn read(&self, path: &Path) -> Option<String>;
-}
 
 /// One `gh` invocation.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,295 +36,133 @@ pub struct GhCall {
     pub unset_env: &'static [&'static str],
 }
 
-/// A finished `gh` call.
+/// A finished run.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct GhOutput {
+pub struct Output {
     /// `None` when a signal ended it.
     pub code: Option<i32>,
     pub stdout: String,
     pub stderr: String,
 }
 
-/// Why `gh` gave no output.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum GhError {
-    /// `gh` could not be started (not on PATH).
+/// Why a program gave no output.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunError {
+    /// It is not where the user's terminals look for programs.
     NotFound,
+    /// Its files are being replaced by an update.
+    Updating,
+    /// Copilot is older than what zookeepr asks ([`super::copilot_ask::may_ask`]).
+    TooOld,
     Timeout,
-    Other(String),
+    Failed,
 }
 
-/// Runs `gh`. Blocking.
-pub trait GhRunner: Send + Sync {
-    fn run(&self, call: &GhCall) -> Result<GhOutput, GhError>;
+/// Text files and programs of this environment. Blocking.
+pub trait System: Send + Sync {
+    /// The first of Copilot's `config.json` files that is there. With `wait`, where the login shell says it is too.
+    fn config(&self, wait: bool) -> Option<String>;
+    /// Copilot's caches that are there.
+    fn caches(&self) -> Vec<String>;
+    /// What the installed Copilot prints to [`super::copilot_ask::request`], after which its cache is as new for `others`.
+    fn copilot(&self, others: &[Login]) -> Result<String, RunError>;
+    fn gh(&self, call: &GhCall) -> Result<Output, RunError>;
 }
 
-/// The Copilot CLI identity from its config.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Login {
-    pub login: String,
-    /// Lowercase hostname, e.g. `github.com`.
-    pub host: String,
+/// Why there is no usage of a Copilot that is there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Why {
+    /// An account is named, the program is not found.
+    NoProgram,
+    TooOld,
+    Updating,
+    NoAnswer,
+    SignedOut,
+    Unreadable,
+    /// GitHub no longer takes the sign-in.
+    Expired,
+    NoSubscription,
+    /// No bucket of the plan has a limit, or GitHub names none.
+    NoLimit,
+    RateLimited,
+    Server,
+    Unreached,
 }
 
-impl Login {
-    fn account(&self) -> AccountKey {
-        AccountKey(format!("{}:{}", self.host, self.login.to_ascii_lowercase()).into())
-    }
-}
-
-/// Where the provider looks, in order.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Paths {
-    pub config: Vec<PathBuf>,
-    pub cache: Vec<PathBuf>,
-}
-
-/// Copies the rest of a string literal (the opening quote is already out).
-fn copy_string(it: &mut Peekable<Chars<'_>>, out: &mut String) {
-    while let Some(c) = it.next() {
-        out.push(c);
-        match c {
-            '\\' => out.extend(it.next()),
-            '"' => break,
-            _ => {}
+impl Why {
+    /// What GitHub's status means.
+    fn of(status: u16) -> Why {
+        match status {
+            401 => Why::Expired,
+            403 | 404 => Why::NoSubscription,
+            429 => Why::RateLimited,
+            500.. => Why::Server,
+            _ => Why::NoAnswer,
         }
     }
-}
 
-fn strip_comments(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut it = text.chars().peekable();
-    while let Some(c) = it.next() {
-        match c {
-            '"' => {
-                out.push(c);
-                copy_string(&mut it, &mut out);
-            }
-            '/' if it.peek() == Some(&'/') => while it.next_if(|&n| n != '\n').is_some() {},
-            '/' if it.peek() == Some(&'*') => {
-                it.next();
-                let mut prev = ' ';
-                for n in it.by_ref() {
-                    if prev == '*' && n == '/' {
-                        break;
-                    }
-                    prev = n;
-                }
-                out.push(' ');
-            }
-            _ => out.push(c),
-        }
-    }
-    out
-}
-
-fn strip_trailing_commas(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut it = text.chars().peekable();
-    while let Some(c) = it.next() {
-        match c {
-            '"' => {
-                out.push(c);
-                copy_string(&mut it, &mut out);
-            }
-            ',' if matches!(it.clone().find(|n| !n.is_whitespace()), Some(']' | '}')) => {}
-            _ => out.push(c),
-        }
-    }
-    out
-}
-
-/// `text` without `//` and `/* */` comments, trailing commas and a BOM: the JSONC the Copilot CLI writes.
-pub fn strip_jsonc(text: &str) -> String {
-    strip_trailing_commas(&strip_comments(text.strip_prefix('\u{feff}').unwrap_or(text)))
-}
-
-fn parse_jsonc(text: &str) -> Option<Value> {
-    serde_json::from_str(&strip_jsonc(text)).ok()
-}
-
-/// A hostname fit for `gh --hostname`: no scheme or path, never an option.
-pub fn normalize_host(raw: &str) -> Option<String> {
-    let raw = raw.trim();
-    let raw = raw
-        .strip_prefix("https://")
-        .or_else(|| raw.strip_prefix("http://"))
-        .unwrap_or(raw);
-    let host = raw.trim_end_matches('/').to_ascii_lowercase();
-    let ok = !host.is_empty()
-        && !host.starts_with(['-', '.'])
-        && host
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':'));
-    ok.then_some(host)
-}
-
-/// The login of a Copilot CLI `config.json`: `lastLoggedInUser`, else the first of `loggedInUsers`. A missing host
-/// is `github.com`. `None` for no login or a host `gh` must not be given.
-pub fn parse_login(config: &str) -> Option<Login> {
-    let root = parse_jsonc(config)?;
-    let user = root
-        .get("lastLoggedInUser")
-        .filter(|u| u.get("login").is_some())
-        .or_else(|| root.get("loggedInUsers")?.as_array()?.first())?;
-    let login = user.get("login")?.as_str()?.trim();
-    if login.is_empty() {
-        return None;
-    }
-    let host = match user.get("host").and_then(Value::as_str) {
-        Some(h) => normalize_host(h)?,
-        None => DEFAULT_HOST.to_string(),
-    };
-    Some(Login {
-        login: login.to_string(),
-        host,
-    })
-}
-
-/// One of the three quota buckets as a window: unlimited is 0 %; an entitlement of 0 (no allowance, not "all used")
-/// or no usable numbers gives `None`.
-fn bucket(name: &str, snap: &Value, resets_at_ms: Option<i64>) -> Option<Window> {
-    let used_pct = if snap.get("unlimited").and_then(Value::as_bool) == Some(true) {
-        0.0
-    } else {
-        let entitlement = snap.get("entitlement").and_then(Value::as_f64);
-        if entitlement == Some(0.0) {
-            return None;
-        }
-        let pct_left = snap.get("percent_remaining").and_then(Value::as_f64);
-        let remaining = snap.get("remaining").and_then(Value::as_f64);
-        match (pct_left, entitlement, remaining) {
-            (Some(left), _, _) => 100.0 - left,
-            (None, Some(ent), Some(rem)) => (ent - rem) / ent * 100.0,
-            _ => return None,
-        }
-    };
-    Some(Window {
-        kind: WinKind::Bucket(name.into()),
-        #[allow(clippy::cast_possible_truncation)]
-        used_pct: used_pct.clamp(0.0, 100.0) as f32,
-        window_min: MONTH_MIN,
-        resets_at_ms,
-    })
-}
-
-/// A parsed quota answer, from `gh` or from the cache.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Quota {
-    pub login: String,
-    pub plan: Option<Box<str>>,
-    pub windows: Vec<Window>,
-    pub resets_at_ms: Option<i64>,
-}
-
-fn reset_ms(resp: &Value) -> Option<i64> {
-    ["quota_reset_date_utc", "quota_reset_date"]
-        .iter()
-        .find_map(|k| resp.get(*k)?.as_str().and_then(parse_iso_ms))
-}
-
-/// The quota answer of `copilot_internal/user` (also the `response` of a cache entry). `None` without a login.
-pub fn parse_quota(resp: &Value) -> Option<Quota> {
-    let login = resp.get("login")?.as_str()?.to_string();
-    let resets_at_ms = reset_ms(resp);
-    let snaps = resp.get("quota_snapshots");
-    let windows = [
-        ("AIC", "premium_interactions"),
-        ("Chat", "chat"),
-        ("Completions", "completions"),
-    ]
-    .iter()
-    .filter_map(|(name, key)| bucket(name, snaps?.get(*key)?, resets_at_ms))
-    .collect();
-    let plan = resp
-        .get("copilot_plan")
-        .and_then(Value::as_str)
-        .filter(|p| !p.is_empty())
-        .map(Box::from);
-    Some(Quota {
-        login,
-        plan,
-        windows,
-        resets_at_ms,
-    })
-}
-
-/// Why the cache gave nothing; the later variant is the more informative one when several entries miss.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum CacheMiss {
-    Absent,
-    /// Entries exist, none for this login and host.
-    Account,
-    Empty,
-    /// Past its reset.
-    Reset,
-    Stale,
-}
-
-impl CacheMiss {
-    fn text(self) -> &'static str {
+    /// How the app takes it, and the sentence where that alone does not tell what is missing.
+    fn told(self) -> (Failure, Option<&'static str>) {
         match self {
-            Self::Absent => "no Copilot CLI cache",
-            Self::Account => "the Copilot CLI cache is for another account",
-            Self::Stale => "the Copilot CLI cache is 7 days old or older",
-            Self::Reset => "the Copilot CLI cache is past its reset",
-            Self::Empty => "the Copilot CLI cache has no quota buckets",
+            Why::NoProgram => (Failure::CliUnavailable, Some("the program copilot was not found here")),
+            Why::TooOld => (
+                Failure::CliUnavailable,
+                Some("this Copilot CLI is too old to tell its usage; update it"),
+            ),
+            Why::Updating => (Failure::CliUnavailable, Some("Copilot CLI is being updated")),
+            Why::NoAnswer => (Failure::CliUnavailable, Some("Copilot CLI gave no answer")),
+            Why::SignedOut => (
+                Failure::MissingCredentials,
+                Some("not signed in here; run copilot login"),
+            ),
+            Why::Unreadable => (
+                Failure::MissingCredentials,
+                Some("Copilot CLI cannot read its saved sign-in here"),
+            ),
+            Why::Expired => (
+                Failure::MissingCredentials,
+                Some("GitHub no longer accepts the sign-in; run copilot login"),
+            ),
+            Why::NoSubscription => (
+                Failure::NoSubscription,
+                Some("this account has no Copilot subscription"),
+            ),
+            Why::NoLimit => (
+                Failure::NoSubscription,
+                Some("GitHub names no usage limit for this account"),
+            ),
+            Why::RateLimited => (Failure::RateLimited, None),
+            Why::Server => (Failure::Server, None),
+            Why::Unreached => (Failure::Network, None),
         }
     }
-}
 
-fn retrieved_at(entry: &Value) -> Option<i64> {
-    let v = entry.get("retrievedAt")?;
-    v.as_str()
-        .and_then(parse_iso_ms)
-        .or_else(|| v.as_i64().map(epoch_to_ms))
-}
-
-/// The freshest valid cache entry for `who` at `now_ms`: same login and host (an entry without a host field
-/// counts), `retrievedAt` under 7 days old, reset still ahead. Entries are the file's values (the CLI keys them
-/// `copilotUserCache.v1:<hash>`); a file that is itself one entry works too. Returns the quota and `retrievedAt`.
-pub fn pick_cache(text: &str, who: &Login, now_ms: i64) -> Result<(Quota, i64), CacheMiss> {
-    let root = parse_jsonc(text).ok_or(CacheMiss::Absent)?;
-    let single = root.get("response").is_some();
-    let entries: Vec<&Value> = if single {
-        vec![&root]
-    } else {
-        root.as_object().map(|o| o.values().collect()).unwrap_or_default()
-    };
-    let mut miss = CacheMiss::Absent;
-    let mut valid: Vec<(Quota, i64)> = Vec::new();
-    for entry in entries {
-        let resp = entry.get("response").unwrap_or(entry);
-        let Some(quota) = parse_quota(resp) else { continue };
-        let host = entry
-            .get("host")
-            .or_else(|| resp.get("host"))
-            .and_then(Value::as_str)
-            .and_then(normalize_host);
-        let host_ok = host.is_none_or(|h| h == who.host);
-        if !quota.login.eq_ignore_ascii_case(&who.login) || !host_ok {
-            miss = miss.max(CacheMiss::Account);
-            continue;
-        }
-        let Some(at) = retrieved_at(entry) else { continue };
-        if now_ms.saturating_sub(at) >= CACHE_MAX_AGE_MS {
-            miss = miss.max(CacheMiss::Stale);
-        } else if quota.resets_at_ms.is_some_and(|r| r <= now_ms) {
-            miss = miss.max(CacheMiss::Reset);
-        } else if quota.windows.is_empty() {
-            miss = miss.max(CacheMiss::Empty);
-        } else {
-            valid.push((quota, at));
-        }
+    /// Whether nothing else is to be said of the account: GitHub answered for good, or took no sign-in, and older numbers would
+    /// hide that.
+    fn is_final(self) -> bool {
+        matches!(self, Why::NoSubscription | Why::NoLimit | Why::SignedOut | Why::Expired)
     }
-    valid.into_iter().max_by_key(|(_, at)| *at).ok_or(miss)
+
+    /// Whether GitHub itself could not answer now, so asking it once more by `gh` is no use.
+    fn is_github(self) -> bool {
+        matches!(self, Why::RateLimited | Why::Server | Why::Unreached)
+    }
+
+    fn error(self, who: Option<&Login>) -> FetchError {
+        let (failure, message) = self.told();
+        let mut err = FetchError::new(failure, Source::CopilotCli);
+        err.account = who.map(Login::account);
+        err.message = message.map(Into::into);
+        // Never `auth`: that waits for another sign-in to begin, and one of the same account looks like the last. No token of
+        // the user's is sent here, and the usual backoff is slow enough.
+        err
+    }
 }
 
 /// What a failed `gh` call means.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GhVerdict {
-    /// 401 / not logged in: try the cache.
+    /// 401 / not logged in.
     Auth,
     /// 403 / 404: the account has no Copilot.
     NoSubscription,
@@ -345,12 +175,12 @@ pub enum GhVerdict {
 pub fn classify_stderr(stderr: &str) -> GhVerdict {
     let lower = stderr.to_ascii_lowercase();
     let has = |code: &str| lower.split(|c: char| !c.is_ascii_alphanumeric()).any(|t| t == code);
-    if has("401") || lower.contains("bad credentials") || lower.contains("gh auth login") {
+    if has("429") || rate_limited(stderr) {
+        GhVerdict::RateLimited
+    } else if has("401") || lower.contains("bad credentials") || lower.contains("gh auth login") {
         GhVerdict::Auth
     } else if has("403") || has("404") {
         GhVerdict::NoSubscription
-    } else if has("429") || lower.contains("rate limit") {
-        GhVerdict::RateLimited
     } else if ["500", "502", "503", "504"].iter().any(|c| has(c)) {
         GhVerdict::Server
     } else {
@@ -370,116 +200,219 @@ pub fn gh_call(host: &str) -> GhCall {
 }
 
 /// The Copilot reader.
-pub struct Copilot {
-    paths: Paths,
-    files: Box<dyn Files>,
-    gh: Box<dyn GhRunner>,
+pub struct Copilot<S> {
+    system: S,
 }
 
-impl Copilot {
-    pub fn new(paths: Paths, files: Box<dyn Files>, gh: Box<dyn GhRunner>) -> Self {
-        Self { paths, files, gh }
+impl<S: System> Copilot<S> {
+    pub fn new(system: S) -> Self {
+        Self { system }
     }
 
-    fn login(&self) -> Option<Login> {
-        self.paths
-            .config
-            .iter()
-            .find_map(|p| self.files.read(p).and_then(|t| parse_login(&t)))
+    /// Its accounts, the one in use first.
+    fn logins(&self, wait: bool) -> Vec<Login> {
+        let config = self.system.config(wait);
+        config.as_deref().map(parse_logins).unwrap_or_default()
     }
 
-    fn reading(env: &EnvId, who: &Login, quota: Quota, source: Source, observed_at_ms: i64, now_ms: i64) -> Reading {
-        Reading {
-            provider: Provider::Copilot,
-            env: env.clone(),
-            account: Some(who.account()),
-            account_label: Some(quota.login.as_str().into()),
-            plan: quota.plan,
-            windows: quota.windows,
-            status: Status::Ok,
-            failure: None,
-            message: None,
-            source,
-            observed_at_ms,
-            checked_at_ms: now_ms,
-            retry_at_ms: None,
+    /// What Copilot itself says; without numbers, the account it said so of, if any.
+    fn asked(&self, ctx: &FetchCtx<'_>, logins: &[Login]) -> Result<Reading, (Why, Option<Login>)> {
+        let others = logins.get(1..).unwrap_or_default();
+        let stdout = self.system.copilot(others).map_err(|err| match err {
+            RunError::NotFound => (Why::NoProgram, None),
+            RunError::TooOld => (Why::TooOld, None),
+            RunError::Updating => (Why::Updating, None),
+            RunError::Timeout | RunError::Failed => (Why::NoAnswer, None),
+        })?;
+        let why = match parse(&stdout) {
+            Some(Answer::Account { who, user }) => {
+                let read = parse_quota(&user).ok_or(Why::NoAnswer);
+                let read = read.and_then(|quota| {
+                    let (quota, at) = self.dated(ctx, &who, quota);
+                    live(ctx, &who, quota, Source::CopilotCli, at)
+                });
+                return read.map_err(|why| (why, Some(who)));
+            }
+            Some(Answer::SignedOut) => Why::SignedOut,
+            Some(Answer::Unreadable) => Why::Unreadable,
+            Some(Answer::Refused(status)) => Why::of(status),
+            Some(Answer::Unreached) => Why::Unreached,
+            None => Why::NoAnswer,
+        };
+        Err((why, None))
+    }
+
+    /// `answer`, Copilot's of `who`, and when GitHub gave it: it may be Copilot's own copy, and older than the one it has just
+    /// put into its cache. One that differs from an old copy there is no copy.
+    fn dated(&self, ctx: &FetchCtx<'_>, who: &Login, answer: Quota) -> (Quota, i64) {
+        let held = self.system.caches().iter().find_map(|text| newest(text, who));
+        match held {
+            Some((held, at)) if held == answer || at >= ctx.now_ms - JUST_NOW_MS => (held, at.min(ctx.now_ms)),
+            _ => (answer, ctx.now_ms),
         }
     }
 
-    fn cached(&self, env: &EnvId, who: &Login, now_ms: i64, why: &str) -> Result<Reading, FetchError> {
-        let mut miss = CacheMiss::Absent;
-        for path in &self.paths.cache {
-            let Some(text) = self.files.read(path) else { continue };
-            match pick_cache(&text, who, now_ms) {
-                Ok((quota, at)) => return Ok(Self::reading(env, who, quota, Source::CopilotCache, at, now_ms)),
-                Err(m) => miss = miss.max(m),
+    /// What GitHub says through `gh`, if that is signed in as `who`; `Err(None)`: `gh` cannot tell.
+    fn by_gh(&self, ctx: &FetchCtx<'_>, who: &Login) -> Result<Reading, Option<Why>> {
+        let step = |step: &str| tracing::info!(step, "usage: gh gave no Copilot usage");
+        let out = self.system.gh(&gh_call(&who.host)).map_err(|err| {
+            step(match err {
+                RunError::NotFound => "not installed",
+                RunError::Timeout => "timed out",
+                RunError::TooOld | RunError::Updating | RunError::Failed => "did not run",
+            });
+            None
+        })?;
+        if out.code != Some(0) {
+            let verdict = classify_stderr(&out.stderr);
+            tracing::info!(?verdict, "usage: gh gave no Copilot usage");
+            return Err(match verdict {
+                GhVerdict::NoSubscription => Some(Why::NoSubscription),
+                GhVerdict::RateLimited => Some(Why::RateLimited),
+                _ => None,
+            });
+        }
+        // A startup file of the login shell may have printed before it.
+        let json = out.stdout.find('{').map(|at| &out.stdout[at..]);
+        let quota = json
+            .and_then(|json| serde_json::from_str::<Value>(json).ok())
+            .as_ref()
+            .and_then(parse_quota);
+        let Some(quota) = quota else {
+            step("unreadable answer");
+            return Err(None);
+        };
+        if !quota.login.eq_ignore_ascii_case(&who.login) {
+            step("signed in as someone else");
+            return Err(None);
+        }
+        live(ctx, who, quota, Source::CopilotGh, ctx.now_ms).map_err(Some)
+    }
+
+    /// The numbers of the account in use, or why there are none.
+    fn current(&self, ctx: &FetchCtx<'_>, logins: &[Login]) -> Result<Reading, FetchError> {
+        let (mut why, asked) = match self.asked(ctx, logins) {
+            Ok(reading) => return Ok(reading),
+            Err(missing) => missing,
+        };
+        let who = asked.as_ref().or(logins.first());
+        if why == Why::NoProgram && who.is_none() {
+            return Err(FetchError::new(Failure::Unavailable, Source::CopilotCli));
+        }
+        tracing::info!(step = ?why, "usage: Copilot CLI told no usage");
+        let Some(who) = who.filter(|_| !why.is_final()) else {
+            return Err(why.error(who));
+        };
+        if !why.is_github() {
+            match self.by_gh(ctx, who) {
+                Ok(reading) => return Ok(reading),
+                // It passes, and older numbers stand meanwhile.
+                Err(Some(Why::RateLimited)) => why = Why::RateLimited,
+                Err(Some(why)) => return Err(why.error(Some(who))),
+                Err(None) => {}
             }
         }
-        let mut err = FetchError::new(Failure::Unavailable, Source::CopilotCache);
-        err.account = Some(who.account());
-        err.message = Some(format!("{why}; {}", miss.text()).into());
-        Err(err)
+        match cached(&self.system.caches(), who, ctx.now_ms) {
+            Ok((quota, at)) => Ok(reading(ctx, who, quota, Source::CopilotCache, at)),
+            Err(miss) => {
+                tracing::info!(step = ?miss, "usage: Copilot's cache has nothing for its account");
+                Err(why.error(Some(who)))
+            }
+        }
+    }
+
+    /// The others Copilot is signed in to beside `current`, as far as it has numbers of them: in its cache, where it puts its
+    /// answers.
+    fn others(&self, ctx: &FetchCtx<'_>, logins: &[Login], current: Option<&AccountKey>) -> Vec<OtherAccount> {
+        let others: Vec<&Login> = logins.iter().filter(|who| Some(&who.account()) != current).collect();
+        if others.is_empty() {
+            return Vec::new();
+        }
+        let caches = self.system.caches();
+        let read = |who: &&Login| {
+            let (quota, observed_at_ms) = cached(&caches, who, ctx.now_ms).ok()?;
+            Some(OtherAccount {
+                account: who.account(),
+                account_label: quota.login.into(),
+                plan: quota.plan,
+                windows: quota.windows,
+                observed_at_ms,
+            })
+        };
+        others.iter().filter_map(read).collect()
     }
 }
 
-impl UsageProvider for Copilot {
+/// The newest numbers of `who` in the first of `caches` that has any.
+fn cached(caches: &[String], who: &Login, now_ms: i64) -> Result<(Quota, i64), CacheMiss> {
+    let mut miss = CacheMiss::Absent;
+    for text in caches {
+        match pick_cache(text, who, now_ms) {
+            Ok(found) => return Ok(found),
+            Err(m) => miss = miss.max(m),
+        }
+    }
+    Err(miss)
+}
+
+fn reading(ctx: &FetchCtx<'_>, who: &Login, quota: Quota, source: Source, observed_at_ms: i64) -> Reading {
+    Reading {
+        provider: Provider::Copilot,
+        env: EnvId::clone(ctx.env),
+        account: Some(who.account()),
+        account_label: Some(quota.login.as_str().into()),
+        plan: quota.plan,
+        windows: quota.windows,
+        status: Status::Ok,
+        failure: None,
+        message: None,
+        source,
+        observed_at_ms,
+        checked_at_ms: ctx.now_ms,
+        retry_at_ms: None,
+        others: Vec::new(),
+    }
+}
+
+/// GitHub's answer of `at`: a reset that is past says nothing about when these numbers end.
+fn live(ctx: &FetchCtx<'_>, who: &Login, mut quota: Quota, source: Source, at: i64) -> Result<Reading, Why> {
+    if quota.windows.is_empty() {
+        return Err(Why::NoLimit);
+    }
+    for window in &mut quota.windows {
+        window.resets_at_ms = window.resets_at_ms.filter(|at| *at > ctx.now_ms);
+    }
+    Ok(reading(ctx, who, quota, source, at))
+}
+
+impl<S: System> UsageProvider for Copilot<S> {
     fn provider(&self) -> Provider {
         Provider::Copilot
     }
 
+    /// Who is signed in, not the file: Copilot writes `config.json` anew each time it asks GitHub, for us too.
+    fn signatures(&self, _: &dyn Fn(&std::path::Path) -> Option<Signature>) -> Vec<Option<Signature>> {
+        let accounts: Vec<AccountKey> = self.logins(false).iter().map(Login::account).collect();
+        vec![(!accounts.is_empty()).then(|| Signature::of(&accounts))]
+    }
+
     fn credential_files(&self) -> Vec<PathBuf> {
-        self.paths.config.clone()
+        Vec::new()
     }
 
     fn fetch(&self, ctx: &FetchCtx<'_>) -> Result<Reading, FetchError> {
-        let Some(who) = self.login() else {
-            let mut err = FetchError::new(Failure::Unavailable, Source::CopilotGh);
-            err.message = Some("Sign in with the Copilot CLI to see Copilot usage.".into());
-            return Err(err);
+        let logins = self.logins(true);
+        let mut result = self.current(ctx, &logins);
+        let current = match &result {
+            Ok(reading) => reading.account.clone(),
+            Err(err) => err.account.clone(),
         };
-        let now = ctx.now_ms;
-        let gh_err = |failure, message: String| {
-            let mut err = FetchError::new(failure, Source::CopilotGh);
-            err.account = Some(who.account());
-            err.message = Some(message.into());
-            err
-        };
-        let out = match self.gh.run(&gh_call(&who.host)) {
-            Ok(out) => out,
-            Err(GhError::NotFound) => return self.cached(ctx.env, &who, now, "gh is not installed"),
-            Err(GhError::Timeout) => return Err(gh_err(Failure::Network, "gh timed out".into())),
-            Err(GhError::Other(e)) => return Err(gh_err(Failure::CliUnavailable, format!("gh failed: {e}"))),
-        };
-        if out.code != Some(0) {
-            return match classify_stderr(&out.stderr) {
-                GhVerdict::Auth => self.cached(ctx.env, &who, now, "gh is not signed in (run gh auth login)"),
-                GhVerdict::NoSubscription => Err(gh_err(
-                    Failure::NoSubscription,
-                    "This account has no Copilot subscription.".into(),
-                )),
-                GhVerdict::RateLimited => Err(gh_err(Failure::RateLimited, "GitHub rate-limited the request.".into())),
-                GhVerdict::Server => Err(gh_err(Failure::Server, "GitHub is not answering.".into())),
-                GhVerdict::Other => Err(gh_err(Failure::CliUnavailable, format!("gh failed: {}", out.stderr))),
-            };
+        let others = self.others(ctx, &logins, current.as_ref());
+        match &mut result {
+            Ok(reading) => reading.others = others,
+            Err(err) => err.others = others,
         }
-        let Some(quota) = serde_json::from_str::<Value>(&out.stdout)
-            .ok()
-            .as_ref()
-            .and_then(parse_quota)
-        else {
-            return Err(gh_err(Failure::Parse, "Unreadable answer from gh.".into()));
-        };
-        if !quota.login.eq_ignore_ascii_case(&who.login) {
-            let why = format!("gh is signed in as {}, the Copilot CLI as {}", quota.login, who.login);
-            return self.cached(ctx.env, &who, now, &why);
-        }
-        if quota.windows.is_empty() {
-            return Err(gh_err(
-                Failure::NoSubscription,
-                "No Copilot quota for this account.".into(),
-            ));
-        }
-        Ok(Self::reading(ctx.env, &who, quota, Source::CopilotGh, now, now))
+        result
     }
 }
 

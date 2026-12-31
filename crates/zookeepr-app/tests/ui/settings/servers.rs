@@ -61,7 +61,7 @@ fn a_server_is_connected_without_leaving_the_page() {
             assert_eq!(says(&mut app, "b").0, "dev@b. Connecting to Bee…");
             stays(&mut app, "native", END);
             app.deliver(2, Item::Installing(40));
-            assert_eq!(says(&mut app, "b").0, "dev@b. Installing zookeepr on Bee, 40 %…");
+            assert_eq!(says(&mut app, "b").0, "dev@b. Setting up Bee, 40%…");
             app.welcome(2, 1000);
             assert_eq!(says(&mut app, "b").0, "dev@b. Connected. Runs zookeepr 0.1.0.");
             assert_eq!(label(&mut app.d, END), "Disconnect");

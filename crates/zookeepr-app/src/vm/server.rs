@@ -73,6 +73,8 @@ pub enum End {
     /// The `ssh` of this computer is missing or too old, or does not take the user's config: its own words, never the
     /// connection's.
     Ssh(String),
+    /// What asks the user for `ssh` does not run on this computer: its own words.
+    CannotAsk(String),
     /// The program for servers is missing in this computer's zookeepr.
     Bundle(String),
     /// The connection ended with something that does not pass by itself: its words, which the server can write too.
@@ -85,13 +87,20 @@ pub enum End {
     NewerCore,
     /// This entry leads to the core that environment `id`, called `name`, is connected to: one connection is enough.
     Same { id: String, name: String },
-    /// zookeepr was removed from it, by another app or by hand: it is installed again only when the user connects.
+    /// zookeepr is not set up there, and nobody was asked whether it may be, or he said no.
+    NotSetUp,
+    /// zookeepr was removed from it, by another app or by hand: it is set up again only when the user says so.
     Gone,
     /// It was connected; the bridge or the core ended.
     Lost,
 }
 
 impl End {
+    /// Whether the user's yes to setting zookeepr up there is what is missing.
+    pub fn wants_set_up(&self) -> bool {
+        matches!(self, End::NotSetUp | End::Gone)
+    }
+
     /// Whether the app tries again by itself. What only the user can change waits for him: servers lock out an address
     /// that keeps failing to sign in.
     pub fn retries(&self) -> bool {
@@ -102,12 +111,14 @@ impl End {
             | End::StrictHost
             | End::ChangedHost(_)
             | End::Ssh(_)
+            | End::CannotAsk(_)
             | End::Bundle(_)
             | End::Failed(_)
             | End::Unsupported(_)
             | End::NotInstalled(_)
             | End::Same { .. }
             | End::NewerCore
+            | End::NotSetUp
             | End::Gone => false,
         }
     }
@@ -173,6 +184,7 @@ mod tests {
             End::ChangedHost(ChangedHost::default()),
             End::Unreachable("Connection refused".into()),
             End::Ssh("too old".into()),
+            End::CannotAsk("not there".into()),
             End::Bundle("not there".into()),
             End::Failed("no matching host key type found".into()),
             End::Unsupported("Linux aarch64".into()),

@@ -10,8 +10,34 @@ use zookeepr_proto::msg::EVENTS_SUBSCRIBE;
 use super::{EnvConn, Pending};
 use crate::conn::{Before, Inbox, Incoming, Item, Launch, Link, THREAD_STACK, Wire};
 use crate::vm::conn_state::Phase;
+use crate::vm::server::End;
+use crate::vm::trust::is_server;
+
+/// Whether zookeepr may be put on a server where it is not (`vm/set_up.rs`).
+#[derive(Debug, Default)]
+pub(super) struct SetUp {
+    /// The current link waits for the user's answer.
+    pub(super) asks: bool,
+    /// He said yes, for the next link too, until one has its core.
+    agreed: bool,
+}
 
 impl EnvConn {
+    /// Whether the link waits until the user says whether zookeepr may be put there.
+    pub fn asks_set_up(&self) -> bool {
+        self.set_up.asks
+    }
+
+    /// The user's answer: to the link that waits for it, else for the next one.
+    pub fn answer_set_up(&mut self, yes: bool) {
+        self.set_up.agreed = yes;
+        if std::mem::take(&mut self.set_up.asks)
+            && let Some(link) = &self.link
+        {
+            link.answer_set_up(yes);
+        }
+    }
+
     /// Whether the link is subscribed and the core's first lists arrived: only then does the app get the core's
     /// events and app-only requests (`focus_requested`), which a core drops while no subscribed app is attached.
     /// The `welcome` (phase `Connected`) comes before both.
@@ -36,6 +62,7 @@ impl EnvConn {
         let known = self.was_at.is_some() && self.was_at == self.address();
         if let Some(Before::Server(ssh)) = launch.deploy.as_mut() {
             ssh.known = known && !ssh.asking;
+            ssh.agreed = self.set_up.agreed;
         }
         Some(launch)
     }
@@ -61,8 +88,12 @@ impl EnvConn {
                 Ok(())
             }
             Err(err) => {
+                let why = format!("cannot start {}: {err}", launch.program.display());
+                if is_server(&self.spec.id) {
+                    self.state.ended_by(End::Ssh(why.clone()));
+                }
                 self.state.lost(now);
-                Err(format!("cannot start {}: {err}", launch.program.display()))
+                Err(why)
             }
         }
     }

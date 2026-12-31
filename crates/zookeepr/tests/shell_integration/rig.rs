@@ -81,7 +81,7 @@ impl Temp {
 
 impl Drop for Temp {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        zookeepr_testkit::remove::remove_left(&self.0);
     }
 }
 

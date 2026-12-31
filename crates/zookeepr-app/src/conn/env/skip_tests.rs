@@ -43,7 +43,7 @@ fn a_bad_row_and_an_unknown_event_keep_the_rest_and_the_link() {
         assert_eq!(c.on_item(link, item, 3), [], "{event}");
     }
     // A list that is no list leaves what is held.
-    c.set_terminals(json!({"no": "list"}));
+    c.set_terminals(json!({"no": "list"}), 0);
     assert_eq!(ids(&c), ["t_1", "t_3"]);
     assert_eq!(c.state.phase(), Phase::Connected);
 

@@ -1,10 +1,17 @@
-//! Slides (D27 as amended 2026-12-17, ui-spec `[motion]`): the panel slides `panel_slide_ms` when it collapses or
-//! expands, the palette and the dialogs come in from `open_slide_px` above over `open_slide_ms` and go back out over
-//! `close_slide_ms`; every slide ends exactly where the instant layout is, runs its timer only while it lasts, and
-//! reduced motion draws the end state at once.
+//! Slides (D27 as amended 2026-12-17, ui-spec `[motion]`): the palette and the dialogs come in from `open_slide_px` above
+//! over `open_slide_ms` and go back out over `close_slide_ms`; every slide ends exactly where the instant layout is, asks
+//! for frames only while it lasts, and reduced motion draws the end state at once. The side panes are in `panes.rs`.
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::time::Duration;
 
+use gpui::{
+    AppContext as _, Context, HeadlessAppContext, IntoElement, ParentElement as _, Render, Styled as _, Window, div, px,
+};
+use zookeepr_app::ui::motion::{Leaving, OverlaySlide, Slides};
+
+use crate::harness::render::new_context;
 use crate::harness::{Backend, Scenario, Spec, case, render::Driver};
 use crate::tree::root_of;
 
@@ -17,9 +24,7 @@ fn motion_ms(key: &str) -> u64 {
 /// An unfocused c3-main (no spinner timer) with slides on, or off as every other test has them.
 fn open(slides: bool) -> Driver {
     let mut driver = Scenario::new(SCENARIO).backend(Backend::NoGpu).open();
-    driver
-        .cx
-        .update(|cx| zookeepr_app::ui::motion::set_test_slides(cx, slides));
+    driver.slides(slides);
     driver
 }
 
@@ -28,7 +33,7 @@ fn run(driver: &mut Driver, action: &str) {
     let ran = driver
         .cx
         .update_window(driver.window, |_, window, cx| {
-            root.update(cx, |r, cx| r.run_action(action, window, cx))
+            root.update(cx, |r, cx| r.hand(cx).run_action(action, window, cx))
         })
         .expect("window open");
     assert!(ran, "{action} runs");
@@ -38,17 +43,13 @@ fn run(driver: &mut Driver, action: &str) {
 /// scene's own idle budget is AC-PERF-01's), then nothing may be left: a slide that kept its frames running would
 /// still be armed, and requested frames show.
 fn settle_then_idle(driver: &mut Driver) {
+    driver.deliver_frames();
     driver.advance(SETTLE);
     driver.assert_idle_quiescent(1);
 }
 
 /// Longer than any one-shot timer of the scene.
 const SETTLE: Duration = Duration::from_secs(30);
-
-/// `id`'s x, drawn or clipped away.
-fn x_of(driver: &mut Driver, id: &str) -> f32 {
-    driver.capture().id(id).unwrap_or_else(|| panic!("no {id}")).bounds.x
-}
 
 /// A sliding-out box's bounds: drawn, but paint-only, so it reads as not visible to the pointer and the harness.
 fn leaving(shot: &crate::harness::render::Shot, id: &str) -> crate::harness::ids::Rect {
@@ -64,79 +65,6 @@ fn layout(driver: &mut Driver) -> Vec<String> {
         .iter()
         .map(|b| format!("{} {:?} {}", b.id, b.bounds, b.visible))
         .collect()
-}
-
-/// The panel collapses by sliding left out of its place over the work column, then expands by sliding in from
-/// the left; each slide arms frames only while it lasts and ends on the instant layout. (One connected app at a
-/// time: the instant run comes first.)
-#[test]
-fn panel_slides_and_ends_on_the_instant_layout() {
-    case(
-        "panel_slides_and_ends_on_the_instant_layout",
-        None,
-        SCENARIO,
-        "perf",
-        || {
-            let ms = motion_ms("panel_slide_ms");
-            let mut instant = open(false);
-            run(&mut instant, "sidebar.toggle");
-            assert!(
-                instant.capture().ids_matching("panel.head").is_empty(),
-                "off: collapsed at once"
-            );
-            let collapsed = layout(&mut instant);
-            let term_collapsed = instant.capture().bounds_of("term");
-            run(&mut instant, "sidebar.toggle");
-            let expanded = layout(&mut instant);
-            let term_expanded = instant.capture().bounds_of("term");
-            drop(instant);
-
-            let mut slid = open(true);
-            let panel = slid.capture().bounds_of("panel");
-            let (x0, width) = (panel.x, panel.w);
-            run(&mut slid, "sidebar.toggle");
-            let start = slid.capture();
-            assert!(
-                (start.bounds_of("panel").x - x0).abs() < 0.5,
-                "collapsing starts in place"
-            );
-            assert_eq!(
-                start.bounds_of("term"),
-                term_collapsed,
-                "the terminal takes the room at once"
-            );
-            slid.advance(Duration::from_millis(ms / 2));
-            let mid = x_of(&mut slid, "panel");
-            assert!(mid < x0 - width / 2.0 && mid > x0 - width, "past half way out: {mid}");
-            // Only the part still in covers the terminal: the room it left shows the terminal in this very frame,
-            // not when the slide ends (the user's "smooth then abruptly stopped").
-            let clip = slid.capture().bounds_of("panel.closing");
-            assert!(
-                // Layout rounds the clip's width and the panel's x each to the pixel.
-                (clip.x - x0).abs() < 0.5 && (clip.right() - (mid + width)).abs() <= 1.0,
-                "the clip ends at the panel's edge: {clip:?}, edge {}",
-                mid + width
-            );
-            slid.advance(Duration::from_millis(ms));
-            assert_eq!(layout(&mut slid), collapsed, "collapsed: same end state");
-            settle_then_idle(&mut slid);
-
-            run(&mut slid, "sidebar.toggle");
-            assert!(
-                (x_of(&mut slid, "panel") - (x0 - width)).abs() < 0.5,
-                "expanding starts a panel width left"
-            );
-            assert_eq!(
-                slid.capture().bounds_of("term"),
-                term_expanded,
-                "the terminal resizes once"
-            );
-            assert!(slid.advance_to_next_timer(), "a frame is armed while the slide runs");
-            slid.advance(Duration::from_millis(ms));
-            assert_eq!(layout(&mut slid), expanded, "expanded: same end state");
-            settle_then_idle(&mut slid);
-        },
-    );
 }
 
 /// The palette is drawn `open_slide_px` above its place when it opens, past half way at half time, and in place
@@ -244,7 +172,8 @@ fn skills_page_slides_out_and_ends_on_the_instant_layout() {
             let start = slid.capture();
             assert!((leaving(&start, "skills.page").y - place).abs() < 0.01);
             start.assert_absent("skills.scrim");
-            assert!(slid.advance_to_next_timer(), "a frame is armed while it slides out");
+            slid.advance(Duration::from_millis(ms / 2));
+            assert!(slid.frame_requests() > 0, "a frame is asked for while it slides out");
             assert!(leaving(&slid.capture(), "skills.page").y < place, "on its way up");
             slid.advance(Duration::from_millis(ms));
             assert_eq!(layout(&mut slid), closed, "same end state");
@@ -314,7 +243,7 @@ fn a_row_under_a_closing_dialog_takes_the_click() {
                 .size(640.0, 800.0)
                 .backend(Backend::NoGpu)
                 .open();
-            slid.cx.update(|cx| zookeepr_app::ui::motion::set_test_slides(cx, true));
+            slid.slides(true);
             let root = root_of(&mut slid);
             let selected = |d: &mut Driver| {
                 d.cx.update(|cx| {
@@ -395,4 +324,60 @@ fn reduced_motion_slides_nothing() {
             settle_then_idle(&mut reduced);
         },
     );
+}
+
+/// A box on its way out, and a window that draws it. The clock moves by `between` after the window looked whether it is
+/// still on its way, as it does by itself in a real frame.
+struct Host {
+    leaving: Vec<Leaving>,
+    between: Duration,
+}
+
+impl Render for Host {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let drawn = Leaving::drawn(&mut self.leaving, window, cx);
+        cx.background_executor().advance_clock(self.between);
+        div().size_full().children(drawn)
+    }
+}
+
+#[derive(Default)]
+struct Boxed(OverlaySlide);
+
+impl Render for Boxed {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.0.place(div().relative().size(px(10.0)), window, cx)
+    }
+}
+
+impl Slides for Boxed {
+    fn slides(&mut self) -> &mut OverlaySlide {
+        &mut self.0
+    }
+}
+
+/// The slide of a closed box can end while the window is being drawn: it is drawn once more then, and still goes.
+#[test]
+fn a_box_whose_slide_ends_while_it_is_drawn_goes() {
+    let ms = motion_ms("close_slide_ms");
+    let (mut cx, _) = new_context(Backend::NoGpu);
+    let host = Rc::new(RefCell::new(None));
+    let window = Driver::open_view(&mut cx, (400.0, 300.0), Rc::default(), |_, cx| {
+        let boxed = cx.new(|_| Boxed::default());
+        let leaving = Leaving::start(boxed, cx).into_iter().collect();
+        let view = cx.new(|_| Host {
+            leaving,
+            between: Duration::from_millis(ms),
+        });
+        *host.borrow_mut() = Some(view.clone());
+        view
+    });
+    let host = host.take().expect("built");
+    cx.run_until_parked();
+    let left = |cx: &mut HeadlessAppContext| cx.update(|cx| host.read(cx).leaving.len());
+    assert_eq!(left(&mut cx), 1, "it was on its way when the window looked");
+    cx.update_window(window, |_, window, cx| window.simulate_next_frame(cx))
+        .expect("the window is open");
+    cx.run_until_parked();
+    assert_eq!(left(&mut cx), 0, "and is gone in the display's next frame");
 }

@@ -112,6 +112,13 @@ impl Streams {
         self.prune();
     }
 
+    /// The output just given cleared the terminal.
+    pub fn cleared(&mut self) {
+        for att in &mut self.list {
+            att.flow.cleared();
+        }
+    }
+
     /// The program ended with `reason` (after its last output): each stream closes after its last live byte.
     pub fn ended(&mut self, vt: &Terminal, reason: CloseReason) {
         self.ended.get_or_insert_with(|| reason.clone());
@@ -124,19 +131,31 @@ impl Streams {
     }
 
     /// The terminal was resized at this point of its byte stream: `SIZE_APPLIED` follows the bytes before it.
-    pub fn resized(&mut self, size: SizeMsg) {
+    pub fn resized(&mut self, vt: &Terminal, size: SizeMsg) {
         for att in &mut self.list {
             let emits = att.flow.resized(size);
             send(att, emits);
+            paint(vt, att, &self.on_written);
         }
         self.prune();
     }
 
-    /// `CREDIT` from `key`.
-    pub fn credit(&mut self, key: Key, n: u32) {
+    /// `CREDIT` from `key`; whether a paint is due now ([`Streams::paint_due`]).
+    pub fn credit(&mut self, key: Key, n: u32) -> bool {
+        let mut due = false;
         if let Some(att) = self.list.iter_mut().find(|att| att.key == key) {
             let emits = att.flow.credit(n);
+            due = att.flow.due_paint().is_some();
             send(att, emits);
+        }
+        self.prune();
+        due
+    }
+
+    /// Paints `key` if that is still due.
+    pub fn paint_due(&mut self, vt: &Terminal, key: Key) {
+        if let Some(att) = self.list.iter_mut().find(|att| att.key == key) {
+            paint(vt, att, &self.on_written);
         }
         self.prune();
     }
@@ -226,7 +245,7 @@ fn send(att: &mut Attachment, emits: Vec<Emit>) {
 }
 
 /// Paints `att` if a paint is due and `vt` is at a boundary with a continuation (or the program ended): an initial
-/// paint with the full history, a recovery paint with none.
+/// paint and the one after a recovery with the full history, a recovery paint with none.
 fn paint(vt: &Terminal, att: &mut Attachment, on_written: &OnWritten) {
     let Some(recovery) = att.flow.due_paint() else {
         return;

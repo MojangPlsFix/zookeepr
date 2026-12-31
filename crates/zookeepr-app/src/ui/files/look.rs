@@ -1,7 +1,7 @@
 //! Lengths and colours of the files' sidebar and page (`ui-spec [metrics.files]`, `[colors.code]`).
 
 use crate::ui::theme::{self, Color};
-use crate::vm::files::code::Ink;
+use crate::vm::syntax::Ink;
 
 /// A row of the sidebar.
 pub const ROW: f32 = 24.0;
@@ -44,15 +44,18 @@ pub const REMOVED_WORD: Color = Color::hex(0x5a2027);
 pub const MOVED: Color = Color::hex(0x141a2c);
 pub const MOVED_NUMBER: Color = Color::hex(0x8696bb);
 /// The letters, the numbers beside changed lines and the counts.
-pub const PLUS: Color = Color::hex(0x65de9a);
-pub const MINUS: Color = Color::hex(0xff727c);
-pub const CHANGED: Color = Color::hex(0xffc044);
+pub const PLUS: Color = theme::DONE.color;
+pub const MINUS: Color = theme::ERROR.color;
+pub const CHANGED: Color = theme::BLOCKED.color;
 
-const KEYWORD: Color = Color::hex(0xc89aff);
+/// A page of a PDF.
+pub const PAPER: Color = Color::hex(0xffffff);
+
+const KEYWORD: Color = theme::RESUMING.color;
 const STRING: Color = PLUS;
 const COMMENT: Color = theme::MUTED;
 const CONSTANT: Color = CHANGED;
-const TYPE: Color = Color::hex(0x55c7ff);
+const TYPE: Color = theme::WORKING.color;
 const NAME: Color = theme::FG_STRONG;
 
 pub const fn ink(ink: Ink) -> Color {
@@ -69,7 +72,7 @@ pub const fn ink(ink: Ink) -> Color {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::vm::files::bar;
+    use crate::vm::files::{bar, pages};
 
     #[test]
     fn the_values_are_those_of_the_spec() {
@@ -119,6 +122,19 @@ mod tests {
             ("type", TYPE),
             ("name", NAME),
         ];
+        let pages = table(["metrics", "pages"]);
+        assert_eq!(pages.len(), 4);
+        for (key, ours) in [
+            ("around", pages::AROUND),
+            ("between", pages::BETWEEN),
+            ("full", pages::FULL),
+        ] {
+            assert_eq!(pages[key].as_float(), Some(f64::from(ours)), "{key}");
+        }
+        assert_eq!(
+            pages["paper"].as_str(),
+            Some(format!("#{:06x}", PAPER.to_u32()).as_str())
+        );
         let told = table(["colors", "code"]);
         assert_eq!(told.len(), colors.len());
         for (key, ours) in colors {

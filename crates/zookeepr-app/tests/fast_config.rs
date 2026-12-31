@@ -13,10 +13,11 @@ use std::time::{Duration, SystemTime};
 use zookeepr_app::vm::config::servers::Entry;
 use zookeepr_app::vm::config::{
     CodexNoDaemon, Config, ConfigDiff, ConfigFs, ConfigLoader, ConfigPaths, FileStamp, LineHeight, Problem, Program,
-    Reload, Section, Stamp, TEMPLATE, Trigger, Unparsable, UpdateFirst, check, should_reload,
+    Reload, Section, Show, Stamp, TEMPLATE, Trigger, Unparsable, UpdateFirst, check, should_reload,
 };
 use zookeepr_app::vm::env_look::Look;
 use zookeepr_app::vm::metrics::TerminalFont;
+use zookeepr_proto::variables::Secret;
 
 #[path = "fast_config/change.rs"]
 mod change;
@@ -28,6 +29,8 @@ mod core_settings;
 mod edit;
 #[path = "fast_config/problems.rs"]
 mod problems;
+#[path = "fast_config/program_edit.rs"]
+mod program_edit;
 #[path = "fast_config/programs.rs"]
 mod programs;
 #[path = "fast_config/std_fs.rs"]
@@ -179,7 +182,7 @@ type Mutator = (Section, fn(&mut Config));
 
 fn mutators() -> Vec<Mutator> {
     vec![
-        (Section::App, |c| c.app.start_at_login = false),
+        (Section::App, |c| c.app.start_at_login = true),
         (Section::Terminal, |c| c.terminal.font_size = 17),
         (Section::Terminal, |c| {
             c.terminal.line_height = LineHeight::try_from(1.25).expect("finite")
@@ -203,7 +206,20 @@ fn mutators() -> Vec<Mutator> {
             c.programs.push(Program {
                 name: "Dev server".to_owned(),
                 command: ["npm", "run", "dev"].map(str::to_owned).to_vec(),
+                icon: Some("md-rocket".to_owned()),
+                color: Some("teal".to_owned()),
             });
+        }),
+        (Section::Variables, |c| {
+            c.variables.insert("EDITOR".to_owned(), Secret::new("nvim"));
+        }),
+        (Section::ProjectVariables, |c| {
+            let named = [("A".to_owned(), Secret::new(""))].into();
+            c.project_variables.insert("wsl:Ubuntu:/home/u/shop".to_owned(), named);
+        }),
+        (Section::WorktreeVariables, |c| {
+            let named = [("A".to_owned(), Secret::new("two\nlines"))].into();
+            c.worktree_variables.insert("native:C:\\src\\shop".to_owned(), named);
         }),
         (Section::Files, |c| c.files.editor = "code -n".to_owned()),
         (Section::Resume, |c| c.resume.enabled = false),
@@ -212,7 +228,17 @@ fn mutators() -> Vec<Mutator> {
         (Section::Agents, |c| c.agents.codex_no_daemon = CodexNoDaemon::Off),
         (Section::Agents, |c| c.agents.check_updates = false),
         (Section::Agents, |c| c.agents.update_before_resume = UpdateFirst::Never),
-        (Section::Notify, |c| c.notify.os_toasts = false),
+        (Section::Notify, |c| c.notify.show = Show::Off),
+        (Section::Notify, |c| c.notify.asks = false),
+        (Section::Notify, |c| c.notify.done = false),
+        (Section::Notify, |c| c.notify.failed = false),
+        (Section::Notify, |c| c.notify.commands = false),
+        (Section::Notify, |c| c.notify.sound_asks = "gecko".to_owned()),
+        (Section::Notify, |c| c.notify.sound_done = "none".to_owned()),
+        (Section::Notify, |c| {
+            c.notify.sound_failed = r"C:\sounds\ding.wav".to_owned()
+        }),
+        (Section::Notify, |c| c.notify.sound_volume = 0),
         (Section::Usage, |c| c.usage.show_remaining = true),
         (Section::Usage, |c| c.usage.claude.enabled = false),
         (Section::Usage, |c| c.usage.claude.poll = false),
@@ -263,7 +289,7 @@ fn every_section_round_trips_and_diffs_as_exactly_that_section() {
 fn diff_lists_several_sections_in_file_order() {
     let mut new = Config::default();
     new.log.level = "trace".to_owned();
-    new.app.start_at_login = false;
+    new.app.start_at_login = true;
     new.keys.insert("tab.new".to_owned(), "none".to_owned());
     let diff = Config::default().diff(&new);
     assert_eq!(diff.changed, vec![Section::App, Section::Keys, Section::Log]);
@@ -407,15 +433,11 @@ fn reload_on_focus_when_mtime_changes() {
     assert_eq!(fs.reads(), reads);
 
     // Changed mtime: one read, one Applied (the single core.settings push).
-    fs.put(
-        &file(),
-        11,
-        "[ui]\nreduce_motion = false\n[notify]\nos_toasts = false\n",
-    );
+    fs.put(&file(), 11, "[ui]\nreduce_motion = false\n[notify]\nshow = \"off\"\n");
     let a = applied(loader.check(Trigger::Focus));
     assert_eq!(fs.reads(), reads + 1);
     assert_eq!(a.changed, vec![Section::Notify, Section::Ui]);
-    assert!(!loader.config().ui.reduce_motion && !loader.config().notify.os_toasts);
+    assert!(!loader.config().ui.reduce_motion && loader.config().notify.show == Show::Off);
 
     // And the new mtime is now the baseline.
     assert_eq!(loader.check(Trigger::Focus), Reload::Skipped);
@@ -652,7 +674,7 @@ fn a_change_in_the_folder_applies_a_save_and_skips_the_middle_of_one() {
     assert_eq!(loader.check(Trigger::Change), Reload::Skipped, "truncated");
     assert!(loader.config().ui.reduce_motion);
     assert_eq!(fs.reads(), reads);
-    fs.put(&file(), 11, "[notify]\nos_toasts = false\n");
+    fs.put(&file(), 11, "[notify]\nshow = \"off\"\n");
     assert_eq!(
         applied(loader.check(Trigger::Change)).changed,
         vec![Section::Notify, Section::Ui],

@@ -2,7 +2,7 @@
 //! user is typing, in the shown tab or another one, with what he can do about it (`vm::held_note`).
 
 use gpui::{
-    AnyElement, ClickEvent, Context, InteractiveElement as _, IntoElement as _, ParentElement as _, Role, SharedString,
+    AnyElement, ClickEvent, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
@@ -10,7 +10,7 @@ use zookeepr_proto::msg::TerminalInfo;
 
 use super::{EnvConn, RootView, Session, UiZoom};
 use crate::ui::theme::Hairlines as _;
-use crate::ui::{fonts::ui_font, test_ids::ui_id, theme};
+use crate::ui::{button::word, fonts::ui_font, test_ids::ui_id, theme};
 use crate::vm::held_note::{self, Note};
 use crate::vm::tabs::TITLE_SIZE;
 use crate::vm::zoom_indicator::{PILL_PADDING_X, PILL_PADDING_Y, PILL_TOP};
@@ -64,21 +64,15 @@ impl RootView {
             send: note.here,
         };
         let action = ui_id(
-            div()
-                .id(SharedString::from(id.clone()))
-                .role(Role::Button)
-                .aria_label(label)
-                .flex_none()
-                .text_color(theme::FG)
-                .hover(|s| s.text_color(theme::FG_STRONG))
-                .child(label)
-                .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+            word(id.clone(), label, false, window).on_click(cx.listener(
+                move |this, event: &ClickEvent, window, cx| {
                     let settled = this.now_ms(cx) >= since.saturating_add(held_note::SETTLE_MS);
                     // The second click of a double click was meant for the button before.
                     if settled && event.click_count() < 2 {
                         this.held_action(&does, window, cx);
                     }
-                })),
+                },
+            )),
             id,
         );
         Some(

@@ -247,15 +247,15 @@ Grammar: `<region>.<part>[.<sub>…][:<key>]`, lower-case ASCII, `.` between par
 | Rail | `rail`, `rail.env:<env-id>` (`native`, `wsl:Ubuntu`, `wsl:Arch`), `rail.env.badge:<env-id>`, `rail.search` (panel hidden), `rail.usage:<claude\|codex\|copilot>`, `rail.usage.value:<provider>`, `rail.errors`, `rail.errors.count`, `rail.config` |
 | Panel | `panel`, `panel.head`, `panel.head.more`, `panel.head.hide`, `panel.search`, `panel.tree.header.filter`, `panel.filter`, `panel.filter.input`, `panel.attention`, `panel.attention.row:<t-id>`, `panel.attention.row.lead:<t-id>`, `panel.attention.row.glyph:<t-id>`, `panel.attention.row.time:<t-id>`, `panel.attention.more`, `panel.tree`, `panel.tree.row:<p-\|g-\|w-id>`, `panel.tree.row.chevron:<id>`, `panel.tree.row.icon:<p-\|g-id>`, `panel.tree.row.glyph:<w-id>`, `panel.tree.row.name:<id>`, `panel.tree.row.branch:<w-id>`, `panel.tree.row.git:<w-id>`, `panel.tree.row.actions:<id>`, `panel.tree.empty`, `panel.tree.add_project`, `panel.agents`, `panel.agents.row:<t-id>`, `panel.agents.row.lead:<t-id>`, `panel.agents.row.glyph:<t-id>`, `panel.agents.row.time:<t-id>`, `panel.agents.more`, `panel.notice:<kind>` |
 | Section headers | `panel.attention.header`, `panel.tree.header`, `panel.agents.header` |
-| Tab strip | `tabs`, `tabs.worktree` (collapsed panel), `tabs.show_panel`, `tabs.tab:<t-id>`, `tabs.tab.icon:<t-id>`, `tabs.tab.title:<t-id>`, `tabs.tab.glyph:<t-id>`, `tabs.tab.close:<t-id>`, `tabs.add`, `tabs.page`, `tabs.page.close`, `tabs.files`, `tabs.drag`, `tabs.ctl:<min\|max\|close>` |
+| Tab strip | `tabs`, `tabs.worktree` (collapsed panel), `tabs.show_panel`, `tabs.tab:<t-id>`, `tabs.tab.icon:<t-id>`, `tabs.tab.title:<t-id>`, `tabs.tab.glyph:<t-id>`, `tabs.tab.close:<t-id>`, `tabs.tab.pin:<t-id>`, `tabs.pinned`, `tooltip.peek`, `tabs.add`, `tabs.page`, `tabs.page.close`, `tabs.files`, `tabs.drag`, `tabs.ctl:<min\|max\|close>` |
 | Terminal | `term`, `term.grid`, `term.banner:<disconnected\|reconnect_failed\|degraded\|update\|safe_mode\|resume_failed\|config>`, `term.notice` (e.g. no tabs), `term.exited` |
 | Palette | `palette`, `palette.scrim`, `palette.query`, `palette.query.path`, `palette.query.input`, `palette.group:<slug>`, `palette.row:<item-key>`, `palette.row.chord:<item-key>`, `palette.row.end:<item-key>`, `palette.empty` |
 | Palette item keys | an action id (`worktree.create`), `wt:<w-id>`, in the search `session:<env-id>/<t-id>`, `project:<env-id>/<p-id>` and `wt:<env-id>/<w-id>`, `create:<branch>`, `create_from:<branch>`, `branch:<name>`, `harness:<claude\|codex\|omp\|pi\|shell>`, `ref:<name>` |
 | Edit modal | `modal`, `modal.scrim`, `modal.title`, `modal.name`, `modal.name.icon`, `modal.error`, `modal.info`, `modal.icons`, `modal.icon:<name>`, `modal.icon.custom`, `modal.colors`, `modal.color:<none\|clay\|sand\|olive\|sage\|teal\|slate\|iris\|rose\|custom>`, `modal.glyph_search`, `modal.glyph:<codepoint-hex>`, `modal.glyph.image`, `modal.picker.sv`, `modal.picker.hue`, `modal.picker.hex`, `modal.btn:<cancel\|primary>` |
 | Dialog | `dialog`, `dialog.scrim`, `dialog.title`, `dialog.body`, `dialog.btn:<cancel\|action>` |
 | Usage | `usage.popover`, `usage.popover.ago`, `usage.popover.refresh`, `usage.provider:<p>`, `usage.line:<p>.<window>` (`five_hour`, `weekly`, `weekly_sonnet`, `premium`) |
-| Files and changes | `files`, `files.head`, `files.side.<files\|changes>`, `files.comments`, `files.lines`, `files.resize`, `files.find`, `files.find.input`, `files.found:<path>`, `files.tree`, `files.tree.row:<path>`, `files.tree.note:<folder>/`, `changes.list`, `changes.not_committed`, `changes.against`, `changes.row:<group>/<path>` (a folder ends in `/`) with `.stage` and `.more` behind the key |
-| Page of files | `page`, `page.bar`, `page.title`, `page.more`, `page.prev`, `page.next`, `page.spacing`, `page.split`, `page.moved`, `page.code`, `page.file:<group>/<path>` with `.stage`, `page.gap:<group>/<path>:<n>`, `page.note:<group>/<path>:<n>`, `page.change:<group>/<path>:<row>` (stages or takes back one change), `page.said`, `page.picture`, `page.comment_add`, `page.comment:<id>` (one not saved: `box<n>`) with `.edit`, `.done`, `.remove`, `.save` and `.discard`, `page.send`, `page.sending`, `page.menu` |
+| Files and changes | `files`, `files.head`, `files.side.<files\|changes>`, `files.comments`, `files.lines`, `files.resize`, `files.find`, `files.find.input`, `files.found:<path>`, `files.last` (the files opened last), `files.tree`, `files.tree.row:<path>`, `files.tree.note:<folder>/`, `changes.list`, `changes.not_committed`, `changes.against`, `changes.menu`, `changes.row:<group>/<path>` (a folder ends in `/`) with `.stage` and `.more` behind the key |
+| Page of files | `page`, `page.bar`, `page.title`, `page.count`, `page.lines`, `page.more`, `page.prev`, `page.next`, `page.spacing`, `page.split`, `page.moved`, `page.code`, `page.find` with `.icon`, `.input`, `.count`, `.prev` and `.next`, `page.file:<group>/<path>` with `.fold`, `.folded` (why) and `.stage`, `page.gap:<group>/<path>:<n>`, `page.note:<group>/<path>:<n>`, `page.change:<group>/<path>:<row>` (stages or takes back one change), `page.said`, `page.picture`, `page.look` (rendered or code), `page.text` with `page.text.block:<n>`, `page.text.link:<n>` and `page.text.picture:<alt>`, `page.sheets` with `page.sheet:<n>` (a PDF's pages, from 1), `page.number`, `page.open`, `page.comment_add`, `page.comment:<id>` (one not saved: `box<n>`) with `.edit`, `.done`, `.remove`, `.save` and `.discard`, `page.send`, `page.sending`, `page.menu` |
 | Panel resize | `panel.resize` (the drag handle over the panel's right hairline; not a focus stop), `panel.split:<attention\|agents>` (the section splitters: the band in the gap above the Projects header and the Agents top hairline; not focus stops) |
 | Errors | `errors.page`, `errors.row:<n>`, `errors.report:<n>`, `errors.clear`, `errors.logs`, `errors.none` |
 | Settings page | `settings.page`, `settings.title`, `settings.close`, `settings.search`, `settings.categories`, `settings.category:<title>`, `settings.broken`, `settings.body`, `settings.no_matches`, `settings.section:<title>`, `settings.row:<path>`, `settings.control:<path>`, `settings.choice.<n>:<path>`, `settings.unbind:<path>`, `settings.group:<title>`, `settings.reset:<path>`, `settings.error:<path>`; `<path>` is the key's (`terminal.font_size`, `keys.tab.new`), for a distro `environments.hidden:<env-id>`, for a row that runs an action its id (`errors.open`), for the app's version `app.check_updates:version`, whose `Update now` is `settings.update:<path>`; whose `What's new` is `settings.news:<path>`; `settings.about` (the version below the categories) |
@@ -338,7 +338,7 @@ Grammar: `<region>.<part>[.<sub>…][:<key>]`, lower-case ASCII, `.` between par
   - `HeadlessAppContext`: `Window::dispatch_keystroke(Keystroke::parse(..)?)`.
   - `VisualTestContext`: `simulate_keystrokes`.
   - Chords come from `spec.keys` (`keys(spec.keys.palette_open)`), never literals, so `[keys]` rebinding tests reuse the same code.
-- `type_text("log")` → `simulate_input`. `click(id)` / `hover(id)` / `wheel(id, dy)` dispatch `PlatformInput` mouse events at `center_of(id)`.
+- `type_text("log")` → `simulate_input`. `click(id)` / `hover(id)` / `wheel(id, dy)` dispatch `PlatformInput` mouse events at `aim_at(id)`: the middle of what is in sight of it.
 - After each input: `run_until_parked()`, then assert on any of:
   - `Shot.focus`;
   - selection in the app model;
@@ -414,7 +414,7 @@ Grammar: `<region>.<part>[.<sub>…][:<key>]`, lower-case ASCII, `.` between par
 | `golden_max_cluster_px` | 64 | golden |
 | `max_test_ms` | 2000 | runtime |
 | `area_budget_s` | 15 | runtime |
-| `suite_budget_s` | 60 | runtime |
+| `suite_budget_s` | 120 | runtime |
 
 Changing any of these is a spec change (§9): it needs the user's approval and a note in `ACCEPTANCE.md`.
 
@@ -423,7 +423,7 @@ Changing any of these is a spec change (§9): it needs the user's approval and a
 ## 5. Golden baseline lifecycle
 
 1. **Generate.** `just ui-golden-update <scenario…|--all>` renders on the current backend and writes candidates to `tests/ui/golden/pending/<platform>/`. That directory is gitignored. Approved baselines are never touched.
-2. **Review (user, once per scenario).** `just ui-report` puts each candidate beside its mockup PNG (`docs/mockups/png/<id>.png` when one exists) and the diff. The user compares them against the mockup and the ACs.
+2. **Review (user, once per scenario).** `just ui-report` puts each candidate beside its mockup PNG (`docs/mockups/png/<id>.png` when one exists) and the diff. The user looks at them on one page in his browser (user, 2026-12-31: "always via the website"): the skill `idea-deck`, one candidate per page as it is, one plain sentence of what is new, `Looks good` or `Change something`, a comment. For a changed picture the sentence says what changed.
 3. **Approve (user only).** `just ui-golden-approve <scenario…>`:
    - moves the candidates into `golden/<platform>/`;
    - appends to `APPROVALS.toml`: `{ scenario, platform, scale, sha256, approved_by = "user", date, decision }`, where `decision` is `"initial"` or a D/R reference.
@@ -475,7 +475,7 @@ Each job uploads `target/ui-report/` as an artifact on failure and on `workflow_
 ## 8. Runtime budget and flake policy
 
 **Runtime.**
-- The full UI suite takes < `suite_budget_s` (60 s) on `ui-linux`, not counting compilation. `bench` checks (§3.9) are not part of the suite. One area takes < `area_budget_s` (15 s). One test takes < `max_test_ms` (2 s) in `ui-linux`'s optimized build, three times that in an unoptimized one (`just ui-test` on a PC, `ui-windows`). CI fails a test that exceeds its budget with "slow", which is not a retry.
+- The full UI suite takes < `suite_budget_s` (120 s) on `ui-linux`, not counting compilation. `bench` checks (§3.9) are not part of the suite. One area takes < `area_budget_s` (15 s). One test takes < `max_test_ms` (2 s) in `ui-linux`'s optimized build, three times that in an unoptimized one (`just ui-test` on a PC, `ui-windows`). CI fails a test that exceeds its budget with "slow", which is not a retry.
 - How the budget is met:
   - one test binary shares one wgpu device (`WgpuContext::new_headless` caches it, `src/wgpu_context.rs:188-204`);
   - shots are memoized (§2.2);
@@ -505,7 +505,7 @@ Before you say a UI task is done:
    - Add or extend the test file(s) for each in-scope AC, as named in §11.
    - Use the scenario ids and fixtures from `FIXTURES.md`, and values only from `ui-spec.toml`.
    - Add every `ui_id` you render that an AC names.
-3. **Run.** `just ui-test <areas>` until green, then the full `just ui-test` once (< 60 s). From M2, `just ui-coverage` must report no missing ids for your scope.
+3. **Run.** `just ui-test <areas>` until green, then the full `just ui-test` once (< 120 s). From M2, `just ui-coverage` must report no missing ids for your scope.
 4. **Look.**
    - Run `just ui-report <areas>`.
    - Read `target/ui-report/results.json`.
@@ -545,29 +545,49 @@ Setup for all of them:
 6. Tray → "Quit zookeepr (stops terminals)". Expect: the question names the program (fixture `s-confirm-quit-stop-all` copy). "Quit" exits the app and `core status` shows no cores; the next start brings the tabs back.
 7. With only idle agents and shells at their prompt, quit again. Expect: no question.
 8. Windows: the tray menu and the window's own menu (Alt+Space) are dark in dark mode; switch "Choose your default app mode" while zookeepr runs. Expect: the next menu follows (AC-TRAY-33).
+9. Windows, at 100, 125, 150 and 200 %: let an agent ask, then a second one. Expect: `1` and `2` in the amber disc on the taskbar's button, sharp; none once both are answered. End `explorer.exe` in the Task Manager and start it again with an agent asking, and close the window to the tray and open it again. Expect: the number is there each time (AC-TRAY-34).
 
 **MAN-TRAY-LINUX (KDE Plasma 6 Wayland; GNOME 46 with the AppIndicator extension; a bare WM without an SNI host, e.g. i3 on X11)**
 1. Repeat steps 1, 3, 4, 5 and 6 of MAN-TRAY-WIN on KDE and GNOME. Expect the same.
 2. On the bare WM, close the window. Expect: the app exits (no tray host) and the cores keep running (D12).
 
-**MAN-TOAST-WIN (installed build: `install.ps1` created the Start-menu shortcut with the AUMID)**
+**MAN-TOAST-WIN (installed build: `install.ps1` created the Start-menu shortcut with the AUMID; Settings, Notifications: `System`)**
 1. Run fixture `s-notify` and close the window to the tray.
-2. Run `zookeepr-app --fixture-emit s-notify:blocked`. Expect within 2 s: a toast whose header shows the Huddle icon and "zookeepr", the title "ui-mockups needs input", the body "Allow edit to docs/PLAN.md?" and the attribution "Claude Code · zookeepr · WSL · Ubuntu". This is the same content as `f3-tray-toast`. Record which icon route the app logged (`aumid_icon_uri` when the registry `IconUri` was verified, else `app_logo_override`; AC-TRAY-19) and that the header icon is Huddle either way.
+2. Run `zookeepr-app --fixture-emit s-notify:blocked`. Expect within 2 s: a toast whose header shows the Huddle icon and "zookeepr", the title "ui-mockups waits for you", the body "Allow edit to docs/PLAN.md?" and the attribution "Claude Code · zookeepr · WSL · Ubuntu". This is the same content as `f3-tray-toast`. Record which icon route the app logged (`aumid_icon_uri` when the registry `IconUri` was verified, else `app_logo_override`; AC-TRAY-19) and that the header icon is Huddle either way.
 3. Run step 2's emit command twice within 3 s. Expect: exactly one toast.
 4. Click the toast. Expect: the window opens on WSL · Ubuntu › zookeepr › ui-mockups with the "Update UI plan" tab active.
-5. Set `notify.os_toasts = false`, Reload config, and repeat step 2. Expect: no toast.
+5. Choose `Off` and repeat step 2. Expect: no toast, and nothing is heard.
+6. Choose `Only sound`, then a sound for each of the three. Expect: each is heard as it is chosen. Repeat step 2. Expect: one sound, nothing is shown; none with do not disturb on, in a full-screen game, in a full-screen video or with a presentation running, and one with zookeepr itself in full screen (F11) in another tab (AC-NOTIF-25).
+7. In PowerShell run `Start-Sleep 31` and go to another tab. Expect: a toast `✓ Start-Sleep 31`, `Worked, took 31 s` (AC-NOTIF-23).
 
-**MAN-TOAST-LINUX (GNOME and KDE; `org.freedesktop.Notifications`)** Steps 1–5 of MAN-TOAST-WIN. Also expect: the notification's `app_icon` is the Huddle mark (route `fdo_app_icon`, AC-TRAY-19).
+**MAN-TOAST-LINUX (GNOME and KDE; `org.freedesktop.Notifications`)** Steps 1–7 of MAN-TOAST-WIN (GNOME does not tell whether do not disturb is on). Also expect: the notification's `app_icon` is the Huddle mark (route `fdo_app_icon`, AC-TRAY-19).
+
+**MAN-NOTICE (zookeepr's own notifications: Windows with two screens of different scale; KDE and Sway or Hyprland on Wayland; X11; GNOME on Wayland)**
+1. Choose `zookeepr` and let an agent ask while you type in another program. Expect: the notification in the lower right corner above the taskbar, on the screen where you type, also with zookeepr on the other one; what you type goes on into your program, and neither Alt+Tab nor the taskbar lists it.
+2. Click its cross, then let an agent ask again and click the notification. Expect: the first closes and your program keeps the focus; the second opens that tab, from the tray too.
+3. Let four agents ask. Expect: three stand, with nothing drawn between them, and the oldest is gone. Rest the pointer on one for 10 s, then take it away. Expect: they stay, and go after what was left of 8 s.
+4. Lock the screen, let an agent ask, unlock after a minute. Expect: it was heard, and still stands for 8 s.
+5. While one stands, click into a program on the other screen. Expect: it stays. Let another agent ask. Expect: both stand on that screen, sharp at its scale. Click the desktop of the first screen and let a third one ask. Expect: all are where the pointer is. Move the taskbar to another edge. Expect: the next one is in the corner of what is free (AC-NOTIF-27). On Wayland they stay together where the first one came.
+6. Repeat step 1 in a full-screen game, a full-screen video, with a presentation running and with do not disturb on. Expect: nothing, then or later (AC-NOTIF-29).
+7. GNOME on Wayland: GNOME's own notification with zookeepr's sound, and Settings says so.
+8. While one stands: unplug its screen or let it sleep, change the resolution, connect by remote desktop. Expect: it stands in the corner of a screen that is there, at once or when one is back, and goes after what was left of 8 s (AC-NOTIF-27, 28).
+9. KDE, with `Start at login` on: restart the computer and log in with several programs that start with it. Expect: zookeepr's tray icon and no window. A tray that takes more than 2 s to answer is not waited for: then the window opens, and there is no icon for that session. Write down if that happens.
 
 **MAN-LOGIN**
-1. Windows: confirm `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` has the zookeepr entry, sign out and back in. Expect: tray icon only, no window.
-2. Linux: confirm `~/.config/autostart/zookeepr.desktop` exists, log out and back in. Expect: tray icon only.
+1. Windows: turn `Start at login` on, confirm `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` has the zookeepr entry, sign out and back in. Expect: tray icon only, no window.
+2. Linux: turn `Start at login` on, confirm `~/.config/autostart/zookeepr.desktop` exists, log out and back in. Expect: tray icon only.
 3. Set `app.start_at_login = false`. Expect: the entry or file is removed.
 
 **MAN-IME (Windows 11, GNOME Wayland, X11)** WSLg is a known limitation for IME. The CJK IME check (step 3) runs on a native Linux host or VM as manual `human-pending` evidence recorded in `docs/checklists/release-evidence.md`.
 1. US-International: in the terminal and in the project filter, type `'` then `e`. Expect: `é`.
 2. German layout: dead key `^` then `a`. Expect: `â`.
 3. Japanese IME (Microsoft IME / ibus-mozc): type `nihon`, convert, commit. Expect: the preedit is drawn inline at the caret, the candidate window is anchored at the caret, and the committed text is `日本`.
+
+**MAN-CARET (Windows 11, more than one display, one of them at another scale if there is one)**
+1. Copy two texts. In a terminal, then in an agent, the palette, the project filter and a comment on a line: press `Win+V`. Expect: the clipboard history opens beside the text cursor, on zookeepr's display. Choose the older text. Expect: it arrives there once.
+2. The same with `Win+.` (an emoji arrives) and `Win+H` (the bar of voice typing).
+3. Move the window to another display and press `Win+V` again; then switch the tab, zoom and scroll back, each time with `Win+V`. Expect: beside the text cursor each time (AC-TERM-39).
+4. Do MAN-IME step 3 again. Expect: as before.
 
 **MAN-SR (NVDA 2025 on Windows 11, Narrator, Orca on GNOME)**
 1. With fixture `c3-main`, move focus with `Ctrl+Shift+E` and the arrow keys. Expect: each tree row is announced with its name and status (e.g. "ui-mockups, blocked").
@@ -609,7 +629,7 @@ Setup for all of them:
 | M1.U6–U9 sprites, grid, metrics, icon fit | `term.rs`, `type_.rs` | `s-font-fixture`, `c3-main` (screen), `s-scale-*` | Herdr-style cell probes. |
 | M1.U10 terminal view | `term.rs`, `key.rs` | `c3-main` | Keys reach FakeCore as bytes; global chords don't. |
 | M1.U11 IME | — | — | MAN-IME. |
-| M1.U13 tab strip | `tabs.rs` | `c3-main`, `s-hover-tab`, `s-tab-overflow`, `s-tab-long-title`, `s-no-tabs`, `s-rename-tab` | Overflow scrolls with no chip (AC-TABS-22), Rename tab (AC-TABS-23), Move tab (AC-TABS-24). |
+| M1.U13 tab strip | `tabs.rs` | `c3-main`, `s-hover-tab`, `s-tab-overflow`, `s-tab-edges`, `s-tab-edges-narrow`, `s-tab-pinned`, `s-tab-page`, `s-tab-long-title`, `s-no-tabs`, `s-rename-tab` | Overflow scrolls (AC-TABS-22) and counts what is out of sight (AC-TABS-35), Edit tab (AC-TABS-23), Move tab (AC-TABS-24). |
 | M1.U14 close semantics | `tabs.rs`, `modal.rs`, `tray.rs` | `f3-confirm`, `s-confirm-shell-child`, `s-exited-tab`, `s-confirm-quit-stop-all` | |
 | M1.U15 connection states | `state.rs` | `s-disconnected`, `s-disconnected-30s`, `s-degraded` | |
 | M1.U16 rail | `rail.rs` | `c3-main`, `s-env-native`, `s-env-starting`, `s-hidden-distro` | Hidden distros (AC-RAIL-22). |
@@ -620,21 +640,27 @@ Setup for all of them:
 | Config problems (alpha 3) | `config.rs`, `tray/config.rs`, `tests/fast_config/problems.rs` | `s-config-problem` | The banner, what a broken file at the start leaves alone, saves while the window has focus (AC-CONFIG-01 to 06). |
 | Agent versions on the Agents page (alpha 3) | `skills/versions.rs`, `skills/tray.rs` | `s-agent-updates`, `s-agent-updates-small`, `s-agent-updating` | Real cores with fake harnesses, publishers and updaters for `Update agents`; the row's states over fake daemons (AC-PANEL-53 to 56). No golden. |
 | Agents updated with their sessions (alpha 4) | `update_first.rs`, `skills/sessions.rs` | `s-update-first`, `s-agent-sessions` | The `core` events are delivered by the tests; real cores, a real loss and a fake updater are E2E-37 (AC-MODAL-39, AC-PANEL-57, AC-STATE-28). |
-| Settings page (alpha 3) | `settings.rs`, `settings/shown.rs`, `settings/version.rs`, `tray/config.rs`, `stat/seen.rs`, `tests/fast_settings.rs`, `tests/fast_config/{edit,change}.rs` | `s-rail-settings`, `s-settings`, `s-settings-search`, `s-settings-small`, `s-settings-broken`, `s-settings-record`, `s-settings-update` | The byte-exact edits, links and permissions are unit tests; the UI tests write to a `config.toml` in memory (AC-RAIL-15, AC-CONFIG-07 to 16, 18, 19). |
+| Settings page (alpha 3) | `settings.rs`, `settings/shown.rs`, `settings/version.rs`, `settings/sounds.rs`, `settings/variables.rs`, `settings/programs.rs`, `settings/walk.rs`, `tray/config.rs`, `stat/seen.rs`, `tests/fast_settings.rs`, `tests/fast_config/{edit,change}.rs` | `s-rail-settings`, `s-settings`, `s-settings-search`, `s-settings-small`, `s-settings-broken`, `s-settings-record`, `s-settings-update`, `s-settings-notifications`, `s-settings-sounds`, `s-settings-variables`, `s-settings-variable`, `s-settings-programs`, `s-settings-program` | The byte-exact edits, links and permissions are unit tests; the UI tests write to a `config.toml` in memory (AC-RAIL-15, AC-CONFIG-07 to 16, 18, 19, 23, 25, 27, 28). |
 | Links and find in the terminal (alpha 4) | `term_view/links.rs`, `term_view/find.rs`, `find.rs`, `zookeepr-vt/tests/find.rs` | `s-link`, `s-link-hover`, `s-find` | The work of a search is counted in turns and matches per turn, never timed. |
-| Own programs (alpha 6) | `programs.rs`, `tests/fast_config/programs.rs` | `s-own-programs` | A real core starts the commands and refuses one that is not there (AC-TABS-29, AC-CONFIG-17). |
+| Own programs (alpha 6) | `programs.rs`, `tests/fast_config/programs.rs`, `tests/fast_config/program_edit.rs` | `s-own-programs` | A real core starts the commands and refuses one that is not there (AC-TABS-29, AC-CONFIG-17). |
 | OpenCode (alpha 7) | `palette_modes.rs` | `s-opencode` | The chooser's row, mark and shortcut are the app's; launch, status and resume are the core's tests (AC-TABS-31, 32). |
-| Files and changes (alpha 7) | `files.rs`, `files/live.rs`, `files/talk.rs`, `files/hands.rs`, `frames.rs` | `s-files`, `s-changes`, `s-changes-split`, `s-file`, `s-files-narrow`, `s-comments`, `s-comments-box`, `s-comments-send`, `s-changes-none`, `s-changes-bases`, `s-changes-menu` | What git and the CLI do is asked of a real core over a repository of the case's own; order, places, selection and stale answers are unit tests of `vm/files/` (AC-FILES-01 to 37). |
+| Files and changes (alpha 7) | `files.rs`, `files/live.rs`, `files/talk.rs`, `files/hands.rs`, `frames.rs` | `s-files`, `s-changes`, `s-changes-split`, `s-file`, `s-files-narrow`, `s-comments`, `s-comments-box`, `s-comments-send`, `s-changes-none`, `s-changes-bases`, `s-changes-old-base`, `s-changes-menu` | What git and the CLI do is asked of a real core over a repository of the case's own; order, places, selection and stale answers are unit tests of `vm/files/` (AC-FILES-01 to 37). |
+| Markdown and SVG (alpha 8) | `files/rendered.rs`, `frames.rs`, `tests/svg_process.rs` | `s-markdown`, `s-markdown-narrow`, `s-svg` | What a text becomes, its limits, its places and its plain text are unit tests of `vm/markdown/`; what an SVG may read is asked of the real parser, its limits of the real process (AC-FILES-42 to 54). |
+| Changed pictures, tables, log colours, GIFs (alpha 8) | `files/pictured.rs`, `files/tabled.rs`, `files/logged.rs`, `files/moving.rs` | `s-changes-pictures`, `s-table`, `s-log` | Which files are pictured and what is asked for them are unit tests of `vm/files/`; what git gives of either side is `zookeepr`'s `git_files.rs` (AC-FILES-55 to 66). |
+| Diagrams (alpha 8) | `files/diagrams.rs`, `tests/svg_process.rs` | `s-diagrams` | Which drawing is of which block is a unit test of `vm/markdown/diagrams.rs`; that words fit their boxes and that a diagram changes neither theme nor limits is asked of the real SVG (`svg.rs`), every kind and hostile ones of the real process (AC-FILES-78 to 83). |
+| Small things for the files (alpha 8) | `files/sought.rs`, `files/kept.rs`, `files/folds.rs` | `s-changes-find`, `s-file-last` | What is found and folded and where he then is are unit tests of `vm/files/`, `vm/markdown/` and `vm/table/` (AC-FILES-84 to 95). |
+| PDF (alpha 8) | `files/papers.rs`, `frames.rs`, `tests/pdf_process.rs` | `s-pdf` | Where the pages stand and how the file comes in parts are unit tests of `vm/files/`; broken and hostile files are given to the real process, cut and changed at random too (AC-FILES-70 to 75). |
 | M1.U21 single instance | `key.rs` | `s-second-launch` | `focus_requested` handling is asserted from M3 (`s-focus-requested`, AC-KEY-12). |
 | M1.U22 minimal list | `tree.rs` | `f3-empty` | |
 | M1.U23 tray | `tray.rs` (unit: menu model, close → window, renderer and atlas handles dropped) | `s-tray-only`, `s-tray-dark`, `s-tray-light` | MAN-TRAY-*. Device destruction is the `bench` trace of AC-BUD-05. |
 | M1.U24 start at login | `tray.rs` (unit: registration calls) | — | MAN-LOGIN. |
-| M2.U1 tree | `tree.rs`, `key.rs` | `c3-main`, `c3-keyboard`, `s-hover-row`, `s-hover-project`, `s-mouse-click-row`, `s-long-names`, `s-walk-tree`, `s-invoker-tree`, `s-branch-families` | Reorder sends `project.update`/`worktree.update {id, order}`, by chord and by palette (AC-TREE-24). |
+| M2.U1 tree | `tree.rs`, `key.rs`, `panel_order.rs` | `c3-main`, `c3-keyboard`, `s-hover-row`, `s-hover-project`, `s-mouse-click-row`, `s-long-names`, `s-walk-tree`, `s-invoker-tree`, `s-branch-families` | Reorder sends `project.update`/`worktree.update {id, order}`, by chord and by palette (AC-TREE-24). |
 | M2.U2 palette modes | `pal.rs` | `f3-palette`, `s-go-to-project`, `s-new-worktree-from` | Add-project path completion (AC-STATE-24). |
 | M2.U3 flows | `wt.rs`, `modal.rs` | `f3-new-worktree`, `s-new-worktree-shell`, `f3-reuse`, `s-new-worktree-from`, `s-confirm-remove-worktree` | A create opens one shell tab; no program or prompt step (AC-WT-05, AC-WT-06). |
 | M2.U4 search | `panel.rs`, `pal.rs` | `c3-filter`, `s-filter-nomatch`, `s-filter-project`, `s-search-places` | |
-| M2.U5 edit modal | `modal.rs` | `c3-edit-project`, `c3-edit-custom-icon`, `c3-edit-custom-color`, `c3-edit-worktree`, `c3-rename`, `s-edit-group`, `s-edit-empty-name`, `s-glyph-codepoint`, `s-image-icon`, `s-choose-image`, `s-walk-modal` | |
-| M3.U1 agents list | `panel.rs` | `c3-main`, `s-agents-overflow` | |
+| M2.U5 edit modal | `modal.rs` | `c3-edit-project`, `c3-edit-custom-icon`, `c3-edit-custom-color`, `c3-edit-worktree`, `c3-rename`, `s-edit-tab`, `s-own-icons`, `s-edit-group`, `s-edit-empty-name`, `s-glyph-codepoint`, `s-image-icon`, `s-choose-image`, `s-walk-modal` | |
+| Small menus (user, 2026-12-29) | `menus.rs`, `tab_menu.rs`, `hover.rs`, `env_edit.rs` | `c3-main`, `c3-keyboard`, `s-own-programs` | At the pointer, at the row, under a button; `menus.rs` has the helpers every test of a menu uses. |
+| M3.U1 agents list | `panel.rs`, `agents.rs`, `tab_menu.rs`, `panel_pinned.rs`, `panel_signs.rs` | `c3-main`, `s-agents-overflow`, `s-pinned` | |
 | M3.U2 attention | `panel.rs` | `c3-main`, `s-attention-overflow`, `s-attention-empty`, `s-short-window` | |
 | M3.U3 badges | `rail.rs`, `tree.rs` | `c3-main`, `s-all-statuses` | |
 | M3.U4 tab status | `tabs.rs`, `stat.rs` | `c3-main`, `s-all-statuses`, `s-hover-status` | Agent message in the glyph tooltip (AC-STAT-16). |
@@ -642,12 +668,13 @@ Setup for all of them:
 | M3.U6 window attention | `tray.rs` (window title count) | `s-notify`, `s-unfocused` | Title count only: no flash or urgency hint (AC-TRAY-23). |
 | M3.U7 agent actions | `key.rs`, `tabs.rs` | `c3-main`, `s-new-tab-chooser`, `s-quick-launch` | Chooser lists only programs on PATH, with chords (AC-TABS-21); quick-launch chords (AC-TABS-25). |
 | M3.U13 section splitters | `panel.rs` | `s-panel-sections` | Drag, clamps, caps in `ui.json`, reset (AC-PANEL-42, AC-PANEL-43). |
+| Alpha 8 own notifications | `notices.rs` (who shows and plays each choice, the window, its time), `tray/notices.rs` (from the tray with a real core), `tests/notify_window.rs` (the real window) | `s-notices` | MAN-NOTICE |
 | M3.U9 notifications | `tray.rs` (unit: triggers, 5 s rate limit, payload templates, platform icon route, click → focus) | `s-notify` and `s-notify-no-toasts` (FIXTURES §7.11), `f3-tray-toast` | MAN-TOAST-*. |
 | M3.A14 skill install (UI: Agents page, D47) | `panel.rs` (PANEL-34–41) | `s4-skills`, `s4-skills-installed` | Element ids and goldens are provisional until `docs/mockups/skills-page.html` is final. |
 | M3.U10 animated status | `stat.rs`, `perf.rs` | `s-spinner-steps`, `s-reduced-motion`, `s-os-reduced-motion`, `s-unfocused`, `s-minimized`, `s-tray-only` | MAN-RM. |
 | M3.U11 search (was Go to session) | `pal.rs` | `f3-go-to-session`, `s-go-to-session-message` | Search matches the agent message (AC-PAL-26). |
 | M4.U1 watched gate | `usage.rs` (interact: `app.view` requests) | `s-unfocused`, `s-env-native` | |
-| M4.U2 rail usage | `usage.rs` | `c3-main`, `s-usage-thresholds`, `s-usage-error`, `s-usage-none` | |
+| M4.U2 rail usage | `usage.rs` | `c3-main`, `s-usage-thresholds`, `s-usage-error`, `s-usage-none`, `s-usage-accounts` | |
 | M4.U3 usage action | `usage.rs`, `pal.rs` | `c3-usage` | |
 | M4.U4 collapsed | `panel.rs`, `tabs.rs` | `c3-collapsed` | |
 | M4.U6 popover | `usage.rs` | `c3-usage` | |

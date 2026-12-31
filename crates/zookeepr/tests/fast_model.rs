@@ -90,7 +90,7 @@ fn json(path: &Path) -> Value {
 
 fn term(id: u32, root: &str) -> TerminalRec {
     TerminalRec {
-        line_unfinished: None,
+        input_left: None,
         id: TermId::from_u32(id),
         worktree: zookeepr_proto::model::EnvPath(root.to_owned()),
         kind: TermKind::Shell,
@@ -108,6 +108,11 @@ fn term(id: u32, root: &str) -> TerminalRec {
         quiet: false,
         unread_hold: false,
         typed_agent: None,
+        pinned: false,
+        pinned_here: false,
+        program: None,
+        folders: Default::default(),
+        style: Default::default(),
     }
 }
 
@@ -382,7 +387,7 @@ fn terminal_records_are_durable_and_tab_move_is_debounced() {
             .collect()
     };
     assert_eq!(order(&json(&tmp.state())), ["t_00000001", "t_00000002", "t_00000003"]);
-    svc.move_tab(&TermId::from_u32(3), 0).unwrap();
+    svc.move_terminal(&TermId::from_u32(3), 0).unwrap();
     // Cosmetic: not on disk yet, but flushed on clean exit.
     assert_eq!(order(&json(&tmp.state())), ["t_00000001", "t_00000002", "t_00000003"]);
     svc.flush().unwrap();
@@ -547,7 +552,9 @@ fn m1_workspace_json_migrates_forward() {
     assert_eq!(doc["version"], 3);
     let mut expected = m1_document(&notes);
     expected["version"] = 3.into();
-    let reloaded: zookeepr::model::Workspace = serde_json::from_value(expected).unwrap();
+    let mut reloaded: zookeepr::model::Workspace = serde_json::from_value(expected).unwrap();
+    // Without a `marks.json` it had no folder variables of the user's.
+    reloaded.terminals[0].folders = Some(Default::default());
     assert_eq!(svc.workspace().projects, reloaded.projects);
     assert_eq!(svc.workspace().terminals, reloaded.terminals);
     let p = &svc.list_projects()[0].project;
@@ -671,7 +678,8 @@ fn metadata_is_debounced_image_icons_must_exist_and_everything_survives_reopen()
             svc.move_worktree(main.as_str(), "Pets").unwrap().value.group.as_deref(),
             Some("Pets")
         );
-        svc.rename_worktree(main.as_str(), "Main").unwrap();
+        svc.rename_worktree(main.as_str(), Some("Main"), Choices::default())
+            .unwrap();
         svc.rename_group("notes", "Pets", Some("Zoo"), Choices::default())
             .unwrap();
         svc.create_group("notes", "Gone", Choices::default()).unwrap();

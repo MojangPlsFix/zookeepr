@@ -23,15 +23,15 @@ const NAME_MAX_CHARS: usize = 32;
 /// `copy.tray_open`.
 pub const OPEN: &str = "Open zookeepr";
 /// `copy.tray_settings`.
-pub const SETTINGS: &str = "Settings";
+pub const SETTINGS: &str = "Open settings";
 /// `copy.tray_update`.
 const UPDATE: &str = "Update to {version}…";
 /// `copy.tray_quit`; the palette's entry too.
 pub const QUIT: &str = "Quit zookeepr (stops terminals)";
 /// `copy.tray_answer`.
-const ANSWER: &str = "1 agent waits for your answer";
+const ANSWER: &str = "1 agent comes back after your answer";
 /// `copy.tray_answer_count`.
-const ANSWER_COUNT: &str = "{n} agents wait for your answer";
+const ANSWER_COUNT: &str = "{n} agents come back after your answer";
 /// `copy.tray_more`.
 pub(crate) const MORE: &str = "+{n} more";
 
@@ -73,7 +73,7 @@ pub struct Row {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct View {
     pub rows: Vec<Row>,
-    /// `2 agents wait for your answer · 2 blocked · 3 working · 1 done`; empty while no agent is any of it.
+    /// `2 agents come back after your answer · 2 wait for you · 3 working · 1 done`; empty while no agent is any of it.
     pub counts: String,
     /// An agent needs the user: the icon's dot.
     pub attention: bool,
@@ -282,7 +282,11 @@ fn counts(sessions: &[Session], unanswered: usize) -> String {
 }
 
 fn count(n: usize, status: TabStatus) -> Option<String> {
-    (n > 0).then(|| format!("{n} {}", status::name(status).to_lowercase()))
+    match (n, status) {
+        (0, _) => None,
+        (2.., TabStatus::Blocked) => Some(format!("{n} wait for you")),
+        _ => Some(format!("{n} {}", status::name(status).to_lowercase())),
+    }
 }
 
 fn join(parts: impl Iterator<Item = String>) -> String {

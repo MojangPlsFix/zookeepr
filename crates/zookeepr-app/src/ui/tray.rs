@@ -19,6 +19,7 @@ use gpui::{
 
 use crate::conn::env::EnvSpec;
 use crate::tray_sys::{Icon, TrayEvent};
+use crate::ui::notices::{self, NoticesEvent};
 use crate::ui::root::{Errand, RootEvent, RootView};
 use crate::ui::window::AppConfig;
 use crate::ui::{config_watch, file_manager};
@@ -98,18 +99,34 @@ pub struct Launch {
     pub host: TrayHost,
     pub ui: UiState,
     pub store: Option<crate::vm::ui_state::UiStore>,
-    /// `ui.json` did not exist: write it right away (AC-PERSIST-01).
+    /// `ui.json` did not exist, or does not hold which distros are added: write it right away (AC-PERSIST-01).
     pub first_run: bool,
     pub envs: Vec<EnvSpec>,
     /// The main window's options for the root's state (bounds, title, background).
     pub options: fn(&UiState, &App) -> WindowOptions,
-    /// The shown tray icon, removed when the app quits. `None` with no host.
+    /// The tray icon, shown once there is a host, removed when the app quits. `None` with no session bus.
     pub icon: Option<Box<dyn Icon>>,
     /// What starts the file manager ([`file_manager`]).
     pub desktop: file_manager::Desktop,
     /// `config.toml` and the WSL distros, installed as the app's [`AppConfig`] global before the root exists.
     /// The cores get its `core.settings`; a window gaining focus reloads it when the file changed (AC-PROTO-46).
     pub config: AppConfig,
+}
+
+/// Whether GPUI has a connection to the display and a GPU device. A tray-only app has neither (AC-BUD-05): it begins so
+/// (`window::run`), and goes back to it once its last window closed.
+enum Display {
+    Connected,
+    None,
+    /// It is on its way from one to the other; what waits for it then opens.
+    Switching(Vec<Opens>),
+}
+
+/// A window that opens.
+#[derive(Clone, Copy, PartialEq)]
+enum Opens {
+    Main,
+    Notices,
 }
 
 /// The app's window/tray owner.
@@ -121,9 +138,9 @@ pub struct TrayApp {
     /// Connections not yet started: a normal start connects after the first (all-bg) frame (AC-TOK-16).
     pending: Option<Vec<EnvSpec>>,
     icon: Option<Box<dyn Icon>>,
-    /// GPUI is headless: no display connection and no GPU device (tray-only, AC-BUD-05). A tray-only start
-    /// begins headless (`window::run`); closing the window returns to it; opening one leaves it.
-    headless: bool,
+    display: Display,
+    /// The user asked for the window that opens next: it gets the keyboard. One that a program asked for does not.
+    asked: bool,
     window_subs: Vec<Subscription>,
     /// Applies a saved `config.toml` while the window is open.
     config_watch: Option<Task<()>>,
@@ -173,7 +190,7 @@ impl TrayApp {
         let root = cx.new(|cx| {
             let mut root = RootView::detached(ui, store, cx);
             if first_run {
-                root.save(cx);
+                root.save_first(cx);
             }
             root
         });
@@ -186,9 +203,13 @@ impl TrayApp {
         };
         cx.new(|cx| {
             let weak = cx.entity().downgrade();
-            let subs = vec![
+            let mut subs = vec![
                 cx.subscribe(&root, |this: &mut TrayApp, _, event: &RootEvent, cx| match event {
-                    RootEvent::ShowWindow => this.handle(Event::Activate, cx),
+                    RootEvent::ShowWindow => {
+                        // The app was started again.
+                        this.asked |= this.window.is_none() && this.root.read(cx).is_by_hand();
+                        this.handle(Event::Activate, cx);
+                    }
                     RootEvent::Exit => this.perform(&[Effect::Exit], cx),
                     RootEvent::Tray => this.show_icon(cx),
                     _ => {}
@@ -200,6 +221,8 @@ impl TrayApp {
                             this.window_subs.clear();
                             this.config_watch = None;
                             this.handle(Event::WindowClosed, cx);
+                        } else {
+                            this.release_gpu(cx);
                         }
                     });
                 }),
@@ -211,6 +234,15 @@ impl TrayApp {
                     async {}
                 }),
             ];
+            if let Some(notices) = notices::get(cx) {
+                subs.push(cx.subscribe(
+                    &notices,
+                    |this: &mut TrayApp, _, event: &NoticesEvent, cx| match event {
+                        NoticesEvent::Open => this.open(Opens::Notices, cx),
+                        NoticesEvent::NoWindow => this.release_gpu(cx),
+                    },
+                ));
+            }
             let mut this = TrayApp {
                 lifecycle,
                 root,
@@ -218,7 +250,8 @@ impl TrayApp {
                 options,
                 pending,
                 icon,
-                headless: tray_only,
+                asked: false,
+                display: if tray_only { Display::None } else { Display::Connected },
                 window_subs: Vec::new(),
                 config_watch: None,
                 _subs: subs,
@@ -250,6 +283,9 @@ impl TrayApp {
     }
 
     pub fn on_tray(&mut self, event: TrayEvent, cx: &mut Context<Self>) {
+        if !matches!(event, TrayEvent::Host(_) | TrayEvent::SystemBack) {
+            self.asked = self.window.is_none();
+        }
         let event = match event {
             TrayEvent::Command(command) => Event::Tray(command),
             TrayEvent::Host(host) => Event::Host(host),
@@ -329,7 +365,7 @@ impl TrayApp {
     fn perform(&mut self, effects: &[Effect], cx: &mut Context<Self>) {
         for effect in effects {
             match effect {
-                Effect::OpenWindow => self.open_window(cx),
+                Effect::OpenWindow => self.open(Opens::Main, cx),
                 Effect::RaiseWindow => self.in_window(cx, |_, window, _| window.activate_window()),
                 Effect::ReleaseWindow => {
                     self.root.update(cx, |root, cx| root.detach_window(cx));
@@ -354,46 +390,100 @@ impl TrayApp {
         }
     }
 
-    /// Tray-only holds no GPU device (AC-BUD-05): once the closed window is gone, GPUI goes headless, which drops
-    /// the display connection, the GPU device and its frame thread. Platforms that cannot switch (the test one)
+    /// Tray-only holds no GPU device (AC-BUD-05): once the last window is gone, the notifications' too, GPUI goes headless,
+    /// which drops the display connection, the GPU device and its frame thread. Platforms that cannot switch (the test one)
     /// stay as they are.
     fn release_gpu(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             let request = this
                 .update(cx, |this, cx| {
-                    (!this.headless && !this.lifecycle.window_open() && cx.windows().is_empty())
-                        .then(|| cx.request_windowing(WindowingRequest::Headless))
+                    let opens =
+                        this.lifecycle.window_open() || notices::get(cx).is_some_and(|n| n.read(cx).has_window());
+                    let connected = matches!(this.display, Display::Connected);
+                    if !connected || opens || !cx.windows().is_empty() {
+                        return None;
+                    }
+                    this.display = Display::Switching(Vec::new());
+                    Some(cx.request_windowing(WindowingRequest::Headless))
                 })
                 .ok()
                 .flatten();
-            if let Some(request) = request {
-                match request.await {
-                    Ok(()) => {
-                        let _ = this.update(cx, |this, _| this.headless = true);
-                    }
-                    Err(e) => tracing::debug!("staying windowed in tray-only mode: {e:#}"),
-                }
+            let Some(request) = request else { return };
+            if let Err(e) = request.await {
+                tracing::debug!("not headless in tray-only mode: {e:#}");
             }
+            // Also when it was headless all the time, as after a device that could not be made: the next window asks for the
+            // display again, which costs nothing where it is still there.
+            let _ = this.update(cx, |this, cx| this.switched(Display::None, cx));
         })
         .detach();
     }
 
-    /// Creates the main window bound to the root. From headless, GPUI first reconnects to the display (and creates the GPU device).
-    fn open_window(&mut self, cx: &mut Context<Self>) {
-        if self.headless {
-            self.headless = false;
-            let windowed = cx.request_windowing(WindowingRequest::Windowed(GraphicalEnvironment::detect()));
-            cx.spawn(async move |this, cx| {
-                if let Err(e) = windowed.await {
-                    // The test platform cannot switch and opens windows anyway; a real one reports the failure
-                    // when the window cannot open.
-                    tracing::debug!("cannot switch to windowed: {e:#}");
-                }
-                let _ = this.update(cx, |this, cx| this.open_window(cx));
-            })
-            .detach();
-            return;
+    /// The display is `now` as it was asked to be: what waited for that opens.
+    fn switched(&mut self, now: Display, cx: &mut Context<Self>) {
+        if let Display::Switching(waiting) = std::mem::replace(&mut self.display, now) {
+            for opens in waiting {
+                self.open(opens, cx);
+            }
         }
+    }
+
+    /// The display could not be reached: what waited for it does without, and the next one tries again.
+    fn unreachable(&mut self, cx: &mut Context<Self>) {
+        let Display::Switching(waiting) = std::mem::replace(&mut self.display, Display::None) else {
+            return;
+        };
+        if waiting.contains(&Opens::Notices)
+            && let Some(notices) = notices::get(cx)
+        {
+            notices.update(cx, |notices, cx| notices.give_up(cx));
+        }
+        if waiting.contains(&Opens::Main) {
+            self.handle(Event::WindowClosed, cx);
+        }
+    }
+
+    /// Opens a window. From headless, GPUI first reconnects to the display (and creates the GPU device).
+    fn open(&mut self, opens: Opens, cx: &mut Context<Self>) {
+        match &mut self.display {
+            Display::Switching(waiting) => {
+                if !waiting.contains(&opens) {
+                    waiting.push(opens);
+                }
+            }
+            Display::Connected if opens == Opens::Main => self.open_window(cx),
+            Display::Connected => {
+                if let Some(notices) = notices::get(cx) {
+                    notices.update(cx, |notices, cx| notices.open(cx));
+                }
+            }
+            Display::None => {
+                self.display = Display::Switching(vec![opens]);
+                let windowed = cx.request_windowing(WindowingRequest::Windowed(GraphicalEnvironment::detect()));
+                cx.spawn(async move |this, cx| {
+                    let switched = windowed.await;
+                    let _ = this.update(cx, |this, cx| match switched {
+                        // Still without a display server, where GPUI opens windows nobody sees.
+                        Err(e) if cx.displays().is_empty() => {
+                            tracing::error!("no display to open a window on: {e:#}");
+                            this.unreachable(cx);
+                        }
+                        // The test platform cannot switch and opens windows anyway; Windows reports the failure when the
+                        // window cannot open.
+                        Err(e) => {
+                            tracing::debug!("cannot switch to windowed: {e:#}");
+                            this.switched(Display::Connected, cx);
+                        }
+                        Ok(()) => this.switched(Display::Connected, cx),
+                    });
+                })
+                .detach();
+            }
+        }
+    }
+
+    /// Creates the main window bound to the root.
+    fn open_window(&mut self, cx: &mut Context<Self>) {
         let ui = self.root.read(cx).ui_state().clone();
         let options = (self.options)(&ui, cx);
         let root = self.root.clone();
@@ -430,6 +520,10 @@ impl TrayApp {
             Ok(handle) => {
                 let _ = this.update(cx, |this, cx| {
                     this.window = Some(handle);
+                    // Windows gives none to the first window of a process that was never in front, as after the login.
+                    if std::mem::take(&mut this.asked) {
+                        this.in_window(cx, |_, window, _| window.activate_window());
+                    }
                     // What was clicked while the window was on its way.
                     this.in_window(cx, |root, window, cx| root.finish_errand(window, cx));
                     let file = AppConfig::get(cx).paths().file().to_path_buf();

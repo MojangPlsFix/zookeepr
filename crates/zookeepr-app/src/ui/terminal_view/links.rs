@@ -14,11 +14,16 @@ use gpui::{
     Anchor, AnyElement, AnyView, Bounds, Context, IntoElement as _, Modifiers, ModifiersChangedEvent, MouseMoveEvent,
     ParentElement as _, Pixels, Point, Window, anchored, deferred, div, fill, point, px, size,
 };
-use zookeepr_vt::{Error, link::LineCell, render::RenderState};
+use zookeepr_vt::{
+    Error,
+    link::{Line, LineCell},
+    render::RenderState,
+};
 
 use super::{Cells, TerminalEvent, TerminalView, hsla, report};
 use crate::ui::{grid_paint::snap_box, tabs::link_tooltip};
-use crate::vm::links::{self, Placed};
+use crate::vm::file_links::of_address;
+use crate::vm::links::{self, Opens, Placed};
 use crate::vm::terminal_input;
 
 /// Between the link's row and its tooltip.
@@ -28,7 +33,7 @@ const TIP_ROOM: f32 = 120.0;
 
 /// The pointer over the terminal, and anywhere while Ctrl is held.
 pub(super) struct Pointer {
-    at: Point<Pixels>,
+    pub(super) at: Point<Pixels>,
     /// Ctrl alone is held: a click opens the link, and the next frame shows whichever is under the pointer.
     ctrl: bool,
     /// It moved, and the next frame may show a link it is on.
@@ -119,7 +124,13 @@ impl TerminalView {
         }
         // What a held frame hides is looked up in the next one.
         let holds = self.holds_screen();
-        let found = !holds && self.find_link(at).is_some();
+        let link = if holds { None } else { self.find_link(at) };
+        let found = link.is_some();
+        // The address of a file is one of the worktree's if the core says so.
+        let asks = |link: &Placed| matches!(&link.opens, Opens::Address(url) if of_address(url).is_some());
+        if !holds && link.as_ref().is_none_or(asks) {
+            self.ask_file(at, ctrl, cx);
+        }
         let Some(pointer) = &mut self.pointer else { return };
         pointer.moved = holds || found;
         pointer.blank = cell.filter(|_| !pointer.moved);
@@ -143,7 +154,7 @@ impl TerminalView {
     }
 
     /// Whether the next frame shows the last one again (synchronized output).
-    fn holds_screen(&self) -> bool {
+    pub(super) fn holds_screen(&self) -> bool {
         self.render
             .as_ref()
             .is_some_and(|r| r.holds(&self.term, Instant::now()).unwrap_or(false))
@@ -162,23 +173,29 @@ impl TerminalView {
     }
 
     /// The viewport cell at `at`, `None` in the padding and outside the view.
-    fn viewport_cell(&self, at: Point<Pixels>) -> Option<(u16, u16)> {
+    pub(super) fn viewport_cell(&self, at: Point<Pixels>) -> Option<(u16, u16)> {
         let cell = self.cells?.grid.cell;
         let grid = size(
             cell.width * f32::from(self.grid.0),
             cell.height * f32::from(self.grid.1),
         );
-        if !Bounds::new(self.origin, grid).contains(&at) {
+        let top = point(self.origin.x, self.grid_top());
+        if !Bounds::new(top, grid).contains(&at) {
             return None;
         }
         let p = at - self.origin;
         let cell = (f32::from(cell.width), f32::from(cell.height));
-        Some(terminal_input::cell_at(f32::from(p.x), f32::from(p.y), cell, self.grid))
+        Some(terminal_input::cell_at(
+            f32::from(p.x),
+            f32::from(p.y),
+            cell,
+            self.shown_grid(),
+        ))
     }
 
     /// The link at `at` in the last frame, read from the mirror, which must not have changed since; what a hold keeps from
     /// the screen has none.
-    fn find_link(&self, at: Point<Pixels>) -> Option<Placed> {
+    pub(super) fn find_link(&self, at: Point<Pixels>) -> Option<Placed> {
         if self.holds_screen() {
             return None;
         }
@@ -188,21 +205,34 @@ impl TerminalView {
         })
     }
 
-    fn read_link(&self, (col, row): (u16, u16)) -> Result<Option<Placed>, Error> {
+    /// The line at a viewport cell, as the last frame shows it.
+    pub(super) fn read_line(&self, (col, row): (u16, u16)) -> Result<Option<Line>, Error> {
         let Some(frame) = self.render.as_ref().and_then(RenderState::last_frame) else {
             return Ok(None);
         };
         let offset = self.term.scrollbar()?.offset;
         let cell = (col, terminal_input::screen_row(offset, row));
-        let Some(line) = self.term.line_around(cell, links::rows(self.grid.0))? else {
+        let line = self.term.line_around(cell, links::rows(self.grid.0))?;
+        Ok(line.map(|line| links::as_painted(line, frame, self.painter.over(), offset)))
+    }
+
+    fn read_link(&self, cell: (u16, u16)) -> Result<Option<Placed>, Error> {
+        let Some(line) = self.read_line(cell)? else {
             return Ok(None);
         };
-        let line = links::as_painted(line, frame, self.painter.over(), offset);
         let on = &line.cells[line.at];
         let on_server = self.target().server.is_some();
         // An address longer than any that opens is a link all the same: its text is not taken instead.
         let link = match self.term.hyperlink((on.x, on.y), usize::MAX)? {
-            None => links::from_text(&line, on_server),
+            None => links::from_text(&line, on_server).or_else(|| self.known_file(&line)),
+            Some(url) if self.known_address(&url).is_some() => self.known_address(&url).map(|(path, number)| {
+                let same = |c: &&LineCell| {
+                    let other = self.term.hyperlink((c.x, c.y), url.len());
+                    matches!(other, Ok(Some(other)) if other == url)
+                };
+                let cells: Vec<LineCell> = line.cells.iter().filter(same).cloned().collect();
+                links::to_file(&cells, path, number, true)
+            }),
             Some(url) => {
                 let target = url.clone();
                 let same = |c: &LineCell| {
@@ -212,18 +242,27 @@ impl TerminalView {
                 links::from_osc8(&line, url, on_server, same)
             }
         };
-        Ok(link.map(|link| link.seen(offset, self.grid.1, self.covered_rows())))
+        let offset = self.term.scrollbar()?.offset;
+        let (rows, below) = (self.shown_grid().1, self.whole_rows().1);
+        Ok(link.map(|link| link.seen(offset, rows, self.covered_rows()).over(below)))
     }
 
-    /// The first rows of the viewport that something may cover part of: what the root floats over the view and a text
-    /// being composed all of them, the find line its own.
+    /// The core said which file stands under the pointer: the next frame looks again.
+    pub(super) fn look_again(&mut self, cx: &mut Context<Self>) {
+        if let Some(pointer) = &mut self.pointer {
+            pointer.moved = pointer.over;
+            pointer.blank = None;
+            cx.notify();
+        }
+    }
+
+    /// The first rows on the screen that something may cover part of: what the root floats over the view and a text being
+    /// composed all of them, the edge of the grid and the find line their own.
     fn covered_rows(&self) -> u64 {
         if self.floated || self.marked.is_some() {
             u64::MAX
-        } else if self.find.is_some() {
-            self.find_covers
         } else {
-            0
+            self.whole_rows().0
         }
     }
 
@@ -264,13 +303,15 @@ impl TerminalView {
         cx.notify();
         let Some(pressed) = pressed else { return true };
         // The pointer may be gone with Ctrl or the focus, and what the press was on stands.
-        let same = self.pointer.is_none() || self.shown_at(at).is_some_and(|s| s.url == pressed.url);
+        let same = self.pointer.is_none() || self.shown_at(at).is_some_and(|s| s.opens == pressed.opens);
         if same && self.viewport_cell(at).is_some_and(|cell| pressed.covers(cell)) {
-            let refused = self
-                .target()
-                .server
-                .and_then(|server| links::refused(&pressed.url, &server));
-            cx.emit(refused.map_or(TerminalEvent::OpenLink(pressed.url), TerminalEvent::Refused));
+            cx.emit(match pressed.refused(self.target().server.as_deref()) {
+                Some(why) => TerminalEvent::Refused(why),
+                None => match pressed.opens {
+                    Opens::Address(url) => TerminalEvent::OpenLink(url),
+                    Opens::File { path, line } => TerminalEvent::OpenFile { path, line },
+                },
+            });
         }
         true
     }
@@ -293,8 +334,9 @@ impl TerminalView {
         let link = pointer.link.as_ref().filter(|l| pointer.hint || l.tell)?;
         let (first, last) = (link.spans.first()?, link.spans.last()?);
         let tip = pointer.tip.get_or_insert_with(|| {
-            let refused = server.and_then(|server| links::refused(&link.url, &server));
-            let hint = refused.unwrap_or_else(|| links::OPEN_HINT.to_owned());
+            let hint = link
+                .refused(server.as_deref())
+                .unwrap_or_else(|| links::OPEN_HINT.to_owned());
             link_tooltip(link.tell.then(|| link.told()), hint, cx)
         });
         let left = self.origin.x + cell.width * first.from as f32;
@@ -340,13 +382,17 @@ impl TerminalView {
             } else {
                 // The same link in the same place; it may have to tell its address now.
                 let shown = self.link_on(at);
-                shown.and_then(|old| self.find_link(at).filter(|l| l.url == old.url && l.spans == old.spans))
+                shown.and_then(|old| self.find_link(at).filter(|l| l.is(old)))
             }
         };
+        // With Ctrl a file is a link as soon as the core knows it, also when output put it there.
+        if link.is_none() && !held && self.pointer.as_ref().is_some_and(|p| p.ctrl) {
+            self.ask_file(at, true, cx);
+        }
         let Some(pointer) = &mut self.pointer else { return };
         if pointer.link != link {
             // Output put another link, or the same one elsewhere, under a pointer that did not move.
-            let same = |old: &Placed| link.as_ref().is_some_and(|l| l.url == old.url && l.spans == old.spans);
+            let same = |old: &Placed| link.as_ref().is_some_and(|l| l.is(old));
             if !moved && !pointer.link.as_ref().is_some_and(same) {
                 pointer.hint = false;
             }

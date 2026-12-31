@@ -2,13 +2,14 @@
 //! the skill (alpha 2), whose answers take the same form ([`skill_rows`]).
 
 use serde_json::{Value, json};
+use zookeepr_proto::json::Json as _;
 use zookeepr_proto::setup::{
     Answer, SETUP_ANSWER, SETUP_INSTALL, SETUP_REMOVE, SETUP_STATUS, SetupAnswer, SetupInstall, SetupRemove,
     SetupStatus,
 };
 use zookeepr_proto::skill::{SKILL_INSTALL, SKILL_REMOVE, SKILL_STATUS, SkillParams, SkillStatus};
 
-use super::{EnvConn, Pending, Update, params};
+use super::{EnvConn, Listing, Pending, Update, params};
 use crate::vm::conn_state::Phase;
 use crate::vm::setup::{Known, SetupCall, skill_rows, skill_target};
 
@@ -108,9 +109,9 @@ impl EnvConn {
         let void = id < self.setup_from;
         let result = reply.and_then(|value| {
             if self.sets_up() {
-                serde_json::from_value::<SetupStatus>(value)
+                SetupStatus::from_json(value)
             } else {
-                serde_json::from_value::<SkillStatus>(value).map(|status| skill_rows(&status))
+                SkillStatus::from_json(value).map(|status| skill_rows(&status))
             }
             .map_err(|err| format!("the core's answer cannot be read: {err}"))
         });
@@ -131,6 +132,13 @@ impl EnvConn {
             // What was read before stays.
             Err(why) if call == SetupCall::Status && self.setup.is_none() => self.setup = Some(Err(why.clone())),
             _ => {}
+        }
+        // It looked for the harnesses with the login shell's `PATH` for this, which its first list may be older than.
+        if self.sets_up() && self.listing == Listing::Early {
+            let from = self.next_id;
+            if self.core_status() {
+                self.listing = Listing::Asked(from);
+            }
         }
         vec![Update::Setup { call, result, void }]
     }

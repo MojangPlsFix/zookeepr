@@ -419,6 +419,9 @@ pub enum Outcome {
 pub enum AskKey {
     Next,
     Prev,
+    /// To the button beside the one that has the focus, as in every question.
+    Left,
+    Right,
     Enter,
     Space,
     Escape,
@@ -444,7 +447,7 @@ impl Sheet {
 
     /// Whether the dialog takes `key` at `focus`; the field gets the others.
     pub fn takes(focus: Stop, key: AskKey) -> bool {
-        key != AskKey::Space || focus != Stop::Field
+        !matches!(key, AskKey::Space | AskKey::Left | AskKey::Right) || focus != Stop::Field
     }
 
     /// `key` at `focus`, with the field `empty` or not: the focus after it, and what it does.
@@ -454,6 +457,9 @@ impl Sheet {
         match key {
             AskKey::Next => (stops[(at + 1) % stops.len()], Outcome::Stay),
             AskKey::Prev => (stops[(at + stops.len() - 1) % stops.len()], Outcome::Stay),
+            AskKey::Left if focus == Stop::Confirm => (Stop::Cancel, Outcome::Stay),
+            AskKey::Right if focus == Stop::Cancel && self.confirm.is_some() => (Stop::Confirm, Outcome::Stay),
+            AskKey::Left | AskKey::Right => (focus, Outcome::Stay),
             AskKey::Escape => (focus, Outcome::Cancel),
             AskKey::Enter | AskKey::Space => self.press(focus, empty),
         }

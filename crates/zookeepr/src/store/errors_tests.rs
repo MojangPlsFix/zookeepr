@@ -105,3 +105,42 @@ fn a_missing_primary_is_named_in_the_recovery_problems() {
     assert_eq!(loaded.report.problems.len(), 2, "{:?}", loaded.report.problems);
     assert_eq!(loaded.report.problems[0], "/s/workspace.json is missing");
 }
+
+/// A file that did not load is kept beside, whether or not it has a `.bak`; until that worked nothing is written over it.
+#[test]
+fn an_unread_file_is_kept_before_the_first_write() {
+    let (fs, _clock, e) = setup();
+    let kept = Path::new("/s/workspace.json.corrupt-1000");
+    fs.put(&file(), b"unread");
+    let writer = Writer::over_unread(e, file());
+    fs.err_at_op(fs.ops());
+    let err = writer.commit(&bytes(&["new"])).expect_err("not kept");
+    assert_eq!(err.stage, Stage::Backup);
+    assert_eq!(fs.names(), ["workspace.json"]);
+    assert_eq!(fs.get(&file()), Some(b"unread".to_vec()));
+    writer.commit(&bytes(&["new"])).expect("there is no .bak to keep");
+    assert_eq!(fs.get(kept), Some(b"unread".to_vec()));
+    assert_eq!(fs.get(&file()), Some(bytes(&["new"])));
+}
+
+/// The error list has what is logged as an error: a state that is gone, not one that came back from its `.bak`.
+#[test]
+fn only_a_lost_state_is_logged_as_an_error() {
+    let errors = |bak: &[u8]| {
+        let (fs, _clock, e) = setup();
+        fs.put(&file(), b"garbage");
+        fs.put(&bak_path(&file()), bak);
+        let report = load_doc(&e).report;
+        let (mut log, writer) = std::io::pipe().expect("a pipe");
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::ERROR)
+            .with_writer(Arc::new(writer))
+            .finish();
+        tracing::subscriber::with_default(subscriber, || report.log(&file()));
+        std::io::read_to_string(&mut log).expect("UTF-8")
+    };
+    assert_eq!(errors(&bytes(&["old"])), "");
+    let lost = errors(b"garbage too");
+    assert!(lost.contains("workspace.json is unusable"), "{lost}");
+    assert!(lost.contains("workspace.json.bak is unusable"), "{lost}");
+}

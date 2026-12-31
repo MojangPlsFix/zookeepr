@@ -68,6 +68,7 @@ fn after_timeout(op: &AppOp) -> &'static str {
     match op {
         AppOp::EnvList
         | AppOp::Program { .. }
+        | AppOp::ProgramList
         | AppOp::UpdateCheck
         | AppOp::ConfigList { .. }
         | AppOp::ConfigGet { .. }
@@ -86,6 +87,9 @@ fn after_timeout(op: &AppOp) -> &'static str {
         | AppOp::EnvMove { .. } => "it may still go on: zookeepr env list shows how it stands",
         AppOp::ConfigSet { .. } | AppOp::ConfigReset { .. } => {
             "it may have been changed: zookeepr config get KEY shows how it stands"
+        }
+        AppOp::ProgramAdd { .. } | AppOp::ProgramEdit { .. } | AppOp::ProgramRemove { .. } => {
+            "it may have been changed: zookeepr program list shows how it stands"
         }
     }
 }
@@ -246,7 +250,9 @@ mod tests {
             (AppOp::EnvList, false),
             (AppOp::UpdateCheck, false),
             (AppOp::Program { name: "x".into() }, false),
+            (AppOp::ProgramList, false),
             (AppOp::ConfigReset { key: "x".into() }, false),
+            (AppOp::ProgramRemove { name: "x".into() }, false),
             (connect, true),
         ] {
             let late = hub.ask_app(from, None, &op, Duration::from_millis(1)).unwrap_err();

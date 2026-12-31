@@ -1,15 +1,15 @@
 # zookeepr connects to this server. The app on the other end of the SSH connection sends this text each time, and
-# /bin/sh runs it as you. It needs no root and opens no port, and writes only in the folder $root,
-# which is ~/.local/share/zookeepr.
+# /bin/sh runs it as you. It needs no root and opens no port, and writes only in the folder $root, which is
+# ~/.local/share/zookeepr, and one link beside it: ~/.local/bin/zookeepr, where nothing has that name.
 #
+#   0. Where zookeepr never was, it says so and waits: it writes nothing before the app says that you agreed.
 #   1. It looks for zookeepr's own program in $root/core. If that is missing or damaged, the app sends it (11 MB).
 #   2. It turns into that program, `zookeepr core connect`, which passes messages between the app and the zookeepr that
 #      runs here. It ends with the SSH connection; your terminals go on.
 #
 # The app sets in front of this text: id (random, marks the answers of this run), root, key (version and hash of the
 # program, the name of its folder), rank (the version as one number), bytes, sha256 and crc (of the program),
-# isolated (1 for a test installation, which keeps everything in $root), flags (for a test installation) and
-# known (1 when the app was connected here before and only connects again).
+# isolated (1 for a test installation, which keeps everything in $root) and flags (for a test installation).
 # What follows are functions; the last line calls them, so a text that did not arrive whole does nothing.
 
 # One line for the app. It skips everything before the first line that starts with $id, so a login shell may print.
@@ -39,6 +39,15 @@ may_link() {
     test ! -e "$root/bin/zookeepr"
 }
 
+# Links the program for typing `zookeepr` in any terminal here. Whatever has the name stays, and no file of your shell is
+# changed. The connection works without it.
+link_command() {
+    if test "$isolated" = 1; then return 0; fi
+    command=$HOME/.local/bin/zookeepr
+    if test -e "$command" || test -L "$command"; then return 0; fi
+    mkdir -p "$HOME/.local/bin" 2>/dev/null && ln -s "$root/bin/zookeepr" "$command" 2>/dev/null || return 0
+}
+
 connects() {
     set -eu
     system="$(uname -s) $(uname -m)"
@@ -61,10 +70,11 @@ connects() {
     root=$HOME/${root:?}
     core=$root/core
 
-    # This app was here before, and nobody has just asked for this connection: zookeepr was removed meanwhile, on purpose.
-    if test "$known" = 1 && test ! -e "$core"; then
-        say gone
-        exit 0
+    # zookeepr is not set up here, or was removed. Nothing is written before you said yes.
+    if test ! -e "$core"; then
+        say new
+        read -r agreed || exit 0
+        if test "$agreed" != yes; then exit 0; fi
     fi
 
     # Computers with different versions may share this server. The newest version that was ever here is the one that runs:
@@ -110,7 +120,7 @@ connects() {
         if may_link; then
             {
                 mkdir -p "$root/bin" && ln -s "$core/$key/zookeepr" "$root/bin/.zookeepr-$id" &&
-                    mv -f "$root/bin/.zookeepr-$id" "$root/bin/zookeepr"
+                    mv -f "$root/bin/.zookeepr-$id" "$root/bin/zookeepr" && link_command
             } || rm -f "$root/bin/.zookeepr-$id"
         fi
     fi

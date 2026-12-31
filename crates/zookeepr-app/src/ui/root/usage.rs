@@ -13,6 +13,7 @@ use gpui::{AppContext as _, Context, Entity, FocusHandle, Focusable as _, Pixels
 use zookeepr_proto::usage::Provider;
 
 use super::RootView;
+use super::front::ByItself as _;
 use crate::ui::clock;
 use crate::ui::rail::usage_button_height;
 use crate::ui::usage_popover::{PopoverEvent, UsagePopover};
@@ -58,9 +59,11 @@ impl RootView {
     }
 
     /// `usage.refresh` to the selected environment's core (↻, palette `Reload usage`, AC-USAGE-07).
-    pub(super) fn reload_usage(&mut self) {
+    pub(super) fn reload_usage(&mut self, cx: &mut Context<Self>) {
         if let Some(s) = self.session.as_mut() {
-            s.envs[s.selected].usage_refresh();
+            let env = s.selected;
+            let sent = s.envs[env].usage_refresh();
+            self.tell_unsent(env, sent, "reload the usage", cx);
         }
     }
 
@@ -90,7 +93,7 @@ impl RootView {
         let view = cx.new(|cx| UsagePopover::new(model, bottom, cx));
         let subs = [
             cx.subscribe_in(&view, window, |this, _, event: &PopoverEvent, window, cx| match event {
-                PopoverEvent::Refresh => this.reload_usage(),
+                PopoverEvent::Refresh => this.reload_usage(cx),
                 PopoverEvent::Dismiss => this.close_usage(window, cx),
                 PopoverEvent::PressedOutside(at) => {
                     if !this.on_usage_button(*at, window, cx) {
@@ -105,7 +108,7 @@ impl RootView {
             Some(open) => open.invoker,
             None => self.chrome_focus(window, cx),
         };
-        window.focus(&view.focus_handle(cx), cx);
+        self.focus_opened(&view.focus_handle(cx), window, cx);
         self.usage = Some(OpenUsage {
             provider,
             invoker,
@@ -136,6 +139,13 @@ impl RootView {
         self.refresh_rail(cx);
         self.refocus(open.invoker, window, cx);
         cx.notify();
+    }
+
+    /// The popover goes with its window (AC-TRAY-01).
+    pub(super) fn drop_usage(&mut self, cx: &mut Context<Self>) {
+        if self.usage.take().is_some() {
+            self.refresh_rail(cx);
+        }
     }
 
     /// The popover's content at the clock's now and its anchor (the rail as last built); `None` when its trigger is
@@ -173,7 +183,7 @@ impl RootView {
         open.tick = wait.map(|wait| {
             cx.spawn_in(window, async move |this, cx| {
                 cx.background_executor().timer(wait).await;
-                let _ = this.update_in(cx, |this, window, cx| this.sync_usage(window, cx));
+                let _ = this.by_itself_in(cx, |this, window, cx| this.sync_usage(window, cx));
             })
         });
     }

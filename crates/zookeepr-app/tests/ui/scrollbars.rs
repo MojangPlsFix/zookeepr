@@ -128,6 +128,8 @@ fn ac_panel_44_a_thumb_shows_while_overflowing_and_follows_the_scroll() {
             assert!(d.bounds_now(TREE).h >= content - 0.5, "c3-main's tree fits");
             d.capture().assert_absent(TREE_THUMB);
             overflow_tree(&mut d);
+            // The row of the current worktree came along (AC-TREE-33).
+            d.wheel(TREE, 100_000.0);
             let shot = d.capture();
             let (list, thumb) = (shot.bounds_of(TREE), shot.bounds_of(TREE_THUMB));
             assert!(list.h < content, "the tree overflows now");
@@ -224,7 +226,7 @@ fn ac_panel_44_c_the_palette_list_shows_a_thumb_only_while_overflowing() {
             let mut d = c3();
             let root = root_of(&mut d);
             d.cx.update_window(d.window, |_, window, cx| {
-                root.update(cx, |r, cx| r.run_action("palette.open", window, cx))
+                root.update(cx, |r, cx| r.hand(cx).run_action("palette.open", window, cx))
             })
             .expect("window open");
             let shot = d.capture();

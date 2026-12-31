@@ -5,20 +5,29 @@
 //! `config.toml` and then connects the root to its FakeCore (`scenario.rs`, `fake_core.rs`); without one the root
 //! keeps its unconnected layout.
 
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, rc::Rc, sync::Arc};
 
 use gpui::{
-    AnyWindowHandle, AppContext as _, Context, Font, FontWeight, HeadlessAppContext, IntoElement, ParentElement as _,
-    Render, SharedString, Styled as _, Window, div, px, rgb,
+    AnyWindowHandle, AppContext as _, Context, Entity, Font, FontWeight, HeadlessAppContext, IntoElement,
+    ParentElement as _, Render, SharedString, Styled as _, Window, div, px, rgb,
 };
 use zookeepr_app::{
-    ui::{root::RootView, test_ids::ui_id},
-    vm::ui_state::UiState,
+    ui::{
+        notices::{self, Desk, Notices},
+        root::RootView,
+        test_ids::ui_id,
+    },
+    vm::{
+        attention::{Card, Kind, Route, Toast},
+        tabs::{Harness, TabStatus},
+        ui_state::UiState,
+    },
 };
+use zookeepr_proto::model::Style;
 
 use super::{render::Driver, scenario::Fixture, spec::Spec};
 
-pub const SCENES: [&str; 4] = ["app-fixture", "app-root", "gate-grid", "font-fixture"];
+pub const SCENES: [&str; 5] = ["app-fixture", "app-root", "gate-grid", "font-fixture", "notices"];
 
 fn hex(token: &str) -> gpui::Rgba {
     let [r, g, b] = Spec::get().color(token).0;
@@ -98,9 +107,78 @@ pub fn open(
             Driver::open_view(cx, logical, notifies, root(true, ui))
         }
         "gate-grid" => Driver::open_view(cx, logical, notifies, |_, cx| cx.new(|_| GateGrid::new())),
+        "notices" => {
+            let notices = notices(cx);
+            Driver::open_view(cx, logical, notifies, move |_, _| notices)
+        }
         "font-fixture" => Driver::open_view(cx, logical, notifies, |_, cx| cx.new(|_| FontFixture)),
         other => panic!("{id}: unknown scene {other:?}; known: {SCENES:?}"),
     }
+}
+
+/// `s-notices`: an agent that asks, one that is done and a command that failed, on a computer whose user is there.
+fn notices(cx: &mut HeadlessAppContext) -> Entity<Notices> {
+    let notices = cx.update(|cx| {
+        notices::install(
+            cx,
+            Desk {
+                free: Arc::new(|| true),
+                away: Arc::new(|| false),
+                desktop: Arc::new(|| None),
+                click: Arc::new(|_| {}),
+            },
+        );
+        notices::get(cx).expect("just installed")
+    });
+    for (id, (sign, program, title, body, place)) in [
+        (
+            TabStatus::Blocked,
+            Harness::Claude,
+            "ui-mockups waits for you",
+            "Allow edit to docs/PLAN.md?",
+            "zookeepr · WSL · Ubuntu",
+        ),
+        (
+            TabStatus::Done,
+            Harness::Omp,
+            "zoo-showcase is done",
+            "\u{f09b} \u{e0a0} WAIT: Wait 10 then ask something",
+            "zoo-showcase · WSL · FedoraLinux-45",
+        ),
+        (
+            TabStatus::Error,
+            Harness::Shell,
+            "cargo test failed",
+            "After 1 min 38 s",
+            "zookeepr · WSL · Ubuntu",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let toast = Toast {
+            id: id as u64,
+            kind: Kind::Notify,
+            env: "native".into(),
+            terminal: None,
+            title: title.into(),
+            body: body.into(),
+            attribution: None,
+            route: Route::FdoAppIcon,
+            silent: true,
+            card: Card {
+                sign: Some(sign),
+                program,
+                style: Style::default(),
+                title: title.into(),
+                body: body.into(),
+                place: Some(place.into()),
+            },
+        };
+        cx.update(|cx| notices.update(cx, |notices, cx| notices.show(toast, cx)));
+        cx.run_until_parked();
+    }
+    notices
 }
 
 /// `s-gate-grid`: the Geist 13 px line "zookeepr gate", then a static 200×60 JetBrains Mono grid.

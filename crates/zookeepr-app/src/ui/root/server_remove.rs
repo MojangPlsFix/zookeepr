@@ -3,40 +3,39 @@
 use gpui::{AppContext as _, Context, Window};
 
 use super::RootView;
+use super::front::ByItself as _;
 use super::servers::id_of;
 use crate::conn::Launch;
 use crate::ssh_remove::Removal;
 use crate::ui::window::AppConfig;
-use crate::vm::remove::{Notice, NoticeKind};
-use crate::vm::server::Server;
-use crate::vm::server_dialog::SETUP_TOLD;
+use crate::vm::clipboard::NOT_COPIED;
+use crate::vm::notice::{Notice, NoticeKind};
+use crate::vm::server::{End, Server};
+use crate::vm::settings::{PC_TOLD, Pc};
 use crate::vm::{server_remove, ssh_remove};
 use zookeepr_proto::model::ServerKey;
 
 impl RootView {
-    /// Copies what prepares another Windows PC as a server; nothing runs here.
-    pub(super) fn copy_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (text, with_key) = (AppConfig::get(cx).setup.text)();
-        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
-        self.servers.setup_copied = Some(std::time::Instant::now());
-        self.note_setup(SETUP_TOLD[usize::from(!with_key)].to_owned(), window, cx);
-    }
-
-    /// Prepares this PC as a server: Windows asks the user for the rights first.
-    pub(super) fn setup_here(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let said = match (AppConfig::get(cx).setup.here)() {
-            Ok(()) => SETUP_TOLD[2].to_owned(),
-            Err(err) => format!("PowerShell could not start: {err}."),
+    /// On the settings page: prepares a Windows PC as a server, this one once Windows asked, or another with a text to copy.
+    pub(super) fn prepare_pc(&mut self, pc: Pc, cx: &mut Context<Self>) {
+        let setup = AppConfig::get(cx).setup;
+        let said = match pc {
+            Pc::This => match (setup.here)() {
+                Ok(()) => PC_TOLD[2].to_owned(),
+                Err(err) => format!("PowerShell could not start: {err}."),
+            },
+            Pc::Other => {
+                let (text, with_key) = (setup.text)();
+                if crate::ui::clipboard::copy(text, cx) {
+                    self.servers.setup_copied = Some(std::time::Instant::now());
+                    PC_TOLD[usize::from(!with_key)].to_owned()
+                } else {
+                    NOT_COPIED.to_owned()
+                }
+            }
         };
-        self.note_setup(said, window, cx);
-    }
-
-    fn note_setup(&mut self, said: String, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(view) = self.servers.dialog.clone() {
-            view.update(cx, |view, cx| {
-                view.update_dialog(|dialog| dialog.note(said), window, cx)
-            });
-        }
+        self.servers.pc_told[pc as usize] = Some(said);
+        self.sync_settings(cx);
     }
 
     /// The confirmed removal of the server `key`; `uninstall`: zookeepr is taken off it first, and the entry stays when
@@ -82,56 +81,66 @@ impl RootView {
         }
         self.notice = Some(Notice::new(NoticeKind::Progress, server_remove::removing(server)));
         let removal = Removal::default();
-        if let Some((_, other)) = self.servers.removal.replace((key.clone(), removal.clone())) {
+        if let Some((_, other)) = self.servers.removal.replace((server.clone(), removal.clone())) {
             other.cancel();
         }
         let launch = AppConfig::get(cx).server_launch(server, asking);
-        let cancelled = removal.clone();
-        let key = key.clone();
+        let (cancelled, key) = (removal.clone(), key.clone());
+        let server = server.clone();
         let run = move |_: &mut Self, launch: Launch, cx: &mut Context<Self>| {
+            removal.begin();
             let run = cx.background_executor().spawn(async move { removal.run(&launch) });
             cx.spawn(async move |this, cx| {
                 let result = run.await;
                 crate::ui::press::released(cx).await;
-                let _ = this.update(cx, |this, cx| this.uninstalled(&key, result, cx));
+                let _ = this.by_itself(cx, |this, cx| this.uninstalled(&server, result, cx));
             })
             .detach();
         };
         if asking {
-            self.with_questions(env, launch, move |_, _| cancelled.cancel(), run, cx);
+            let cancelled = move |this: &mut Self, why: End, cx: &mut Context<Self>| {
+                cancelled.cancel();
+                // He gave up himself, or nothing can ask him.
+                let why = if why == End::SignIn { End::Lost } else { why };
+                this.removal_left(&key, why, cx);
+            };
+            self.with_questions(env, launch, cancelled, run, cx);
         } else {
             run(self, launch, cx);
         }
         cx.notify();
     }
 
-    pub(super) fn uninstalled(
-        &mut self,
-        key: &ServerKey,
-        result: Result<(), ssh_remove::Kept>,
-        cx: &mut Context<Self>,
-    ) {
+    /// Nothing can ask for the server `key` any more: a removal that waited for that never begins.
+    pub(super) fn removal_left(&mut self, key: &ServerKey, why: End, cx: &mut Context<Self>) {
+        let removal = self.servers.removal.as_ref();
+        if let Some((server, _)) = removal.filter(|(server, removal)| server.key == *key && !removal.begun()) {
+            self.uninstalled(&server.clone(), Err(ssh_remove::Kept::NoLink(why)), cx);
+        }
+    }
+
+    /// What became of it, also when `server` left `config.toml` by hand meanwhile.
+    fn uninstalled(&mut self, server: &Server, result: Result<(), ssh_remove::Kept>, cx: &mut Context<Self>) {
+        let key = &server.key;
         // Another removal took its place.
         if self
             .servers
             .removal
             .as_ref()
-            .is_none_or(|(removing, _)| removing != key)
+            .is_none_or(|(removing, _)| removing.key != *key)
         {
             return;
         }
         self.servers.removal = None;
-        let id = id_of(key);
-        if let Some(env) = self.env_index(&id) {
+        if let Some(env) = self.env_index(&id_of(key)) {
             self.end_questions(env, cx);
         }
-        let Some(server) = Self::server(&id, cx) else { return };
         self.notice = Some(match &result {
-            Ok(()) => Notice::new(NoticeKind::Done, server_remove::removed(&server)),
+            Ok(()) => Notice::new(NoticeKind::Done, server_remove::removed(server)),
             Err(kept) => {
-                let text = ssh_remove::failure(&server, kept);
+                let text = ssh_remove::failure(server, kept);
                 tracing::warn!("{text}");
-                self.removal_failed(&server, kept);
+                self.removal_failed(server, kept);
                 Notice::new(NoticeKind::Error, text)
             }
         });
@@ -145,7 +154,7 @@ impl RootView {
             cx.defer(move |cx| {
                 // Closed meanwhile, the file's change is followed without the window.
                 let _ = cx.update_window(handle, |_, window, cx| {
-                    root.update(cx, |root, cx| {
+                    root.by_itself(cx, |root, cx| {
                         root.drop_server(&key, Some(window), cx);
                         // Showing another environment clears the notice, and this one is about no environment any more.
                         if root.notice.is_none() {

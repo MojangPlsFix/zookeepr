@@ -125,6 +125,31 @@ fn unbracketed_text_is_trimmed_when_single_line_and_breaks_become_cr() {
     assert_eq!(sanitize_text("ls -la \n", true), "ls -la \n");
 }
 
+/// A tab of `[[programs]]` with `cmd` or Git Bash is read by that, not by the default shell.
+#[test]
+fn a_shell_that_is_the_tabs_own_program_decides_the_quoting() {
+    let path = [r"C:\my files\a.txt".to_owned()];
+    for (file, shell, text) in [
+        (None, "pwsh.exe", r"'C:\my files\a.txt' "),
+        (Some("cmd"), "pwsh.exe", r#""C:\my files\a.txt" "#),
+        (Some("bash"), "pwsh.exe", r"'C:\my files\a.txt' "),
+        (Some("powershell"), "cmd.exe", r"'C:\my files\a.txt' "),
+        // No shell: what it starts one with is not known.
+        (Some("lazygit"), "cmd.exe", r#""C:\my files\a.txt" "#),
+    ] {
+        assert_eq!(
+            paths_text(&path, &native(reader(file, shell))).as_deref(),
+            Ok(text),
+            "{file:?}"
+        );
+    }
+    let bare = [r"C:\src\README.md".to_owned()];
+    assert_eq!(
+        paths_text(&bare, &native(reader(Some("bash"), "pwsh.exe"))).as_deref(),
+        Ok(r"'C:\src\README.md' ")
+    );
+}
+
 #[test]
 fn paths_are_quoted_per_shell() {
     let cases = [
@@ -270,7 +295,7 @@ fn the_put_path_pastes_for_the_reader() {
 fn refusals_read_as_notices() {
     assert_eq!(
         Refusal::Control.to_string(),
-        "Can't paste a path that holds a control character."
+        "Cannot paste a path that holds a control character."
     );
     let other = Refusal::OtherDistro {
         distro: "Debian".into(),
@@ -278,26 +303,26 @@ fn refusals_read_as_notices() {
     };
     assert_eq!(
         other.to_string(),
-        "Can't paste a file from Debian into a terminal in Ubuntu."
+        "Cannot paste a file from Debian into a terminal in Ubuntu."
     );
     let far = Refusal::Unreachable {
         path: r"\\nas\x".into(),
         target: "Ubuntu".into(),
     };
-    assert_eq!(far.to_string(), r"Can't paste \\nas\x: Ubuntu can't reach it.");
+    assert_eq!(far.to_string(), r"Cannot paste \\nas\x: Ubuntu cannot reach it.");
     let cmd = Refusal::Cmd { path: r"C:\%x%".into() };
     assert_eq!(
         cmd.to_string(),
-        r#"Can't paste C:\%x% into cmd: it would change its % ! ^ or "."#
+        r#"Cannot paste C:\%x% into cmd: it would change its % ! ^ or "."#
     );
     assert_eq!(
         ImageError::TooLarge(8 << 20).to_string(),
-        "Can't paste the image: it is larger than 8 MiB."
+        "Cannot paste the image: it is larger than 8 MB."
     );
-    assert_eq!(ImageError::Unsupported.to_string(), "Can't paste this kind of image.");
+    assert_eq!(ImageError::Unsupported.to_string(), "Cannot paste this kind of image.");
     assert_eq!(
         ImageError::Decode("bad".into()).to_string(),
-        "Can't read the image on the clipboard: bad"
+        "Cannot read the image on the clipboard: bad"
     );
 }
 

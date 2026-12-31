@@ -7,7 +7,10 @@ use zookeepr_proto::files::{Change, ChangeGroup, ChangeId, ChangeKind};
 use super::changes;
 use super::code::Dress;
 use super::comments::Remark;
-use super::doc::{Doc, Line, Row, Side};
+use super::compare::{Height, Shows};
+use super::doc::{Doc, Found, Line, Row, Side};
+use super::view::Folded;
+use crate::vm::needle::Needle;
 
 /// Unchanged lines around a change: at first, then more with every opened gap.
 pub const CONTEXT: [u32; 4] = [3, 25, 200, 1_000_000];
@@ -68,6 +71,8 @@ pub struct Block {
     pub dress: Option<Arc<Dress>>,
     /// The one line that stands for what cannot be shown.
     pub(super) say: Option<String>,
+    /// Why its code is shown and not what it is for.
+    pub(super) told: Option<String>,
     /// Lines about the file; [`Row::Note`] names them.
     pub notes: Vec<String>,
     pub rows: Vec<Row>,
@@ -89,6 +94,13 @@ pub struct Block {
     pub(super) context: usize,
     /// Beside others it did not fit into the answer.
     pub(super) alone: bool,
+    /// What the view shows as pictures, and how high these are here.
+    pub(super) shows: Shows,
+    pub(super) pictures: Height,
+    /// Only its header shows, and why.
+    pub folded: Option<Folded>,
+    /// Where it reads as what is looked for.
+    pub(super) hits: Vec<Found>,
 }
 
 impl Block {
@@ -102,6 +114,7 @@ impl Block {
             doc: None,
             dress: None,
             say: None,
+            told: None,
             notes: vec![LOADING.to_owned()],
             rows: vec![Row::Note(0)],
             low: vec![0],
@@ -113,11 +126,25 @@ impl Block {
             stale: false,
             context: 0,
             alone: false,
+            shows: Shows::default(),
+            pictures: Height::default(),
+            folded: None,
+            hits: Vec::new(),
         }
     }
 
+    /// Nobody knows yet what is in it.
+    pub(super) fn is_unread(&self) -> bool {
+        !matches!(self.key, Key::Endings(_)) && self.doc.is_none() && self.say.is_none()
+    }
+
+    pub(super) fn look_for(&mut self, needle: Option<&Needle>) {
+        let found = needle.zip(self.doc.as_ref()).map(|(needle, doc)| doc.find(needle));
+        self.hits = found.unwrap_or_default();
+    }
+
     /// Of a file whose comparison is asked for.
-    pub(super) fn id(&self) -> Option<&ChangeId> {
+    pub fn id(&self) -> Option<&ChangeId> {
         match &self.key {
             Key::File(id) => Some(id),
             Key::Plain(_) | Key::Endings(_) => None,
@@ -145,7 +172,7 @@ impl Block {
 
     pub(super) fn height(&self, m: Metrics) -> f32 {
         let known = self.top(self.rows.len(), m);
-        if self.doc.is_some() || self.say.is_some() || self.guess == 0 {
+        if self.folded.is_some() || self.doc.is_some() || self.say.is_some() || self.guess == 0 {
             return known;
         }
         known.max(self.header(m) + self.guess as f32 * m.line)
@@ -168,17 +195,26 @@ impl Block {
     /// Nothing but the line `text` stands here.
     pub(super) fn say(&mut self, text: String) {
         (self.doc, self.dress, self.say) = (None, None, Some(text));
+        self.hits.clear();
         self.lay_out(false);
     }
 
     pub(super) fn lay_out(&mut self, split: bool) {
         self.notes.clear();
+        if self.folded.is_some() {
+            self.rows.clear();
+            self.low.clear();
+            self.tall.clear();
+            self.stops.clear();
+            return;
+        }
         if let Some(say) = &self.say {
             self.notes.push(say.clone());
             self.rows = vec![Row::Note(0)];
             self.put_remarks();
             return;
         }
+        self.notes.extend(self.told.clone());
         if let Some(of) = &self.change
             && let Some(endings) = of.endings
         {
@@ -198,6 +234,12 @@ impl Block {
             self.put_remarks();
             return;
         };
+        if self.is_pictured() {
+            self.rows = (0..self.notes.len() as u32).map(Row::Note).collect();
+            self.rows.push(Row::Pictures);
+            self.put_remarks();
+            return;
+        }
         if doc.binary {
             self.notes.push(BINARY.to_owned());
         } else if doc.lines.is_empty() && !doc.more && self.notes.is_empty() && !matches!(self.key, Key::Plain(_)) {
@@ -246,15 +288,17 @@ impl Block {
         }
     }
 
-    /// The heights of the comments' rows after one of them changed.
+    /// The heights of the rows of comments and pictures after one of them changed.
     pub(super) fn measure_remarks(&mut self) {
         let mut sum = 0.0;
         self.tall.clear();
         for (at, row) in (0..).zip(&self.rows) {
-            if let Row::Remark(of) = row {
-                sum += self.remarks[*of as usize].height.unwrap_or(UNMEASURED);
-                self.tall.push((at, sum));
-            }
+            sum += match row {
+                Row::Remark(of) => self.remarks[*of as usize].height.unwrap_or(UNMEASURED),
+                Row::Pictures => self.pictures.0,
+                _ => continue,
+            };
+            self.tall.push((at, sum));
         }
     }
 

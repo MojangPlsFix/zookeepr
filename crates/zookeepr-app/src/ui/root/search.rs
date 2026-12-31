@@ -42,10 +42,11 @@ impl RootView {
         self.search = Some(search);
     }
 
-    /// The tooltip of the rail's search button while the rail has one: the panel is not drawn (AC-RAIL-20), and there is
-    /// something to find.
+    /// The tooltip of the rail's search button while the rail has one: the panel is not drawn (AC-RAIL-20) or on its
+    /// way, and there is something to find.
     pub(super) fn rail_search(&self, cx: &gpui::App) -> Option<String> {
-        let wanted = !self.panel_shown() && self.session.as_ref().is_some_and(|s| searchable(s, cx));
+        let hidden = !self.panel_shown() || self.panes.panel.moving();
+        let wanted = hidden && self.session.as_ref().is_some_and(|s| searchable(s, cx));
         wanted.then(|| a11y::tooltip(SEARCH_PLACEHOLDER, self.keymap.chord_for(SESSION_GOTO)))
     }
 
@@ -63,6 +64,7 @@ impl RootView {
         let chord = self.keymap.chord_for(SESSION_GOTO);
         panel_search::row(&self.search_focus, chord, UiZoom::get(cx), window, move |window, cx| {
             // The root may be gone with its window; then nothing opens.
+            // his-hand: he pressed it.
             let _ = root.update(cx, |root, cx| root.run_action(SESSION_GOTO, window, cx));
         })
         .into_any_element()

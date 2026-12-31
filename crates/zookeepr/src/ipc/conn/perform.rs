@@ -97,7 +97,7 @@ pub(super) fn perform(
             id: request,
             op: ProjectOp::List,
         } => shared.hub.reply_list(id, List::Projects, || {
-            let listed = project(request, ProjectOp::List, shared);
+            let listed = project(request, ProjectOp::List, role, shared);
             shared.holds.listed(PROJECT_LIST);
             listed
         }),
@@ -113,20 +113,20 @@ pub(super) fn perform(
                 role == Some(Role::App),
             );
             shared.hub.reply_list(id, List::Worktrees, || {
-                project(request, ProjectOp::WorktreeList(params.clone()), shared)
+                project(request, ProjectOp::WorktreeList(params.clone()), role, shared)
             });
         }),
         Action::Project { id: request, op } if op.blocks() => {
             worker((id, request), queue, shared, move |shared, queue| {
                 let record = RecordReply::of(&op);
-                let response = project(request, op, shared);
+                let response = project(request, op, role, shared);
                 drop(work);
                 answer(shared, id, queue, record, response);
             })
         }
         Action::Project { id: request, op } => {
             let record = RecordReply::of(&op);
-            answer(shared, id, queue, record, project(request, op, shared))
+            answer(shared, id, queue, record, project(request, op, role, shared))
         }
         Action::Long { id: request, op } => shared.git.start_long((id, request), op, work, queue),
         Action::OpResult { id: request, op } => {
@@ -205,6 +205,9 @@ pub(super) fn perform(
                     shared.usage.snapshot(),
                 )))
             });
+            if role == Some(Role::App) {
+                shared.projects.clones.told(shared);
+            }
             true
         }
         Action::Stop {
@@ -347,6 +350,15 @@ fn terminal(
             let told = terminals.line_empty(&params.id).map(|()| serde_json::json!({}));
             reply(queue, result(request, told))
         }
+        // Off the reader: it may wait for the rest of a sequence.
+        TermOp::Clear(params) => offload((id, request), queue, shared, work, move |shared| {
+            let cleared = shared.terminals.clear(&params.id).map(|()| serde_json::json!({}));
+            result(request, cleared)
+        }),
+        // Off the reader: a disk or a network share may be slow.
+        TermOp::Locate(params) => offload((id, request), queue, shared, work, move |shared| {
+            result(request, shared.terminals.locate(&params))
+        }),
         // Off the reader, as `agent wait`.
         TermOp::Wait(params) => offload((id, request), queue, shared, work, move |shared| {
             result(request, term_waits::wait(shared, id, &params))
@@ -391,6 +403,10 @@ fn terminal(
         TermOp::Resume(params) => offload((id, request), queue, shared, work, move |shared| {
             result(request, shared.resumer.resume_one(shared, &params.id))
         }),
+        // Off the reader: it waits for the program's end, then as a resume.
+        TermOp::Restart(params) => offload((id, request), queue, shared, work, move |shared| {
+            result(request, shared.resumer.restart(shared, &params))
+        }),
         TermOp::Closed => reply(queue, result(request, shared.resumer.closed(shared))),
         // Off the reader: a resume may wait for the login shell's PATH.
         TermOp::Reopen(params) => offload((id, request), queue, shared, work, move |shared| {
@@ -423,7 +439,7 @@ fn terminal(
         },
         TermOp::Close(params) => reply(queue, result(request, terminals.close_guarded(&params))),
         TermOp::MarkUnread(params) => reply(queue, result(request, terminals.mark_unread(&params.id))),
-        TermOp::Update(params) => match terminals.update(&params) {
+        TermOp::Update(params, caller) => match term_ops::update(shared, &params, &caller) {
             Ok(()) => reply(queue, done(request)),
             Err(err) => reply(queue, result::<Value>(request, Err(err))),
         },

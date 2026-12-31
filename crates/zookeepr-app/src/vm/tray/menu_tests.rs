@@ -16,6 +16,8 @@ fn agent(tab: &str, status: TabStatus, since_ms: u64) -> Session {
         title: String::new(),
         harness: Harness::Claude,
         agent: true,
+        pinned: false,
+        style: Default::default(),
         status: Some(status),
         markable: false,
         msg: None,
@@ -81,21 +83,25 @@ fn ac_tray_02_the_whole_menu() {
     let menu = of(Facts {
         sessions: &sessions,
         unanswered: 2,
-        usage: Some("Claude 42 % · Codex 82 %"),
+        usage: Some("Claude 42% · Codex 82%"),
         update: Some("0.2.0"),
     });
     let command = |c| Some(Action::Command(c));
     let want = [
-        (Kind::Item, "2 agents wait for your answer", Some(Action::Question)),
+        (
+            Kind::Item,
+            "2 agents come back after your answer",
+            Some(Action::Question),
+        ),
         (Kind::Item, "Claude Code · zookeepr › first", opens("first")),
         (Kind::Item, "Claude Code · zookeepr › second", opens("second")),
         (Kind::Item, "Claude Code · zookeepr › third", opens("third")),
         (Kind::Item, "+1 more", command(TrayCommand::Open)),
         (Kind::Note, "2 working · 1 resuming · 1 done", None),
-        (Kind::Note, "Claude 42 % · Codex 82 %", None),
+        (Kind::Note, "Claude 42% · Codex 82%", None),
         (Kind::Separator, "", None),
         (Kind::Default, "Open zookeepr", command(TrayCommand::Open)),
-        (Kind::Item, "Settings", Some(Action::Settings)),
+        (Kind::Item, "Open settings", Some(Action::Settings)),
         (Kind::Item, "Update to 0.2.0…", Some(Action::Update)),
         (Kind::Separator, "", None),
         (
@@ -150,6 +156,8 @@ fn ac_tray_02_rows_only_for_what_there_is() {
     let shell = Session {
         status: None,
         agent: false,
+        pinned: false,
+        style: Default::default(),
         ..agent("shell", TabStatus::Idle, 1)
     };
     assert_eq!(texts(&with(&[shell])), PLAIN);
@@ -164,10 +172,10 @@ fn ac_tray_02_rows_only_for_what_there_is() {
     assert_eq!(tops(&with(&blocked)), ["Claude Code · zookeepr › a", "-"]);
     assert_eq!(tops(&with(&[agent("a", TabStatus::Working, 1)])), ["1 working", "-"]);
     let usage = Facts {
-        usage: Some("Codex 9 %"),
+        usage: Some("Codex 9%"),
         ..Facts::default()
     };
-    assert_eq!(tops(&of(usage)), ["Codex 9 %", "-"]);
+    assert_eq!(tops(&of(usage)), ["Codex 9%", "-"]);
     let three = ["a", "b", "c"].map(|tab| agent(tab, TabStatus::Blocked, 1));
     assert_eq!(tops(&with(&three)).len(), 4, "three fit without `+N more`");
 }
@@ -200,7 +208,7 @@ fn ac_tray_29_tooltip_and_dot() {
     ]);
     assert_eq!(
         menu.view().tooltip("zookeepr DEV"),
-        "zookeepr DEV · 2 blocked · 1 working · 1 done"
+        "zookeepr DEV · 2 wait for you · 1 working · 1 done"
     );
     assert!(menu.view().attention);
     let menu = with(&[agent("d", TabStatus::Done, 1)]);
@@ -224,20 +232,26 @@ fn ac_tray_32_sessions_that_wait_for_an_answer() {
     };
     let top = |menu: &Menu| menu.view().rows[0].text.clone();
     let two = menu(&sessions, 2);
-    assert_eq!(texts(&two)[..3], ["2 agents wait for your answer", "1 resuming", "-"]);
+    assert_eq!(
+        texts(&two)[..3],
+        ["2 agents come back after your answer", "1 resuming", "-"]
+    );
     assert!(two.view().attention);
     assert_eq!(
         two.view().tooltip("zookeepr"),
-        "zookeepr · 2 agents wait for your answer · 1 resuming"
+        "zookeepr · 2 agents come back after your answer · 1 resuming"
     );
     assert_eq!(two.action(two.view().rows[0].id), Some(Action::Question));
 
     let one = menu(&sessions[..1], 1);
-    assert_eq!(texts(&one)[..3], ["1 agent waits for your answer", "-", OPEN]);
+    assert_eq!(texts(&one)[..3], ["1 agent comes back after your answer", "-", OPEN]);
     // The core told of the round before the lists did.
     assert_eq!(texts(&menu(&[], 1)), texts(&one));
     let both = menu(&[&blocked[..], &sessions[..1]].concat(), 1);
-    assert_eq!(both.view().counts, "1 agent waits for your answer · 1 blocked");
+    assert_eq!(
+        both.view().counts,
+        "1 agent comes back after your answer · 1 waits for you"
+    );
 
     // Answered: they resume, and nobody has to do anything.
     let answered = menu(&sessions, 0);
@@ -330,7 +344,7 @@ fn ac_tray_31_only_what_shows_is_a_change() {
     let facts = |sessions| Facts {
         sessions,
         unanswered: 0,
-        usage: Some("Claude 42 %"),
+        usage: Some("Claude 42%"),
         update: None,
     };
     let mut menu = Menu::default();
@@ -350,7 +364,7 @@ fn ac_tray_31_only_what_shows_is_a_change() {
         ..facts(&quiet)
     }));
     assert!(menu.follow(Facts {
-        usage: Some("Claude 43 %"),
+        usage: Some("Claude 43%"),
         ..facts(&quiet)
     }));
 }

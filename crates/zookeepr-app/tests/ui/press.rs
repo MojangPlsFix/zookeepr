@@ -32,8 +32,12 @@ fn event(body: EventBody) -> Item {
 
 /// The agent's state is `state` now.
 fn told(state: &str, seq: u64) -> Item {
+    told_of(AGENT, state, seq)
+}
+
+fn told_of(agent: &str, state: &str, seq: u64) -> Item {
     event(EventBody::Status {
-        terminal: real_id("base-c3", AGENT).parse().expect("a terminal id"),
+        terminal: real_id("base-c3", agent).parse().expect("a terminal id"),
         status: json!({"word": state, "seq": seq, "since_ms": 1_797_172_320_000_u64, "state": state}),
     })
 }
@@ -130,4 +134,70 @@ fn a_press_that_is_no_click_holds_nothing_back() {
         assert!(asks(&mut d), "{what}");
         d.release(at);
     }
+}
+
+fn at(d: &mut Driver) -> (Option<String>, bool) {
+    d.cx.update_window(d.window, |view, _, cx| {
+        let root = view.downcast::<zookeepr_app::ui::root::RootView>().expect("the root");
+        let root = root.read(cx);
+        (root.active_tab().map(str::to_owned), root.palette().is_some())
+    })
+    .expect("the window")
+}
+
+/// The second press of a double click belongs to what the first one was on: a row of Attention goes once it is seen, and
+/// what is there then is left alone.
+#[test]
+fn a_double_click_opens_one_row_of_attention() {
+    const ROW: &str = "panel.attention.row:";
+    let mut d = main_app();
+    d.deliver(told("done", 1));
+    // Two are shown: the one that asks, and the older one of two results, which goes as it is seen.
+    let rows = |d: &mut Driver| -> Vec<String> {
+        let shot = d.layout();
+        let rows = shot.ids_matching(ROW).into_iter();
+        rows.map(|row| row.id.clone()).collect()
+    };
+    let before = rows(&mut d);
+    let there = d.bounds_now(&before[1]).center();
+    d.click_at(there);
+    // What its core says to that comes first.
+    d.settle_cores();
+    d.deliver(told_of("t_zk_codex", "working", 90_000));
+    d.advance(Duration::from_millis(300));
+    d.second_click_at(there);
+    assert_eq!(at(&mut d).0.as_deref(), before[1].strip_prefix(ROW));
+    let after = rows(&mut d);
+    assert_eq!(after.len(), 2);
+    assert_ne!(after[1], before[1], "the other one came to its place");
+}
+
+/// Likewise the next step of the palette, and the menu that the first press opened.
+#[test]
+fn a_double_click_answers_no_step_that_it_opened() {
+    let mut d = main_app();
+    d.keys("ctrl-shift-p").type_text("move");
+    let there = d.layout().bounds_of("palette.row:worktree.move").center();
+    d.double_click_at(there);
+    let shot = d.layout();
+    assert!(
+        at(&mut d).1 && !shot.has_id("palette.row:worktree.move"),
+        "{:?}",
+        shot.ids_matching("palette.")
+    );
+    d.keys("escape");
+    let place = row(&real_id("base-c3", PLACE));
+    d.hover(&place);
+    let more = place.replacen("panel.tree.row", "panel.tree.row.actions.more.hit", 1);
+    d.double_click(&more);
+    assert!(!d.layout().ids_matching("menu.row:").is_empty());
+    // Nor does it close a box that it opened beside itself.
+    d.keys("escape").double_click("rail.add");
+    assert!(
+        d.layout().has_id("server.scrim"),
+        "{:?}",
+        d.layout().ids_matching("server.")
+    );
+    d.click_at((5.0, 5.0));
+    assert!(!d.layout().has_id("server.scrim"));
 }

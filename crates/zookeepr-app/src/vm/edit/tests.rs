@@ -1,8 +1,10 @@
 use std::sync::LazyLock;
 
 use serde_json::json;
+use zookeepr_proto::model::{Choice, EnvPath};
 
 use super::glyphs::{codepoint, entry};
+use super::save::icon_param;
 use super::*;
 
 /// 48 cells like `[icons] curated`: owl, horse, …; `folder` at 30 as in the real set; duck at 11.
@@ -99,7 +101,7 @@ fn ac_modal_03_04_edit_project_shows_title_name_path_icon_and_colour() {
     assert_eq!((edit.error(), edit.hex_error()), (None, None));
     assert!(matches!(edit.kind(), Kind::Project { id, name } if id == "p_1" && name == "zookeepr"));
     // An alias is the name shown; a custom colour opens the picker; an unknown glyph name is the folder.
-    let p = project(json!({"alias": "Zoo", "icon": {"nf": "dev-rust"}, "color": "#7FB4CA"}));
+    let p = project(json!({"alias": "Zoo", "icon": {"nf": "dev-no_such_glyph"}, "color": "#7FB4CA"}));
     let edit = Edit::project(&p, String::new(), curated(), SWATCHES);
     assert_eq!(edit.initial_name(), "Zoo");
     assert_eq!(edit.icon(), &IconPick::Folder);
@@ -119,17 +121,19 @@ fn ac_modal_03_04_edit_project_shows_title_name_path_icon_and_colour() {
 }
 
 #[test]
-fn ac_modal_20_21_rename_worktree_and_edit_group() {
-    let edit = Edit::worktree(&worktree(json!({})));
-    assert_eq!(edit.title(), "Rename worktree");
+fn ac_modal_20_21_edit_worktree_and_edit_group() {
+    let edit = Edit::worktree(&worktree(json!({})), OWN, SWATCHES);
+    assert_eq!(edit.title(), "Edit worktree");
     assert_eq!(edit.initial_name(), "Login rework");
     assert!(edit.selects_name());
-    assert!(!edit.styled());
+    assert!(edit.styled() && !edit.shows_icon(), "none is chosen");
+    assert_eq!((edit.current_cell(), edit.current_swatch()), (0, 0));
+    assert!(!edit.clone().without_style().styled(), "an older core keeps none");
     assert_eq!(edit.info(), Some(&Info::Branch("feat/login".into())));
     assert!(matches!(edit.kind(), Kind::Worktree { dir, .. } if dir == "zookeepr-login"));
-    let detached = Edit::worktree(&worktree(json!({"branch": null, "detached": "abc1234"})));
+    let detached = Edit::worktree(&worktree(json!({"branch": null, "detached": "abc1234"})), OWN, SWATCHES);
     assert_eq!(detached.info(), Some(&Info::Branch("abc1234".into())));
-    let folder = Edit::worktree(&worktree(json!({"branch": null})));
+    let folder = Edit::worktree(&worktree(json!({"branch": null})), OWN, SWATCHES);
     assert_eq!(folder.info(), None);
 
     let edit = Edit::group(&project(json!({})), "Experiments", curated(), SWATCHES).expect("group");
@@ -203,9 +207,13 @@ fn ac_modal_11_tab_walks_the_stops_and_arrows_move_only_focus() {
     assert_eq!(edit.swatch_cursor(), 9);
     assert_eq!(edit.handle(Escape), Outcome::Close);
 
-    let mut edit = Edit::worktree(&worktree(json!({})));
+    let mut edit = Edit::worktree(&worktree(json!({})), OWN, SWATCHES);
     keys(&mut edit, &[Next]);
-    assert_eq!(edit.focus(), Stop::Cancel, "a worktree has no icon or colour rows");
+    assert_eq!(edit.focus(), Stop::Icons, "a worktree has the rows of a project");
+
+    let mut edit = Edit::worktree(&worktree(json!({})), OWN, SWATCHES).without_style();
+    keys(&mut edit, &[Next]);
+    assert_eq!(edit.focus(), Stop::Cancel, "no icon or colour rows with an older core");
     keys(&mut edit, &[Next, Next]);
     assert_eq!(edit.focus(), Stop::Name);
     assert_eq!(edit.handle(Space), Outcome::Stay, "Space types in the name");
@@ -294,7 +302,7 @@ fn ac_modal_22_groups_refuse_duplicates_and_the_reserved_name() {
     let mut edit = Edit::new_group(&p, curated(), SWATCHES);
     edit.set_name("Experiments");
     assert_eq!(edit.handle(Enter), Outcome::Stay);
-    assert_eq!(edit.error(), Some("Experiments already exists"));
+    assert_eq!(edit.error(), Some("Experiments already exists."));
     edit.set_name("NONE");
     assert_eq!(edit.handle(Enter), Outcome::Stay);
     assert_eq!(edit.error(), Some(RESERVED_GROUP));
@@ -321,7 +329,7 @@ fn ac_modal_22_groups_refuse_duplicates_and_the_reserved_name() {
     assert_eq!(edit.handle(Enter), Outcome::Close, "its own name is no duplicate");
     edit.set_name("Later");
     assert_eq!(edit.handle(Enter), Outcome::Stay);
-    assert_eq!(edit.error(), Some("Later already exists"));
+    assert_eq!(edit.error(), Some("Later already exists."));
     edit.set_name("Spikes");
     let (method, params) = saved(edit.handle(Enter));
     assert_eq!(method, "group.rename");
@@ -341,7 +349,7 @@ fn ac_modal_22_groups_refuse_duplicates_and_the_reserved_name() {
 
 #[test]
 fn worktree_rename_sends_the_alias_or_clears_it() {
-    let mut edit = Edit::worktree(&worktree(json!({})));
+    let mut edit = Edit::worktree(&worktree(json!({})), OWN, SWATCHES);
     assert_eq!(edit.handle(Enter), Outcome::Close);
     edit.set_name("Login");
     let (method, params) = saved(edit.handle(Enter));
@@ -354,6 +362,62 @@ fn worktree_rename_sends_the_alias_or_clears_it() {
         json!({"id": "w_1", "name": ""}),
         "the directory name clears the alias"
     );
+}
+
+#[test]
+fn ac_modal_45_a_worktree_sends_its_icon_and_colour_and_takes_them_back() {
+    let mut edit = Edit::worktree(&worktree(json!({})), OWN, SWATCHES);
+    edit.click_icon(1);
+    edit.click_color(5);
+    assert!(edit.shows_icon());
+    let (method, params) = saved(enter(&mut edit));
+    assert_eq!(method, "worktree.rename");
+    assert_eq!(params, json!({"id": "w_1", "icon": "U+F0000", "color": "teal"}));
+
+    let styled = json!({"icon": {"nf": "U+F0000"}, "color": "teal"});
+    let mut edit = Edit::worktree(&worktree(styled), OWN, SWATCHES);
+    assert_eq!((edit.current_cell(), edit.current_swatch()), (1, 5));
+    edit.click_icon(0);
+    edit.click_color(0);
+    let (_, params) = saved(enter(&mut edit));
+    assert_eq!(params, json!({"id": "w_1", "icon": "none", "color": "none"}));
+}
+
+#[test]
+fn ac_tabs_23_a_tab_sends_what_changed_and_no_name_gives_the_programs_title_back() {
+    let info = |fields: serde_json::Value| -> TerminalInfo {
+        let mut tab = json!({"id": "t_00000001", "title": "⠋ zsh", "env": "native", "cwd": "/home/u/src", "worktree": "/home/u/src",
+            "kind": "shell", "running": true, "persistence": "durable"});
+        for (key, value) in fields.as_object().expect("fields") {
+            tab[key] = value.clone();
+        }
+        serde_json::from_value(tab).expect("a terminal")
+    };
+    let open = |fields| Edit::terminal(&info(fields), crate::icons::Icon::Shell, "~/src".into(), OWN, SWATCHES);
+    let mut edit = open(json!({}));
+    assert_eq!((edit.title(), edit.initial_name()), ("Edit tab", "zsh"));
+    assert_eq!(edit.info(), Some(&Info::Path("~/src".into())));
+    assert_eq!(edit.own_icon(), Some(Own::Program(crate::icons::Icon::Shell)));
+    assert!(edit.selects_name() && edit.shows_icon());
+    assert_eq!(enter(&mut edit), Outcome::Close, "nothing changed");
+    edit.click_icon(2);
+    let (method, params) = saved(enter(&mut edit));
+    assert_eq!(method, "terminal.update");
+    let icon_alone = json!({"id": "t_00000001", "icon": "U+F0001"});
+    assert_eq!(params, icon_alone, "the program's title is not made the user's");
+
+    let mut edit = open(json!({"icon": {"nf": "U+F0001"}, "color": "clay"}));
+    edit.set_name("  build\n");
+    edit.click_icon(0);
+    edit.click_color(0);
+    let (_, params) = saved(enter(&mut edit));
+    let back = json!({"id": "t_00000001", "title": "build", "icon": "none", "color": "none"});
+    assert_eq!(params, back);
+    for none in ["", "   ", "⠋"] {
+        edit.set_name(none);
+        let (_, params) = saved(enter(&mut edit));
+        assert_eq!(params["title"], "", "{none:?}");
+    }
 }
 
 /// Lines of the glyph table, in its order (inflating and searching all of it is `ac_modal_15`'s to cover).
@@ -649,7 +713,7 @@ fn icon_params() {
     assert_eq!(icon_param(&IconPick::Image("/i/a.png".into())), "/i/a.png");
 }
 
-/// The cells of an environment: its own icon first.
+/// The cells of what has another look by itself than a folder: that one first.
 const OWN: &[(&str, char)] = &[("default", '\0'), ("owl", '\u{f0000}'), ("cat", '\u{f0001}')];
 
 fn environment(look: &Look, address: Option<&str>) -> Edit {
@@ -667,7 +731,10 @@ fn enter(edit: &mut Edit) -> Outcome {
 fn an_environment_sends_only_what_changed() {
     let mut edit = environment(&Look::default(), None);
     assert_eq!((edit.icon(), edit.current_cell()), (&IconPick::Folder, 0));
-    assert_eq!((edit.own_icon(), edit.curated()), (Some(EnvIcon::Ubuntu), OWN));
+    assert_eq!(
+        (edit.own_icon(), edit.curated()),
+        (Some(Own::Env(EnvIcon::Ubuntu)), OWN)
+    );
     assert_eq!(edit.address(), None);
     assert_eq!(enter(&mut edit), Outcome::Close);
     edit.click_icon(2);

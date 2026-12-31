@@ -62,6 +62,7 @@ fn disconnect_banner_fallback_and_recovery() {
     assert!(c.accepts_input() && !c.frozen());
     assert_eq!(c.title(0), WINDOW_TITLE);
     assert_eq!(c.banner(5, "Linux"), None);
+    assert!(!c.given_up(1_000 * S));
 
     c.lost(100 * S);
     assert!(c.frozen() && !c.accepts_input());
@@ -80,6 +81,11 @@ fn disconnect_banner_fallback_and_recovery() {
     assert_eq!(c.banner(130 * S - 1, "Linux"), Some(Banner::Disconnected));
     assert_eq!(c.banner(130 * S, "Linux"), Some(Banner::NotRunning));
     assert_eq!(c.banner_changes_at(130 * S), None);
+    assert_eq!(
+        [130 * S - 1, 130 * S].map(|now| c.given_up(now)),
+        [false, true],
+        "as the banner says"
+    );
 
     c.restart();
     assert_eq!(c.retry_at(131 * S), Some(131 * S), "Restart core retries at once");
@@ -180,7 +186,7 @@ fn degraded_and_refused_banners() {
     c.welcomed(true);
     let banner = c.banner(0, "Ubuntu").expect("degraded banner");
     assert_eq!(banner.key(), "degraded");
-    assert_eq!(banner.text(), "Terminals in Ubuntu won't survive closing WSL windows");
+    assert_eq!(banner.text(), "Terminals in Ubuntu end when its WSL windows close.");
     assert!(banner.actions().is_empty());
     c.set_degraded(false);
     assert_eq!(c.banner(0, "Ubuntu"), None);
@@ -192,7 +198,7 @@ fn degraded_and_refused_banners() {
     assert_eq!(c.phase(), Phase::Refused { live_terminals: 4 });
     let banner = c.banner(0, "Ubuntu").expect("update banner");
     assert_eq!(banner.key(), "update");
-    assert_eq!(banner.text(), "Core update pending");
+    assert_eq!(banner.text(), "Core update pending.");
     assert_eq!(
         banner.actions(),
         vec!["Restart core (4 terminals keep running)".to_owned()]
@@ -347,14 +353,25 @@ fn note_per_degraded_marker_and_warnings() {
 #[test]
 fn banner_keys_texts_and_actions() {
     assert_eq!(Banner::Disconnected.key(), "disconnected");
-    assert_eq!(Banner::Disconnected.text(), "Core disconnected, reconnecting");
+    assert_eq!(Banner::Disconnected.text(), "Core disconnected, reconnecting…");
     assert!(Banner::Disconnected.actions().is_empty());
     assert_eq!(Banner::NotRunning.key(), "reconnect_failed");
-    assert_eq!(Banner::NotRunning.text(), "Core not running");
+    assert_eq!(Banner::NotRunning.text(), "Core not running.");
     assert_eq!(
         Banner::NotRunning.actions(),
         vec!["Restart core".to_owned(), "Open logs folder".to_owned()]
     );
+}
+
+/// AC-STATE-38: the plug is a lost connection alone; work that goes on and what only informs do not look like one.
+#[test]
+fn a_banner_has_the_sign_of_what_it_says() {
+    for lost in [Banner::Disconnected, Banner::NotRunning] {
+        assert_eq!(lost.sign(), Some(Sign::Lost), "{lost:?}");
+    }
+    assert_eq!(Banner::SafeMode.sign(), Some(Sign::Failed));
+    let degraded = Banner::Degraded { text: "Ubuntu".into() };
+    assert_eq!(degraded.sign(), None);
 }
 
 /// AC-PROTO-38: two connections A and B.
@@ -463,7 +480,7 @@ fn safe_mode_banner_with_resume_all() {
     assert_eq!(banner, Banner::SafeMode);
     assert_eq!(
         (banner.key(), banner.text().as_str()),
-        ("safe_mode", "Core crashed repeatedly")
+        ("safe_mode", "Core crashed repeatedly.")
     );
     assert_eq!(banner.actions(), ["Resume all"]);
     assert_eq!(
@@ -636,6 +653,56 @@ fn a_user_who_is_back_does_not_wait_for_the_slow_part() {
     assert!(!asks.hurry(9_000 * S) && !native.hurry(9_000 * S));
 }
 
+/// AC-STATE-34: how long the core was away before the user's click does not count after it.
+#[test]
+fn a_click_is_answered_by_the_banner() {
+    let lost = |c: &mut ConnState| {
+        c.welcomed(false);
+        c.lost(0);
+    };
+    let long = FALLBACK_MS * 3;
+    let mut c = ConnState::new(true);
+    lost(&mut c);
+    assert_eq!(c.banner(long, "Arch"), Some(Banner::NotRunning));
+    c.again(long);
+    assert_eq!(c.banner(long, "Arch"), Some(Banner::Disconnected));
+    assert_eq!(c.banner_changes_at(long), Some(long + FALLBACK_MS));
+
+    // A distro that starts says so for the whole attempt, whatever its core was before; what follows is told as ever.
+    let starting = Some(Banner::DistroStarting {
+        name: "Arch".into(),
+        setting_up: false,
+    });
+    type Before = fn(&mut ConnState);
+    let states: [Before; 3] = [
+        |_| {},
+        |c| {
+            c.stop_elsewhere(false);
+            c.lost(0);
+        },
+        |c| c.refused(4),
+    ];
+    for before in states {
+        let mut c = ConnState::new(true);
+        c.welcomed(false);
+        before(&mut c);
+        c.lost(0);
+        c.start(long);
+        c.attempt(long);
+        assert_eq!(c.banner(long + FALLBACK_MS * 2, "Arch"), starting);
+        assert_eq!(c.banner_changes_at(long), None);
+        let mut failed = c.clone();
+        failed.lost(long + 1);
+        assert_eq!(failed.banner(long + 2, "Arch"), Some(Banner::Disconnected));
+        assert!(failed.retry_at(long + 2).is_some(), "it is tried again");
+        c.welcomed(false);
+        assert_eq!(c.banner(long + 3, "Arch"), None);
+        c.start(long);
+        c.refused(2);
+        assert_eq!(c.banner(long + 4, "Arch").map(|b| b.key()), Some("update"));
+    }
+}
+
 #[test]
 fn a_reason_stays_until_the_server_is_connected() {
     let mut c = ConnState::new(true);
@@ -663,4 +730,36 @@ fn copy_about_another_app_matches_the_spec() {
     ] {
         assert_eq!(spec["copy"][key], ours, "copy.{key}");
     }
+}
+
+/// A core that another app stopped, one of another build and one that was never there are not waited for.
+#[test]
+fn a_core_that_is_not_tried_again_is_given_up_at_once() {
+    let mut stopped = ConnState::new(true);
+    stopped.attempt(0);
+    stopped.welcomed(false);
+    stopped.stop_elsewhere(false);
+    assert!(!stopped.given_up(S));
+    stopped.lost(S);
+    assert!(stopped.given_up(S));
+    let mut refused = ConnState::new(true);
+    refused.attempt(0);
+    assert!(!refused.given_up(S), "it may answer yet");
+    refused.refused(0);
+    assert!(refused.given_up(S) && ConnState::new(false).given_up(S));
+}
+
+/// A distro that was connected before and is started again is waited for as long as it starts.
+#[test]
+fn a_distro_that_starts_is_not_given_up() {
+    let mut distro = ConnState::new(true);
+    distro.attempt(0);
+    distro.welcomed(false);
+    distro.lost(S);
+    assert!(distro.given_up(S + FALLBACK_MS));
+    distro.start(S + FALLBACK_MS);
+    distro.attempt(S + FALLBACK_MS);
+    assert!(!distro.given_up(S + FALLBACK_MS * 3));
+    distro.lost(S + FALLBACK_MS * 3);
+    assert!(distro.given_up(S + FALLBACK_MS * 5), "it did not come");
 }

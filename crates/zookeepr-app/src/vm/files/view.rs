@@ -13,11 +13,18 @@ use zookeepr_proto::files::ChangeId;
 use super::block::{Block, CONTEXT, Key, Metrics, NO_LINES, reason};
 use super::changes::{self, ChangeList, Part};
 use super::code::Dress;
+use super::compare::Shows;
 use super::doc::{Doc, Side};
+use crate::vm::needle::Needle;
 
+mod compare;
+mod fold;
+mod found;
 mod part;
 mod remarks;
 mod select;
+pub use fold::Folded;
+pub use found::Tally;
 pub use part::Taken;
 
 /// Up to so many files and lines the whole comparison is asked for in one question.
@@ -94,6 +101,15 @@ pub struct CodeView {
     aim: Option<Key>,
     /// The line at the top and how much of it is above, while blocks change ([`CodeView::keeping`]).
     reading: Option<(Spot, f32)>,
+    /// What of the changes is shown as pictures.
+    shows: Shows,
+    folds: fold::Folds,
+    /// What the find line looks for, the place he went to and where he is still to go.
+    needle: Option<Needle>,
+    hit: Option<Pos>,
+    seek: Option<found::Seek>,
+    /// The columns in sight.
+    room: f32,
 }
 
 impl Default for CodeView {
@@ -116,6 +132,12 @@ impl Default for CodeView {
             current: None,
             aim: None,
             reading: None,
+            shows: Shows::default(),
+            folds: fold::Folds::default(),
+            needle: None,
+            hit: None,
+            seek: None,
+            room: 0.0,
         }
     }
 }
@@ -165,6 +187,10 @@ impl CodeView {
                 {
                     self.above = f64::from(block.top(row, self.metrics) + over);
                 }
+                // It was folded under him: its header stays in sight.
+                if block.folded.is_some() && self.above >= f64::from(block.height(self.metrics)) {
+                    self.above = 0.0;
+                }
             }
             // It is gone: what followed it moves up.
             None => {
@@ -190,6 +216,7 @@ impl CodeView {
         self.revision += 1;
         let old = block.doc.replace(Arc::clone(&doc));
         (block.dress, block.say) = (None, None);
+        block.look_for(self.needle.as_ref());
         block.lay_out(split && !matches!(block.key, Key::Plain(_)));
         let Some(old) = old else { return };
         let selected = self
@@ -197,6 +224,7 @@ impl CodeView {
             .as_mut()
             .map(|selection| [&mut selection.from.spot, &mut selection.to.spot]);
         let spots = selected.into_iter().flatten().chain(self.current.as_mut());
+        let spots = spots.chain(self.hit.as_mut().map(|hit| &mut hit.spot));
         for spot in spots.chain(self.reading.as_mut().map(|(spot, _)| spot)) {
             if spot.key == self.blocks[at].key
                 && let Some(now) = doc.follow(&old, spot.side, spot.number)
@@ -272,7 +300,11 @@ impl CodeView {
                             }
                             block
                         }
-                        None => Block::new(key, Some(change)),
+                        None => {
+                            let mut block = Block::new(key, Some(change));
+                            block.shows = view.shows;
+                            block
+                        }
                     }
                 }
                 Part::Endings(group, count) => {
@@ -283,6 +315,7 @@ impl CodeView {
             });
             view.blocks = blocks.collect();
         });
+        self.refold();
     }
 
     /// Every file may differ from what is here, and no question is on its way any more.
@@ -300,6 +333,8 @@ impl CodeView {
             height: old.height,
             split: old.split,
             revision: old.revision + 1,
+            shows: old.shows,
+            folds: old.folds,
             ..CodeView::default()
         };
     }
@@ -331,7 +366,7 @@ impl CodeView {
     }
 
     pub fn scroll_to(&mut self, y: f64) {
-        self.aim = None;
+        (self.aim, self.seek) = (None, None);
         self.place(y);
     }
 
@@ -345,7 +380,7 @@ impl CodeView {
         let guessed = self
             .blocks
             .iter()
-            .any(|block| block.doc.is_none() && block.say.is_none());
+            .any(|block| block.folded.is_none() && block.doc.is_none() && block.say.is_none());
         self.aim = guessed.then_some(key);
     }
 
@@ -384,6 +419,7 @@ impl CodeView {
 
     /// Scrolls sideways to `left` with `room` columns in sight.
     pub fn scroll_left(&mut self, left: f32, room: f32) {
+        self.room = room;
         self.left = left.min(self.columns() as f32 + 2.0 - room).max(0.0);
     }
 
@@ -420,6 +456,47 @@ impl CodeView {
             side: Side::New,
             number: line,
         });
+    }
+
+    /// The number of the first line in sight.
+    pub fn top_line(&self) -> u32 {
+        let path = self.blocks.first().map(|block| block.path().to_owned());
+        path.and_then(|path| self.line_below(&path, 0.0)).unwrap_or(1)
+    }
+
+    /// Line `line` of the file shown alone comes to the top, without being marked.
+    pub fn show_from(&mut self, line: u32) {
+        let row = self
+            .blocks
+            .first()
+            .and_then(|block| Some(block.top(block.row_of(Side::New, line)?, self.metrics)));
+        self.scroll_to(f64::from(row.unwrap_or(0.0)));
+    }
+
+    /// `why` stands over the code of the file shown alone.
+    pub(super) fn tell(&mut self, why: Option<String>) {
+        if self.blocks.first().is_some_and(|block| block.told != why) {
+            self.keeping(|view| {
+                let block = &mut view.blocks[0];
+                block.told = why;
+                block.lay_out(false);
+            });
+        }
+    }
+
+    /// The line `why` stands in the place of every file in sight, of which nothing is looked at any more: it may be what broke.
+    pub(super) fn give_up(&mut self, why: &str) {
+        let (from, to) = (self.position(), self.position() + f64::from(self.height));
+        let ends = self.tops.iter().skip(1);
+        for ((block, top), end) in self.blocks.iter_mut().zip(&self.tops).zip(ends) {
+            if *end > from && *top <= to {
+                *block = Block::new(block.key.clone(), block.change.take());
+                block.say(why.to_owned());
+            }
+        }
+        (self.selection, self.current, self.hit) = (None, None, None);
+        self.measure();
+        self.place(from);
     }
 
     /// How far into `block` the view begins for `row` to stand below the header with two lines before it.
@@ -518,7 +595,13 @@ impl CodeView {
     /// every one, so that the core finds what moved between them, of many those that come near.
     pub fn wanted(&self) -> Option<(Vec<ChangeId>, u32)> {
         let (start, height) = (self.position(), f64::from(self.height));
-        let lines: u64 = self.blocks.iter().map(|block| u64::from(block.guess)).sum();
+        let open = |block: &&Block| block.folded.is_none();
+        let lines: u64 = self
+            .blocks
+            .iter()
+            .filter(open)
+            .map(|block| u64::from(block.guess))
+            .sum();
         let few = self.blocks.len() <= FEW_FILES && lines <= FEW_LINES;
         let far = |at: usize| {
             let (top, end) = (self.tops[at] - start, self.tops[at + 1] - start);
@@ -532,10 +615,13 @@ impl CodeView {
         let mut near: Vec<(usize, f64)> = (0..self.blocks.len())
             .filter(|at| {
                 let block = &self.blocks[*at];
-                block.id().is_some() && block.asked.is_none() && (block.doc.is_none() || block.stale)
+                let open = block.folded.is_none() || self.reads_folded(block);
+                // One that could not be compared is asked for again when the list is there anew.
+                open && block.id().is_some() && block.asked.is_none() && (block.is_unread() || block.stale)
             })
             .map(|at| (at, far(at)))
-            .filter(|(_, far)| few || *far <= 2.0 * height)
+            // What is looked for may be in any of them.
+            .filter(|(at, far)| few || *far <= 2.0 * height || self.looks() && self.blocks[*at].is_unread())
             .collect();
         near.sort_by(|a, b| a.1.total_cmp(&b.1));
         let first = &self.blocks[near.first()?.0];
@@ -564,11 +650,19 @@ impl CodeView {
         }
     }
 
+    /// The answer `serial` will not be heard.
+    pub fn unheard(&mut self, serial: u64) {
+        for block in self.blocks.iter_mut().filter(|block| block.asked == Some(serial)) {
+            (block.asked, block.stale) = (None, true);
+        }
+    }
+
     /// The answer `serial` about `ids`: the diffs of them that came, the others are gone or could not be made (`why`).
     pub fn compared(&mut self, ids: &[ChangeId], serial: u64, docs: Vec<(ChangeId, Arc<Doc>)>, why: Option<&str>) {
         self.keeping(|view| {
             let mut docs: HashMap<ChangeId, Arc<Doc>> = docs.into_iter().collect();
-            let whole = view.blocks.iter().filter(|block| block.id().is_some()).count() == ids.len();
+            let open = view.blocks.iter().filter(|block| block.folded.is_none());
+            let whole = open.filter_map(Block::id).all(|id| ids.contains(id));
             for at in 0..view.blocks.len() {
                 let block = &mut view.blocks[at];
                 let Some(id) = block.id().filter(|id| ids.contains(id)).cloned() else {
@@ -593,6 +687,7 @@ impl CodeView {
                 }
             }
         });
+        self.go_on_seeking();
     }
 
     /// The text of the file shown alone, or the line that stands for it.
@@ -605,6 +700,7 @@ impl CodeView {
                 Err(note) => block.say(note),
             }
         });
+        self.go_on_seeking();
     }
 
     /// The first file without its colours, those in sight before the others.

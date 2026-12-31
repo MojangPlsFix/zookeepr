@@ -391,6 +391,8 @@ fn prompt_marks_in_order() {
     let temp = Temp::new();
     let mut term = Term::cat(&temp);
     term.step(b"\x1b]133;A\x1b\\\x1b]133;B\x1b\\\x1b]133;C\x1b\\\x1b]133;D;1\x1b\\\x1b]133;D\x1b\\");
+    // A right prompt of our scripts ends no command.
+    term.step(b"\x1b]133;D;-133\x07right");
     let marks = [
         Mark::PromptStart,
         Mark::InputStart,
@@ -398,7 +400,10 @@ fn prompt_marks_in_order() {
         Mark::CommandEnd { exit_code: Some(1) },
         Mark::CommandEnd { exit_code: None },
     ];
-    assert_eq!(term.events.take(), marks.map(|mark| Rec::Event(VtEvent::Mark(mark))));
+    let mut events = term.events.take();
+    // What the marks say of the command is told once its window ends.
+    events.retain(|rec| !matches!(rec, Rec::FlushAt(_)));
+    assert_eq!(events, marks.map(|mark| Rec::Event(VtEvent::Mark(mark))));
 }
 
 /// AC-SHELL-14/16 (session half): without a report the cwd comes from `/proc` on demand; a report wins; a full

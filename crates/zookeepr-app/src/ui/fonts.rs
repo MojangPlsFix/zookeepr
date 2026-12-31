@@ -9,6 +9,7 @@ use std::{borrow::Cow, sync::Arc};
 use gpui::{App, Font, FontFallbacks, FontFeatures, FontStyle, FontWeight, TextRenderingMode, font};
 
 use crate::font_files::{FontFile, HARNESS_GLYPHS, ICON_FAMILY, MONO_FAMILY, UI_FAMILY, pua_glyph};
+use crate::vm::grid_ops::Style;
 
 /// Glyph anti-aliasing for every window: grayscale, never subpixel (M5.U1, PLAN §Rendering pipeline 4). GPUI's
 /// platform default is subpixel wherever the window supports it: on Windows whenever ClearType is on, on X11 and
@@ -63,6 +64,30 @@ pub fn mono_font(italic: bool) -> Font {
         fallbacks: Some(icon_fallback()),
         features: FontFeatures(Arc::new(vec![("calt".to_owned(), 0), ("liga".to_owned(), 0)])),
         ..font(MONO_FAMILY)
+    }
+}
+
+/// The terminal's font for text of `style`: bold has files of its own, in the same widths.
+pub fn grid_font(style: Style) -> Font {
+    Font {
+        weight: grid_weight(style),
+        ..mono_font(style.italic)
+    }
+}
+
+/// [`grid_font`] with the symbols of [`mono_text_font`].
+pub fn grid_text_font(style: Style) -> Font {
+    Font {
+        weight: grid_weight(style),
+        ..mono_text_font(style.italic)
+    }
+}
+
+fn grid_weight(style: Style) -> FontWeight {
+    if style.bold {
+        FontWeight::BOLD
+    } else {
+        FontWeight::NORMAL
     }
 }
 

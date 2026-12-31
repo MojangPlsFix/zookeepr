@@ -27,6 +27,7 @@ use super::spawn::Os;
 use super::{Facts, Host, Terminals, lock};
 use crate::ipc::platform;
 use crate::resume::osc7577::{self, Report as Reported};
+use crate::resume::plan::program_harness;
 use crate::resume::program::{self, Identity, Proc, Programs};
 
 /// One terminal's resume state while its program runs.
@@ -459,10 +460,23 @@ impl Watch {
 /// Applies `report`, validating its owner against the root as this user (held until the root is known).
 fn apply(programs: &mut Programs, report: Reported, now: u64) -> bool {
     let (root, user) = (programs.root, programs.user.clone());
-    programs.apply(report, now, |pid| {
+    let pid = report.pid;
+    let changed = programs.apply(report, now, |pid| {
         let (owner, ancestors) = program::owner(pid, root?, &user, crate::pty::sys_process)?;
         Some((owner, ancestors, crate::pty::sys_process_cwd(pid)))
-    })
+    });
+    if changed {
+        programs.runs_with(pid, own_options);
+    }
+    changed
+}
+
+/// The options the program of `record` was started with, when it is one of the harnesses'.
+fn own_options(record: &program::Record) -> Option<Vec<String>> {
+    let harness = program_harness(&record.argv)?;
+    let front = crate::pty::sys_process_command(record.owner.pid)?;
+    // What it told itself is on the record, which counts where nothing is known here.
+    super::typed::options_of(&front, harness, None)
 }
 
 fn write(file: &Path, text: &[u8]) -> std::io::Result<()> {

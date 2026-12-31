@@ -222,16 +222,16 @@ fn the_setting_answers_for_the_user() {
 #[test]
 fn resuming_everything_answers_every_question() {
     let mut rounds = Rounds::default();
-    let outdated = [H, O, Harness::Pi].map(|harness| (harness, versions()));
+    let outdated = [H, O, Harness::Test].map(|harness| (harness, versions()));
     rounds.start(outdated.to_vec(), ASK, 100);
     rounds.app(true, 200);
-    for harness in [H, O, Harness::Pi] {
+    for harness in [H, O, Harness::Test] {
         rounds.looked(harness, Some(versions()));
     }
-    say(&mut rounds, Harness::Pi, true);
+    say(&mut rounds, Harness::Test, true);
     assert!(!rounds.is_empty());
     assert_eq!(rounds.resume_all(), [Do::Resume(H), Do::Resume(O)]);
-    assert!(rounds.holds(Harness::Pi) && !rounds.holds(H) && !rounds.is_empty());
+    assert!(rounds.holds(Harness::Test) && !rounds.holds(H) && !rounds.is_empty());
 }
 
 /// It answers the questions that are still to come too.

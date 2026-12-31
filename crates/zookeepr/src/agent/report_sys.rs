@@ -67,7 +67,8 @@ pub fn run(args: &[String]) -> i32 {
             .and_then(|name| std::env::var(name).ok());
         report::from_hook(&args, &read_stdin(), terminal, seq, parent.as_deref())
     } else {
-        Some(report::from_args(&args, terminal, seq))
+        let argv = std::env::var(report::ARGV_ENV).ok();
+        Some(report::from_args(&args, argv.as_deref(), terminal, seq))
     };
     if let Some(sent) = sent {
         let at = Instant::now();

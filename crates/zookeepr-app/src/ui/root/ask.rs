@@ -4,9 +4,10 @@
 
 use std::collections::BTreeMap;
 
-use gpui::{AppContext as _, ClipboardItem, Context, Entity, FocusHandle, Focusable as _, KeyDownEvent, Task, Window};
+use gpui::{AppContext as _, Context, Entity, FocusHandle, Focusable as _, KeyDownEvent, Task, Window};
 use zookeepr_proto::ssh_ask::{FromAsk, Secret};
 
+use super::front::ByItself as _;
 use super::{Incoming, RootView};
 use crate::conn::ask::Asker;
 use crate::conn::{Item, Launch};
@@ -19,7 +20,7 @@ use crate::vm::keymap::{self, Focus, Route};
 use crate::vm::rail::NATIVE_ID;
 use crate::vm::server::End;
 
-type Then = Box<dyn FnOnce(&mut RootView, &mut Context<RootView>)>;
+type Then = Box<dyn FnOnce(&mut RootView, End, &mut Context<RootView>)>;
 
 /// The sign-ins the user started, by environment id, and the open dialog.
 #[derive(Default)]
@@ -59,6 +60,8 @@ impl RootView {
     /// Shows environment `id`, also one that the rail does not list.
     #[cfg(feature = "ui-test")]
     pub fn show_env(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        // his-hand: a click in the rail does the same.
+        self.by_hand(cx);
         self.rail_action(crate::vm::rail::RailAction::SelectEnv(id.to_owned()), window, cx);
     }
 
@@ -84,8 +87,8 @@ impl RootView {
         self.with_questions(
             env,
             launch,
-            move |root, cx| {
-                root.give_up(&cancel, End::SignIn);
+            move |root, why, cx| {
+                root.give_up(&cancel, why, cx);
                 cx.notify();
             },
             move |root, launch, cx| {
@@ -109,13 +112,13 @@ impl RootView {
     }
 
     /// Gives `ready` the `launch` of one more `ssh` for environment `env`, whose questions show in the window from then on,
-    /// until [`RootView::end_questions`]. `cancelled` runs instead of an answer when the user gives up, or when nothing
-    /// can ask him.
+    /// until [`RootView::end_questions`]. `cancelled` runs instead of an answer, with the reason, when the user gives up,
+    /// or when nothing can ask him.
     pub fn with_questions(
         &mut self,
         env: usize,
         launch: Launch,
-        cancelled: impl FnOnce(&mut RootView, &mut Context<RootView>) + 'static,
+        cancelled: impl FnOnce(&mut RootView, End, &mut Context<RootView>) + 'static,
         ready: impl FnOnce(&mut RootView, Launch, &mut Context<RootView>) + 'static,
         cx: &mut Context<Self>,
     ) {
@@ -136,14 +139,14 @@ impl RootView {
         let pump = cx.spawn(async move |this, cx| {
             let started = start.await;
             released(cx).await;
-            let Ok(Some(told)) = this.update(cx, |root, cx| root.asker_started(&of, no, started, launch, ready, cx))
+            let Ok(Some(told)) = this.by_itself(cx, |root, cx| root.asker_started(&of, no, started, launch, ready, cx))
             else {
                 return;
             };
             loop {
                 let messages = told.next().await;
                 released(cx).await;
-                if this.update(cx, |root, cx| root.told(&of, messages, cx)).is_err() {
+                if this.by_itself(cx, |root, cx| root.told(&of, messages, cx)).is_err() {
                     return;
                 }
             }
@@ -164,7 +167,8 @@ impl RootView {
         let Some(conn) = self.session.as_ref().map(|s| &s.envs[env]) else {
             return;
         };
-        if let Some(End::ChangedHost(host)) = conn.state.end() {
+        // Its banner stands while a new attempt runs too, until that says otherwise.
+        if let Some(End::ChangedHost(host)) = conn.state.reason() {
             let mut asks = Asks::new(&conn.spec.name);
             asks.host_changed(host.clone());
             let connection = Connection {
@@ -203,7 +207,7 @@ impl RootView {
                 let cancelled = connection.cancelled.take();
                 self.asking.connections.remove(id);
                 if let Some(cancelled) = cancelled {
-                    cancelled(self, cx);
+                    cancelled(self, End::CannotAsk(err), cx);
                 }
                 cx.notify();
                 None
@@ -279,14 +283,22 @@ impl RootView {
     }
 
     /// Ends the link of environment `id` as if its `ssh` had ended by `end`; dropping it kills `ssh`.
-    fn give_up(&mut self, id: &str, end: End) {
+    fn give_up(&mut self, id: &str, end: End, cx: &mut Context<Self>) {
+        let now = self.now_ms(cx);
         let (Some(env), Some(s)) = (self.env_at(id), self.session.as_mut()) else {
             return;
         };
         let conn = &mut s.envs[env];
         if conn.wire().is_none() {
             conn.state.ended_by(end);
+            // Its first attempt may not have begun.
+            conn.state.lost(now);
+            self.refresh_rail(cx);
             return;
+        }
+        if end == End::SignIn {
+            // Then his answer is what is missing. The server refused nothing.
+            conn.state.set_asked(false);
         }
         let link = conn.link_no();
         for item in [Item::Why(end), Item::Ended("given up".to_owned())] {
@@ -296,7 +308,7 @@ impl RootView {
 
     /// The server whose question is to be shown, and what it asks: the selected one; over the settings page, where the user
     /// connects servers without selecting them, the one that asks already, else any.
-    fn asks_now(&self) -> Option<(String, About, Sheet)> {
+    pub(super) fn asks_now(&self) -> Option<(String, About, Sheet)> {
         let of = |id: &str| {
             let (about, sheet) = self.asking.connections.get(id)?.asks.sheet()?;
             Some((id.to_owned(), about, sheet))
@@ -327,7 +339,7 @@ impl RootView {
             self.close_question(window, cx);
             return;
         };
-        if self.covered_for_question() || (self.asking.open.is_none() && self.is_typing(window, cx)) {
+        if self.covered_for_question() || (self.asking.open.is_none() && !self.may_question(window, cx)) {
             return;
         }
         // One dialog after another keeps its place and the focus to return to.
@@ -350,8 +362,8 @@ impl RootView {
             }
         })
         .detach();
-        window.focus(&view.focus_handle(cx), cx);
-        self.replace_leaving();
+        self.focus_opened(&view.focus_handle(cx), window, cx);
+        self.replace_leaving(cx);
         if let Some(connection) = self.asking.connections.get_mut(&env) {
             connection.asks.shown();
         }
@@ -393,7 +405,7 @@ impl RootView {
         let Some(open) = &self.asking.open else { return };
         let (id, about) = (open.env.clone(), open.about);
         match event {
-            AskEvent::Copy(command) => cx.write_to_clipboard(ClipboardItem::new_string(command.clone())),
+            AskEvent::Copy(command) => self.copy_text(command.clone(), cx),
             AskEvent::Confirm(text) => {
                 self.answer(&id, about, text);
                 self.follow_question(window, cx);
@@ -405,11 +417,11 @@ impl RootView {
                 match (connection.asks.dismiss(about), connection.link) {
                     (None, _) => {}
                     // The listener stays until the link is gone: without it `ssh` would send an empty password first.
-                    (Some(GivenUp::Host), true) => self.give_up(&id, End::UnknownHost),
-                    (Some(GivenUp::SignIn), true) => self.give_up(&id, End::SignIn),
+                    (Some(GivenUp::Host), true) => self.give_up(&id, End::UnknownHost, cx),
+                    (Some(GivenUp::SignIn), true) => self.give_up(&id, End::SignIn, cx),
                     (Some(_), false) => {
                         if let Some(cancelled) = connection.cancelled.take() {
-                            cancelled(self, cx);
+                            cancelled(self, End::SignIn, cx);
                         }
                     }
                 }

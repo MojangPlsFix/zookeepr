@@ -25,7 +25,7 @@ fn a_command_after_the_window_grew_is_not_drawn_over_old_output() {
             argv: argv.iter().map(|arg| (*arg).to_owned()).collect(),
             ..TerminalNew::default()
         };
-        let id = terms.create(new, Creator::App, &Settings::default(), None).unwrap().id;
+        let id = terms.create(new, Creator::App, &settings(&temp), None).unwrap().id;
         let mut stream = 0;
         let attach = TerminalAttach {
             id: id.clone(),

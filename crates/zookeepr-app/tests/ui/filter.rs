@@ -299,10 +299,7 @@ fn ac_panel_46_b_the_header_glyph_shows_on_hover_and_while_filtering() {
             let mut app = c3_app(Backend::selected(), "ac-panel-46");
             let rest = app.driver.capture();
             let (glyph, add) = (rest.bounds_of(GLYPH), rest.bounds_of("panel.tree.header.add"));
-            assert_eq!(
-                (glyph.right() + metric("panel", "section_header_gap"), glyph.y),
-                (add.x, add.y)
-            );
+            assert_eq!((glyph.right(), glyph.y), (add.x, add.y));
             app.driver.hover(HEADER);
             let hovered = app.driver.capture();
             app.driver.hover(GLYPH).advance(Duration::from_millis(600));

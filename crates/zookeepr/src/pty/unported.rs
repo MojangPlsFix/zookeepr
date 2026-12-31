@@ -38,6 +38,10 @@ pub fn sys_process_cwd(_pid: u32) -> Option<String> {
     panic!("the directory of a process is not implemented on {OS}")
 }
 
+pub fn sys_process_command(_pid: u32) -> Option<Foreground> {
+    None
+}
+
 pub(super) fn read_process(_proc: &Path, _pid: u32) -> io::Result<Foreground> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,

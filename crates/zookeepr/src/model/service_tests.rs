@@ -93,7 +93,7 @@ impl crate::store::Clock for Zero {
 
 fn rec(n: u32, state: TermState) -> TerminalRec {
     TerminalRec {
-        line_unfinished: None,
+        input_left: None,
         id: TermId::from_u32(n),
         worktree: zookeepr_proto::model::EnvPath("/r".to_owned()),
         kind: zookeepr_proto::model::TermKind::Shell,
@@ -111,6 +111,11 @@ fn rec(n: u32, state: TermState) -> TerminalRec {
         quiet: false,
         unread_hold: false,
         typed_agent: None,
+        pinned: false,
+        pinned_here: false,
+        program: None,
+        folders: Default::default(),
+        style: Default::default(),
     }
 }
 
@@ -563,6 +568,68 @@ fn typed_options_and_closed_tabs_survive_the_next_start() {
     );
 }
 
+/// Each thing that `marks.json` holds of a terminal is kept where it is the only one, and one without any takes no room.
+#[test]
+fn every_mark_of_a_terminal_stands_alone() {
+    use crate::model::marks_file::Marks;
+    use zookeepr_proto::model::InputLeft;
+    let plain = || rec(1, TermState::Running);
+    let changes: [fn(&mut TerminalRec); 5] = [
+        |rec| rec.pinned = true,
+        |rec| rec.style.color = Some("clay".to_owned()),
+        |rec| rec.program = Some("Dev server".to_owned()),
+        |rec| {
+            rec.input_left = Some(InputLeft {
+                composer: true,
+                ..InputLeft::default()
+            });
+        },
+        |rec| {
+            rec.input_left = Some(InputLeft {
+                unfinished: true,
+                ..InputLeft::default()
+            });
+        },
+    ];
+    let held = changes.map(|change| {
+        let mut ws = Workspace::new(EnvId::Native, false);
+        let mut rec = plain();
+        change(&mut rec);
+        ws.terminals = vec![rec];
+        let marks = Marks::of(&ws);
+        let mut next = ws.clone();
+        next.terminals[0].program = None;
+        marks.clone().give(&mut next);
+        assert_eq!(next.terminals[0].program, ws.terminals[0].program);
+        let marks = serde_json::to_value(marks).unwrap();
+        marks["terminals"].as_array().map_or(0, Vec::len)
+    });
+    assert_eq!(held, [1, 1, 1, 1, 0], "the line itself stands in tabs.json");
+}
+
+/// What a core knew of an agent is of no use once another core, which does not read it, ran on: the agent there may be a new
+/// one.
+#[test]
+fn what_was_known_of_an_agent_goes_with_its_status() {
+    use crate::model::marks_file::Marks;
+    use zookeepr_proto::model::InputLeft;
+    let mut ws = Workspace::new(EnvId::Native, false);
+    ws.terminals = vec![rec(1, TermState::Running)];
+    let left = InputLeft {
+        worked: true,
+        ..InputLeft::default()
+    };
+    ws.terminals[0].input_left = Some(left);
+    let marks = Marks::of(&ws);
+    for (later, worked) in [(0, true), (1, false)] {
+        let mut next = ws.clone();
+        next.terminals[0].input_left = Some(InputLeft::default());
+        next.terminals[0].status.seq += later;
+        marks.clone().give(&mut next);
+        assert_eq!(next.terminals[0].input_left.unwrap().worked, worked, "{later}");
+    }
+}
+
 /// The next core reads whether the user had a line in each terminal, or that nobody said so.
 #[test]
 fn what_is_known_of_the_users_lines_survives_the_next_start() {
@@ -579,19 +646,141 @@ fn what_is_known_of_the_users_lines_survives_the_next_start() {
     let mut ws = Workspace::new(EnvId::Native, false);
     ws.terminals = (1..=3).map(|n| rec(n, TermState::Running)).collect();
     fs.files().insert(file.clone(), to_bytes(&ws).unwrap());
-    for left in [[Some(true), Some(false), None], [None, Some(true), Some(false)]] {
+    use zookeepr_proto::model::InputLeft;
+    let line = |unfinished| {
+        Some(InputLeft {
+            unfinished,
+            ..InputLeft::default()
+        })
+    };
+    let agent = |worked, composer, typed_for| {
+        Some(InputLeft {
+            unfinished: false,
+            worked,
+            composer,
+            typed_for,
+            pending: worked,
+        })
+    };
+    for left in [
+        [line(true), line(false), None],
+        [None, line(true), line(false)],
+        [
+            agent(true, false, false),
+            agent(false, true, false),
+            agent(false, false, true),
+        ],
+        [agent(true, true, true), line(false), line(false)],
+    ] {
         let mut lines = left.into_iter();
         let says = |rec: &mut TerminalRec| {
-            rec.line_unfinished = lines.next().unwrap();
+            rec.input_left = lines.next().unwrap();
             true
         };
         start().update_terminals(says).unwrap();
-        let kept: Vec<_> = start()
-            .workspace()
-            .terminals
-            .iter()
-            .map(|rec| rec.line_unfinished)
-            .collect();
+        let kept: Vec<_> = start().workspace().terminals.iter().map(|rec| rec.input_left).collect();
         assert_eq!(kept, left);
     }
+}
+
+/// AC-PERSIST-39: the pins a development build kept in `workspace.json` and in the notes of closed tabs go to `marks.json`
+/// once, and neither file has the key again; one that is taken away stays away.
+#[test]
+fn pins_leave_the_files_the_release_before_reads() {
+    use serde_json::{Value, json};
+    let fs = Arc::new(MapFs::default());
+    let [file, tabs, marks] = ["workspace.json", "tabs.json", "marks.json"].map(|name| Path::new("/s").join(name));
+    let mut ws = Workspace::new(EnvId::Native, false);
+    ws.terminals = [1, 2].map(|n| rec(n, TermState::Lost)).to_vec();
+    ws.terminals[1].pinned_here = true;
+    let mut closed = rec(3, TermState::Lost);
+    closed.pinned_here = true;
+    let notes = json!({"version": 1, "closed": [{"closed_ms": 5, "terminal": closed}]});
+    fs.files().insert(file.clone(), to_bytes(&ws).unwrap());
+    fs.files().insert(tabs.clone(), to_bytes(&notes).unwrap());
+    let read = |path: &Path| serde_json::from_slice::<Value>(&fs.files()[path]).unwrap();
+    assert_eq!(read(&file)["terminals"][1]["pinned"], true, "as it was written");
+
+    let open = || {
+        let env = Env {
+            fs: fs.clone(),
+            clock: Arc::new(Zero),
+            pid: 1,
+        };
+        Service::open(env, file.clone(), EnvId::Native, false, || 1).unwrap().0
+    };
+    let pins = |ws: &Workspace| -> Vec<bool> {
+        let closed = ws.closed.iter().map(|note| note.terminal.pinned);
+        ws.terminals.iter().map(|rec| rec.pinned).chain(closed).collect()
+    };
+    fs.fail.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(
+        pins(open().workspace()),
+        [true, false, true],
+        "also where nothing can be written"
+    );
+    assert_eq!(read(&file)["terminals"][1]["pinned"], true, "and nothing is lost");
+    fs.fail.store(false, std::sync::atomic::Ordering::SeqCst);
+    let mut svc = open();
+    // Pinned tabs stand first, whoever wrote the file (AC-TABS-43).
+    assert_eq!(pins(svc.workspace()), [true, false, true]);
+    for path in [&file, &tabs] {
+        assert!(!read(path).to_string().contains("pinned"), "{}", path.display());
+    }
+    assert_eq!(read(&marks)["terminals"].as_array().map(Vec::len), Some(2));
+    svc.update_terminal(&TermId::from_u32(2), |rec| rec.pinned = false)
+        .unwrap();
+    drop(svc);
+    assert_eq!(pins(open().workspace()), [false, false, true]);
+}
+
+/// AC-PERSIST-40: a `marks.json` or `tabs.json` that a newer build wrote stays as it is until something in it changes; then
+/// it is kept beside the new one, and what the user says from then on is there at the next start.
+#[test]
+fn an_unread_file_beside_the_workspace_is_kept_and_what_comes_after_too() {
+    let fs = Arc::new(MapFs::default());
+    let [file, tabs, marks] = ["workspace.json", "tabs.json", "marks.json"].map(|name| Path::new("/s").join(name));
+    let mut ws = Workspace::new(EnvId::Native, false);
+    ws.terminals = vec![rec(1, TermState::Lost)];
+    ws.terminals[0].typed_agent = typed_claude("one", &[]);
+    fs.files().insert(file.clone(), to_bytes(&ws).unwrap());
+    let newer = |what: &str| format!(r#"{{"version":99,"{what}":[]}}"#).into_bytes();
+    fs.files().insert(tabs.clone(), newer("tabs"));
+    fs.files().insert(marks.clone(), newer("marks"));
+    fs.files().insert(crate::store::bak_path(&marks), newer("before"));
+    let open = || {
+        let env = Env {
+            fs: fs.clone(),
+            clock: Arc::new(Zero),
+            pid: 1,
+        };
+        Service::open(env, file.clone(), EnvId::Native, false, || 1).unwrap().0
+    };
+    let kept = |path: &Path| fs.files().get(&crate::store::quarantine_name(path, 0, 0)).cloned();
+
+    let mut svc = open();
+    let typed = svc.workspace().terminals[0].typed_agent.as_ref().unwrap();
+    assert!(
+        crate::agent::options::are_unknown(&typed.options),
+        "nobody knows what `tabs.json` says of them"
+    );
+    let id = TermId::from_u32(1);
+    svc.update_terminal(&id, |rec| rec.size = (90, 30)).unwrap();
+    assert_eq!(
+        (kept(&marks), &fs.files()[&marks]),
+        (None, &newer("marks")),
+        "untouched"
+    );
+    for pinned in [true, false, true] {
+        svc.update_terminal(&id, |rec| rec.pinned = pinned).unwrap();
+    }
+    drop(svc);
+    assert_eq!(kept(&marks), Some(newer("marks")));
+    assert_eq!(kept(&crate::store::bak_path(&marks)), Some(newer("before")));
+    assert_eq!(
+        (kept(&tabs), &fs.files()[&tabs]),
+        (None, &newer("tabs")),
+        "nothing in it changed"
+    );
+    assert!(open().workspace().terminals[0].pinned);
 }

@@ -2,10 +2,10 @@
 //! scrolling, rename and move.
 
 use zookeepr_app::ui::tabs::TabsEvent;
-use zookeepr_app::vm::tabs::{CAPTION_BUTTON_WIDTH, Harness, Move, RENAME_TAB_PATH, StripInput};
+use zookeepr_app::vm::tabs::{CAPTION_BUTTON_WIDTH, Harness, Move, Moved, StripInput};
 
-use super::{STRIP_X, Update, assert_near, c3_main, open, tab_overflow};
-use crate::harness::case;
+use super::{FIRST_X, Update, assert_near, c3_main, open, tab_overflow};
+use crate::harness::{Scenario, case};
 
 #[test]
 fn ac_tabs_14_drag_reorders_through_terminal_update() {
@@ -34,10 +34,10 @@ fn ac_tabs_14_drag_reorders_through_terminal_update() {
                 shot.bounds_of("tabs.tab:t_nvim"),
                 shot.bounds_of("tabs.tab:t_update_ui_plan"),
             );
-            assert_near(&shot, "zsh first", zsh.x, STRIP_X);
+            assert_near(&shot, "zsh first", zsh.x, FIRST_X);
             assert_near(&shot, "nvim second", nvim.x, zsh.right());
             assert_near(&shot, "update last", update.x, nvim.right());
-            assert!(opened.take_events().contains(&TabsEvent::Moved));
+            assert!(opened.take_events().contains(&TabsEvent::Moved(Moved::Order)));
             // One released where it started sends nothing and is a click, however far it went.
             let zsh = shot.bounds_of("tabs.tab:t_zsh");
             opened.drag((zsh.x + 20.0, 16.0), &[zsh.x + 30.0, zsh.x + 22.0]);
@@ -100,9 +100,9 @@ fn tab_click_activates_and_close_closes() {
 }
 
 #[test]
-fn ac_tabs_22_overflow_scrolls_active_into_view_without_a_chip() {
+fn ac_tabs_22_overflow_scrolls_active_into_view() {
     case(
-        "ac_tabs_22_overflow_scrolls_active_into_view_without_a_chip",
+        "ac_tabs_22_overflow_scrolls_active_into_view",
         Some("AC-TABS-22"),
         "s-tab-overflow",
         "layout, interact",
@@ -127,7 +127,6 @@ fn ac_tabs_22_overflow_scrolls_active_into_view_without_a_chip() {
                 viewport.right(),
             );
             assert!(!shot.has_id("tabs.tab:t_update_ui_plan"), "first tab scrolled out");
-            assert!(shot.ids_matching("tabs.overflow").is_empty());
             // `+` stays right of the viewport; the drag gap stays free.
             assert_near(&shot, "add x", shot.bounds_of("tabs.add").x, viewport.right());
             assert!(shot.bounds_of("tabs.drag").w >= CAPTION_BUTTON_WIDTH - shot.layout_tolerance());
@@ -138,7 +137,7 @@ fn ac_tabs_22_overflow_scrolls_active_into_view_without_a_chip() {
                 &shot,
                 "first tab at start",
                 shot.bounds_of("tabs.tab:t_update_ui_plan").x,
-                STRIP_X,
+                FIRST_X,
             );
             assert!(!shot.has_id("tabs.tab:t_extra_14"));
             // Activating the first tab from the host keeps it in view.
@@ -157,25 +156,81 @@ fn ac_tabs_22_overflow_scrolls_active_into_view_without_a_chip() {
     );
 }
 
+/// AC-TABS-35: a number stands at the edges tabs are beyond, with the sign of one that asks. A press goes there and leaves the
+/// tab in front as it is, the wheel scrolls under it, and from the keyboard the focus goes along.
 #[test]
-fn ac_tabs_23_rename_sends_one_title() {
+fn ac_tabs_35_the_tabs_out_of_sight_are_a_number_that_leads_to_them() {
     case(
-        "ac_tabs_23_rename_sends_one_title",
-        Some("AC-TABS-23"),
-        "s-rename-tab",
-        "interact, unit",
+        "ac_tabs_35_the_tabs_out_of_sight_are_a_number_that_leads_to_them",
+        Some("AC-TABS-35"),
+        "s-tab-overflow",
+        "interact",
         || {
-            let mut opened = open("s-rename-tab", c3_main());
-            let prompt = opened.update(|tabs, _| tabs.rename_prompt("t_zsh")).expect("tab");
-            assert_eq!((prompt.path, prompt.query.as_str()), (RENAME_TAB_PATH, "zsh"));
-            let before = opened.driver.bounds_now("tabs.tab.title:t_zsh");
-            assert!(opened.update(|tabs, cx| tabs.rename("t_zsh", "build", cx)));
-            assert_eq!(opened.take_sent(), [Update::Title("t_zsh".into(), "build".into())]);
-            // `build` is wider than `zsh`: the title box grew with the new text.
-            let after = opened.driver.bounds_now("tabs.tab.title:t_zsh");
-            assert!(after.w > before.w, "{before:?} → {after:?}");
-            assert!(!opened.update(|tabs, cx| tabs.rename("t_zsh", "", cx)));
-            assert!(opened.take_sent().is_empty());
+            let mut opened = open("s-tab-overflow", tab_overflow());
+            let shot = opened.driver.capture();
+            shot.assert_inside("tabs.more.left.glyph", "tabs.more.left");
+            shot.assert_absent("tabs.more.right");
+
+            // To the one that asks, the first; nothing is activated.
+            opened.driver.click("tabs.more.left");
+            let shot = opened.driver.capture();
+            shot.assert_inside("tabs.tab:t_update_ui_plan", "tabs.viewport");
+            shot.assert_absent("tabs.more.left");
+            shot.assert_absent("tabs.more.right.glyph");
+            assert!(!shot.has_id("tabs.tab:t_extra_14"));
+
+            // Step by step to the other end.
+            let mut presses = 0;
+            while opened.driver.layout().has_id("tabs.more.right") {
+                opened.driver.click("tabs.more.right");
+                presses += 1;
+                assert!(presses < 6, "it goes on");
+            }
+            assert!(presses > 1, "one press shows the next ones");
+            // A bit of it may still be cut: out of sight is a tab whose icon does not show.
+            let shot = opened.driver.capture();
+            shot.assert_inside("tabs.tab.icon:t_extra_14", "tabs.viewport");
+
+            // The wheel over a number scrolls the tabs under it.
+            opened.driver.wheel("tabs.more.left", 10_000.0);
+            opened.driver.capture().assert_absent("tabs.more.left");
+
+            // `Tab` goes from the tabs to the number, `Enter` from there to the tab it leads to.
+            opened.walk(true);
+            assert_eq!(opened.walk(true).as_deref(), Some("tabs.more.right"));
+            opened.driver.keys("enter");
+            let focused = opened.focused().expect("a tab has the focus");
+            assert!(focused.starts_with("tabs.tab:t_extra_"), "{focused}");
+            let shot = opened.driver.capture();
+            shot.assert_inside(&focused, "tabs.viewport");
+            assert!(shot.bounds_of(&focused).right() <= shot.bounds_of("tabs.more.right").x + 0.5);
+            assert_eq!(opened.take_events(), [], "the tab in front stays");
+        },
+    );
+}
+
+#[test]
+fn ac_tabs_36_golden_s_tab_edges() {
+    case(
+        "ac_tabs_36_golden_s_tab_edges",
+        Some("AC-TABS-36"),
+        "s-tab-edges",
+        "golden",
+        || {
+            Scenario::new("s-tab-edges").render().golden();
+        },
+    );
+}
+
+#[test]
+fn ac_tabs_37_golden_s_tab_edges_narrow() {
+    case(
+        "ac_tabs_37_golden_s_tab_edges_narrow",
+        Some("AC-TABS-37"),
+        "s-tab-edges-narrow",
+        "golden",
+        || {
+            Scenario::new("s-tab-edges-narrow").render().golden();
         },
     );
 }

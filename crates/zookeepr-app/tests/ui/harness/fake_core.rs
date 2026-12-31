@@ -359,7 +359,7 @@ pub fn connect(driver: &mut Driver, base: &str) {
         driver
             .cx
             .update_window(driver.window, |_, window, cx| {
-                root.update(cx, |root, cx| root.open_worktree(&current, window, cx));
+                root.update(cx, |root, cx| root.hand(cx).open_worktree(&current, window, cx));
             })
             .unwrap_or_else(|e| panic!("open {current}: {e:#}"));
     }
@@ -507,7 +507,7 @@ pub fn settle(driver: &mut Driver) {
             let branches = r.palette().is_some_and(|p| p.read(cx).palette().branches_pending())
                 || r.close_checking()
                 || r.quit_reading();
-            let files = r.files_hub().read(cx).files().at_rest();
+            let files = r.files_hub().read(cx).at_rest();
             let agents = r.terminals().iter().filter(|t| t.status.is_some()).count();
             // An open Agents page has its answers: no section reading, no action in flight, the versions known.
             let skills = r.skills_page(cx).is_none_or(|page| {

@@ -4,14 +4,16 @@
 
 use serde::{Deserialize, Serialize};
 use toml::Spanned;
-use toml::de::DeValue;
+use toml::de::{DeTable, DeValue};
+use zookeepr_proto::model::Style;
 
 use super::Section;
 use super::check::{IGNORED, Walk};
-use super::servers::named;
+use super::servers::{COLOR, ICON, named};
+use crate::vm::env_look::{Look, wrong};
 
-const NAME: &str = "name";
-const COMMAND: &str = "command";
+pub(super) const NAME: &str = "name";
+pub(super) const COMMAND: &str = "command";
 /// What applies in place of a wrong entry.
 const NOT_LISTED: &str = "It is not in the menu";
 
@@ -21,6 +23,115 @@ pub struct Program {
     pub name: String,
     /// The program and its arguments, at least the program.
     pub command: Vec<String>,
+    /// As in [`Look`]; without one the sign of a shell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+}
+
+impl Program {
+    /// The program typed as `name` and `line`, or what is wrong with it.
+    pub fn typed(name: &str, line: &str) -> Result<Program, String> {
+        let command = split(line).ok_or("The command has a quote that is not closed")?;
+        Program::new(name, command)
+    }
+
+    pub fn new(name: &str, command: Vec<String>) -> Result<Program, String> {
+        let name = named(name).ok_or("The program needs a name")?;
+        if command.first().is_none_or(String::is_empty) {
+            return Err("The program needs a command".to_owned());
+        }
+        Ok(Program {
+            name,
+            command,
+            icon: None,
+            color: None,
+        })
+    }
+
+    /// Its icon and colour.
+    pub fn look(&self) -> Look {
+        Look {
+            name: None,
+            icon: self.icon.clone(),
+            color: self.color.clone(),
+        }
+    }
+
+    /// The program with the icon and the colour of `look`.
+    pub fn with_look(self, look: Look) -> Program {
+        Program {
+            icon: look.icon,
+            color: look.color,
+            ..self
+        }
+    }
+
+    /// How its tabs look.
+    pub fn style(&self) -> Style {
+        Style {
+            icon: self.look().icon(),
+            color: self.color.clone(),
+        }
+    }
+
+    /// What is wrong with its look, for whoever chose it.
+    pub(super) fn wrong_look(&self) -> Option<String> {
+        let mut looks = [(ICON, &self.icon), (COLOR, &self.color)].into_iter();
+        looks.find_map(|(key, text)| Some(format!("The {key} {}", wrong(key, text.as_deref()?)?)))
+    }
+
+    /// The command as one line, which reads back as it is.
+    pub fn line(&self) -> String {
+        line(&self.command)
+    }
+}
+
+/// `words` as the line that [`split`] makes them of.
+pub(super) fn line(words: &[String]) -> String {
+    let quoted = |word: &String| {
+        let plain = |c: char| !c.is_whitespace() && !matches!(c, '"' | '\'');
+        match word {
+            word if !word.is_empty() && word.chars().all(plain) => word.clone(),
+            word if word.contains('"') && !word.contains('\'') => format!("'{word}'"),
+            word => format!("\"{}\"", word.replace('"', "\"'\"'\"")),
+        }
+    };
+    words.iter().map(quoted).collect::<Vec<_>>().join(" ")
+}
+
+/// Every entry of `text`, with its program where it is right and the first of its name.
+pub(super) fn written(text: &str) -> Vec<Option<Program>> {
+    let file = DeTable::parse(text).ok();
+    let entries = file
+        .as_ref()
+        .and_then(|file| file.get_ref().get(Section::Programs.name()));
+    let mut programs: Vec<Option<Program>> = Vec::new();
+    for entry in entries
+        .and_then(|entries| entries.get_ref().as_array())
+        .into_iter()
+        .flatten()
+    {
+        let program = entry.get_ref().as_table().and_then(|entry| {
+            let name = named(entry.get(NAME)?.get_ref().as_str()?)?;
+            let command = command(entry.get(COMMAND)?.get_ref()).ok()?;
+            let look = |key| {
+                let text = entry.get(key)?.get_ref().as_str()?;
+                wrong(key, text).is_none().then(|| text.to_owned())
+            };
+            Some(Program {
+                name,
+                command,
+                icon: look(ICON),
+                color: look(COLOR),
+            })
+        });
+        let first = |new: &Program| !programs.iter().flatten().any(|program| program.name == new.name);
+        let program = program.filter(first);
+        programs.push(program);
+    }
+    programs
 }
 
 /// `line` as a program and its arguments: split at white space, with a part in single or double quotes kept whole.
@@ -82,10 +193,22 @@ impl Walk<'_> {
     /// The program of `entry`, below those of `above`; `None` after saying why there is none.
     fn program(&mut self, entry: &Spanned<DeValue<'_>>, above: &[Program]) -> Option<Program> {
         let (mut name, mut line) = (None, None);
+        let mut look = Look::default();
         for (key, value) in entry.get_ref().as_table().into_iter().flatten() {
             match key.get_ref().as_ref() {
                 NAME => name = Some(value),
                 COMMAND => line = Some(value),
+                known @ (ICON | COLOR) => {
+                    let text = value.get_ref().as_str();
+                    let must = text.map_or(Some("must be a text in quotes"), |text| wrong(known, text));
+                    if let Some(must) = must {
+                        let what = format!("{known} of a program in [[programs]] {must}");
+                        self.wrong(key.span().start, what, IGNORED);
+                        continue;
+                    }
+                    let slot = if known == ICON { &mut look.icon } else { &mut look.color };
+                    *slot = text.map(str::to_owned);
+                }
                 other => {
                     let what = format!("there is no setting {other} in [[programs]]");
                     self.wrong(key.span().start, what, IGNORED);
@@ -116,7 +239,12 @@ impl Walk<'_> {
             return None;
         };
         match command(line.get_ref()) {
-            Ok(command) => Some(Program { name, command }),
+            Ok(command) => Some(Program {
+                name,
+                command,
+                icon: look.icon,
+                color: look.color,
+            }),
             Err(why) => {
                 self.wrong(
                     line.span().start,
@@ -150,6 +278,8 @@ mod tests {
             ("", &[]),
         ] {
             assert_eq!(split(line).expect(line), words, "{line}");
+            let words: Vec<String> = words.iter().map(|&word| word.to_owned()).collect();
+            assert_eq!(split(&super::line(&words)).expect(line), words, "{line}");
         }
         for line in ["a 'b", "a \"b'", "\""] {
             assert_eq!(split(line), None, "{line}");

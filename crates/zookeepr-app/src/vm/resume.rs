@@ -5,18 +5,21 @@
 //! - A resume that ended `stopped{resume_failed}` keeps its tab under the line `Could not resume` with `Start fresh`
 //!   (also Enter) and `Close tab` (AC-STATE-15).
 //! - An agent that exited (not 0: that closes the tab) or was left `lost` / `stopped` offers `Resume` (`terminal.resume`),
-//!   `Shell` (a shell in its worktree) and `Close tab`; any other terminal keeps `Restart` after an exit.
+//!   `Shell` (a shell in its worktree) and `Close tab`; any other terminal keeps `Restart` after an exit. One whose
+//!   harness its core does not support, or that would come back with more access than it had, says so and offers no `Resume`
+//!   (AC-STATE-37, AC-RESUME-49).
 //! - The core in safe mode shows its banner with `Resume all` (`vm::conn_state`, AC-STATE-14).
 
-use zookeepr_proto::model::TermState;
+use zookeepr_proto::model::{HARNESS_UNSUPPORTED, RESTRICTION_LOST, TermState};
 use zookeepr_proto::msg::{TerminalInfo, TerminalKind};
 
 use crate::vm::close::{ACTION_CLOSE_TAB, ACTION_RESTART, ExitOutcome, on_exit};
+use crate::vm::tabs::Harness;
 
 /// `stopped{reason}` of a terminal whose resume retries ran out (`zookeepr::core::startup::RESUME_FAILED`).
 pub const RESUME_FAILED: &str = "resume_failed";
 /// `copy`: the resume-failed line.
-pub const FAILED_TEXT: &str = "Could not resume";
+pub const FAILED_TEXT: &str = "Could not resume.";
 /// Its action, and the one Enter runs.
 pub const ACTION_START_FRESH: &str = "Start fresh";
 /// The exited agent's action: `terminal.resume`.
@@ -24,7 +27,11 @@ pub const ACTION_RESUME: &str = "Resume";
 /// The exited agent's other action: a shell in its worktree, replacing the tab.
 pub const ACTION_SHELL: &str = "Shell";
 /// The line of a `lost` or `stopped` terminal.
-pub const STOPPED_TEXT: &str = "Not running";
+pub const STOPPED_TEXT: &str = "Not running.";
+/// `copy.harness_unsupported`: the line of an agent whose harness its core does not support.
+pub const UNSUPPORTED_TEXT: &str = "zookeepr no longer supports {name}.";
+/// `copy.restriction_lost`: the line of an agent that would come back with more access than it had.
+pub const RESTRICTION_TEXT: &str = "Not started again: a restriction {name} was started with cannot be set again.";
 /// Appended to a resuming terminal's title (`claude (resuming)`).
 const RESUMING_SUFFIX: &str = " (resuming)";
 
@@ -67,6 +74,11 @@ pub fn is_agent(t: &TerminalInfo) -> bool {
     t.harness.is_some() && t.kind != TerminalKind::Shell
 }
 
+/// Whether the agent that runs in `t`, typed by hand too, has a conversation it would come back to.
+pub fn can_restart(t: &TerminalInfo) -> bool {
+    t.running && t.harness.is_some() && (t.sessions > 0 || t.resumable)
+}
+
 /// The bar of the visible tab `t`; `None` while it runs, while it resumes, and after exit 0 (which closes the tab).
 pub fn bar(t: &TerminalInfo) -> Option<Bar> {
     if t.running || resuming(t.state.as_ref()) {
@@ -77,6 +89,20 @@ pub fn bar(t: &TerminalInfo) -> Option<Bar> {
             kind: BarKind::Banner("resume_failed"),
             text: FAILED_TEXT.to_owned(),
             actions: vec![ACTION_START_FRESH, ACTION_CLOSE_TAB],
+        });
+    }
+    if let (Some(TermState::Stopped { reason }), Some(harness)) = (&t.state, &t.harness)
+        && let Some(text) = [
+            (HARNESS_UNSUPPORTED, UNSUPPORTED_TEXT),
+            (RESTRICTION_LOST, RESTRICTION_TEXT),
+        ]
+        .into_iter()
+        .find_map(|(stop, text)| (stop == reason).then_some(text))
+    {
+        return Some(Bar {
+            kind: BarKind::Exited,
+            text: text.replace("{name}", Harness::of_key(harness).name()),
+            actions: vec![ACTION_SHELL, ACTION_CLOSE_TAB],
         });
     }
     let agent = is_agent(t);
@@ -118,12 +144,18 @@ mod tests {
             exit_code: None,
             persistence: Persistence::Durable,
             foreground: None,
+            program: None,
+            file: None,
             jobs: Vec::new(),
             resumable: false,
             status: None,
             state: None,
             last_active_ms: None,
             sessions: 0,
+            command: None,
+            pinned: false,
+            quiet: false,
+            style: Default::default(),
         }
     }
 
@@ -173,7 +205,7 @@ mod tests {
     fn ac_state_15_a_failed_resume_offers_start_fresh() {
         let bar = bar(&agent(stopped(RESUME_FAILED), None)).expect("a bar");
         assert_eq!(bar.kind, BarKind::Banner("resume_failed"));
-        assert_eq!(bar.text, "Could not resume");
+        assert_eq!(bar.text, "Could not resume.");
         assert_eq!(bar.actions, ["Start fresh", "Close tab"]);
         let shell = TerminalInfo {
             state: stopped(RESUME_FAILED),
@@ -202,7 +234,7 @@ mod tests {
     fn an_exited_agent_offers_resume_and_shell() {
         let bar = bar(&agent(Some(TermState::Exited { code: Some(2) }), Some(2))).expect("a bar");
         assert_eq!(bar.kind, BarKind::Exited);
-        assert_eq!(bar.text, "Exited with code 2");
+        assert_eq!(bar.text, "Exited with code 2.");
         assert_eq!(bar.actions, ["Resume", "Shell", "Close tab"]);
         let live = agent(None, Some(1));
         assert_eq!(
@@ -212,7 +244,7 @@ mod tests {
         assert_eq!(super::bar(&agent(None, Some(0))), None);
         assert_eq!(
             super::bar(&agent(None, None)).map(|b| b.text),
-            Some("Exited".to_owned())
+            Some("Exited.".to_owned())
         );
     }
 
@@ -221,7 +253,7 @@ mod tests {
     fn a_lost_terminal_can_be_resumed() {
         for state in [Some(TermState::Lost), stopped("safe_mode")] {
             let bar = bar(&agent(state.clone(), None)).expect("a bar");
-            assert_eq!((bar.kind, bar.text.as_str()), (BarKind::Exited, "Not running"));
+            assert_eq!((bar.kind, bar.text.as_str()), (BarKind::Exited, "Not running."));
             assert_eq!(bar.actions, ["Resume", "Shell", "Close tab"]);
             let shell = TerminalInfo {
                 state,
@@ -229,6 +261,36 @@ mod tests {
             };
             assert_eq!(super::bar(&shell).map(|b| b.actions), Some(vec!["Resume", "Close tab"]));
         }
+    }
+
+    /// AC-STATE-37: an agent its core does not support says so and offers no resume, under the name the core gave it or its
+    /// key.
+    #[test]
+    fn ac_state_37_an_unsupported_agent_says_so() {
+        use zookeepr_proto::handshake::HarnessDescriptor;
+        let (key, name) = ("zk-gone".to_owned(), "Gone".to_owned());
+        Harness::describe(&[HarnessDescriptor { key, name }]);
+        for (key, name) in [("zk-gone", "Gone"), ("zk-later", "zk-later")] {
+            let tab = TerminalInfo {
+                state: stopped("harness_unsupported"),
+                ..info(TerminalKind::Command, Some(key))
+            };
+            let bar = bar(&tab).expect("a bar");
+            assert_eq!(bar.kind, BarKind::Exited);
+            assert_eq!(bar.text, format!("zookeepr no longer supports {name}."));
+            assert_eq!(bar.actions, ["Shell", "Close tab"]);
+        }
+    }
+
+    /// AC-RESUME-49: one that would have more access than before is not offered to resume.
+    #[test]
+    fn an_agent_that_would_lose_a_restriction_says_so() {
+        let bar = bar(&agent(stopped("restriction_lost"), None)).expect("a bar");
+        assert_eq!(
+            bar.text,
+            "Not started again: a restriction Codex was started with cannot be set again."
+        );
+        assert_eq!(bar.actions, ["Shell", "Close tab"]);
     }
 
     /// A shell or command that exited keeps AC-STATE-16's Restart and Close tab.
@@ -239,7 +301,7 @@ mod tests {
             ..info(TerminalKind::Shell, None)
         };
         let bar = bar(&shell).expect("a bar");
-        assert_eq!((bar.kind, bar.text.as_str()), (BarKind::Exited, "Exited with code 3"));
+        assert_eq!((bar.kind, bar.text.as_str()), (BarKind::Exited, "Exited with code 3."));
         assert_eq!(bar.actions, ["Restart", "Close tab"]);
         let command = TerminalInfo {
             exit_code: Some(1),
@@ -249,6 +311,26 @@ mod tests {
             super::bar(&command).map(|b| b.actions),
             Some(vec!["Restart", "Close tab"])
         );
+    }
+
+    #[test]
+    fn only_a_running_agent_with_a_conversation_can_be_restarted() {
+        let runs = |kind, harness, sessions, resumable| TerminalInfo {
+            running: true,
+            sessions,
+            resumable,
+            ..info(kind, harness)
+        };
+        assert!(can_restart(&runs(TerminalKind::Command, Some("claude"), 1, false)));
+        assert!(can_restart(&runs(TerminalKind::Shell, Some("claude"), 2, false)));
+        assert!(can_restart(&runs(TerminalKind::Command, Some("codex"), 0, true)));
+        assert!(!can_restart(&runs(TerminalKind::Command, Some("codex"), 0, false)));
+        assert!(!can_restart(&runs(TerminalKind::Shell, None, 0, true)), "a program");
+        let ended = TerminalInfo {
+            running: false,
+            ..runs(TerminalKind::Command, Some("claude"), 1, false)
+        };
+        assert!(!can_restart(&ended));
     }
 
     /// An agent is a terminal with a harness that is not a shell.

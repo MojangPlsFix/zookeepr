@@ -58,6 +58,7 @@ impl Bed {
             "projects/zookeepr/bin/build",
             "projects/zookeepr/core/main.rs",
             "projects/zookeepr/files/a",
+            ".local/bin/zookeepr",
             ".local/share/other/data",
             ".local/state/other",
             ".config/other",
@@ -247,7 +248,6 @@ fn connecting() -> String {
         crc: 7,
         rank: 9_000_000_000,
         isolated: false,
-        known: false,
         flags: &[],
     })
 }
@@ -593,15 +593,146 @@ fn what_cannot_be_deleted_is_not_called_gone() {
     assert!(bed.at(STATE).exists());
 }
 
-/// AC-SSH-83: gone, it is installed again only by somebody who asks for it.
+/// AC-SSH-104: where zookeepr is not, the script says so and writes nothing before the app's yes, whatever comes instead.
 #[test]
-fn an_app_that_only_connects_again_finds_zookeepr_gone() {
+fn nothing_is_written_before_the_yes() {
     let bed = Bed::new();
-    let known = connecting().replace("known='0'", "known='1'");
     assert_eq!(answer(&bed.run(&bed.removal())), "k7 removed");
-    assert_eq!(answer(&bed.run(&known)), "n1 gone");
-    assert!(!bed.at(SHARE).exists());
-    assert!(answer(&bed.run(&connecting())).starts_with("n1 missing"));
+    let there = || (bed.mine(), bed.at(SHARE).exists());
+    let mine = (bed.mine(), false);
+    let says = |input: &[u8]| {
+        let mut sh = bed.sh();
+        let mut child = sh
+            .args(["-c", &connecting()])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .must("sh");
+        // It may have ended without reading.
+        let _ = child.stdin.take().must("its input").write_all(input);
+        answer(&child.wait_with_output().must("its end"))
+    };
+    for input in [&b""[..], b"no\n", b"yes please\n", b"\n"] {
+        assert_eq!(says(input), "n1 new", "{input:?}");
+        assert_eq!(there(), mine, "{input:?}");
+    }
+    let yes = says(ssh_deploy::AGREED);
+    assert!(yes.starts_with("n1 new\n\nn1 missing"), "{yes}");
+}
+
+/// AC-WSL-61: what `install.ps1` runs in a distro takes the app's link in `~/.local/bin` away, and no other command there.
+#[test]
+fn an_uninstall_takes_the_command_out_of_a_distro() {
+    let installer = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dist/install.ps1");
+    let installer = fs::read_to_string(installer).must("the installer").replace('\r', "");
+    let (_, script) = installer
+        .split_once("$WslScript = @'\n")
+        .must("its script for a distro");
+    let (script, _) = script.split_once("\n'@").must("the end of it");
+    let command = |bed: &Bed| bed.at(".local/bin/zookeepr");
+    let there = |bed: &Bed| command(bed).symlink_metadata().is_ok();
+    let runs = |bed: &Bed, mode: &str| {
+        let mut sh = bed.sh();
+        let mut child = sh
+            .args(["-s", mode, SHARE, "0"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .must("sh");
+        let sent = child.stdin.take().must("its input").write_all(script.as_bytes());
+        sent.must("the script");
+        child.wait().must("its end").code()
+    };
+    let linked = |to: &str| {
+        let bed = Bed::new();
+        let program = bed.at(SHARE).join("bin/zookeepr");
+        fs::create_dir_all(program.parent().must("bin")).must("bin");
+        symlink(bed.at(&format!("{SHARE}/core/{KEY}/zookeepr")), &program).must("the deployed command");
+        fs::remove_file(command(&bed)).must("nothing of the user's has the name");
+        symlink(bed.at(to), command(&bed)).must("the command");
+        bed
+    };
+    let ours = format!("{SHARE}/bin/zookeepr");
+
+    let bed = linked(&ours);
+    assert_eq!(runs(&bed, "stop"), Some(3), "it had a core");
+    assert!(!there(&bed) && bed.at(&ours).exists(), "only the command goes");
+    let bed = linked(&ours);
+    assert_eq!(runs(&bed, "purge"), Some(0));
+    assert!(!there(&bed) && !bed.at(SHARE).exists());
+
+    let bed = linked("projects/zookeepr/bin/build");
+    for mode in ["stop", "purge"] {
+        runs(&bed, mode);
+        assert!(there(&bed), "{mode}: another command stays");
+    }
+
+    // A zookeepr of the distro's own has the same link from its installer.
+    let bed = linked(&ours);
+    fs::remove_file(bed.at(&ours)).must("no link of the app");
+    script_file(&bed.at(&ours), "#!/bin/sh\n");
+    put(&bed.at(SHARE).join(".install-manifest"), "zookeepr/bin/zookeepr\n");
+    assert_eq!((runs(&bed, "stop"), runs(&bed, "purge")), (Some(3), Some(0)));
+    assert!(there(&bed) && command(&bed).exists());
+}
+
+/// AC-SSH-103: a server gets the command once, where nothing has the name, and a removal takes it.
+#[test]
+fn a_server_gets_the_command_and_loses_it_with_zookeepr() {
+    let bed = Bed::new();
+    let command = bed.at(".local/bin/zookeepr");
+    let program = fs::read(bed.at(&format!("{SHARE}/core/{KEY}/zookeepr"))).must("the program");
+    let connects = |isolated: bool| {
+        let bundle = Bundle {
+            len: program.len() as u64,
+            sha256: sha256(&program),
+            key: KEY.into(),
+            build: "0.1.0".into(),
+        };
+        let text = ssh_deploy::script(&ssh_deploy::Run {
+            id: "n1",
+            root: SHARE,
+            bundle: &bundle,
+            crc: 7,
+            rank: 9_000_000_000,
+            isolated,
+            flags: &[],
+        });
+        let answer = answer(&bed.run(&text));
+        assert!(answer.starts_with("n1 ready"), "{answer}");
+        // As before the first connection of a new version.
+        fs::remove_file(bed.at(&format!("{SHARE}/core/newest"))).must("the newest version");
+    };
+    connects(false);
+    assert_eq!(fs::read_to_string(&command).must("the user's own"), "mine");
+    assert_eq!(answer(&bed.run(&bed.removal())), "k7 removed");
+    assert_eq!(fs::read_to_string(&command).must("the user's own"), "mine");
+
+    bed.install();
+    fs::remove_dir_all(bed.at(".local/bin")).must("no folder either");
+    connects(true);
+    assert!(!command.exists(), "a test installation");
+    fs::remove_dir_all(bed.at(&format!("{SHARE}/bin"))).must("no command of it");
+    connects(false);
+    assert_eq!(
+        fs::read_link(&command).must("a link"),
+        bed.at(&format!("{SHARE}/bin/zookeepr"))
+    );
+    assert!(command.exists(), "it leads to the program");
+    assert_eq!(answer(&bed.run(&bed.removal())), "k7 removed");
+    assert!(command.symlink_metadata().is_err());
+}
+
+fn sha256(bytes: &[u8]) -> String {
+    let mut sum = Command::new("sha256sum")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .must("sha256sum");
+    let sent = sum.stdin.take().must("its input").write_all(bytes);
+    sent.must("the bytes");
+    let output = sum.wait_with_output().must("the sum");
+    String::from_utf8_lossy(&output.stdout)[..64].to_owned()
 }
 
 /// The rules of what may go stand in three files, since each is sent or downloaded alone.

@@ -1,5 +1,5 @@
 //! Zoom through the app root (M1.U8, D30a; the user's 2026-12-14 decision): `Ctrl+=`/`Ctrl+-`/`Ctrl+0` change the
-//! terminal cell and the level survives a restart in `ui.json`; `UI zoom: 150 %` scales the panel and tab strip
+//! terminal cell and the level survives a restart in `ui.json`; `UI zoom: 150%` scales the panel and tab strip
 //! text and rows while widths stay. AC-A11Y-09.
 
 use std::time::Duration;
@@ -33,7 +33,7 @@ fn run_action(app: &mut App, id: &str) -> bool {
         .driver
         .cx
         .update_window(app.driver.window, |_, window, cx| {
-            root.update(cx, |root, cx| root.run_action(id, window, cx))
+            root.update(cx, |root, cx| root.hand(cx).run_action(id, window, cx))
         })
         .expect("run_action");
     app.driver.cx.run_until_parked();

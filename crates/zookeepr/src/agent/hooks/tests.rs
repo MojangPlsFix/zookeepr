@@ -4,6 +4,19 @@ use serde_json::json;
 
 use super::*;
 
+/// A hook in a file with a handler of its own, and one that has to be trusted.
+const CLAUDE: Mark = mark("claude", "Claude Code", Hook::SettingsJson);
+const CODEX: Mark = mark("codex", "Codex", Hook::TrustedHooksJson);
+
+const fn mark(key: &'static str, name: &'static str, hook: Hook) -> Mark {
+    Mark {
+        key,
+        name,
+        hook: Some((hook, |_| None)),
+        skill: zookeepr_proto::skill::SkillTarget::Agents,
+    }
+}
+
 fn no_vars(_: &str) -> Option<String> {
     None
 }
@@ -11,7 +24,7 @@ fn no_vars(_: &str) -> Option<String> {
 #[test]
 fn an_isolated_instance_only_touches_its_own_provider_roots() {
     let vars = |name: &str| Some(format!("/real/{name}"));
-    let roots = roots(Some(Path::new("/zk")), Path::new("/home/u"), &vars);
+    let roots = login(Some(Path::new("/zk")), Path::new("/home/u"), &vars);
     assert_eq!(
         roots,
         Roots {
@@ -21,6 +34,7 @@ fn an_isolated_instance_only_touches_its_own_provider_roots() {
             omp: Some("/zk/providers/omp/agent/extensions".into()),
             pi: "/zk/providers/pi/agent/extensions".into(),
             opencode: "/zk/providers/opencode".into(),
+            copilot: "/zk/providers/copilot".into(),
         }
     );
 }
@@ -36,17 +50,20 @@ fn the_real_roots_follow_the_login_environment_else_the_defaults() {
             omp: Some("/home/u/.omp/agent/extensions".into()),
             pi: "/home/u/.pi/agent/extensions".into(),
             opencode: "/home/u/.config/opencode".into(),
+            copilot: "/home/u/.copilot".into(),
         }
     );
     let vars = |name: &str| match name {
         "CLAUDE_CONFIG_DIR" => Some("~/work/.claude".to_owned()),
         "CODEX_HOME" => Some("/opt/codex".to_owned()),
         "PI_CONFIG_DIR" => Some(".omp-dev".to_owned()),
+        "COPILOT_HOME" => Some("/opt/copilot".to_owned()),
         "PI_CODING_AGENT_DIR" => Some(String::new()),
         _ => None,
     };
     let custom = roots(None, Path::new("/home/u"), &vars);
     assert_eq!(custom.claude, Path::new("/home/u/work/.claude"));
+    assert_eq!(custom.copilot, Path::new("/opt/copilot"));
     assert_eq!(
         (custom.codex.as_path(), custom.codex_canonical),
         (Path::new("/opt/codex"), true)
@@ -72,20 +89,20 @@ fn the_real_roots_follow_the_login_environment_else_the_defaults() {
 #[test]
 fn hook_commands_use_the_terminals_own_zookeepr_and_stay_quiet_outside() {
     assert_eq!(
-        command(Harness::Claude, Os::Unix),
+        command(&CLAUDE, Os::Unix),
         r#"[ -z "$ZOOKEEPR_BIN_DIR" ] || "$ZOOKEEPR_BIN_DIR/zookeepr" agent report-session claude || true"#
     );
     assert_eq!(
-        command(Harness::Claude, Os::Windows),
+        command(&CLAUDE, Os::Windows),
         "if ($env:ZOOKEEPR_BIN_DIR) { & (Join-Path $env:ZOOKEEPR_BIN_DIR 'zookeepr.exe') agent report-session \
          claude }"
     );
-    let codex = command(Harness::Codex, Os::Windows);
+    let codex = command(&CODEX, Os::Windows);
     assert!(
         codex.starts_with("powershell -NoProfile -NonInteractive -EncodedCommand "),
         "{codex}"
     );
-    for harness in [Harness::Claude, Harness::Codex] {
+    for harness in [&CLAUDE, &CODEX] {
         for os in [Os::Unix, Os::Windows] {
             assert!(is_ours(&command(harness, os)), "{harness:?} {os:?}");
         }
@@ -106,13 +123,13 @@ fn hook_commands_use_the_terminals_own_zookeepr_and_stay_quiet_outside() {
 #[test]
 fn the_group_runs_for_every_session_start() {
     assert_eq!(
-        group(Harness::Claude, Os::Unix),
+        group(&CLAUDE, Os::Unix),
         json!({"matcher": "^(startup|resume|clear|compact|fork)$", "hooks": [
-            {"type": "command", "command": command(Harness::Claude, Os::Unix), "timeout": 10}
+            {"type": "command", "command": command(&CLAUDE, Os::Unix), "timeout": 10}
         ]})
     );
-    assert_eq!(group(Harness::Claude, Os::Windows)["hooks"][0]["shell"], "powershell");
-    assert!(group(Harness::Codex, Os::Windows)["hooks"][0].get("shell").is_none());
+    assert_eq!(group(&CLAUDE, Os::Windows)["hooks"][0]["shell"], "powershell");
+    assert!(group(&CODEX, Os::Windows)["hooks"][0].get("shell").is_none());
 }
 
 /// A settings file with comments, a user hook beside ours and an unrelated setting.
@@ -129,7 +146,7 @@ const USER: &str = r#"{
 "#;
 
 fn claude() -> Value {
-    group(Harness::Claude, Os::Unix)
+    group(&CLAUDE, Os::Unix)
 }
 
 #[test]
@@ -197,7 +214,7 @@ fn an_older_entry_of_ours_is_replaced_in_place_of_the_new_one() {
 fn a_handler_of_ours_inside_a_users_group_leaves_the_users_handler() {
     let text = json!({"hooks": {"SessionStart": [{"matcher": "", "hooks": [
         {"type": "command", "command": "~/bin/greet"},
-        {"type": "command", "command": command(Harness::Claude, Os::Unix)}
+        {"type": "command", "command": command(&CLAUDE, Os::Unix)}
     ]}]}})
     .to_string();
     let out = uninstall(&text).unwrap().unwrap();
@@ -219,13 +236,15 @@ fn a_file_of_another_shape_is_left_alone() {
 #[test]
 fn the_removal_report_names_what_was_removed_and_fails_on_a_file_it_could_not_change() {
     use sys::Done;
+    const OMP: Mark = mark("omp", "omp", Hook::Extension);
+    const PI: Mark = mark("pi", "Pi", Hook::Extension);
     let at = |harness, dir: &str, done| (harness, PathBuf::from(dir), done);
     let (text, code) = removal_report(
         &[
-            at(Harness::Claude, "/u/.claude", Done::Removed),
-            at(Harness::Codex, "/u/.codex", Done::Absent),
-            at(Harness::Omp, "/u/omp", Done::Kept),
-            at(Harness::Pi, "/u/pi", Done::Removed),
+            at(CLAUDE, "/u/.claude", Done::Removed),
+            at(CODEX, "/u/.codex", Done::Absent),
+            at(OMP, "/u/omp", Done::Kept),
+            at(PI, "/u/pi", Done::Removed),
         ],
         &[],
     );
@@ -236,8 +255,8 @@ fn the_removal_report_names_what_was_removed_and_fails_on_a_file_it_could_not_ch
     assert_eq!(code, 0);
     let (text, code) = removal_report(
         &[
-            at(Harness::Codex, "/u/.codex", Done::Failed("why".to_owned())),
-            at(Harness::Claude, "/u/.claude", Done::Installed),
+            at(CODEX, "/u/.codex", Done::Failed("why".to_owned())),
+            at(CLAUDE, "/u/.claude", Done::Installed),
         ],
         &[],
     );
@@ -248,7 +267,7 @@ fn the_removal_report_names_what_was_removed_and_fails_on_a_file_it_could_not_ch
     assert_eq!(code, 1);
     // Another instance keeps it (dogfooding, AC-RESUME-31): left in place, which is no failure.
     assert_eq!(
-        removal_report(&[at(Harness::Claude, "/w", Done::Shared)], &[]),
+        removal_report(&[at(CLAUDE, "/w", Done::Shared)], &[]),
         (
             "left the Claude Code session hook in /w: another zookeepr instance still keeps it\n".to_owned(),
             0
@@ -274,7 +293,7 @@ fn the_removal_report_names_what_was_removed_and_fails_on_a_file_it_could_not_ch
     );
     for done in [Done::Absent, Done::Kept, Done::Installed] {
         assert_eq!(
-            removal_report(&[at(Harness::Claude, "/u/.claude", done)], &[]),
+            removal_report(&[at(CLAUDE, "/u/.claude", done)], &[]),
             ("no session hooks to remove\n".to_owned(), 0)
         );
     }
@@ -326,4 +345,49 @@ fn an_outdated_group_of_ours_is_updated_where_it_is() {
     assert_eq!(others(&mixed), [(0, 1)]);
     assert_eq!(others(&out), [(0, 0)]);
     assert_eq!(others("{oops"), []);
+}
+
+/// AC-CONFIG-25: whatever moves the config folder of a harness is one of the variables that a terminal writes down for it
+/// ([`Spec::folder_vars`](crate::agent::harness::Spec::folder_vars)), and one the login shell is asked for; the user's own go
+/// before the login shell's, also in an isolated instance.
+#[test]
+fn a_variable_that_moves_a_folder_is_in_the_table() {
+    use crate::agent::harness::{folder_var, supported};
+    use zookeepr_proto::variables::{Named, Secret};
+    let (home, cwd) = (Path::new("/home/u"), Path::new("/w"));
+    let every = supported().flat_map(|harness| harness.spec().folder_vars.iter().copied());
+    let asked = std::cell::RefCell::new(std::collections::BTreeSet::new());
+    let _ = roots(None, home, &|name| {
+        asked.borrow_mut().insert(name.to_owned());
+        None
+    });
+    for name in asked.borrow().iter() {
+        assert!(folder_var(name, false).is_some(), "{name}");
+        assert!(CONFIG_VARS.contains(&name.as_str()), "{name}");
+    }
+    let mut moved = std::collections::BTreeSet::new();
+    for name in every.chain(["HOME"]) {
+        let own = Named::from([(name.to_owned(), Secret::new("/moved"))]);
+        for isolated in [None, Some(Path::new("/instance"))] {
+            let of = |own: &Named| sys::terminal_roots(isolated, home, None, (own, cwd));
+            let (before, after) = (of(&Named::new()), of(&own));
+            for harness in supported() {
+                let (_, dir) = harness.spec().hook.expect("a hook");
+                if dir(&before) == dir(&after) {
+                    continue;
+                }
+                moved.insert(harness);
+                let of_its_own = harness.spec().folder_vars.contains(&name) || name == "HOME";
+                assert!(of_its_own, "{name} moves the folder of {}", harness.key());
+            }
+        }
+    }
+    assert_eq!(moved.len(), supported().count(), "each can be moved");
+    // As the program reads them: a relative one is in the folder it runs in, `~` is no home there, an empty one is none.
+    let claude = |value: &str| {
+        let own = Named::from([("CLAUDE_CONFIG_DIR".to_owned(), Secret::new(value))]);
+        sys::terminal_roots(Some(Path::new("/instance")), home, None, (&own, cwd)).claude
+    };
+    assert_eq!(claude("~/work"), Path::new("/w/~/work"));
+    assert_eq!(claude(""), Path::new("/instance/providers/claude"));
 }

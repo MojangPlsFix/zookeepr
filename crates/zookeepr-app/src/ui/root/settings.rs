@@ -12,16 +12,17 @@ use super::servers::SERVER_ADD;
 use crate::conn::env::EnvConn;
 use crate::ui::settings::{SettingsEvent, SettingsView};
 use crate::ui::window::{AppConfig, dev_mark};
-use crate::ui::{about, actions};
+use crate::ui::{about, actions, notices, press};
 use crate::vm::about::{About, Core, Place};
 use crate::vm::config::{ChangeError, Config, Edit, keys_path};
 use crate::vm::keymap::{Chord, Key};
+use crate::vm::notice::{Notice, NoticeKind};
 use crate::vm::panel;
 use crate::vm::programs;
-use crate::vm::rail::{EnvState, NATIVE_ID, wsl_env_id};
-use crate::vm::remove::{Notice, NoticeKind};
+use crate::vm::rail::{Distro, EnvState, NATIVE_ID, NativeOs, wsl_env_id};
 use crate::vm::settings::shortcuts::Shortcuts;
 use crate::vm::settings::{HIDDEN, Input, Page, ServerRow};
+use crate::vm::sounds::{self, Moment};
 use crate::vm::upgrade::Upgrade;
 use crate::vm::wsl_id;
 
@@ -38,7 +39,11 @@ fn action_titles(config: &Config) -> Vec<(&'static str, &'static str)> {
         .programs
         .iter()
         .map(|p| (programs::action(p), programs::title(p)));
-    actions::ACTIONS.iter().map(|a| (a.id, a.title)).chain(own).collect()
+    // Only Windows has distros.
+    let here = actions::ACTIONS
+        .iter()
+        .filter(|a| cfg!(windows) || !a.id.starts_with("distro."));
+    here.map(|a| (a.id, a.title)).chain(own).collect()
 }
 
 impl RootView {
@@ -63,6 +68,7 @@ impl RootView {
             return;
         }
         self.look_for_editor(cx);
+        self.settle_variables(cx);
         let Some(page) = self.build_settings(cx) else { return };
         let invoker = self.chrome_focus(window, cx);
         let last = self.settings_category;
@@ -76,9 +82,27 @@ impl RootView {
                 SettingsEvent::Run(action) => {
                     this.run_action(action, window, cx);
                 }
-                SettingsEvent::Set { path, value } => this.change_setting(path, value.as_ref(), cx),
+                SettingsEvent::Set { path, value } => {
+                    this.change_setting(path, value.as_ref(), cx);
+                    if path == sounds::VOLUME {
+                        Self::try_sound(Moment::Done, cx);
+                    }
+                }
+                SettingsEvent::Reset(paths) => {
+                    for path in paths {
+                        this.change_setting(path, None, cx);
+                    }
+                }
+                SettingsEvent::Sound(ask) => this.sound_asked(ask, cx),
+                SettingsEvent::Place(id) => this.show_variables_of(id, cx),
+                SettingsEvent::Write(write) => this.write_sheet(write, cx),
+                SettingsEvent::EditEntry(kind, name) => this.edit_entry(*kind, name.as_deref(), window, cx),
+                SettingsEvent::EntryMenu(kind, name) => this.open_entry_menu(*kind, name, window, cx),
                 SettingsEvent::Update(action) => this.run_update(*action, cx),
                 SettingsEvent::Server { id, what } => this.page_server_act(id, *what, window, cx),
+                SettingsEvent::Distro { id, add: true } => this.choose_distro(id, true, window, cx),
+                SettingsEvent::Pc(pc) => this.prepare_pc(*pc, cx),
+                SettingsEvent::Distro { id, add: false } => this.ask_remove_distro(id, window, cx),
                 SettingsEvent::Show { id, shown } => {
                     let (_, result) = this.set_shown(id, *shown, cx);
                     this.setting_changed(HIDDEN, (false, result), cx);
@@ -106,6 +130,7 @@ impl RootView {
             self.change_setting(&path, value.as_ref(), cx);
         }
         self.flush(cx);
+        Self::withdraw_every_toast(cx);
     }
 
     /// Escape, the close button or the gear again: the focus returns to where the page was opened from.
@@ -115,8 +140,12 @@ impl RootView {
         self.refocus(open.invoker, window, cx);
     }
 
-    /// A terminal is shown in the page's place, and in that of the files under it; the focus is the caller's.
+    /// A terminal is shown in the page's place, and in that of the files under it; the focus is the caller's. What comes by
+    /// itself leaves them where they are his.
     pub(super) fn leave_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.may_come(window, cx) {
+            return;
+        }
         self.leave_files_page(window, cx);
         if self.take_settings(cx).is_some() {
             self.settings_shown(window, cx);
@@ -126,6 +155,7 @@ impl RootView {
     /// Takes the open page away; the next one starts at its category.
     pub(super) fn take_settings(&mut self, cx: &gpui::App) -> Option<OpenSettings> {
         let open = self.settings.take()?;
+        self.servers.pc_told = Default::default();
         self.settings_category = Some(open.view.read(cx).shown().category());
         Some(open)
     }
@@ -133,9 +163,9 @@ impl RootView {
     /// Before each frame: the open page follows the width of the work column, which the files may share.
     pub(super) fn fit_settings(&self, window: &Window, cx: &mut Context<Self>) {
         let Some(view) = self.settings() else { return };
-        let beside = self.panel_width() + self.files_width(cx);
-        let width = panel::work_width(f32::from(window.viewport_size().width), beside);
-        view.update(cx, |view, cx| view.fit(width, cx));
+        let sides = self.panes.sides;
+        let width = panel::work_width(f32::from(window.viewport_size().width), sides.both());
+        view.update(cx, |view, cx| view.fit(sides.panel, width, sides.hold, cx));
     }
 
     /// The gear's fill and what the cores hear is visible follow the page.
@@ -194,14 +224,17 @@ impl RootView {
                 }
             })
             .collect();
-        let distros: Vec<String> = config.distros().iter().map(|d| wsl_env_id(&d.name)).collect();
+        let places = self.variable_places(cx);
+        let ids = |distros: &[Distro]| -> Vec<String> { distros.iter().map(|d| wsl_env_id(&d.name)).collect() };
         Some(Page::build(&Input {
             config: config.config(),
             is_set: &|path| config.loader().is_set(path),
             problems: config.problems(),
             broken: config.loader().broken(),
-            distros: &distros,
+            distros: &ids(config.distros()),
+            offered: &ids(config.offered()),
             servers: &servers,
+            pc: (super::native_host(cx) == NativeOs::Windows).then_some(&self.servers.pc_told),
             actions: &action_titles(config.config()),
             keymap: &self.keymap,
             version: &self.version_line(cx),
@@ -210,6 +243,11 @@ impl RootView {
                 .editor()
                 .filter(|editor| editor.automatic)
                 .map(|editor| editor.name.as_str()),
+            os: super::native_host(cx),
+            own_notices: notices::possible(cx),
+            places: &places,
+            place: &self.variables.at,
+            variables: self.variables_shown(&places, cx),
         }))
     }
 
@@ -239,13 +277,18 @@ impl RootView {
     /// The file was read again, or the environments changed: the open page shows them.
     pub(super) fn sync_settings(&mut self, cx: &mut Context<Self>) {
         let Some(view) = self.settings().cloned() else { return };
+        // Rows come and go with what others change.
+        if press::postponed(cx, Self::sync_settings) {
+            return;
+        }
+        self.settle_variables(cx);
         if let Some(page) = self.build_settings(cx) {
             view.update(cx, |view, cx| view.set_page(page, cx));
         }
     }
 
     /// Sets the key at `path` to `value`, or resets it.
-    fn change_setting(&mut self, path: &str, value: Option<&Value>, cx: &mut Context<Self>) {
+    pub(super) fn change_setting(&mut self, path: &str, value: Option<&Value>, cx: &mut Context<Self>) {
         let change = AppConfig::change(cx, path, |now| self.set_key(path, value, now));
         self.setting_changed(path, change, cx);
     }
@@ -274,6 +317,11 @@ impl RootView {
             Err(ChangeError::Refused(why)) => format!("{why}."),
             Err(ChangeError::NotSaved(why)) => format!("Not saved: {why}."),
         };
+        self.refuse_setting(path, why, cx);
+    }
+
+    /// Says at the row of the key at `path` why it is as it was, or in a notice once the page is gone.
+    pub(super) fn refuse_setting(&mut self, path: &str, why: String, cx: &mut Context<Self>) {
         if let Some(view) = self.settings().cloned() {
             view.update(cx, |view, cx| view.refuse(path, why, cx));
         } else {

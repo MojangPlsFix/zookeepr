@@ -290,6 +290,8 @@ pub struct Driver {
     pub root_notifies: Rc<Cell<u64>>,
     /// The FakeCore the root is connected to (scenarios on `app-root` with a data base).
     pub core: Option<super::fake_core::Connected>,
+    /// What moves is seen frame by frame, not at its end ([`Driver::slides`]).
+    pub by_frame: bool,
 }
 
 /// The fixtures' `[clock] now`: 2026-12-13T14:32:00Z.
@@ -355,11 +357,10 @@ impl PlatformHeadlessRenderer for GlyphRecorder {
         }
     }
 
-    fn render_scene(&mut self, scene: &Scene, size: Size<DevicePixels>) -> gpui::Result<()> {
-        match &mut self.inner {
-            Some(inner) => inner.render_scene(scene, size),
-            None => Ok(()),
-        }
+    /// A frame whose pixels nobody reads is not rasterized: what a test sees of pixels comes from
+    /// `render_scene_to_image`. On a software renderer each such frame cost some 15 ms of every core.
+    fn render_scene(&mut self, _scene: &Scene, _size: Size<DevicePixels>) -> gpui::Result<()> {
+        Ok(())
     }
 
     fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {
@@ -374,6 +375,8 @@ impl PlatformHeadlessRenderer for GlyphRecorder {
 /// the glyph recorder), all on a [`Kit`] it holds until dropped, and the app clock at [`fixture_now`].
 pub fn new_context(backend: Backend) -> (HeadlessAppContext, Rc<RefCell<Vec<String>>>) {
     logger::init();
+    // The app starts itself to draw an SVG or a PDF; here that is another program.
+    zookeepr_app::apart::set_program(env!("CARGO_BIN_EXE_zookeepr-app").into());
     let chosen = DEVICE_CHOICE.load(std::sync::atomic::Ordering::Relaxed);
     let set: Vec<&str> = PINNED_ENV
         .iter()
@@ -450,8 +453,6 @@ pub fn new_context(backend: Backend) -> (HeadlessAppContext, Rc<RefCell<Vec<Stri
                 system: zookeepr_app::vm::about::windows(Some("26100")),
             },
         );
-        // A capture right after an open or a toggle reads the end state; the motion tests turn slides on.
-        zookeepr_app::ui::motion::set_test_slides(cx, false);
         cx.on_missing_glyphs(move |glyphs, _| {
             sink.borrow_mut()
                 .extend(glyphs.iter().map(|g| g.grapheme().to_string()));
@@ -464,10 +465,13 @@ pub fn new_context(backend: Backend) -> (HeadlessAppContext, Rc<RefCell<Vec<Stri
 impl Driver {
     /// Opens the fixture's scene at `scale`.
     pub fn open(fixture: &Fixture, scale: f32, size: Option<(f32, f32)>, backend: Backend) -> Driver {
+        let t = std::time::Instant::now();
         let (mut cx, missing) = new_context(backend);
+        eprintln!("PERF context {:?}", t.elapsed());
         let logical = scenes::logical_size(fixture, size, &cx);
         let root_notifies = Rc::new(Cell::new(0));
         let window = scenes::open(fixture, logical, &mut cx, root_notifies.clone());
+        eprintln!("PERF scene {:?}", t.elapsed());
         Driver::from_parts(cx, window, backend, fixture, scale, logical, missing, root_notifies)
     }
 
@@ -496,6 +500,7 @@ impl Driver {
             missing,
             root_notifies,
             core: None,
+            by_frame: false,
         }
     }
 
@@ -620,23 +625,28 @@ impl Driver {
     /// The elements of a frame drawn now, none of its pixels: a [`Shot`] without an image. The software renderer
     /// takes tens of milliseconds of a case's budget for a frame nobody looks at.
     pub fn layout(&mut self) -> Shot {
-        self.cx.run_until_parked();
+        self.rest();
         let (records, icons, _) = self.draw(false);
         self.cx.run_until_parked();
         self.shot(records, icons, None, String::new())
     }
 
-    /// Where the pointer goes for `id`: its centre in a frame drawn now. Nothing runs after that frame, so what a real
-    /// core sends meanwhile cannot move `id` before the pointer gets there.
-    pub(super) fn aim(&mut self, id: &str) -> (f32, f32) {
-        self.cx.run_until_parked();
+    /// [`Driver::layout`] with nothing run after the frame: what the app knows is what is drawn, whatever a real core sends
+    /// meanwhile.
+    pub fn layout_as_known(&mut self) -> Shot {
+        self.rest();
         let (records, icons, _) = self.draw(false);
-        self.shot(records, icons, None, String::new()).bounds_of(id).center()
+        self.shot(records, icons, None, String::new())
+    }
+
+    /// Where the pointer goes for `id` ([`Shot::aim_at`]) in a frame drawn now, before anything can move it.
+    pub(super) fn aim(&mut self, id: &str) -> (f32, f32) {
+        self.layout_as_known().aim_at(id)
     }
 
     /// Runs until parked, draws one frame and reads it back (TEST-PLAN §2.5 steps 3-6).
     pub fn capture(&mut self) -> Shot {
-        self.cx.run_until_parked();
+        self.rest();
         let want = self.device_size();
         let (mut records, mut icons, mut image) = self.draw(true);
         // 0.3.0 has no rendered-frame-size guard: redraw once if the readback has a stale size.

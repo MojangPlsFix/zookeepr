@@ -336,6 +336,8 @@ pub(crate) struct X11WindowStatePtr {
     xcb: Rc<XCBConnection>,
     pub(crate) x_window: xproto::Window,
     pub(crate) frame_demand: Rc<FrameDemand>,
+    /// zookeepr patch.
+    popup: bool,
 }
 
 impl rwh::HasWindowHandle for RawWindow {
@@ -573,7 +575,8 @@ impl X11WindowState {
                 visual.depth,
                 x_window,
                 visual_set.root,
-                (bounds.origin.x.0 + 2) as i16,
+                // zookeepr patch: a pop-up opens where it is told to.
+                (bounds.origin.x.0 + if params.kind == WindowKind::PopUp { 0 } else { 2 }) as i16,
                 bounds.origin.y.0 as i16,
                 bounds.size.width.0 as u16,
                 bounds.size.height.0 as u16,
@@ -960,7 +963,9 @@ impl X11Window {
         is_bgr: bool,
         frame_ping: calloop::ping::Ping,
     ) -> anyhow::Result<Self> {
+        let popup = params.kind == WindowKind::PopUp;
         let ptr = X11WindowStatePtr {
+            popup,
             state: Rc::new(RefCell::new(X11WindowState::new(
                 handle,
                 client,
@@ -1496,6 +1501,28 @@ impl PlatformWindow for X11Window {
         let size = size.to_device_pixels(state.scale_factor);
         let width = size.width.0 as u32;
         let height = size.height.0 as u32;
+
+        // zookeepr patch: a pop-up keeps its lower right corner, and comes above the others again.
+        if self.0.popup {
+            let geometry = self.0.xcb.get_geometry(self.0.x_window);
+            if let Some(old) = get_reply(|| "X11 GetGeometry failed.", geometry).log_err() {
+                let right = i32::from(old.x) + i32::from(old.width);
+                let bottom = i32::from(old.y) + i32::from(old.height);
+                let configure = xproto::ConfigureWindowAux::new()
+                    .x(right - size.width.0)
+                    .y(bottom - size.height.0)
+                    .width(width)
+                    .height(height)
+                    .stack_mode(xproto::StackMode::ABOVE);
+                check_reply(
+                    || "X11 ConfigureWindow of a pop-up failed.",
+                    self.0.xcb.configure_window(self.0.x_window, &configure),
+                )
+                .log_err();
+                xcb_flush(&self.0.xcb);
+            }
+            return;
+        }
 
         check_reply(
             || {

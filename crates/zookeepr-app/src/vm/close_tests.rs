@@ -69,10 +69,10 @@ fn working_and_blocked_agents_ask_with_the_mockup_copy() {
     );
     assert_eq!(d.confirm, "Close tab");
     let d = confirm(tab_close(&facts(Harness::Claude, Some(TabStatus::Blocked), None)));
-    assert_eq!(d.title, "Close a blocked agent?");
+    assert_eq!(d.title, "Close an agent that waits for you?");
     assert_eq!(
         d.body,
-        "Claude Code is waiting for input in Login rework. Closing the tab stops it."
+        "Claude Code waits for you in Login rework. Closing the tab stops it."
     );
     for status in [
         None,
@@ -108,6 +108,48 @@ fn a_refused_close_asks_and_its_confirm_forces() {
     for status in [TabStatus::Blocked, TabStatus::Error] {
         let d = close_refused(&facts(Harness::Claude, Some(status), None));
         assert_eq!((d.title.as_str(), &d.action), (TITLE_BLOCKED, &forced), "{status:?}");
+    }
+}
+
+/// AC-RESUME-47
+#[test]
+fn a_refused_restart_says_why_it_asks() {
+    let asked = |status| {
+        restart_refused(
+            &facts(Harness::Claude, status, None),
+            "npm runs in the background of its shell",
+        )
+    };
+    let restart = Action::RestartAgent { id: "t_1".into() };
+    for (status, title, says) in [
+        (
+            Some(TabStatus::Working),
+            "Restart a working agent?",
+            "is still working in",
+        ),
+        (
+            Some(TabStatus::Blocked),
+            "Restart an agent that waits for you?",
+            "waits for you in",
+        ),
+        (
+            Some(TabStatus::Error),
+            "Restart an agent that waits for you?",
+            "waits for you in",
+        ),
+        (
+            Some(TabStatus::Idle),
+            "Restart the agent?",
+            "npm runs in the background of its shell. ",
+        ),
+    ] {
+        let d = asked(status);
+        assert_eq!((d.title.as_str(), &d.action), (title, &restart), "{status:?}");
+        assert!(
+            d.body.contains(says) && d.body.ends_with("comes back in the same conversation."),
+            "{}",
+            d.body
+        );
     }
 }
 
@@ -252,9 +294,9 @@ fn dialog_key_from_chord_is_exact() {
 fn exit_zero_closes_other_exits_stay() {
     assert_eq!(on_exit(Some(0)), ExitOutcome::CloseTab);
     for (code, text) in [
-        (Some(1), "Exited with code 1"),
-        (Some(-1), "Exited with code -1"),
-        (None, "Exited"),
+        (Some(1), "Exited with code 1."),
+        (Some(-1), "Exited with code -1."),
+        (None, "Exited."),
     ] {
         assert_eq!(
             on_exit(code),
@@ -444,7 +486,7 @@ fn a_job_behind_an_agent_asks() {
     assert_eq!(behind(Some(TabStatus::Idle)), "Close a running program?");
     assert_eq!(behind(None), "Close a running program?");
     assert_eq!(behind(Some(TabStatus::Working)), "Close a working agent?");
-    assert_eq!(behind(Some(TabStatus::Blocked)), "Close a blocked agent?");
+    assert_eq!(behind(Some(TabStatus::Blocked)), "Close an agent that waits for you?");
     // A program in a shell that reports a status is one all the same.
     let shell = tab_close(&facts(Harness::Shell, Some(TabStatus::Working), Some("npm")));
     assert_eq!(confirm(shell).title, "Close a running program?");
@@ -473,6 +515,11 @@ fn a_shell_runs_what_is_in_front_or_in_its_background() {
         let tab = shell(serde_json::json!({"foreground": client, "jobs": ["sleep"]}));
         assert_eq!(running_program(&tab, Harness::Shell), Some("sleep"), "{client}");
     }
+    // What the tab was opened for, as long as it runs.
+    let own = |running: bool| shell(serde_json::json!({"kind": "command", "program": "btop", "running": running}));
+    assert_eq!(running_program(&own(true), Harness::Shell), Some("btop"));
+    assert_eq!(running_program(&own(false), Harness::Shell), None);
+    assert_eq!(running_program(&own(true), Harness::Claude), None);
     let nameless = shell(serde_json::json!({"foreground": ""}));
     assert_eq!(running_program(&nameless, Harness::Shell), None);
 }

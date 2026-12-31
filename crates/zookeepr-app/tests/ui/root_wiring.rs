@@ -3,7 +3,7 @@
 //!   `tab.rename` step and `tab.move_left`/`tab.move_right` (AC-TABS-23, AC-TABS-24), the exited bar with Restart
 //!   and Close tab (AC-STATE-16), and a tab that keeps its project after `cd /tmp`;
 //! - with the [`AppConfig`] global and connect stand-ins that never answer: the `Environment:` palette rows, the
-//!   stopped distro's notice and its start confirmation (AC-STATE-06), `Starting Arch` (AC-STATE-07), and `[keys]`
+//!   stopped distro's notice and its start (AC-STATE-06), `Starting Arch` (AC-STATE-07), and `[keys]`
 //!   applied and reloaded (AC-PAL-07, AC-STATE-26).
 
 use std::cell::{Cell, RefCell};
@@ -22,7 +22,6 @@ use zookeepr_app::vm::config::ConfigPaths;
 use zookeepr_app::vm::conn_state::Phase;
 use zookeepr_app::vm::distro_list::Registered;
 use zookeepr_app::vm::keymap::{Chord, Key, KeyLayout};
-use zookeepr_app::vm::palette::Mode;
 use zookeepr_app::vm::rail::{Distro, EnvState, NativeOs};
 use zookeepr_app::vm::ui_state::UiState;
 use zookeepr_proto::msg::{Settings, TerminalInfo};
@@ -45,7 +44,7 @@ fn run(driver: &mut Driver, root: &Entity<RootView>, id: &str) -> bool {
     let ran = driver
         .cx
         .update_window(driver.window, |_, window, cx| {
-            root.update(cx, |r, cx| r.run_action(id, window, cx))
+            root.update(cx, |r, cx| r.hand(cx).run_action(id, window, cx))
         })
         .unwrap_or_else(|e| panic!("run_action {id}: {e:#}"));
     driver.capture();
@@ -65,18 +64,8 @@ fn tabs(app: &mut App) -> Vec<String> {
     app.read(|r, cx| r.tab_ids(cx))
 }
 
-/// The open text step's field text.
-fn prompt_text(app: &mut App) -> Option<String> {
-    app.read(|r, cx| {
-        r.palette()
-            .map(|p| p.read(cx).palette())
-            .filter(|p| p.mode().path().is_some())
-            .map(|p| p.query().to_owned())
-    })
-}
-
-/// AC-TABS-23 through the root: `tab.rename` opens the text step over the visible tab's title, selected; typing
-/// replaces it and Enter sends the title the daemon then lists; an empty name keeps the step open.
+/// AC-TABS-23 through the root: `tab.rename` opens the Edit modal over the visible tab's title, selected; typing
+/// replaces it and Enter sends the title the daemon then lists; an empty name brings the program's title back.
 #[test]
 fn ac_tabs_23_rename_through_the_root() {
     let mut home = Home::new();
@@ -92,43 +81,34 @@ fn ac_tabs_23_rename_through_the_root() {
         "the strip draws a title: {title:?}"
     );
     let root = app.root.clone();
+    let edited = |a: &mut App| {
+        a.read(|r, cx| {
+            r.edit_modal().map(|m| {
+                let edit = m.read(cx).edit();
+                (edit.title().to_owned(), edit.initial_name().to_owned())
+            })
+        })
+    };
     assert!(run(&mut app.driver, &root, "tab.rename"));
-    assert_eq!(prompt_text(&mut app), title, "the current title is the query");
-    assert!(app.driver.capture().has_id("palette.query.path"));
-    app.driver.type_text("build");
-    assert_eq!(
-        prompt_text(&mut app).as_deref(),
-        Some("build"),
-        "the query was selected"
-    );
-    app.driver.keys("enter");
-    assert_eq!(prompt_text(&mut app), None, "Enter closes the step");
+    let opened = edited(&mut app).expect("the modal");
+    assert_eq!(opened, ("Edit tab".to_owned(), title.unwrap_or_default()));
+    app.driver.type_text("build").keys("enter");
+    assert_eq!(edited(&mut app), None, "Enter saves and closes");
     app.wait("the daemon's renamed tab", |a| {
         info(a, &id).is_some_and(|t| t.title == "build")
     });
     assert_eq!(app.read(|r, cx| r.tab_ids(cx)), std::slice::from_ref(&id));
 
     assert!(run(&mut app.driver, &root, "tab.rename"));
-    assert_eq!(
-        prompt_text(&mut app).as_deref(),
-        Some("build"),
-        "the step reopens over the new title"
-    );
-    app.driver.keys("backspace");
-    assert_eq!(
-        prompt_text(&mut app).as_deref(),
-        Some(""),
-        "the selected title is deleted"
-    );
-    app.driver.keys("enter");
-    assert_eq!(
-        prompt_text(&mut app).as_deref(),
-        Some(""),
-        "an empty name sends nothing"
-    );
-    app.driver.keys("escape");
-    assert_eq!(prompt_text(&mut app), None);
+    app.driver.type_text("x").keys("escape");
+    assert_eq!(edited(&mut app), None);
     assert_eq!(info(&mut app, &id).map(|t| t.title).as_deref(), Some("build"));
+
+    assert!(run(&mut app.driver, &root, "tab.rename"));
+    app.driver.keys("backspace").keys("enter");
+    app.wait("the program's own title", |a| {
+        info(a, &id).is_some_and(|t| t.title != "build" && !t.title.is_empty())
+    });
 }
 
 /// Quick launch (AC-TABS-25, user decision 2026-12-14) against a real core: `Ctrl+Shift+1` opens a shell tab with
@@ -320,7 +300,7 @@ fn text_from_the_previous_tabs_input_handler_reaches_the_switched_to_tab() {
     app.driver
         .cx
         .update_window(window, |_, window, cx| {
-            root.update(cx, |r, cx| r.run_action("tab.prev", window, cx))
+            root.update(cx, |r, cx| r.hand(cx).run_action("tab.prev", window, cx))
         })
         .unwrap_or_else(|e| panic!("tab.prev: {e:#}"));
     app.driver

@@ -12,6 +12,7 @@ use zookeepr_app::vm::tree::RowKey;
 
 use crate::conn::Home;
 use crate::harness::{Backend, Scenario, case, fake_core::real_id, render::Driver, report::untimed};
+use crate::menus;
 use crate::pal::{
     assert_outline, current, cursor, focus, modal_focused, overlays, palette, palette_focused, terminal_focused,
     tree_focused,
@@ -138,8 +139,10 @@ fn no_press_takes_the_keys(name: &str, scene: &str, hover: Option<&str>, known: 
         let empty = [("an empty place", (empty.right() - 20.0, empty.bottom() - 6.0))];
         for (id, at) in places.chain(empty) {
             for button in [MouseButton::Left, MouseButton::Right] {
-                // A right click on a row or an environment opens its menu.
-                if button == MouseButton::Right && (id.contains(".row") || id.starts_with("rail.env")) {
+                // A right click on a row, a tab or an environment opens its menu.
+                if button == MouseButton::Right
+                    && (id.contains(".row") || id.starts_with("rail.env") || id.starts_with("tabs.tab"))
+                {
                     continue;
                 }
                 d.press_and_slide_off(at, button);
@@ -186,7 +189,10 @@ fn ac_key_17_what_a_press_in_the_panel_opened_gives_the_keys_back() {
                 } else {
                     d.click(id);
                 }
-                assert!(palette(&mut d).is_some(), "{id}: it opened");
+                assert!(
+                    palette(&mut d).is_some() || menus::open(&mut d).is_some(),
+                    "{id}: it opened"
+                );
                 d.keys("escape");
                 assert!(terminal_focused(&mut d), "{id}: closed");
             }

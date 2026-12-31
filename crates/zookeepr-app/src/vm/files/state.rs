@@ -1,11 +1,11 @@
 //! The files and changes of one worktree: what is shown of it, what has to be asked for that, and what the answers do.
 //! It decides alone; the window sends what [`Files::take_asks`] returns and gives the answers back.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use zookeepr_proto::files::{Against, Bases, ChangeGroup, ChangeId, ChangeKind, FileEntries, FoundFiles};
+use zookeepr_proto::files::{Against, Bases, ChangeGroup, ChangeId, ChangeKind, FileEntries, FoundFiles, Part};
 use zookeepr_proto::model::LineCount;
 use zookeepr_proto::notes::SendWhen;
 
@@ -14,14 +14,24 @@ use super::block::{Key, reason};
 use super::changes::{self, ChangeList};
 use super::code::Dress;
 use super::comments::{Comments, Message};
+use super::compare::Of;
 use super::doc::Doc;
 use super::find::Find;
 use super::pace::{Heard, IDLE_POLL_MS, Topic};
+use super::recent::Recent;
 use super::reply::{Content, Reply};
 use super::tree::{self, FileTree};
 use super::view::{CodeView, Taken};
+use crate::vm::needle::Needle;
 
+pub mod kept;
+mod old_base;
+pub mod paper;
+pub mod shown;
+mod sought;
+mod stage;
 mod talk;
+mod versions;
 
 /// The two sides of the sidebar.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -33,7 +43,8 @@ pub enum Side {
 }
 
 /// What the tab shows.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Page {
     File(String),
     Changes,
@@ -61,6 +72,10 @@ pub struct Status {
     pub focused: bool,
     /// The core keeps comments.
     pub comments: bool,
+    /// The core gives the old and new side of a changed file.
+    pub versions: bool,
+    /// There is no connection, and the window says so for good: nothing asked before is told any more, as far as he can see.
+    pub gone: bool,
 }
 
 /// A list asked no longer ago than that is as good as the core's first look, if both count the same files.
@@ -102,6 +117,12 @@ pub struct Files {
     going: Option<(ChangeId, bool)>,
     pub file: CodeView,
     picture: Option<Arc<[u8]>>,
+    /// What is drawn of the file, when that is more than its code.
+    pub shown: shown::Shown,
+    /// A PDF.
+    paper: paper::Paper,
+    /// The pictures of the page that are on their way.
+    pictures: HashSet<Of>,
     reading: Topic,
     /// The line to go to once the file is here.
     line: Option<u32>,
@@ -116,6 +137,11 @@ pub struct Files {
     sending: Option<(u64, Message, SendWhen)>,
     /// Lines given to git, until the diff they are from was read again; whether git took them.
     parts: Vec<(Taken, bool)>,
+    recent: Recent,
+    /// What the find line of the page looks for.
+    needle: Option<Needle>,
+    /// A view has it.
+    looking: bool,
     /// Since git took a file or lines, the list and the page are still to be read anew.
     unread: (bool, bool),
     /// Another comparison was chosen, whose list is still to come.
@@ -223,14 +249,14 @@ impl Files {
     /// The view in the tab.
     pub fn view(&self) -> Option<&CodeView> {
         match self.page.as_ref()? {
-            Page::File(_) => Some(&self.file),
+            Page::File(_) => Some(self.file_view()),
             Page::Changes => Some(&self.changes),
         }
     }
 
     pub fn view_mut(&mut self) -> Option<&mut CodeView> {
         match self.page.as_ref()? {
-            Page::File(_) => Some(&mut self.file),
+            Page::File(_) => Some(self.file_view_mut()),
             Page::Changes => Some(&mut self.changes),
         }
     }
@@ -241,16 +267,20 @@ impl Files {
         let asked = [&self.listing, &self.basing, &self.reading, &self.commenting]
             .iter()
             .any(|topic| topic.waits());
-        !asked && self.comparing.is_none() && !self.dressing && !self.tree.waits() && !self.find.waits()
+        !asked
+            && self.comparing.is_none()
+            && !self.dressing
+            && !self.is_drawing()
+            && !self.tree.waits()
+            && !self.find.waits()
     }
 
     // What happens to it.
 
-    /// Another worktree is looked at. What is on its way to an agent stays on its way.
-    pub fn leave(&mut self, now: u64) {
-        let sending = self.sending.take();
-        self.set_live(false, now);
-        self.sending = sending;
+    /// Another worktree is looked at. What is on its way to an agent stays on its way, and so does a comment to be saved.
+    pub fn leave(&mut self) {
+        self.live = false;
+        self.forget_asked();
     }
 
     /// The message `serial` arrived, or was refused.
@@ -271,8 +301,32 @@ impl Files {
             }
             return;
         }
-        // What was asked is not answered any more.
+        self.forget_asked();
+        self.lose_asked();
+    }
+
+    /// The connection is gone, and with it what was on its way there.
+    pub(super) fn lose_asked(&mut self) {
+        self.sending = None;
+        self.comments.dropped();
+        // The next diffs show whether those lines were taken; till then he may ask again.
+        self.parts.clear();
+    }
+
+    /// The core took what `part` names into the next commit or out of it, or refused to.
+    pub(super) fn staged(&mut self, part: Option<&Part>, done: bool) {
+        for (taken, over) in &mut self.parts {
+            *over |= Some(&taken.part) == part;
+        }
+        if !done {
+            self.parts.retain(|(_, over)| !over);
+        }
+    }
+
+    /// What was asked is not answered any more.
+    fn forget_asked(&mut self) {
         self.asks.clear();
+        self.pictures.clear();
         self.tree.dropped();
         for topic in [
             &mut self.listing,
@@ -284,8 +338,6 @@ impl Files {
         }
         self.looked = None;
         self.comparing = None;
-        self.sending = None;
-        self.comments.dropped();
         self.changes.outdate();
     }
 
@@ -317,11 +369,20 @@ impl Files {
         self.pump();
     }
 
+    /// [`Status::gone`].
+    pub fn is_gone(&self) -> bool {
+        self.status.gone
+    }
+
     pub fn set_status(&mut self, status: Status, now: u64) {
         let before = std::mem::replace(&mut self.status, status);
+        if before.gone != status.gone {
+            self.comments.set_untold(status.gone);
+        }
         if !before.comments && status.comments {
             self.want_comments(now);
         }
+        self.sync_shows();
         if before.git != status.git {
             self.listed = None;
             if !status.git && self.page == Some(Page::Changes) {
@@ -423,7 +484,11 @@ impl Files {
     /// The branches may be others by now: asked again whenever they are looked at.
     pub fn want_bases(&mut self, now: u64) {
         if self.live && self.status.git && self.basing.want() {
-            let serial = self.ask(Call::Bases);
+            let against = match &self.of.against {
+                Against::Branch(base) => Some(base.clone()),
+                _ => None,
+            };
+            let serial = self.ask(Call::Bases(against));
             self.basing.sent(serial, now);
         }
     }
@@ -452,7 +517,10 @@ impl Files {
             return;
         };
         if self.live && self.reading.want() {
-            let serial = self.ask(Call::Read(path));
+            let serial = self.ask(match paper::is_paper(&path) {
+                true => self.paper.call(path),
+                false => Call::Read(path),
+            });
             self.reading.sent(serial, now);
         }
     }
@@ -460,6 +528,12 @@ impl Files {
     /// Asks for the diffs near the view: after everything that moves it or changes its files.
     pub fn pump(&mut self) {
         self.place_comments();
+        self.pass_needle();
+        let shown = match &self.page {
+            Some(Page::File(path)) if self.showing.page => Some(path.as_str()),
+            _ => None,
+        };
+        self.find.set_shown(shown);
         let shown = self.live && self.showing.page && self.page == Some(Page::Changes);
         if !shown || self.comparing.is_some() {
             return;
@@ -529,6 +603,7 @@ impl Files {
                     Err(why) => self.changes.compared(files, ask.serial, Vec::new(), Some(&why)),
                     Ok(_) => {}
                 }
+                self.renew(files);
                 self.pump();
             }
             (Call::Read(path), reply) => {
@@ -537,37 +612,48 @@ impl Files {
                 };
                 self.picture = None;
                 match reply {
-                    Ok(Reply::Read(Content::Text(doc))) => {
-                        self.file.read(Ok(doc));
-                        if let Some(line) = self.line.take() {
-                            self.file.show_line(line);
-                        }
+                    Ok(Reply::Read(Content::Text(doc))) => self.text_read(path, doc, None),
+                    Ok(Reply::Read(Content::Coloured { raw, clean, dress })) => {
+                        self.text_read(path, raw, Some((clean, *dress)));
                     }
                     Ok(Reply::Read(Content::Picture(data))) => {
                         self.file.read(Err(String::new()));
                         self.picture = Some(data);
                     }
                     Ok(Reply::Read(Content::Note(why))) => self.file.read(Err(why)),
-                    Err(why) => self.file.read(Err(reason(path, why))),
+                    Err(why) => {
+                        self.forget_opened(path);
+                        self.file.read(Err(reason(path, why)));
+                    }
                     Ok(_) => {}
                 }
                 if again {
                     self.want_file(now);
                 }
             }
-            (Call::Bases, reply) => {
+            (Call::Part { path, .. }, reply) => {
+                if let Heard::Fresh { again } = self.reading.answered(ask.serial, now) {
+                    let piece = reply.and_then(|reply| match reply {
+                        Reply::Part(piece) => Ok(piece),
+                        _ => Err(String::new()),
+                    });
+                    self.paper_came(piece.map_err(|why| reason(path, why)), now);
+                    // Every part says whether the file is still the same.
+                    if again && !self.reading.waits() {
+                        self.want_file(now);
+                    }
+                }
+            }
+            (Call::Bases(_), reply) => {
+                // One about another branch has an older number and the same branches.
                 self.basing.answered(ask.serial, now);
                 if let Ok(Reply::Bases(bases)) = reply {
                     self.bases = Some(bases);
                 }
             }
             (Call::Stage { paths, part, .. }, reply) => {
-                for (taken, done) in &mut self.parts {
-                    *done |= Some(&taken.part) == part.as_ref();
-                }
-                if reply.is_err() {
-                    self.parts.retain(|(_, taken)| !taken);
-                } else {
+                self.staged(part.as_ref(), reply.is_ok());
+                if reply.is_ok() {
                     // A page that is not open is read when it is opened, under no press.
                     self.unread = (true, self.showing.page);
                 }
@@ -594,7 +680,7 @@ impl Files {
 
     fn want_found(&mut self, now: u64) {
         if self.live {
-            let serial = self.ask(Call::Find(self.find.text().to_owned()));
+            let serial = self.ask(Call::Find(self.find.name().to_owned()));
             self.find.sent(serial, now);
         }
     }
@@ -649,6 +735,14 @@ impl Files {
         self.want_unread(now);
     }
 
+    /// Folder `dir` opens in the tree, with the cursor on it.
+    pub fn show_dir(&mut self, dir: &str, now: u64) {
+        self.reveal(dir, now);
+        if !self.tree.open().any(|open| open == dir) {
+            self.toggle_dir(dir, now);
+        }
+    }
+
     /// Folds or opens a row of the list of changes.
     pub fn toggle_change(&mut self, key: &changes::Key) {
         self.list.toggle(key);
@@ -659,15 +753,17 @@ impl Files {
     /// The tab shows file `path`, at `line`.
     pub fn open_file(&mut self, path: &str, line: Option<u32>, now: u64) {
         let page = Page::File(path.to_owned());
-        if self.page.as_ref() != Some(&page) {
+        let same = self.page.as_ref() == Some(&page);
+        if !same {
             self.reading.replace();
             self.picture = None;
         }
+        self.show_anew(same, line.is_some());
         self.page = Some(page);
         self.file.show_file(path);
         self.line = line;
         if let Some(line) = line.filter(|_| self.file.blocks.first().is_some_and(|block| block.doc.is_some())) {
-            self.file.show_line(line);
+            self.show_file_line(line);
         }
         self.want_file(now);
     }
@@ -693,6 +789,8 @@ impl Files {
         };
         self.list.reveal(&id);
         self.changes.show_changes(&self.list);
+        // He wants to see it, however it folds.
+        self.changes.open(&id);
         self.changes.jump(&Key::File(id), None)
     }
 
@@ -706,6 +804,8 @@ impl Files {
     /// Nobody looks at it for now: only what is cheap to keep stays.
     pub fn rest(&mut self) {
         self.showing = Showing::default();
+        self.look_for("");
+        self.paper.rest();
         if self.page != Some(Page::Changes) {
             self.changes.forget();
             self.comparing = None;
@@ -714,6 +814,7 @@ impl Files {
         if !matches!(self.page, Some(Page::File(_))) {
             self.file = CodeView::default();
             self.picture = None;
+            self.show_anew(false, false);
             self.reading.replace();
         }
     }
@@ -726,14 +827,20 @@ impl Files {
             self.base = Some(base.clone());
         }
         self.of.against = against;
+        self.shown.comparison += 1;
         self.switched = true;
         self.listing.replace();
         self.listed = None;
-        self.list = ChangeList::default();
+        self.list.clear();
         self.changes.forget();
         self.comparing = None;
         self.going = None;
         self.want_list(now);
+        // How old that branch is; the list alone says it.
+        if matches!(self.of.against, Against::Branch(_)) && self.showing.list == Some(Side::Changes) {
+            self.basing.replace();
+            self.want_bases(now);
+        }
     }
 
     pub fn set_ignore_spacing(&mut self, ignore: bool, now: u64) {
@@ -745,57 +852,6 @@ impl Files {
         self.comparing = None;
         self.changes.outdate();
         self.want_list(now);
-    }
-
-    /// Whether the press on a stage button at `at` means what is under it `now`: just after a stage another row or change has
-    /// moved there, and a second press on the same place was meant for the first.
-    pub fn means(&mut self, at: (f32, f32), now: u64) -> bool {
-        let near = |(x, y): (f32, f32)| (x - at.0).abs() <= SAME_PLACE && (y - at.1).abs() <= SAME_PLACE;
-        if self.pressed.is_some_and(near) && self.moved.is_some_and(|moved| now < moved + MOVED_MS) {
-            return false;
-        }
-        self.pressed = Some(at);
-        true
-    }
-
-    /// Takes `paths` into the next commit, or out of it, but for those in conflict: git would take the marks in them for
-    /// the resolved file. Returned is what the user has to be told when nothing else is among them.
-    pub fn stage(&mut self, mut paths: Vec<String>, stage: bool) -> Option<&'static str> {
-        let asked = paths.len();
-        paths.retain(|path| !self.list.conflicted(path));
-        if paths.is_empty() && asked > 0 {
-            return Some(super::block::CONFLICT);
-        }
-        if self.live && !paths.is_empty() {
-            self.ask(Call::Stage {
-                paths,
-                stage,
-                part: None,
-            });
-        }
-        None
-    }
-
-    /// As [`Files::stage`], some lines of a file.
-    pub fn stage_part(&mut self, taken: Taken, stage: bool) {
-        // A second press before the answer means the same lines.
-        if self.live && !self.parts.iter().any(|(part, _)| *part == taken) {
-            self.parts.push((taken.clone(), false));
-            self.ask(Call::Stage {
-                paths: vec![taken.id.path],
-                stage,
-                part: Some(taken.part),
-            });
-        }
-    }
-
-    /// Opens the unchanged lines around the changes of file `block` of the comparison further.
-    pub fn widen(&mut self, block: usize) {
-        if self.changes.widen(block) {
-            // The next question is about it, whatever is on its way.
-            self.comparing = None;
-            self.pump();
-        }
     }
 
     /// The next file on the screen without colours: the caller makes them and gives them to [`Files::dressed`].

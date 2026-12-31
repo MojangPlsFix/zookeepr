@@ -9,8 +9,8 @@ them. Every command but this guide and `errors` prints one JSON object; all exit
 ## Concepts
 
 - A project is a folder or git repo; each of its worktrees (the main checkout and the linked ones) holds tabs.
-- A tab is a terminal: a shell, a command, or an agent (claude, codex, omp, pi or opencode). Ids are opaque: `p_…` for
-  projects, `w_…` for worktrees, `t_…` for terminals. Pass them back verbatim.
+- A tab is a terminal: a shell, a command, or an agent (claude, codex, omp, pi, opencode or
+  copilot). Ids are opaque: `p_…` for projects, `w_…` for worktrees, `t_…` for terminals. Pass them back verbatim.
 - `$ZOOKEEPR_TERMINAL_ID` is your own terminal. `current` stands for it (`terminal read current`) or, for a
   worktree, for the one you are in (`--worktree current`). With no `--project` or `--worktree` the commands default
   to where you are.
@@ -25,9 +25,11 @@ them. Every command but this guide and `errors` prints one JSON object; all exit
     zookeepr worktree list                worktrees with their git status and tabs
     zookeepr worktree current             the worktree you are in
     zookeepr terminal list                every terminal (--project P or --worktree W narrows it)
-    zookeepr agent list                   agents with state, since_ms, seen and session_id
+    zookeepr agent list                   agents with state, since_ms, seen and session_id (missing until the agent told it;
+                                          one typed into a shell tells it only where the user set its agent up)
     zookeepr agent list --state blocked   only the agents that need someone
-    zookeepr env list                     what the app's rail shows: this computer, WSL distros, servers over SSH
+    zookeepr env list                     what the app's rail shows: this computer, WSL distros, servers over SSH; then the
+                                          distros without zookeepr, which only the user adds
 
 ## Flows
 
@@ -44,6 +46,7 @@ More commands:
     zookeepr agent spawn codex --worktree app/login-fix --prompt "Review the diff."   (also --project, --cwd,
                                           --prompt-file F, --title T, --quiet; harness arguments after --)
     zookeepr agent resume t_…             start a stopped agent again; --all: the lost and safe-mode ones
+    zookeepr agent restart t_… [--force]  end an agent and start it again in its conversation: after an update, for new skills
     zookeepr agent update [--check]       installed and newest version of each agent program; changes nothing
     zookeepr agent update claude | --all  run its own updater; refused (`busy`) while an agent of it runs here
     zookeepr terminal new --worktree W [--title T] [-- argv…]    a shell, or the command after --
@@ -52,36 +55,48 @@ More commands:
     zookeepr terminal send-key t_… ctrl+c [esc up enter …] [--force]     press keys: interrupt, answer a menu, quit
     zookeepr terminal wait t_… [--for TEXT] [--timeout S]     until the running command ends, or TEXT appears
     zookeepr terminal read t_… [--lines N]       (60 lines by default, 2000 at most)
-    zookeepr terminal rename t_… NAME  |  terminal move t_… PLACE      "" brings the program's title back; 0 is the first tab
+    zookeepr terminal rename t_… [NAME] [--icon I] [--color C]      "" brings the program's title back
+    zookeepr terminal move t_… [PLACE] [--worktree W]     0 is the first tab
+    zookeepr terminal pin t_…  |  terminal unpin t_…     on top of the app's panel; the user's choice, so only when he asks
     zookeepr terminal close t_… [--force]        ends what runs in it and removes the tab
-    zookeepr terminal closed             closed tabs that can be opened again, the last first (the last 20, 7 days)
+    zookeepr terminal closed             closed tabs, the last first (the last 20, 7 days); `off_list`: once its project is back
     zookeepr terminal reopen [t_…] [--focus]     open one: an agent with its conversation, a shell in its folder
     zookeepr worktree create NAME [--branch B | --existing B] [--from REF]
-    zookeepr worktree rename W NAME  |  worktree move W --group G | --order PLACE
+    zookeepr worktree rename W [NAME] [--icon I] [--color C]  |  worktree move W --group G | --order PLACE
     zookeepr worktree remove W [--force] [--delete-branch]
     zookeepr group create|rename|remove ...      folders that group worktrees in the app
     zookeepr files list [DIR]  |  files find TEXT     one folder of your worktree, or its files by a part of their name
     zookeepr files open PATH [--line N]          show the user a file in the app
     zookeepr changes list [--against BRANCH]     the changed files and their lines; `changes bases` lists the branches
+                                                 (with --against, how many commits that one lacks of its remote's)
     zookeepr changes show [PATH…] [--against BRANCH]  the changed lines as hunks, of every changed file without a path
     zookeepr changes stage|unstage PATH…         whole files or folders into the index or out; no file changes
     zookeepr changes stage|unstage PATH --hunk N      only the Nth block (from 1) that `changes show PATH` lists
     zookeepr changes open [PATH] [--against BRANCH]   show the user what changed
-    zookeepr changes note PATH:LINE[-LAST] TEXT  a short note on lines of a change, shown to the user beside the diff;
+    zookeepr changes comment PATH:LINE[-LAST] TEXT  a short comment on lines of a change, shown to the user beside the diff;
                                           `--old` for lines as they were, `--staged` or `--against B` as in the list
-    zookeepr changes notes                the notes of your worktree with where their lines are now (`at` absent:
+    zookeepr changes comments             the comments in your worktree with where their lines are now (`at` absent:
                                           those lines are gone). The user's are what he wants from you
-    zookeepr changes note-done ID         mark a note of the user's done once you have dealt with it
-    zookeepr changes note-edit ID TEXT  |  changes note-remove ID      your own notes only
-    zookeepr project add PATH [--name N] [--folder]  |  project rename P NAME
+    zookeepr changes comment-done ID      mark a comment of the user's done once you have dealt with it
+    zookeepr changes comment-edit ID TEXT  |  changes comment-remove ID      your own comments only
+    zookeepr project add PATH [--name N] [--folder]  |  project rename P [NAME] [--icon I] [--color C]
+                                          An icon is a glyph (md-rocket), a .png or .svg; a color is teal or #rrggbb; `none`
+                                          clears. They are how the user finds his things: only when he asks
+    zookeepr project clone ADDRESS [PATH]    clone a Git repository and add it; waits until it is done. Without a PATH into the
+                                          current folder, as git does. `project clone-cancel OP` stops one (`status` lists it)
     zookeepr project move P PLACE  |  project remove P [--force]
     zookeepr env add user@server [--name N]      add a server and connect it; `user@server:2222` for a port;
                                           Linux, or a Windows PC where the app runs on Windows
     zookeepr env connect|disconnect E  |  env show|hide E  |  env move E PLACE      E is an id or a name, PLACE 0 the top
     zookeepr env edit E [--name N] [--icon I] [--color C] [--address A]
-    zookeepr env remove E [--uninstall] [--force]    take a server out of the app; --uninstall takes zookeepr off it too
+    zookeepr env remove E [--uninstall] [--force]    take a server or a distro out of the app; --uninstall takes zookeepr off
+                                          the server too. A distro comes back only by the user
     zookeepr config list [SECTION]       the app's settings: value, default, `allowed`; the shortcuts with `config list keys`
     zookeepr config get KEY  |  config set KEY VALUE  |  config reset KEY      KEY as in config.toml: terminal.font_size
+    zookeepr program list                the user's own programs in the `+` menu: names and looks
+    zookeepr program add NAME -- CMD…  |  program edit NAME [--name NEW] [-- CMD…]  |  program remove NAME
+                                          [--icon I] [--color C] before the `--`, as for a project: the look in the menu and of its tabs
+                                          CMD is taken word for word, no shell; for a pipe: -- sh -c "a | b". Nothing starts
     zookeepr update check                asks for zookeepr's newest release now; `reason` says why there was no answer
     zookeepr notify "build finished" [--title T] a notification tagged with your terminal
     zookeepr skill install|remove [--target claude|agents]   install or remove the skill stub that points here
@@ -112,9 +127,16 @@ A message (`terminal send`, `agent send`, or `send-key … enter`) waits while t
 terminal, and goes in once the screen shows that he sent or cleared it. Where that cannot be told (a program that shows
 no prompt, an open menu or draft in an agent) it waits too: the app shows him that it does, and he can let it in with a click. After 60
 seconds it fails with `busy` and nothing was sent: try later, or tell him. `--force` would glue it to his line: not
-yours to use unless he said so.
+yours to use unless he said so. An agent that asks something first, as whether it may trust the folder, takes no message:
+`busy` before the text, `not_taken` when the question came before the Enter. Tell the user to answer it.
+One message at a time: while the last one is not in the agent yet, the next waits too. When its text stays in the agent's
+input, `busy` says so: `terminal send-key <terminal> enter` sends that off, or `ctrl+c`
+takes it away where Enter does not (a `/command` it does not know); then send yours. When the core went away over a
+message (`unavailable`), it may have gone in: look before you send it again.
 
 `taken:true` in the answer says that the agent there took your message. Without it, it went in, and nothing said more.
+A text that begins with `-` goes behind `--`: `agent send t_… -- "- a"`. omp answers one that begins with `?` beside its
+conversation, which does not see it.
 The error `not_taken` says that it still stands in the agent's input: do not send it again, look with `agent output`.
 
 `files` and `changes` take your worktree unless `--worktree W` names another. Their paths are from that worktree's root,
@@ -125,7 +147,8 @@ not. A `more` in an answer says that it holds only a part: ask for fewer paths. 
 
 The `env` commands ask the zookeepr app, so it has to run (else `not_available`), and they work only on the computer it
 runs on, not in a terminal on a server. `env add`, `env connect` and `env remove --uninstall` wait for the server, 110
-seconds by default (`--timeout S`, at most 600). They never ask anything: `needs_user` means that a password, a new
+seconds by default (`--timeout S`, at most 600). On a server without zookeepr the window asks the user first whether it may be
+set up there, and the command waits for his answer. They ask nothing else: `needs_user` means that a password, a new
 fingerprint or a changed identity is the user's to deal with, in the window. Tell him what the message says, and do not
 work around it with `ssh`, `ssh-keygen` or `known_hosts`. A new server stays in the list meanwhile.
 
@@ -145,6 +168,8 @@ work around it with `ssh`, `ssh-keygen` or `known_hosts`. A new server stays in 
 - Change a setting only when the user asked for it; he reads in the window what it was. "Make the font bigger" is
   `config get terminal.font_size`, then `config set terminal.font_size 15`. One with `changeable: false` is his alone:
   tell him what `instead` says, and do not edit `config.toml` to get around it.
+- Add, change or remove one of the user's own programs only when he asked for it; he reads the command in the window, so put no
+  password or token into it. A shortcut for one is his to give.
 - Close or remove only what you created. `terminal close`, `worktree remove`, `project remove` and `env remove` act at once.
 - Add, change or remove a server only when the user asked for it; he reads in the window which terminal did it.
 - Give an agent its task with `--prompt` (or `--prompt-file`) at the start, not by typing into a fresh tab.

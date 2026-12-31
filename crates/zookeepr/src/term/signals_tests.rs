@@ -1,7 +1,11 @@
+use std::time::Duration;
+
 use zookeepr_vt::Hooks;
 
 use super::*;
+use crate::term::control;
 use crate::term::look::Look;
+use crate::term::queue::May;
 
 const T0: u64 = 1_000_000;
 
@@ -19,6 +23,14 @@ fn composer(around: &Around) -> Look {
         Some(_) => Look::Text,
         None => Look::Unknown,
     }
+}
+
+/// What an earlier core said of a line of his.
+fn left(unfinished: bool) -> Option<InputLeft> {
+    Some(InputLeft {
+        unfinished,
+        ..InputLeft::default()
+    })
 }
 
 /// The user's `keys` at `now`, read by `reads` on the screen `vt`.
@@ -45,6 +57,7 @@ const AGENT: Reads = Reads::Agent(Some(composer));
 #[test]
 fn an_agents_line_ends_once_its_composer_was_empty_for_a_while() {
     let (signals, mut vt) = (Signals::default(), screen("> "));
+    signals.lock().works();
     assert!(!held(&signals, &vt, T0), "nothing was typed");
     types(&signals, AGENT, &vt, b"hi", T0);
     // It is slow: the composer still shows nothing of what he typed.
@@ -120,6 +133,7 @@ fn what_a_command_typed_is_not_the_users_until_it_was_taken() {
     let sent = |vt: &Terminal| {
         let signals = Signals::default();
         signals.lock().reads(AGENT);
+        signals.lock().works();
         assert!(!held(&signals, vt, T0));
         let message = signals.lock().message(vt);
         signals.lock().message = message;
@@ -151,6 +165,7 @@ fn what_a_command_typed_is_not_the_users_until_it_was_taken() {
 fn what_took_the_place_of_a_known_composer_holds() {
     let (signals, mut vt) = (Signals::default(), screen("Pick one:"));
     signals.lock().reads(AGENT);
+    signals.lock().works();
     assert!(!held(&signals, &vt, T0), "never seen");
     draws(&signals, &mut vt, "\r\n> ", T0);
     assert!(!held(&signals, &vt, T0));
@@ -166,6 +181,147 @@ fn what_took_the_place_of_a_known_composer_holds() {
     assert!(!held(&signals, &vt, T0));
 }
 
+/// A question before the first composer is the user's: a message would answer it. A menu he opened later holds as before.
+#[test]
+fn a_question_of_a_starting_agent_takes_no_message() {
+    let question = "Trust this folder?\r\n\u{276f} 1. Yes\r\n  2. No\r\nenter to select, esc to cancel";
+    let (signals, mut vt) = (Signals::default(), screen(question));
+    assert!(!signals.lock().asks(&vt), "no agent reads there");
+    signals.lock().reads(AGENT);
+    assert!(signals.lock().asks(&vt));
+    signals.lock().reads(Reads::Agent(None));
+    assert!(signals.lock().asks(&vt));
+    signals.lock().reads(AGENT);
+    draws(&signals, &mut vt, "\x1b[2J\x1b[H> ", T0);
+    assert!(!signals.lock().asks(&vt));
+    assert!(!signals.lock().starts(&vt, T0 + STOOD_MS));
+    draws(&signals, &mut vt, &format!("\x1b[2J\x1b[H{question}"), T0);
+    assert!(signals.lock().asks(&vt), "it still took no turn");
+    types(&signals, AGENT, &vt, b"/model\r", T0);
+    assert!(!signals.lock().asks(&vt) && held(&signals, &vt, T0), "a menu of his");
+}
+
+/// Pi trusted a folder by what was typed before it asked, and Claude ended (tried, 2026-12-30).
+#[test]
+fn a_message_waits_until_the_agent_has_started() {
+    let starts = |signals: &Signals, vt: &Terminal, now| signals.lock().starts(vt, now);
+    let (signals, mut vt) = (Signals::default(), screen(""));
+    signals.lock().reads(AGENT);
+    draws(&signals, &mut vt, "\x1b[c", T0);
+    assert!(starts(&signals, &vt, T0 + 60_000), "it has drawn nothing yet");
+    assert_eq!(signals.lock().line_due(&vt), None);
+    draws(&signals, &mut vt, "\x1b[?2004hLoading", T0);
+    assert!(starts(&signals, &vt, T0 + START_MS - 1));
+    assert_eq!(signals.lock().line_due(&vt), Some(T0 + START_MS));
+    // Codex draws its composer first, and 50 ms later its question.
+    draws(&signals, &mut vt, "\r\n> ", T0 + 10);
+    assert!(starts(&signals, &vt, T0 + 10));
+    draws(&signals, &mut vt, "\r\n\u{276f} 1. Yes\r\n  2. No\r\n", T0 + 60);
+    assert!(signals.lock().asks(&vt) && starts(&signals, &vt, T0 + 60 + STOOD_MS));
+    // It counts once it has stood, though the agent writes something else meanwhile.
+    let stands = T0 + 7_000;
+    draws(&signals, &mut vt, "\x1b[2J\x1b[H> ", stands);
+    draws(&signals, &mut vt, "\x1b7\x1b[5;1Htip\x1b8", stands + 500);
+    assert_eq!(signals.lock().line_due(&vt), Some(stands + STOOD_MS));
+    assert!(starts(&signals, &vt, stands + STOOD_MS - 1) && !starts(&signals, &vt, stands + STOOD_MS));
+    // Of one with a composer that zookeepr does not know, that it is still, or takes a turn.
+    let (signals, mut vt) = (Signals::default(), screen(""));
+    signals.lock().reads(AGENT);
+    draws(&signals, &mut vt, "^[[?62;22c", T0);
+    assert!(starts(&signals, &vt, T0 + START_MS), "an echo is no screen of its");
+    draws(&signals, &mut vt, "\x1b[?2004hAsk me", T0);
+    assert!(!starts(&signals, &vt, T0 + START_MS));
+    draws(&signals, &mut vt, "Working", T0 + START_MS);
+    assert!(!starts(&signals, &vt, T0 + START_MS), "it stays started");
+    signals.mark(Mark::OutputStart, T0 + START_MS);
+    assert!(starts(&signals, &vt, T0 + START_MS), "another one");
+    // One question may follow another: that it asks is no turn.
+    signals.turn_began(T0 + START_MS);
+    assert!(starts(&signals, &vt, T0 + START_MS));
+    signals.lock().works();
+    assert!(!starts(&signals, &vt, T0 + START_MS));
+    // Those before this core, and programs that are none.
+    let signals = Signals::default();
+    signals.restore(&vt, AGENT, left(false), false, false, T0);
+    assert!(!starts(&signals, &vt, T0));
+    assert!(!starts(&Signals::default(), &vt, T0));
+}
+
+/// What the core before saw is not guessed anew: whether the agent took a turn, showed its composer, and whose text stands
+/// in that.
+#[test]
+fn what_an_earlier_core_knew_is_taken_over() {
+    let next = |signals: &Signals, vt: &Terminal, worked| {
+        let left = signals.lock().left(vt, T0);
+        let next = Signals::default();
+        next.restore(vt, AGENT, Some(left), worked, false, T0);
+        next
+    };
+    let menu = screen("Pick one:");
+    for works in [false, true] {
+        let (signals, vt) = (Signals::default(), screen("> "));
+        signals.lock().reads(AGENT);
+        assert!(!signals.lock().starts(&vt, T0));
+        if works {
+            signals.lock().works();
+        }
+        assert_eq!(next(&signals, &vt, false).lock().is_first(), !works);
+        assert!(!next(&signals, &vt, true).lock().is_first(), "its status says so");
+        let after = next(&signals, &menu, false);
+        assert!(held(&after, &menu, T0), "a menu stands where its composer was");
+        assert!(!after.begun(), "but no line of his");
+    }
+    // What the agent put there itself for a moment, as omp's suggestion, is no line of his either.
+    let (signals, mut vt) = (Signals::default(), screen("> maybe"));
+    signals.lock().reads(AGENT);
+    signals.lock().works();
+    let after = next(&signals, &vt, false);
+    assert!(held(&after, &vt, T0));
+    draws(&after, &mut vt, "\r\x1b[K> ", T0);
+    assert!(!held(&after, &vt, T0));
+    // Text of a command that no Enter followed takes the next message; one that was sent and not taken does not.
+    signals.lock().typed_for = true;
+    let draft = screen("> draft");
+    assert!(!held(&next(&signals, &draft, false), &draft, T0));
+    signals.lock().message = Some(Message::Shown);
+    let after = next(&signals, &draft, false);
+    let refused = |now| after.lock().refuses(&draft, now, true, Some(Sender::Message));
+    assert_eq!(refused(T0), Some(control::pending_refusal()));
+    assert_eq!(refused(T0 + 60_000), Some(control::standing_refusal("")));
+}
+
+/// A program with the name of an agent gets a moment to show that it is one, by its composer or its question; else it is a
+/// program like any other. The next one in the same shell starts anew.
+#[test]
+fn a_program_is_no_agent_by_its_name() {
+    let question = "Pick\r\n\u{276f} 1. Yes\r\n  2. No\r\n";
+    let reads = |signals: &Signals, vt: &Terminal, process, now| {
+        signals.lock().in_front(vt, process, Some(composer), now);
+        matches!(signals.lock().who(), Reads::Agent(_))
+    };
+    for (shows, agent) in [
+        ("How many? ", false),
+        ("> ", false),
+        ("\x1b[?2004h> ", true),
+        ("\x1b[?2004hrunning", false),
+        (question, true),
+    ] {
+        let (signals, vt) = (Signals::default(), screen(shows));
+        assert!(reads(&signals, &vt, 7, T0), "{shows:?}: it may still show it");
+        assert!(
+            signals.lock().line_due(&vt).is_some_and(|due| due <= T0 + START_MS),
+            "{shows:?}"
+        );
+        assert_eq!(reads(&signals, &vt, 7, T0 + START_MS), agent, "{shows:?}");
+        assert!(reads(&signals, &vt, 8, T0 + START_MS), "{shows:?}: another one");
+    }
+    let (signals, vt) = (Signals::default(), screen(question));
+    assert!(reads(&signals, &vt, 7, T0));
+    signals.lock().works();
+    assert!(reads(&signals, &vt, 7, T0 + 60_000) && !signals.lock().asks(&vt));
+    assert!(reads(&signals, &vt, 8, T0 + 60_000) && signals.lock().asks(&vt));
+}
+
 /// Between the start and the end of a frame the screen shows neither the last one nor the next.
 #[test]
 fn half_a_frame_proves_nothing() {
@@ -176,37 +332,6 @@ fn half_a_frame_proves_nothing() {
     assert!(held(&signals, &vt, T0 + 60_000));
     draws(&signals, &mut vt, "\x1b[?2026l", T0);
     assert!(!held(&signals, &vt, T0 + 60_000));
-}
-
-#[test]
-fn an_agent_took_a_message_once_it_left_the_composer() {
-    let (signals, mut vt) = (Signals::default(), screen("> "));
-    signals.lock().reads(AGENT);
-    let message = signals.lock().message(&vt);
-    assert_eq!(message, Some(Message::Typed));
-    signals.lock().message = message;
-    draws(&signals, &mut vt, "", T0);
-    assert_eq!(signals.lock().message, Some(Message::Typed), "not seen yet");
-    draws(&signals, &mut vt, "hello", T0);
-    assert_eq!(signals.lock().message, Some(Message::Shown));
-    draws(&signals, &mut vt, "\x1b[5D\x1b[K", T0);
-    assert_eq!(signals.lock().message, Some(Message::Taken));
-    // Behind text that stood there, nobody can tell.
-    assert_eq!(signals.lock().message(&screen("> old")), None);
-}
-
-/// What was shown and is not to be seen any more may have been taken or not.
-#[test]
-fn a_message_stands_only_where_text_is_seen() {
-    let (signals, mut vt) = (Signals::default(), screen("> "));
-    signals.lock().reads(AGENT);
-    signals.lock().message = Some(Message::Typed);
-    assert!(!signals.lock().stands(&vt));
-    draws(&signals, &mut vt, "hello", T0);
-    assert!(signals.lock().stands(&vt));
-    draws(&signals, &mut vt, "\r\nUpdating…", T0);
-    assert_eq!(signals.lock().message, Some(Message::Shown));
-    assert!(!signals.lock().stands(&vt));
 }
 
 /// A shell reads what comes behind a bare Esc as the rest of one key.
@@ -270,17 +395,17 @@ fn a_shell_of_an_earlier_core_is_at_its_prompt() {
     ];
     for (bytes, shell_waits, idle) in cases {
         let signals = Signals::default();
-        signals.restore(&screen(bytes), Reads::Program, None, shell_waits);
+        signals.restore(&screen(bytes), Reads::Program, None, false, shell_waits, T0);
         assert_eq!(signals.lock().commands.at_prompt(), idle, "{bytes:?}");
         assert!(!signals.begun(), "{bytes:?}");
     }
-    for (left, begun) in [(None, true), (Some(true), true), (Some(false), false)] {
+    for (said, begun) in [(None, true), (left(true), true), (left(false), false)] {
         let signals = Signals::default();
-        signals.restore(&screen(&format!("{marked}half")), Reads::Program, left, true);
+        signals.restore(&screen(&format!("{marked}half")), Reads::Program, said, false, true, T0);
         assert_eq!(
             signals.begun(),
             begun,
-            "{left:?}: a core that crashed left no word of it"
+            "{said:?}: a core that crashed left no word of it"
         );
     }
 }
@@ -295,15 +420,15 @@ fn an_agents_draft_without_a_word_of_it_is_the_users() {
         ("Pick one:", true),
     ] {
         let signals = Signals::default();
-        signals.restore(&screen(bytes), AGENT, None, false);
+        signals.restore(&screen(bytes), AGENT, None, false, false, T0);
         assert_eq!(signals.begun(), begun, "{bytes:?}");
         let signals = Signals::default();
-        signals.restore(&screen(bytes), AGENT, Some(false), false);
+        signals.restore(&screen(bytes), AGENT, left(false), false, false, T0);
         assert!(!signals.begun(), "{bytes:?}: the core before saw all his keys");
     }
     // Behind the question the composer comes back empty: there was none.
     let (signals, mut vt) = (Signals::default(), screen("Pick one:"));
-    signals.restore(&vt, AGENT, None, false);
+    signals.restore(&vt, AGENT, None, false, false, T0);
     assert!(held(&signals, &vt, T0));
     draws(&signals, &mut vt, "\r\n> ", T0);
     assert!(!held(&signals, &vt, T0));
@@ -313,7 +438,7 @@ fn an_agents_draft_without_a_word_of_it_is_the_users() {
 #[test]
 fn a_line_taken_over_is_there_until_it_was_seen_to_go() {
     let (signals, mut vt) = (Signals::default(), screen("> "));
-    signals.restore(&vt, AGENT, Some(true), false);
+    signals.restore(&vt, AGENT, left(true), false, false, T0);
     assert!(held(&signals, &vt, T0));
     draws(&signals, &mut vt, "half", T0);
     draws(&signals, &mut vt, "\x1b[4D\x1b[K", T0);
@@ -399,7 +524,7 @@ fn waits_for(signals: &Arc<Signals>, vt: &Terminal, text: &str) -> Watching {
 fn sends(signals: &Signals, vt: &mut Terminal, text: &str) {
     let mut state = signals.lock();
     state.commands.submitted(T0, true);
-    state.enters(vt, text);
+    state.enters(vt, text, T0);
 }
 
 /// `terminal wait --for` finds what the last send wrote, not what stood there before: whatever stands behind the line
@@ -528,3 +653,26 @@ fn the_user_says_that_nothing_is_there() {
     assert!(signals.lock().line_empty(&vt, T0).is_some());
     assert!(!held(&signals, &vt, T0), "whatever the screen shows");
 }
+
+/// AC-NOTIF-23: a prompt drawn anew behind its mark, or one on the right, is no part of what the shell says it runs; nor
+/// does the mark that a prompt theme writes beside it begin another command.
+#[test]
+fn a_shell_that_says_its_command_is_believed() {
+    let drawn = "\x1b]133;A\x07\x1b]133;B\x07T> KEY=hidden make  12:00\r\n\x1b]133;C\x07";
+    let (signals, mut vt) = (Arc::new(Signals::default()), screen(drawn));
+    let mark = |mark, at| signals.mark(mark, at);
+    mark(Mark::PromptStart, T0);
+    mark(Mark::InputStart, T0);
+    mark(Mark::OutputStart, T0);
+    draws(&signals, &mut vt, "a\r\n", T0);
+    mark(Mark::OutputStart, T0 + 1);
+    signals.runs("KEY=hidden make");
+    draws(&signals, &mut vt, "b\r\n", T0);
+    mark(Mark::OutputStart, T0 + 2);
+    mark(Mark::CommandEnd { exit_code: Some(0) }, T0 + 60_000);
+    let ran = signals.ran().unwrap();
+    assert_eq!((ran.command.as_deref(), ran.ms), (Some("make"), 60_000));
+}
+
+#[path = "signals_message_tests.rs"]
+mod message;

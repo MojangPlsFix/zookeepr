@@ -6,9 +6,18 @@
 //! gives a button of the chrome no focus (`ui::tabs::keep_focus`), so what it opened returns the keys to where they were;
 //! only a button reached with the keyboard gets them back.
 
-use gpui::{Context, FocusHandle, Focusable as _, KeyDownEvent, MouseDownEvent, Window};
+use gpui::{Context, FocusHandle, Focusable as _, KeyDownEvent, Keystroke, MouseDownEvent, Window};
 
 use super::RootView;
+use crate::ui::text_input::KEY_CONTEXT;
+
+/// Whether `held` is the key of `pressed` that goes on. The name of a key is what it types, so that of a chord with Shift
+/// (`ctrl-!` on X11) is another one once Shift is let go.
+fn repeats(held: &Keystroke, pressed: &Keystroke) -> bool {
+    let types = |stroke: &Keystroke| stroke.key.chars().count() == 1;
+    let chord = pressed.modifiers.control || pressed.modifiers.alt || pressed.modifiers.platform;
+    held.key == pressed.key || chord && types(held) && types(pressed)
+}
 
 impl RootView {
     /// The focused chrome stop (a rail button, the tree, a tab, …); `None` while the terminal or nothing has focus.
@@ -28,6 +37,7 @@ impl RootView {
             .or_else(|| of(self.edit_modal()?.focus_handle(cx)))
             .or_else(|| of(self.dialog.as_ref()?.focus_handle(cx)))
             .or_else(|| of(self.server_dialog()?.focus_handle(cx)))
+            .or_else(|| of(self.menu()?.focus_handle(cx)))
             .or_else(|| of(self.palette.as_ref()?.focus_handle(cx)))
             .or_else(|| of(self.errors.view()?.focus_handle(cx)))
             .or_else(|| of(self.skills.as_ref()?.focus_handle(cx)))
@@ -36,7 +46,12 @@ impl RootView {
 
     /// The focus to what the user has in front: the topmost thing open, else the settings page, else the page of the
     /// files, else the visible terminal, else the window itself, where the shortcuts work.
+    /// What comes by itself leaves the keyboard in what is his.
     pub(super) fn focus_shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.keeps_keys(window, cx) {
+            return;
+        }
+        self.look_later(cx);
         if let Some(handle) = self.overlay_focus(cx) {
             window.focus(&handle, cx);
             return;
@@ -63,8 +78,53 @@ impl RootView {
         }
     }
 
+    /// The keyboard to `handle`, of what opens now: whether it may was asked before ([`Self::may_come`], [`Self::may_ask`]).
+    pub(super) fn focus_opened(&self, handle: &FocusHandle, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(handle, cx);
+    }
+
+    /// Whether a held key repeats in a field or a terminal into which its own press moved the keyboard: what comes until the next
+    /// press is not for that. Keys that go from one thing to the next go on, and so does one whose press was not heard here, as
+    /// those are that an input method takes. Over the window a held Enter or Space is one press: it does not answer what it
+    /// opened.
+    pub(super) fn strays(&mut self, event: &KeyDownEvent, window: &Window, cx: &gpui::App) -> bool {
+        let stroke = &event.keystroke;
+        let key = &stroke.key;
+        if !event.is_held {
+            self.front.pressed = Some((stroke.clone(), window.focused(cx)));
+            return false;
+        }
+        let writes = || window.context_stack().iter().any(|at| at.contains(KEY_CONTEXT));
+        // `Shift+Enter` in a field writes a line, as every key does that types.
+        let types = writes() && (key == "space" || stroke.modifiers.shift);
+        if matches!(key.as_str(), "enter" | "space") && !types {
+            let over = self.overlay_focus(cx);
+            if over.is_some_and(|over| over.contains_focused(window, cx)) {
+                return true;
+            }
+        }
+        let walks = matches!(
+            key.as_str(),
+            "tab" | "up" | "down" | "left" | "right" | "home" | "end" | "pageup" | "pagedown"
+        );
+        let pressed = self.front.pressed.as_ref();
+        let moved = pressed.is_some_and(|(pressed, at)| repeats(stroke, pressed) && *at != window.focused(cx));
+        !walks && moved && self.takes_text(window, cx)
+    }
+
+    /// Whether what is typed now goes into a field or a terminal, one that only comes included.
+    fn takes_text(&self, window: &Window, cx: &gpui::App) -> bool {
+        let terminal = self.active_tab().zip(self.session.as_ref());
+        let terminal = terminal.is_some_and(|(id, s)| {
+            s.mirrors.is_focused(id, window, cx) || s.pending.contains(id) && self.focus.is_focused(window)
+        });
+        terminal || window.context_stack().iter().any(|at| at.contains(KEY_CONTEXT))
+    }
+
     /// Before anything takes the key: whether he writes or does something ([`crate::vm::stray`]).
     pub(super) fn note_key(&mut self, event: &KeyDownEvent, window: &Window, cx: &mut Context<Self>) {
+        self.by_hand(cx);
+        self.note_used(cx);
         let stroke = &event.keystroke;
         let m = stroke.modifiers;
         let chord = crate::ui::actions::chord_from_keystroke(stroke);
@@ -77,10 +137,18 @@ impl RootView {
         let terminal = terminal.map(|(id, _)| id);
         let boxed = self.files.page.read(cx).writes(window, cx);
         let chorded = m.control || m.alt || m.platform;
+        let over = self.overlay_focus(cx).is_some();
+        let writes = match stroke.key.as_str() {
+            "v" | "x" | "z" => true,
+            "enter" | "escape" | "tab" | "up" | "down" | "left" | "right" | "home" | "end" => false,
+            _ => !chorded,
+        };
+        if writes && terminal.is_none() {
+            self.note_wrote(window, cx);
+        }
         if chorded && terminal.is_none() {
             return;
         }
-        let over = self.overlay_focus(cx).is_some();
         let texts = self.palette.is_some();
         let now = cx.background_executor().now();
         let hands = &mut self.front.hands;
@@ -105,7 +173,11 @@ impl RootView {
     }
 
     /// Likewise for a press of the pointer: one on the page of the files goes on with what is there.
-    pub(super) fn note_press(&mut self, event: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn note_press(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) {
+        self.by_hand(cx);
+        self.note_used(cx);
+        // What a press asks a menu for, it says itself.
+        crate::ui::menu::take(cx);
         if !(self.files_page_shown() && self.files.page.read(cx).covers(event.position)) {
             self.acted(cx);
         }
@@ -114,6 +186,9 @@ impl RootView {
     /// Focus back to `invoker` (AC-TERM-08, AC-KEY-07) while it is still drawn and nothing else is open, else to what is
     /// shown.
     pub(super) fn refocus(&mut self, invoker: Option<FocusHandle>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.keeps_keys(window, cx) {
+            return;
+        }
         match invoker.filter(|handle| handle.is_rendered(window) && self.overlay_focus(cx).is_none()) {
             Some(handle) => window.focus(&handle, cx),
             None => self.focus_shown(window, cx),

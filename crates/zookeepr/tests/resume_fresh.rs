@@ -99,6 +99,47 @@ fn a_claude_agent_quit_before_its_first_message_starts_fresh() {
     assert_eq!(launches(&inst, &t).len(), 2, "no failed resume, no retry");
 }
 
+/// Its session is gone, and it had a prompt: what it may do is as it was, and the prompt is not sent again.
+#[test]
+fn a_fresh_start_keeps_what_restricted_the_agent() {
+    // AC-RESUME-35
+    let inst = instance();
+    let dir = inst.path("src/w");
+    inst.add_folder(&dir);
+    let args = [
+        "agent",
+        "spawn",
+        "claude",
+        "--cwd",
+        dir.to_str().unwrap(),
+        "--prompt",
+        "hello",
+        "--",
+    ];
+    let spawned = inst
+        .cli()
+        .args(args)
+        .args(["--tools", "Read"])
+        .run()
+        .assert_ok()
+        .clone();
+    let t = spawned["terminal"]["id"].as_str().unwrap();
+    let transcript = claude_transcript(
+        &inst.path("providers/claude"),
+        &dir,
+        spawned["session_id"].as_str().unwrap(),
+    );
+    wait_for("the transcript", PATIENCE, || transcript.is_file().then_some(()));
+    std::fs::remove_file(&transcript).unwrap();
+    lose(&inst);
+    let fresh = wait_for("the fresh launch", PATIENCE, || launches(&inst, t).get(1).cloned());
+    let args = argv(&fresh);
+    assert_eq!(
+        (&args[1], &args[3..]),
+        (&"--session-id".to_owned(), &["--tools", "Read"].map(str::to_owned)[..])
+    );
+}
+
 #[test]
 fn a_claude_agent_without_a_known_id_starts_fresh() {
     let inst = instance();

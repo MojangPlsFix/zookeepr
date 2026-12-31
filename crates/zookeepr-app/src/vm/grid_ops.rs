@@ -20,6 +20,22 @@ pub struct Ink {
     pub faint: bool,
 }
 
+/// Which of the terminal's faces text is drawn with.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Style {
+    pub bold: bool,
+    pub italic: bool,
+}
+
+impl Style {
+    pub fn of(cell: &Cell) -> Style {
+        Style {
+            bold: cell.attrs.contains(Attrs::BOLD),
+            italic: cell.attrs.contains(Attrs::ITALIC),
+        }
+    }
+}
+
 /// One piece of a row's drawing, in cells from the row's start.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RowOp {
@@ -34,7 +50,7 @@ pub enum RowOp {
         text: String,
         wide: bool,
         color: Ink,
-        italic: bool,
+        style: Style,
     },
     /// Cells `from..to` share one underline (style and colour) and one strikethrough (the text's colour).
     Decoration {
@@ -124,10 +140,6 @@ fn ink(c: &Cell) -> Ink {
     }
 }
 
-fn italic(c: &Cell) -> bool {
-    c.attrs.contains(Attrs::ITALIC)
-}
-
 /// A row's drawing: its backgrounds merged into runs of one colour, then its text in runs of one style (wide
 /// characters and sprites on their own), then its underlines and strikethroughs. `is_sprite` names the characters
 /// drawn as shapes.
@@ -173,7 +185,7 @@ pub fn row_ops(row: &[Cell], is_sprite: impl Fn(&str) -> bool) -> Vec<RowOp> {
                 if d.width == CellWidth::Wide
                     || d.text.is_empty()
                     || ink(d) != color
-                    || italic(d) != italic(c)
+                    || Style::of(d) != Style::of(c)
                     || is_sprite(&d.text)
                 {
                     break;
@@ -190,7 +202,7 @@ pub fn row_ops(row: &[Cell], is_sprite: impl Fn(&str) -> bool) -> Vec<RowOp> {
             text,
             wide,
             color,
-            italic: italic(c),
+            style: Style::of(c),
         });
     }
     row_decorations(row, &mut ops);
@@ -328,15 +340,34 @@ pub struct Scrollback {
 }
 
 /// The scroll thumb's top and length in px inside a `track` px lane, `min` px at least; `None` unless the viewport
-/// is scrolled back from the bottom (PLAN §Rendering pipeline 3: the thumb shows only while scrolled).
+/// is scrolled back from the bottom (PLAN §Rendering pipeline 3: at rest the thumb shows only while scrolled).
 pub fn scroll_thumb(sb: Scrollback, track: f32, min: f32) -> Option<(f32, f32)> {
-    if sb.len == 0 || track <= 0.0 || sb.offset.saturating_add(sb.len) >= sb.total {
+    let scrolled = sb.offset.saturating_add(sb.len) < sb.total;
+    lane_thumb(sb, track, min).filter(|_| scrolled)
+}
+
+/// [`scroll_thumb`] wherever the viewport stands, `None` without a history: what the pointer finds in the lane.
+pub fn lane_thumb(sb: Scrollback, track: f32, min: f32) -> Option<(f32, f32)> {
+    if sb.len == 0 || track <= 0.0 || sb.len >= sb.total {
         return None;
     }
     let thumb = (track * sb.len as f32 / sb.total as f32).clamp(min.min(track), track);
-    let travel = track - thumb;
-    let top = sb.offset as f32 / (sb.total - sb.len) as f32 * travel;
+    let last = sb.total - sb.len;
+    let top = sb.offset.min(last) as f32 / last as f32 * (track - thumb);
     Some((top, thumb))
+}
+
+/// The first row to show with the thumb's top dragged to `top` px in its lane.
+pub fn dragged_row(sb: Scrollback, track: f32, min: f32, top: f32) -> u64 {
+    let Some((_, thumb)) = lane_thumb(sb, track, min) else {
+        return sb.offset;
+    };
+    let travel = track - thumb;
+    if travel <= 0.0 {
+        return sb.offset;
+    }
+    let last = sb.total - sb.len;
+    (((top / travel).clamp(0.0, 1.0) * last as f32).round() as u64).min(last)
 }
 
 #[cfg(test)]

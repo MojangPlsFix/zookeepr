@@ -144,6 +144,34 @@ fn terminal(area: (f32, f32)) -> (Vec<Frame>, usize, (u16, u16)) {
     (frames, sprites, grid)
 }
 
+/// The same terminal scrolled through 2,000 lines of that text: by whole rows, three every frame, as with reduced motion,
+/// or by 7 px, where nearly every frame stands between two rows.
+fn history(area: (f32, f32), smooth: bool) -> (Vec<Frame>, usize) {
+    let mut t = Term::open(1.0, area, Keymap::defaults(), false);
+    t.driver.slides(smooth);
+    let grid = t.driver.cx.update(|cx| t.view.read(cx).grid());
+    for i in 0..2000 / usize::from(grid.1) {
+        t.feed(&screen(i, grid).replace("\x1b[H", "\r\n"));
+    }
+    let (x, y) = (area.0 / 2.0, area.1 / 2.0);
+    let delta = if smooth {
+        ScrollDelta::Pixels(Point { x: px(0.0), y: px(7.0) })
+    } else {
+        ScrollDelta::Lines(Point { x: 0.0, y: 3.0 })
+    };
+    let frames = time_frames(&mut t, term_driver, |t, i| {
+        let painted = t.driver.cx.update(|cx| t.view.read(cx).paints());
+        t.dispatch(PlatformInput::Scroll(ScrollEvent {
+            position: Point { x: px(x), y: px(y) },
+            delta,
+            ..Default::default()
+        }));
+        let now = t.driver.cx.update(|cx| t.view.read(cx).paints());
+        assert_eq!(now, painted + 1, "frame {i}: one grid paint");
+    });
+    (frames, t.driver.glyph_sprites().len())
+}
+
 /// The changes of 100 files, 79,000 lines, in one scroll: the wheel moves it by three lines every frame, or by a whole
 /// view (`page`), where every line is new. The diffs and colours arrive meanwhile, as they do for the user.
 fn changes_row(page: bool) -> (Vec<Frame>, usize) {
@@ -184,6 +212,91 @@ fn changes_row(page: bool) -> (Vec<Frame>, usize) {
         files.view().expect("the changes").total()
     });
     println!("{total} px of changes");
+    (frames, app.driver.glyph_sprites().len())
+}
+
+/// The same changes, all of them read for the find line: a letter more or less of what every line has, in every frame.
+fn find_row() -> (Vec<Frame>, usize) {
+    let (mut app, _home) = crate::files::live::large(100, 395, Backend::selected());
+    let started = Instant::now();
+    app.driver.keys("ctrl-f").type_text("expor");
+    let tally = |app: &mut App| app.read(|r, cx| r.files_hub().read(cx).files().tally());
+    app.wait("every file", |a| !tally(a).reading);
+    println!(
+        "{} matches, all files read in {:.0} ms",
+        tally(&mut app).total,
+        ms(started.elapsed())
+    );
+    let frames = time_frames(
+        &mut app,
+        |app| &mut app.driver,
+        |app, i| {
+            let key = if i % 2 == 0 { "t" } else { "backspace" };
+            app.driver.keys(key);
+        },
+    );
+    (frames, app.driver.glyph_sprites().len())
+}
+
+/// What stands on the page at `id`, scrolled by the wheel or by a whole view (`page`) in every frame.
+fn scrolled(app: &mut App, id: &str, page: bool) -> Vec<Frame> {
+    let area = app.driver.layout().bounds_of(id);
+    let (x, y) = area.center();
+    let dy = if page { -area.h } else { -60.0 };
+    move_to(&mut app.driver, (x, y));
+    time_frames(
+        app,
+        |app| &mut app.driver,
+        |app, _| {
+            let event = PlatformInput::Scroll(ScrollEvent {
+                position: Point { x: px(x), y: px(y) },
+                delta: ScrollDelta::Pixels(Point { x: px(0.0), y: px(dy) }),
+                ..Default::default()
+            });
+            let driver = &mut app.driver;
+            driver
+                .cx
+                .update_window(driver.window, |_, window, cx| window.dispatch_event(event, cx))
+                .expect("window open");
+            driver.cx.run_until_parked();
+        },
+    )
+}
+
+/// A PDF of 500 pages, whose pages are drawn meanwhile.
+fn pdf_row(page: bool) -> (Vec<Frame>, usize) {
+    let file = crate::files::papers::long(500);
+    let (mut app, _home) = crate::files::live::reading("long.pdf", &file, Backend::selected());
+    let frames = scrolled(&mut app, "page.sheets", page);
+    (frames, app.driver.glyph_sprites().len())
+}
+
+/// `docs/DECISIONS.md`, the largest Markdown file at hand, as [`changes_row`] scrolls the changes.
+fn markdown_row(page: bool) -> (Vec<Frame>, usize) {
+    let path = crate::harness::repo_root().join("docs/DECISIONS.md");
+    let text = std::fs::read_to_string(path).expect("the file");
+    let started = Instant::now();
+    let read = zookeepr_app::vm::markdown::read(&text, &|| false).expect("read");
+    let (took, colours) = (started.elapsed(), Instant::now());
+    read.inks();
+    println!(
+        "{} KB of Markdown: read in {:.1} ms, {} blocks; the colours of its code in {:.1} ms",
+        text.len() / 1024,
+        ms(took),
+        read.blocks.len(),
+        ms(colours.elapsed())
+    );
+    let (mut app, _home) = crate::files::live::reading("DECISIONS.md", &text, Backend::selected());
+    let first = |app: &mut App| {
+        app.read(|r, cx| {
+            let text = &r.files_hub().read(cx).files().shown.text;
+            (text.line(), text.furthest())
+        })
+    };
+    let frames = scrolled(&mut app, "page.text", page);
+    let (line, whole) = first(&mut app);
+    assert!(line > 50, "it scrolled to line {line}");
+    println!("{whole} px of text, scrolled to line {line}");
     (frames, app.driver.glyph_sprites().len())
 }
 
@@ -243,9 +356,16 @@ fn ui_frames() {
         .render()
         .bounds_of("term");
     let (term, term_sprites, grid) = terminal((area.w, area.h));
+    let (rows, rows_sprites) = history((area.w, area.h), false);
+    let (between, between_sprites) = history((area.w, area.h), true);
     let (gate, gate_sprites) = gate_grid();
     let (changes, changes_sprites) = changes_row(false);
     let (pages, pages_sprites) = changes_row(true);
+    let (find, find_sprites) = find_row();
+    let (text, text_sprites) = markdown_row(false);
+    let (text_pages, text_pages_sprites) = markdown_row(true);
+    let (paper, paper_sprites) = pdf_row(false);
+    let (paper_pages, paper_pages_sprites) = pdf_row(true);
     let adapter = logger::adapter().unwrap_or_default();
     println!(
         "Adapter: {adapter}; {} backend; {FRAMES} frames per row after {WARMUP}",
@@ -294,6 +414,22 @@ fn ui_frames() {
     println!(
         "{}",
         row(
+            "Terminal: that text scrolled back by whole rows, three every frame",
+            &rows,
+            rows_sprites
+        )
+    );
+    println!(
+        "{}",
+        row(
+            "Terminal: the same by 7 px every frame, between two rows",
+            &between,
+            between_sprites
+        )
+    );
+    println!(
+        "{}",
+        row(
             "Gate grid: the static 200 × 60 grid redrawn (s-gate-grid)",
             &gate,
             gate_sprites
@@ -313,6 +449,46 @@ fn ui_frames() {
             "Changes: the same, a whole view further every frame",
             &pages,
             pages_sprites
+        )
+    );
+    println!(
+        "{}",
+        row(
+            "Changes: the same, a key in the find line that every line has a match for",
+            &find,
+            find_sprites
+        )
+    );
+    println!(
+        "{}",
+        row(
+            "Markdown: docs/DECISIONS.md, scrolled by the wheel (1280 × 800)",
+            &text,
+            text_sprites
+        )
+    );
+    println!(
+        "{}",
+        row(
+            "Markdown: the same, a whole view further every frame",
+            &text_pages,
+            text_pages_sprites
+        )
+    );
+    println!(
+        "{}",
+        row(
+            "PDF: 500 pages, scrolled by the wheel (1280 × 800)",
+            &paper,
+            paper_sprites
+        )
+    );
+    println!(
+        "{}",
+        row(
+            "PDF: the same, a whole view further every frame",
+            &paper_pages,
+            paper_pages_sprites
         )
     );
 }

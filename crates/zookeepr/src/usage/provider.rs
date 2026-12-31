@@ -2,11 +2,13 @@
 //! credentials, and the scheduler decides when. A provider never schedules, retries or persists; it reads, asks
 //! and classifies. Tokens stay inside `fetch`: the result type cannot carry one.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use zookeepr_proto::model::EnvId;
 use zookeepr_proto::msg::UsageSwitches;
-use zookeepr_proto::usage::{AccountKey, Failure, Provider, Reading, Source, Status};
+use zookeepr_proto::usage::{AccountKey, Failure, OtherAccount, Provider, Reading, Source, Status};
+
+use super::creds::Signature;
 
 /// The longest `message` a reading carries.
 pub const MAX_MESSAGE_CHARS: usize = 200;
@@ -41,7 +43,7 @@ pub struct FetchCtx<'a> {
 }
 
 /// Why a fetch produced no reading.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct FetchError {
     pub failure: Failure,
     /// Shown in the tooltip; never contains a credential.
@@ -53,6 +55,8 @@ pub struct FetchError {
     pub retry_after_ms: Option<i64>,
     /// An authentication-class answer (HTTP 401/403): counts toward the three-strike hold (Q6).
     pub auth: bool,
+    /// The numbers of the other accounts, which the failure is not about.
+    pub others: Vec<OtherAccount>,
 }
 
 impl FetchError {
@@ -64,6 +68,7 @@ impl FetchError {
             account: None,
             retry_after_ms: None,
             auth: false,
+            others: Vec::new(),
         }
     }
 
@@ -89,6 +94,7 @@ impl FetchError {
             observed_at_ms: now_ms,
             checked_at_ms: now_ms,
             retry_at_ms: self.retry_after_ms.map(|ms| now_ms.saturating_add(ms)),
+            others: self.others,
         }
     }
 }
@@ -100,6 +106,12 @@ pub trait UsageProvider: Send + Sync {
     /// The credential files whose (length, mtime) signature the watcher compares (Q6); under the instance
     /// layout's provider roots.
     fn credential_files(&self) -> Vec<PathBuf>;
+
+    /// What tells one sign-in from another: the credential files' signatures as `stat` reads them, unless the provider
+    /// knows better.
+    fn signatures(&self, stat: &dyn Fn(&Path) -> Option<Signature>) -> Vec<Option<Signature>> {
+        self.credential_files().iter().map(|file| stat(file)).collect()
+    }
 
     /// Reads local credentials and asks the provider. `Ok` readings have status `ok` and windows.
     fn fetch(&self, ctx: &FetchCtx<'_>) -> Result<Reading, FetchError>;

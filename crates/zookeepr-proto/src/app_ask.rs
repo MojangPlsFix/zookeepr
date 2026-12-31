@@ -20,6 +20,10 @@ pub const APP_ANSWER: &str = "app.answer";
 /// What an app says in `hello.features` when it answers [`APP_ASKED`-events](AppAsked): the core asks no other.
 pub const ANSWERS: &str = "app.asked";
 
+/// What a core lists in `welcome.features` when it carries the questions about the user's own programs beside
+/// [`AppOp::Program`].
+pub const APP_PROGRAMS: &str = "app.programs";
+
 /// How long a question without a [`AppAsk::timeout_s`] waits for the app, in seconds.
 pub const ASK_TIMEOUT_S: u64 = 8;
 /// The longest [`AppAsk::timeout_s`].
@@ -45,9 +49,9 @@ impl AppAsk {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "do", rename_all = "snake_case")]
 pub enum AppOp {
-    /// → `[`[`EnvRow`]`]`, in the order of the rail, the hidden ones last.
+    /// → `[`[`EnvRow`]`]`, in the order of the rail, then the hidden ones, then the distros that the user has not added.
     EnvList,
-    /// → [`EnvRow`], once it is connected.
+    /// A server → [`EnvRow`], once it is connected. A distro is the user's to add.
     EnvAdd {
         address: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -66,7 +70,7 @@ pub enum AppOp {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         address: Option<String>,
     },
-    /// Takes a server out of the list → [`EnvRemoved`]. `uninstall`: zookeepr is taken off it first. `force`: also while
+    /// Takes a server or a distro out of the list → [`EnvRemoved`]. `uninstall`: zookeepr is taken off the server first. `force`: also while
     /// terminals run there.
     EnvRemove {
         env: String,
@@ -98,6 +102,32 @@ pub enum AppOp {
     Show(crate::msg::Activate),
     /// The command of the user's own program `name` (`[[programs]]`) → [`Program`].
     Program { name: String },
+    /// → `[`[`ProgramRow`]`]`: the user's own programs in the order of his menu, without their commands, which may hold a
+    /// token.
+    ProgramList,
+    /// Puts one below the others → [`ProgramRow`]. Nothing is started.
+    ProgramAdd {
+        name: String,
+        command: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        icon: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        color: Option<String>,
+    },
+    /// → [`ProgramRow`]. What is absent stays; its shortcut stays with it. `none` as icon or colour takes it away.
+    ProgramEdit {
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        new_name: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        command: Option<Vec<String>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        icon: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        color: Option<String>,
+    },
+    /// → [`ProgramRemoved`]. Its shortcut goes with it; a terminal it runs in stays.
+    ProgramRemove { name: String },
     /// Asks for zookeepr's newest release now → [`UpdateChecked`]. Nothing is installed.
     UpdateCheck,
     /// → `[`[`ConfigRow`]`]`: the settings whose key starts with `section`; without one all but the shortcuts (`keys`).
@@ -204,7 +234,7 @@ pub struct EnvRow {
     pub name: String,
     pub kind: EnvRowKind,
     pub state: EnvRowState,
-    /// Why a server is not connected, and who can change that.
+    /// Why a server is not connected, or a distro is not added, and who can change that.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     /// Of a server.
@@ -287,6 +317,29 @@ pub struct ConfigRow {
 pub struct Program {
     /// The program and its arguments.
     pub command: Vec<String>,
+    /// The look of its tab, as `terminal.new` takes it in the environment that asks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+}
+
+/// One of the user's own programs.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProgramRow {
+    pub name: String,
+    /// As [`AppOp::ProgramEdit`] takes them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+}
+
+/// [`AppOp::ProgramRemove`]'s result.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProgramRemoved {
+    /// The name it had.
+    pub removed: String,
 }
 
 #[cfg(test)]

@@ -39,7 +39,7 @@ impl Runs {
     }
 
     /// `1 agent and 2 terminals are`; `None` when nothing runs.
-    fn text(self) -> Option<String> {
+    pub(super) fn text(self) -> Option<String> {
         let count = |n: usize, one: &str| match n {
             0 => None,
             1 => Some(format!("1 {one}")),

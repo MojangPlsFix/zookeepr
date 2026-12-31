@@ -4,11 +4,14 @@
 //! `focus_requested` ask the app to show the window again ([`RootEvent::ShowWindow`]). A new window binds the same
 //! root: no reconnect, no new `events.subscribe`, the previous selection.
 
+use crate::ui::press::Composed;
 use gpui::{AppContext as _, Context, Task, Window};
+
 use zookeepr_proto::msg::FocusOutcome;
 
 use super::batch::{Batch, Changes};
 use super::focus::Focus;
+use super::front::ByItself as _;
 use super::{
     Chrome, Inbox, Incoming, Mirrors, ProjectsEvent, RailAction, RootEvent, RootView, TabsEvent, ViewInput, view_for,
 };
@@ -37,13 +40,15 @@ pub(super) fn pump(inbox: Inbox, cx: &mut Context<RootView>) -> Task<()> {
             if let Some(handle) = window {
                 let _ = cx.update_window(handle, |_, window, cx| {
                     if let Some(batch) = batch.take() {
-                        let _ = this.update(cx, |root, cx| root.on_batch(batch, window, cx));
+                        let _ = this.by_itself(cx, |root, cx| root.on_batch(batch, window, cx));
                     }
                 });
             }
             // No window, or it closed before its close handler ran.
             if let Some(batch) = batch
-                && this.update(cx, |root, cx| root.on_batch_headless(batch, cx)).is_err()
+                && this
+                    .by_itself(cx, |root, cx| root.on_batch_headless(batch, cx))
+                    .is_err()
             {
                 break;
             }
@@ -64,10 +69,11 @@ impl RootView {
     pub(super) fn bind_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.window = Some(window.window_handle());
         self.os_title = None;
-        window.focus(&self.focus, cx);
+        self.focus_opened(&self.focus, window, cx);
         let mut subs = vec![
             cx.observe_window_bounds(window, |this, window, cx| this.record_bounds(window, cx)),
             cx.on_focus_lost(window, Self::focus_shown),
+            cx.observe_global_in::<Composed>(window, |this, window, cx| this.note_composed(window, cx)),
             cx.subscribe_in(&self.projects, window, |this, _, event: &ProjectsEvent, window, cx| {
                 this.tree_event(event, window, cx)
             }),
@@ -93,6 +99,7 @@ impl RootView {
                 if window.is_window_active() {
                     this.came(cx);
                     this.hurry_servers(cx);
+                    this.find_running(cx);
                 }
                 this.push_views(window, cx)
             }));
@@ -125,8 +132,8 @@ impl RootView {
         self.push_views(window, cx);
         self.finish_errand(window, cx);
         self.open_waiting(window, cx);
-        if let Some(told) = self.files.hub.update(cx, |hub, _| hub.open()) {
-            self.files_notice(told, cx);
+        if let Some((env, told)) = self.files.hub.update(cx, |hub, _| hub.open()) {
+            self.files_refused(&env, &told, cx);
         }
     }
 
@@ -137,8 +144,10 @@ impl RootView {
         self.save(cx);
         self.window = None;
         self.os_title = None;
+        self.refresh_taskbar(None, cx);
         self.window_subs.clear();
         self.palette = None;
+        self.drop_menu(cx);
         self.chooser = None;
         self.start_prompt = None;
         self.search = None;
@@ -153,11 +162,13 @@ impl RootView {
         self.skills = None;
         self.passing = None;
         self.errors.close();
+        self.drop_usage(cx);
         self.drop_edit_modal();
         self.drop_server_dialog();
         self.drop_question();
         self.drop_update_card();
         self.leaving.clear();
+        self.tell_keys_lost(None, cx);
         if let Some(s) = self.session.as_mut() {
             s.mirrors = Mirrors::default();
             // Their views went with the window: keys held there are dropped, and the terminals they wait for
@@ -167,9 +178,10 @@ impl RootView {
             }
             s.pending.clear();
             for conn in &mut s.envs {
-                conn.detach_all();
+                conn.detach_all(|_| false);
             }
         }
+        self.look(None, None, cx);
         self.push_hidden_views();
         cx.notify();
     }
@@ -206,7 +218,8 @@ impl RootView {
         self.keep_lists(&mut changes, cx);
         self.settle_questions(cx);
         self.settle_app_asks(cx);
-        self.flush_deferred_toasts(false, cx);
+        self.tell_who_asks(false, cx);
+        self.withdraw_toasts(false, cx);
     }
 
     /// The window shows `focus`. Without one it is asked for, unless only the tab gets a mark ([`RootView::heed`]).

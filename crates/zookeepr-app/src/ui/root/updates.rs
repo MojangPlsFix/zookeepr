@@ -10,10 +10,11 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{App, AppContext as _, ClipboardItem, Context, Entity, FocusHandle, Subscription, Task, Window};
+use gpui::{App, AppContext as _, Context, Entity, FocusHandle, Subscription, Task, Window};
 use zookeepr_proto::app_ask::UpdateChecked;
 use zookeepr_proto::release::{Checked, Source, Version};
 
+use super::front::ByItself as _;
 use super::{RootEvent, RootView};
 use crate::ui::rail::usage_button_height;
 use crate::ui::tray::Mailbox;
@@ -21,8 +22,8 @@ use crate::ui::update_card::{CardEvent, UpdateCard};
 use crate::ui::window::{AppConfig, native_launch, state_dir};
 use crate::ui::{about, clock};
 use crate::update_sys;
+use crate::vm::notice::{Notice, NoticeKind};
 use crate::vm::rail::{BUTTON, UpdateButton};
-use crate::vm::remove::{Notice, NoticeKind};
 use crate::vm::settings::VERSION_ROW;
 use crate::vm::update::{
     Action, CHECK_FAILED, CHECKING, COMMAND, Line, NONE, TITLE, Unanswered, Updates, told_development,
@@ -94,6 +95,7 @@ pub fn follow_updates(root: &Entity<RootView>, cx: &mut App) {
             None => Err("no installer made this installation".to_owned()),
         }),
     };
+    // his-hand: the app starts, and has no window yet.
     root.update(cx, |root, cx| {
         root.start_updates(running, replaceable, failure, jobs, cx)
     });
@@ -122,7 +124,7 @@ impl RootView {
                 let events = inbox.next().await;
                 crate::ui::press::released(cx).await;
                 for event in events {
-                    if this.update(cx, |this, cx| this.update_event(event, cx)).is_err() {
+                    if this.by_itself(cx, |this, cx| this.update_event(event, cx)).is_err() {
                         return;
                     }
                 }
@@ -254,7 +256,7 @@ impl RootView {
                 let version = self.updates.as_mut().and_then(|updates| updates.vm.start_by_hand());
                 self.fetch_update(version, cx);
             }
-            Action::Copy => cx.write_to_clipboard(ClipboardItem::new_string(COMMAND.to_owned())),
+            Action::Copy => self.copy_text(COMMAND.to_owned(), cx),
             Action::Close => {}
         }
     }
@@ -300,7 +302,7 @@ impl RootView {
                 updates.next = wanted(cx).then(|| {
                     cx.spawn(async move |this, cx| {
                         cx.background_executor().timer(wait).await;
-                        let _ = this.update(cx, |this, cx| this.check_updates(false, cx));
+                        let _ = this.by_itself(cx, |this, cx| this.check_updates(false, cx));
                     })
                 });
                 if by_hand {
@@ -394,6 +396,7 @@ impl RootView {
             cx.defer(move |cx| {
                 // The window may be gone, and the card with it.
                 let _ = cx.update_window(handle, |_, window, cx| {
+                    // his-hand: he pressed it.
                     root.update(cx, |root, cx| root.card_event(event, window, cx))
                 });
             });
@@ -431,7 +434,7 @@ impl RootView {
     fn card_event(&mut self, event: CardEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             CardEvent::Run(Action::Update) => self.update_now(cx),
-            CardEvent::Run(Action::Copy) => cx.write_to_clipboard(ClipboardItem::new_string(COMMAND.to_owned())),
+            CardEvent::Run(Action::Copy) => self.copy_text(COMMAND.to_owned(), cx),
             CardEvent::Run(Action::Close) | CardEvent::Dismiss => self.close_update(window, cx),
             CardEvent::PressedOutside(at) => {
                 // A press on the button closes the card by its own click.
@@ -442,6 +445,12 @@ impl RootView {
                 }
             }
         }
+    }
+
+    /// Whether a step of an update runs, on a thread of its own.
+    #[cfg(feature = "ui-test")]
+    pub fn update_runs(&self) -> bool {
+        self.updates.as_ref().is_some_and(|updates| updates.vm.busy())
     }
 
     fn update_now(&mut self, cx: &mut Context<Self>) {

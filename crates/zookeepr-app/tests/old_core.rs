@@ -11,6 +11,7 @@ use serde_json::Value;
 use zookeepr_app::conn::env::{EnvConn, EnvSpec, Update};
 use zookeepr_app::conn::{Inbox, Launch};
 use zookeepr_app::vm::files::ask::{Ask, Call};
+use zookeepr_proto::clone::{ClonePlan, PROJECT_CLONE};
 use zookeepr_proto::frame::SizeMsg;
 use zookeepr_proto::msg::Settings;
 use zookeepr_testkit::{Instance, PATIENCE, skip_without, wait_for};
@@ -98,11 +99,18 @@ fn this_app_works_on_the_released_core() {
     app.until("the old core's terminals", |app| {
         app.conn.admits() && app.conn.terminals.iter().any(|info| info.id.as_str() == t)
     });
-    assert!(!app.conn.shows_files(), "the released core has no files");
-    assert!(!app.conn.has_comments());
-    assert!(!app.conn.keeps_closed());
+    // An address in the add step: this app asks a core that does not list clones nothing, and says what helps.
+    let help = app.conn.cannot_clone();
+    let older = help.as_ref().is_some_and(|help| help.contains("Restart core"));
+    let features = &app.conn.welcome.as_ref().unwrap().features;
+    assert_eq!(older, !features.iter().any(|f| f == PROJECT_CLONE), "{help:?}");
+    let question = ClonePlan {
+        address: "https://github.com/ada/zoo".to_owned(),
+        path: "~".to_owned(),
+    };
+    assert_eq!(app.conn.plan_clone(&question).is_err(), older);
 
-    app.conn.show(Some(&t), (80, 24));
+    app.conn.show(Some(&t), (80, 24), |_| false);
     app.until("the attach", |app| app.conn.stream_of(&t).is_some());
     let stream = app.conn.stream_of(&t).unwrap();
     let screen = |inst: &Instance| cli(inst, &previous, &["terminal", "read", &t]);
@@ -128,16 +136,15 @@ fn this_app_works_on_the_released_core() {
     );
     app.until("the new size", |_| screen(&inst)["cols"] == 100);
 
-    // Nothing of the sidebar, the comments or the closed tabs is sent.
+    // What the released core has of the newest is asked for, the rest is not sent.
     let ask = Ask {
         worktree: "w_00000001".to_owned(),
         serial: 1,
         call: Call::Comments,
     };
-    assert!(!app.conn.ask_files(ask));
-    assert!(!app.conn.closed_tabs());
-    assert_eq!(app.conn.reopen_tab(None, None), None);
-    // A message of this build's program goes in; the released core holds none back.
+    assert_eq!(app.conn.ask_files(ask), app.conn.has_comments());
+    assert_eq!(app.conn.closed_tabs(), app.conn.keeps_closed());
+    // A message of this build's program goes in.
     cli(
         &inst,
         inst.zookeepr().to_str().unwrap(),

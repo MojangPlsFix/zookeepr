@@ -85,8 +85,8 @@ zk_journey! {
                 assert!(std::time::Instant::now() < deadline, "missing state files: {:?}", missing());
                 std::thread::sleep(zookeepr_testkit::POLL);
             }
-            // `workspace.json` is at schema 3 (older documents are migrated).
-            for (name, version) in [("workspace.json", 3), ("core.json", 1), ("ui.json", 3)] {
+            // `workspace.json` is at schema 3 and `ui.json` at 11 (older documents are migrated).
+            for (name, version) in [("workspace.json", 3), ("core.json", 1), ("ui.json", 11)] {
                 let text = std::fs::read_to_string(dir.join(name)).must(name);
                 let doc: Value = serde_json::from_str(&text).must(name);
                 assert_eq!(doc["version"], version, "{name}: {doc}");
@@ -95,7 +95,7 @@ zk_journey! {
             let native = dir.join("envs").join("native.json");
             let text = std::fs::read_to_string(&native).must("envs/native.json after one app start");
             let doc: Value = serde_json::from_str(&text).must("envs/native.json");
-            assert_eq!((&doc["version"], &doc["env"]), (&json!(1), &json!("native")), "{doc}");
+            assert_eq!((&doc["version"], &doc["env"]), (&json!(2), &json!("native")), "{doc}");
             let bridges = app.bridges();
             let [(env, pid)] = bridges.as_slice() else { panic!("one bridge: {bridges:?}") };
             assert_eq!((env.as_str(), *pid != app.pid()), ("native", true));
@@ -363,10 +363,10 @@ zk_journey! {
             let before = shim_status();
             ctl.send("emit 133 D;0");
             ctl.next();
-            let state = until(&mut app, "blocked on every surface", |state| {
-                surfaces_agree(state, &t, &wt, "blocked").then(|| state.clone())
-            });
-            let toasts = toasts_for(&state, &t);
+            until(&mut app, "blocked on every surface", |state| surfaces_agree(state, &t, &wt, "blocked").then_some(()));
+            // It is told of once it stood for a second (AC-NOTIF-26).
+            app.advance(Duration::from_secs(1));
+            let toasts = toasts_for(&app.query(), &t);
             assert_eq!(toasts.len(), 1, "exactly one toast: {toasts:?}");
             assert_eq!(toasts[0]["kind"], "blocked", "{toasts:?}");
             assert_eq!(agent_listed(&inst, &t)["state"], "blocked");
@@ -428,6 +428,7 @@ zk_journey! {
             for key in ["terminal", "harness", "state", "since_ms", "seen", "project", "worktree"] {
                 assert!(listed.get(key).is_some(), "agent list lacks {key}: {listed}");
             }
+            app.advance(Duration::from_secs(1));
             assert_eq!(toasts_for(&app.query(), &t).len(), toasts, "no toast for a watched terminal");
         });
 
@@ -438,10 +439,9 @@ zk_journey! {
             until(&mut app, "the second agent's tab", |state| row(state, "strip", "id", &t2).map(|_| ()));
             assert_eq!(app.query()["active_tab"], t.as_str(), "the first agent stays shown");
             ctl2.next();
-            let state = until(&mut app, "done on the second agent", |state| {
-                surfaces_agree(state, &t2, &wt, "done").then(|| state.clone())
-            });
-            let toasts = toasts_for(&state, &t2);
+            until(&mut app, "done on the second agent", |state| surfaces_agree(state, &t2, &wt, "done").then_some(()));
+            app.advance(Duration::from_secs(1));
+            let toasts = toasts_for(&app.query(), &t2);
             assert_eq!(toasts.len(), 1, "one completion toast: {toasts:?}");
             assert_eq!(toasts[0]["kind"], "done");
             app.click(&format!("tabs.tab:{t2}"));

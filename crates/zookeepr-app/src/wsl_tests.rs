@@ -220,7 +220,7 @@ fn readings_list_installed_registrations_only() {
     assert_eq!(ids, ["wsl:Fresh", "wsl:Old"]);
     // The app's start knows of the setup too, before the first reading.
     let list = distro_list(&found);
-    assert_eq!(list.distros(), rail_distros(&found));
+    assert_eq!((list.distros(), list.offered()), (&[][..], &rail_distros(&found)[..]));
     assert!(list.setting_up("Fresh") && !list.setting_up("Old"));
     assert!(host.spawns.borrow().is_empty());
     assert_eq!(registered(&FakeHost::default()), None);
@@ -659,17 +659,18 @@ fn path_errors_display_distinct_messages() {
     assert!(msgs[8].contains("Debian"));
 }
 
-/// A distro's running state comes from one `-l --running -q` and matches its name case-insensitively; a failed
-/// query is unknown, not stopped.
+/// The distros that run come from one `-l --running -q`; a failed query is unknown, not that none runs.
 #[test]
-fn distro_running_on_reads_one_running_list() {
+fn running_distros_are_read_from_one_list() {
     let host = FakeHost {
         running: Some(Ok(b"Ubuntu\nDebian\n".to_vec())),
         ..FakeHost::default()
     };
-    assert_eq!(distro_running_on(&host, "debian"), Some(true));
-    assert_eq!(distro_running_on(&host, "Arch"), Some(false));
-    assert_eq!(*host.spawns.borrow(), vec!["-l --running -q", "-l --running -q"]);
+    assert_eq!(
+        running_distros_on(&host),
+        Some(vec!["Ubuntu".to_owned(), "Debian".to_owned()])
+    );
+    assert_eq!(*host.spawns.borrow(), vec!["-l --running -q"]);
     let failing = FakeHost::default();
-    assert_eq!(distro_running_on(&failing, "Ubuntu"), None);
+    assert_eq!(running_distros_on(&failing), None);
 }

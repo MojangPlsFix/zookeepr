@@ -9,6 +9,7 @@
 
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::time::Duration;
 
 /// Authentication-class failures of one token that put it on hold.
@@ -27,6 +28,19 @@ pub const CODEX_EXPIRY_MARGIN_MS: i64 = 60_000;
 pub struct Signature {
     pub len: u64,
     pub mtime_ms: i64,
+}
+
+impl Signature {
+    /// That of what a credential file says, where the file itself changes without it.
+    #[must_use]
+    pub fn of(said: &impl Hash) -> Self {
+        let mut hasher = DefaultHasher::new();
+        said.hash(&mut hasher);
+        Self {
+            len: hasher.finish(),
+            mtime_ms: 0,
+        }
+    }
 }
 
 /// Remembers the last [`Signature`] of one credential file (`None` inside = file absent).

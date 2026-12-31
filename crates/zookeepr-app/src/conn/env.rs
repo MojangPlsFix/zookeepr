@@ -12,44 +12,55 @@ use std::sync::mpsc::Sender;
 
 use serde_json::{Value, json};
 use zookeepr_proto::app_ask::AppAsked;
+use zookeepr_proto::clone::ClonePlan;
 use zookeepr_proto::error::ErrorCode;
 use zookeepr_proto::errors::KeptError;
 use zookeepr_proto::frame::CloseReason;
 use zookeepr_proto::handshake::Welcome;
-use zookeepr_proto::ids::TerminalId;
+use zookeepr_proto::ids::{OpId, TerminalId};
 use zookeepr_proto::mgmt::CORE_STATUS;
 use zookeepr_proto::model::{ProjectView, StatusView, Worktree};
-use zookeepr_proto::msg::{
-    APP_VIEW, Activate, CORE_RESUME_ALL, DISPLAY_SET, Display, FocusRequested, Settings, TERMINAL_ATTACH, TerminalInfo,
-};
+use zookeepr_proto::msg::{APP_VIEW, Activate, CORE_RESUME_ALL, Display, FocusRequested, Settings, TerminalInfo};
 #[cfg(test)]
-use zookeepr_proto::msg::{TERMINAL_CLOSE, TERMINAL_LIST, TERMINAL_NEW};
-use zookeepr_proto::notify::{Attention, Notify};
+use zookeepr_proto::msg::{TERMINAL_ATTACH, TERMINAL_CLOSE, TERMINAL_LIST, TERMINAL_NEW};
+use zookeepr_proto::notify::{Attention, CommandEnded, Notify};
 use zookeepr_proto::picture::{PictureKey, PicturePart};
 use zookeepr_proto::setup::SetupStatus;
+use zookeepr_proto::terminal::LocatedFile;
 use zookeepr_proto::usage::USAGE_REFRESH;
+use zookeepr_proto::workspace::TakenOff;
 use zookeepr_proto::worktree::{Branches, WorktreeRemoved};
 
 use super::{Item, Launch, Link, StreamFrame, Wire};
 use crate::vm::attach_plan::AttachPlan;
+use crate::vm::clone::Failed;
 use crate::vm::close::{Action, StopResult};
+use crate::vm::close_others::Beside;
+use crate::vm::commands::Commands;
 use crate::vm::conn_state::{ConnState, EnvView};
 use crate::vm::files::ask::Ask;
 use crate::vm::harness_versions::HarnessVersions;
-use crate::vm::remove::{Notice, RemoveWorktree};
+use crate::vm::notice::Notice;
+use crate::vm::palette::Answer;
+use crate::vm::remove::RemoveWorktree;
 use crate::vm::server::Destination;
 use crate::vm::server_state::Linger;
 use crate::vm::setup::SetupCall;
 use crate::vm::status_pace::StatusPacer;
+use crate::vm::tabs::Peek;
 use crate::vm::trust::Shows;
 use crate::vm::upgrade::Upgrade;
 use crate::vm::usage::UsageStore;
+use link::SetUp;
 
 /// `terminal.update` ids start here, apart from the connection's own request ids: only a refusal is heard.
 pub const TAB_UPDATE_IDS: u64 = 1 << 48;
 
 mod asks;
+mod attaching;
+mod clones;
 mod closed;
+mod core_state;
 mod exited;
 mod features;
 mod files;
@@ -71,6 +82,9 @@ mod stop;
 mod taken;
 mod terminals;
 mod twin;
+mod unanswered;
+
+pub use terminals::Dress;
 
 /// A request's params on the wire.
 fn params(params: impl serde::Serialize) -> Value {
@@ -127,6 +141,12 @@ enum Pending {
         /// Sent with `folder:true` (after the core found no repository).
         folder: bool,
     },
+    /// `project.clone_plan` of the add-project step.
+    ClonePlan(ClonePlan),
+    /// `project.clone` (a long operation), answered as `project.add` or as [`Update::CloneFailed`].
+    Clone(clones::Asked),
+    /// `op.result` of a clone whose end an earlier link did not bring.
+    CloneEnd(OpId, clones::Asked),
     /// `worktree.branches {project}` of the new-worktree step.
     Branches {
         project: String,
@@ -137,12 +157,17 @@ enum Pending {
         routed: String,
     },
     ClosedTabs,
-    /// `terminal.list` read before closing `terminal`, for its foreground program.
-    CloseCheck {
-        terminal: String,
-    },
+    /// `terminal.list` read before closing this terminal, or those beside one, for the programs in front.
+    CloseCheck(String),
+    OthersCheck(Beside),
+    /// `terminal.read` of `terminal` for the tooltip of its tab.
+    Peek(String),
     /// An unforced `terminal.close` of `terminal`: `busy` ends in [`Update::CloseRefused`].
     Close {
+        terminal: String,
+    },
+    /// An unforced `agent.restart` of `terminal`, whose guard ends in [`Update::RestartRefused`].
+    AgentRestart {
         terminal: String,
     },
     /// `terminal.list` read before quitting, for the programs that run.
@@ -161,8 +186,18 @@ enum Pending {
     },
     /// `worktree.remove` (a long operation).
     WorktreeRemove(RemoveWorktree),
-    /// `project.remove` of project `name`.
+    /// `project.remove` of project `id`, called `name`.
     ProjectRemove {
+        id: String,
+        name: String,
+    },
+    /// `group.remove` of the group with the undo's id `id`, called `name`.
+    GroupRemove {
+        id: String,
+        name: String,
+    },
+    /// `project.undo_remove` of what was called `name`.
+    UndoRemove {
         name: String,
     },
     /// `terminal.list` read before hiding or deleting a worktree (an unconfirmed `HideWorktree` or
@@ -196,6 +231,11 @@ enum Pending {
     /// `terminal.picture` for a part of picture `key`, answered as [`Update::Picture`].
     Picture {
         key: PictureKey,
+    },
+    /// `terminal.locate` of `names` for `terminal`, answered as [`Update::Located`].
+    Locate {
+        terminal: String,
+        names: Vec<String>,
     },
     /// The list of kept errors (`errors.list`), answered as [`Update::Errors`].
     Errors,
@@ -244,6 +284,14 @@ pub enum Update {
         path: String,
         message: String,
     },
+    /// What came of asking where an address would be cloned to ([`EnvConn::plan_clone`]).
+    ClonePlanned {
+        question: ClonePlan,
+        answer: Answer,
+    },
+    /// [`EnvConn::clones`] changed.
+    Clones,
+    CloneFailed(Failed),
     /// `fs.complete`'s answer for `prefix`.
     Completed {
         prefix: String,
@@ -285,14 +333,22 @@ pub enum Update {
     Notify(Notify),
     /// The `attention` event: an agent in an unwatched tab asks for the user.
     Attention(Attention),
+    /// The `command_ended` event: a long command of the user's in an unwatched tab.
+    CommandEnded(CommandEnded),
     /// The terminals were read again for quitting, or cannot be.
     QuitChecked,
     /// The core answered `core.stop` (or was gone).
     Stopped(StopResult),
     /// The terminals were read again for closing this tab: its `foreground` is current.
     CloseChecked(String),
+    /// The last lines of a terminal, for its tab's tooltip.
+    Peeked(Peek),
+    /// The same before the tabs beside this one close.
+    OthersChecked(Beside),
     /// The core kept the tab: its agent is busy, so closing it takes a confirmation.
     CloseRefused(String),
+    /// The core left the agent of this tab running, for this reason: restarting it takes a confirmation.
+    RestartRefused(String, String),
     /// `worktree.create` ended: `worktree` was created (or, `created:false`, an existing checkout was reused).
     WorktreeCreated {
         worktree: Worktree,
@@ -313,6 +369,20 @@ pub enum Update {
         message: String,
     },
     ProjectRemoveFailed {
+        name: String,
+        message: String,
+    },
+    /// Project or worktree `id` is off the list, and the core can put it back.
+    OffList {
+        id: String,
+        name: String,
+    },
+    /// A command did that: the terminal called `by`, or one that ran in none.
+    TakenOff {
+        taken: TakenOff,
+        by: Option<String>,
+    },
+    UndoFailed {
         name: String,
         message: String,
     },
@@ -351,6 +421,12 @@ pub enum Update {
     Picture {
         key: PictureKey,
         part: Option<PicturePart>,
+    },
+    /// The file that one of `names`, which `terminal` shows, stands for; without one also where the core did not say.
+    Located {
+        terminal: String,
+        names: Vec<String>,
+        file: Option<LocatedFile>,
     },
     /// The comments on the changes of a worktree are others now.
     Comments(String),
@@ -407,6 +483,7 @@ pub struct EnvConn {
     reads_programs: bool,
     /// The request of the latest move in the strip, until it is answered ([`EnvConn::tab_moved`]).
     tab_move: Option<u64>,
+    clones: clones::Clones,
     /// Projects in the user order.
     projects: Vec<ProjectView>,
     /// Every project's worktrees, by project order, then worktree order.
@@ -426,6 +503,7 @@ pub struct EnvConn {
     link_build: Option<String>,
     /// How much of the program was sent to a server that had none, in percent; `None` while nothing is sent.
     pub installing: Option<u8>,
+    set_up: SetUp,
     linger: Linger,
     /// [`EnvConn::restart_here`] was sent: the core's end is this app's wish, and the next one starts at once.
     moving: bool,
@@ -433,6 +511,8 @@ pub struct EnvConn {
     network_read: bool,
     /// Status events paced per terminal (AC-STAT-13): what is held waits for [`EnvConn::release_statuses`].
     pace: StatusPacer<StatusView>,
+    /// How their commands go; the arcs wait for it too.
+    pub commands: Commands,
     /// The terminals the core's last `core` event said were waiting to resume.
     resuming: Vec<TerminalId>,
     /// Exited tabs already sent `terminal.close` ([`EnvConn::close_exited`]).
@@ -453,8 +533,21 @@ pub struct EnvConn {
     setup: Option<Result<SetupStatus, String>>,
     /// The first request id under the `harness_hooks` of now: an answer about the setup to an older one is void.
     setup_from: u64,
+    /// The harnesses it lists are all ([`Listing`]).
+    listing: Listing,
     /// The visible tab, once another app shows it (`taken.rs`).
     taken: Option<String>,
+}
+
+/// How far the core's list of installed harnesses goes on this connection.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Listing {
+    /// Perhaps from before it knew the login shell's `PATH`.
+    #[default]
+    Early,
+    /// It knows the `PATH`; the list is asked for with this request.
+    Asked(u64),
+    Whole,
 }
 
 impl EnvConn {
@@ -482,6 +575,7 @@ impl EnvConn {
             detached: None,
             reads_programs: false,
             tab_move: None,
+            clones: Default::default(),
             projects: Vec::new(),
             worktrees: Vec::new(),
             welcome: None,
@@ -492,10 +586,12 @@ impl EnvConn {
             held_view: None,
             link_build: None,
             installing: None,
+            set_up: SetUp::default(),
             linger: Linger::Untold,
             moving: false,
             network_read: false,
             pace: StatusPacer::default(),
+            commands: Commands::default(),
             resuming: Vec::new(),
             closing: Vec::new(),
             limits: Default::default(),
@@ -506,6 +602,7 @@ impl EnvConn {
             versions: HarnessVersions::default(),
             setup: None,
             setup_from: 0,
+            listing: Listing::default(),
             taken: None,
         }
     }
@@ -519,6 +616,8 @@ impl EnvConn {
             Vec::new()
         };
         self.state = ConnState::new(launch.is_some());
+        // The yes was for that address.
+        self.set_up = SetUp::default();
         self.spec.launch = launch;
         self.taken = None;
         updates
@@ -601,7 +700,7 @@ impl EnvConn {
 
     /// Whether a tab close waits for its `terminal.list` read ([`Self::check_close`]).
     pub fn close_checking(&self) -> bool {
-        self.pending.values().any(|p| matches!(p, Pending::CloseCheck { .. }))
+        self.pending.values().any(|p| matches!(p, Pending::CloseCheck(_)))
     }
 
     pub fn stream_of(&self, terminal: &str) -> Option<u32> {
@@ -651,6 +750,12 @@ impl EnvConn {
         self.live_request(CORE_STATUS, json!({}), Pending::CoreStatus)
     }
 
+    /// Whether [`EnvConn::harnesses`] are all there are. A core that just started lists them before its login shell told the
+    /// `PATH`; false too without a connection.
+    pub fn harnesses_known(&self) -> bool {
+        self.welcome.is_some() && (!self.sets_up() || self.listing == Listing::Whole)
+    }
+
     /// The harness keys (`claude`, `codex`, `omp`, `pi`) the core last reported on PATH (`welcome`, `core.status`).
     pub fn harnesses(&self) -> &[String] {
         self.welcome.as_ref().map_or(&[], |w| w.harnesses.as_slice())
@@ -686,82 +791,6 @@ impl EnvConn {
             }
             self.request(APP_VIEW, params, Pending::Fire(APP_VIEW));
         }
-    }
-
-    /// Makes `terminal` the visible tab (or none): attaches it as the size owner at `grid`, detaches the LRU's
-    /// overflow. Returns the tabs whose mirrors are to be dropped.
-    pub fn show(&mut self, terminal: Option<&str>, grid: (u16, u16)) -> Vec<String> {
-        self.taken = None;
-        let step = match terminal {
-            Some(id) => self.plan.show(id),
-            None => self.plan.hide(),
-        };
-        for id in &step.detach {
-            if let Some(stream) = self.stream_of(id) {
-                self.streams.remove(&stream);
-                if let Some(wire) = self.wire() {
-                    wire.close(stream);
-                }
-            }
-        }
-        if let Some(id) = step.attach {
-            self.attach(&id, grid);
-        }
-        step.detach
-    }
-
-    /// The window no longer shows this environment (another one is selected, or the window closed): every attached
-    /// tab is detached (`CLOSE`) and forgotten, so the next [`EnvConn::show`] attaches it again and its paint fills
-    /// a fresh mirror (D8: the app attaches only to the terminals it shows). Returns the tabs whose mirrors are to
-    /// be dropped.
-    pub fn detach_all(&mut self) -> Vec<String> {
-        self.taken = None;
-        let attached: Vec<String> = self.plan.attached().map(str::to_owned).collect();
-        for id in &attached {
-            if let Some(stream) = self.stream_of(id) {
-                self.streams.remove(&stream);
-                if let Some(wire) = self.wire() {
-                    wire.close(stream);
-                }
-            }
-            self.plan.forget(id);
-        }
-        attached
-    }
-
-    fn attach(&mut self, id: &str, grid: (u16, u16)) {
-        self.sync_grid(grid);
-        let params = json!({ "id": id, "cols": grid.0, "rows": grid.1, "owner": true });
-        let request = self.next_id;
-        let pending = Pending::Attach {
-            terminal: id.to_owned(),
-            request,
-        };
-        if self.live_request(TERMINAL_ATTACH, params, pending) {
-            self.attaching.insert(id.to_owned(), request);
-        }
-    }
-
-    /// The grid the app shows terminals at is the one `display.set` reports, so a spawn with no app attached
-    /// starts at it (AC-AGENT-34): a changed grid is sent before the attach that uses it. Without a live
-    /// connection it goes out with the next `welcome`.
-    fn sync_grid(&mut self, grid: (u16, u16)) {
-        let grid = [grid.0, grid.1];
-        if self.display.grid == grid {
-            return;
-        }
-        self.display.grid = grid;
-        let display = serde_json::to_value(&self.display).unwrap_or(Value::Null);
-        self.live_request(DISPLAY_SET, display, Pending::Fire(DISPLAY_SET));
-    }
-
-    /// A new connection is subscribed: the visible tab is attached again (its paint replaces the frozen mirror).
-    pub fn resync(&mut self, grid: (u16, u16)) -> Vec<String> {
-        let step = self.plan.resync();
-        if let Some(id) = step.attach {
-            self.attach(&id, grid);
-        }
-        step.detach
     }
 }
 

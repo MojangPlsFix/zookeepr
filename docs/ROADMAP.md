@@ -256,7 +256,7 @@ Production-mirror measurements (repaint size/time of a 10k-line history and an a
 **Exit criteria**
 - For each harness (`claude`, `codex`, `pi`, `omp`) × environment (Linux, `wsl:<distro>`, Windows native): `zookeepr agent spawn <harness> --worktree <w> --prompt "…"` opens a tab with the harness icon, without stealing focus. Status goes working (blue spinning arc) → blocked (amber glyph) on a permission prompt → working → done (green glyph) at turn end; an interrupted run shows idle, never done. Versions and results go in `docs/harness-matrix.md`.
 - With the window unfocused, a newly blocked agent sets the title to `(1) zookeepr`; there is no taskbar flash or urgency hint and BEL never raises attention.
-- With the window closed to tray, blocked/error and unfocused completion notifications appear by default, are limited to one per terminal per 5 s, and clicking opens the exact tab; disabling `notify.os_toasts` suppresses them. Test Windows with the AUMID shortcut and Linux with a notification service.
+- With the window closed to tray, blocked/error and unfocused completion notifications appear by default, are limited to one per terminal per 5 s, and clicking opens the exact tab; `notify.show = "off"` suppresses them. Test Windows with the AUMID shortcut and Linux with a notification service.
 - At login the tray app boots only distros with cached live agents plus the selected environment; no daemon is registered for autostart.
 - `kill -9` the daemon while a Claude agent works: after reconnect the tab shows `↻ (resuming)` and runs `claude --resume <uuid>`; shells return in their last cwd; a `npm run dev` tab returns as a shell with "previous command … not re-run". A resumed agent the user quits cleanly is not retried. Three crashes within 5 min → safe-mode banner, nothing resumes until "Resume all" (or `zookeepr agent resume --all`).
 - `zookeepr agent wait <t> --until turn-end` returns within 1 s of the completion transition with its reason (`done`, `error`, `interrupted`, `blocked`, `exited`), returns on `working → blocked` with `reason:"blocked"` while `completion_gen` stays unchanged (D38), and returns `timed_out:true` after 110 s; `--until` accepts only `turn-end`.
@@ -291,7 +291,7 @@ Production-mirror measurements (repaint size/time of a 10k-line history and an a
 - [x] **M3.U5** Resume UI (S) ⟵ A8: `↻` glyph and `(resuming)` title, one-line "resumed" marker, resume-failed line with Enter to start fresh, Resume/Shell actions on exited agents (Resume = `agent resume` → `terminal.resume`), safe-mode banner with "Resume all". [ul, ag, OA-D11]
 - [x] **M3.U6** Window title count (S) ⟵ A11: title `(N) zookeepr` (N = blocked agents across connected environments), updated on every transition; no taskbar flash or urgency hint. [ul, us, D30]
 - [x] **M3.U7** Agent actions (S) ⟵ U1, A4: `agent.next_blocked` (palette, unbound by default); no jump-to-urgent chord and no clear-status action; new-tab chooser entries per harness in the order Shell, Claude Code, Codex, omp, Pi, listing only the programs the daemon reports in `harnesses` (`welcome`/`core.status`, resolved with the A4 lookup; unavailable ones hidden, never faint), each with its chord; quick launch `tab.new_shell` … `tab.new_pi` on `Ctrl+Shift+1` … `5` (palette "New Claude Code tab" …), a chord for a hidden program opening the chooser (user, 2026-12-14; AC-TABS-21, AC-TABS-25). [ul, OA-D9]
-- [x] **M3.U9** OS notifications (M) ⟵ A11, M1.U23: app-owned, enabled by default (`notify.os_toasts = true`), including tray-only; blocked or error transitions and completion when the tab is unfocused, at most one per terminal per 5 s; click opens the exact tab. Windows uses a matching AUMID on the Start-menu shortcut (`install.ps1`, M5.B2); uninstalled dev builds need a dev shortcut with that AUMID for reliable toasts. Linux uses `org.freedesktop.Notifications`. Exercise notification and click while tray-only, rate limiting, and the opt-out. [D30]
+- [x] **M3.U9** OS notifications (M) ⟵ A11, M1.U23: app-owned, enabled by default (`notify.show`), including tray-only; blocked or error transitions and completion when the tab is unfocused, at most one per terminal per 5 s; click opens the exact tab. Windows uses a matching AUMID on the Start-menu shortcut (`install.ps1`, M5.B2); uninstalled dev builds need a dev shortcut with that AUMID for reliable toasts. Linux uses `org.freedesktop.Notifications`. Exercise notification and click while tray-only, rate limiting, and the opt-out. [D30]
 - [x] **M3.U13** Panel section splitters (S) ⟵ U1, U2, M1.U25: drag handles between Attention and Projects (the gap) and Projects and Agents (the hairline), hit area ± `metrics.panel.resize_hit` px like the panel edge, row-resize cursor, not focus stops; each drag sets the section's height cap (Attention and Agents ≥ header + 1 row, Projects ≥ header + 3 rows), written to `ui.json` (`panel.attention_height`, `panel.agents_height`) on drag end and restored at start; double-click or palette "Reset panel sections" restores the defaults (2 rows + `+N`, 40 %); on short windows Agents then Attention shrink without changing the stored caps (user, 2026-12-14; AC-PANEL-42, AC-PANEL-43). [D26]
 - [x] **M3.U12** Agent skills page (M) ⟵ A14, M1.U4: opened from the rail settings button and the palette action "Agent skills"; per environment (stopped WSL environments dimmed, actions disabled, never booted) lists the Claude Code and Codex / Pi / omp targets with status Not installed / Installed / Update available / Modified by you from `skill.status` and Install / Update / Remove via `skill.install` / `skill.remove` (one action per row, AC-PANEL-35); a stopped environment shows only its start line (AC-PANEL-38); status is read again after a refused write and when an environment connects; Modified shows no write action. [D47, D26]
 
@@ -392,7 +392,7 @@ first output of M5.B1 (`release.yml`) and M5.B2 (`install.ps1`/`install.sh`), pu
 
 ### Build / release
 - [x] **M5.B1** `release.yml` (M): Linux job on `ubuntu-24.04` building in the pinned Ubuntu 22.04 container (glibc `zookeepr-app` + musl `zookeepr`); Windows zip with both exes, `ghostty-vt.dll` beside both exes (S2, D16), `conpty\conpty.dll` + `conpty\x64\OpenConsole.exe`, `linux\zookeepr` from the Linux job, `icons\` (`zookeepr.ico`, `tray-dark.png`, `tray-light.png`, `zookeepr-toast.png`), LICENSE, notices, `install.ps1`; `--version` smoke; `vcruntime140` import check (both exes and `ghostty-vt.dll`); `just no-test-hooks` on the built artifacts; `just dist`; `SHA256SUMS`; GitHub Release from `CHANGELOG.md`. (Done: `ci/dist.sh`, `ci/dist-win.ps1`, `ci/dist-manifest.py`, `ci/dist-imports.ps1`; icons come from `assets/icons/` (M5.B5) and the install files from `dist/` (M5.B2); a pre-release version publishes a GitHub prerelease.) [ar, tc, D18, D55]
-- [x] **M5.B2** Install scripts (M) ⟵ B1, B5: `install.ps1` (verify SHA256SUMS, expand to `%LOCALAPPDATA%\Programs\zookeepr`, Start-menu shortcut with the matching toast AUMID, refuse while running, `-AddToPath` opt-in, uninstall with `-Purge`); `install.sh` (`~/.local/share/zookeepr`, opt-in `~/.local/bin` symlinks) + `.desktop` and hicolor icons. [ar, D55]
+- [x] **M5.B2** Install scripts (M) ⟵ B1, B5: `install.ps1` (verify SHA256SUMS, expand to `%LOCALAPPDATA%\Programs\zookeepr`, Start-menu shortcut with the matching toast AUMID, refuse while running, a `Path` entry (`-NoPath` leaves it out), uninstall with `-Purge`); `install.sh` (`~/.local/share/zookeepr`, `~/.local/bin` symlinks, `--no-link` leaves them out) + `.desktop` and hicolor icons. [ar, D55]
 - [x] **M5.B3** Notices final (S): libghostty-vt bundled Zig deps from `deps/libghostty-vt.txt`, ConPTY MIT + NOTICE, Herdr-derived files list, GPUI, fonts (licence cleared in M0.B9); check whether Wayland-only distros need `dlopen` of `libxkbcommon-x11`. [tc, us, ar, D28]
 - [x] **M5.B4** UI smoke (M): `zookeepr-app --smoke` renders one frame and exits 0; CI runs it under headless weston/Xvfb, in the clean Ubuntu 22.04 smoke job, and on the Windows runner. (Done: `ci/smoke-display.sh`; weston runs nested in the Xvfb because its headless backend offers no `wl_seat`, which GPUI requires; AC-PKG-16 in `tests/smoke_identity.rs`.) [ar, D18]
 - [x] **M5.B5** Icon assets (M): from the chosen marks (D28a), produce the following, with every 16 px size taken from the hand-drawn pixel SVGs:
@@ -731,7 +731,7 @@ The rest of what was planned here ships in alpha 6 too (DECISIONS, 2026-12-25). 
   - [ ] The warm first frame, 303 ms p95 of 300, is measured again on a quiet PC.
 - [x] **The mutation run shorter and even** (user, 2026-12-27): the critical modules whole, a third of the others each week, fourteen shards
   (DECISIONS "A shorter mutation run").
-  - [ ] A run of fourteen shards on `main` confirms the replayed times (`docs/mutation-baseline.md`).
+  - [x] A run of fourteen shards confirms the replayed times (`docs/mutation-baseline.md`).
 - [x] **Dependencies**: `miniz_oxide` 0.9, `windows-sys` 0.101, `zbus` 6.9 for a fix; what stays out has its reason in `ci/deps-held.toml`.
 - [ ] **What the third review of the pictures left** (2026-12-26), none of it met in ordinary use:
   - [x] Prompt marks are in no repaint: jumping to a prompt finds nothing after a restart of the core or in a tab opened again.
@@ -774,6 +774,7 @@ The rest of what was planned here ships in alpha 6 too (DECISIONS, 2026-12-25). 
   - A wait whose core was killed with no app running ends with `unavailable` after about 30 s: nothing starts a core.
   - `worktree remove` of a worktree deleted on disk ends with git's own words; `--force` removes it.
   - `project add` refuses the worktree of a bare repository.
+  - After a restart of the core `terminal wait --for` finds a text also where the terminal shows back the command sent before it: what was sent last is not handed over.
   - A usage error's JSON carries the first line only; the argument it names is on stderr.
   - With `XDG_CONFIG_HOME` or `XDG_DATA_HOME` set, `status` still reports `~/.config` and `~/.local/share`.
   - A frozen holder or core fails or delays calls until it runs again.
@@ -838,7 +839,27 @@ The rest of what was planned here ships in alpha 6 too (DECISIONS, 2026-12-25). 
     never a share.
 
 ### Alpha 8
-
+- [x] **Clone a repository in `Add project…`** (user, 2026-12-28): paste an address, say which folder it goes into, and it is cloned, added and opened; also `zookeepr project clone`.
+- [x] **Markdown and SVG rendered in the file page** (user, 2026-12-28), with a switch to the code.
+- [x] **PDF in the file page** (user, 2026-12-28): pages, scrolling, zoom; no text selection yet. See DECISIONS "PDF in the file page, and a bigger app".
+  Open: the bench record of its frame times (AC-FILES-72), the size of both apps with it, and which test leaves `zk-test-block` processes behind.
+- [x] **Diagrams in Markdown** (user, 2026-12-28), drawn by `merman` in our colours: DECISIONS "Diagrams in Markdown". With it the Markdown page gets closer to the
+  app's look: text 13 on 20, headings 18, 16, 14 and 13 in weight 500, less space; he sees before and after.
+- [x] **More kinds of files** (user, 2026-12-28, "small and easy things sure gifs too"), after Markdown:
+  - Changed pictures in Changes, old beside new; until now a line says `Binary file`.
+  - CSV and TSV as a table whose head stays.
+  - Logs with their colours instead of the escape codes.
+  - GIFs that move.
+- [x] **A distro is added by the user** (user, 2026-12-29, "so we don't just install ourselves like a worm without askin"): a new installation shows this computer and `+`; DECISIONS "A distro is added by the user".
+- [ ] **Small things others have** (user, 2026-12-29): he chose 44 of 148 from the features of 19 apps that zookeepr lacks. In five parts:
+  - **Terminal:** bold, clear all, back to the newest line, a scrollbar to drag, smooth scrolling, copy on select (off at first), double-click for a path, three clicks for a command's output, "Copied", no line breaks from
+    the edge, `Ctrl`+click on a file name, a menu on links.
+  - **Tabs:** more in their menu, move to a worktree, open beside the current one, a picture on hover (if it costs little), signs for running, worked, failed and new output; own variables (global, project, worktree), completion of `zookeepr`.
+  - **Panel:** done inside a folded project, an agent's last message, lines per worktree, next agent that needs him, all read, last used first in the palette, a project's name that stays, F11, drag into order, undo, copy path and branch.
+    Back and forward only after he saw pictures ("depends on the ui/ux design").
+  - **Files:** search with the selection, in files and changes, last opened first, `main.rs:42`, fold and tick files, drag a file into the terminal.
+  - **Notifications and agents:** a command ended, which ones come, a sound that he chooses from several, the number on the taskbar, restart an agent with its conversation. (Built 2026-12-29: DECISIONS "Notices, sounds and a restart of an agent".)
+  Not wanted: more doors to other programs, and what the agents do themselves. The mouse pointer hides while typing already.
 - [ ] **The web app** for the browser and the phone: `spikes/w-web.md`, DECISIONS "User direction (2026-12-21)" with what was
   added on 2026-12-25 (SolidJS, QR code, no cloud).
   With the four rules of [Pi roam and Herdr](research/ideas-pi-roam.md): reconnect at once, an answer counts once, the device's key out of reach of
@@ -1027,7 +1048,7 @@ Items from research work lists and earlier roadmap drafts that are not mapped ab
 | ag, ar | App-owned control socket (`control.rs`, `app.raise` via socket) | D14: the app has no socket code; activation goes through the native core (`app.activate`, M1.U21). |
 | ar | Local PTY host inside the GUI process | D6/D8: PTYs only in the daemon. |
 | ar | Guest link "limited-mode fallback" | No GUI-side PTY path to fall back to; a failed deploy is shown on the environment (M5.X4). |
-| ar | `install-cli` command | D55: global install is an install-script option (M5.B2). |
+| ar | `install-cli` command | D55: the install scripts do it (M5.B2). |
 | ar | Optional `--listen` persistent-terminal daemon "later" | Superseded: persistence is the v1 design (D6). |
 | ar | `http` cargo feature so the CLI builds without TLS | D14 puts usage in the `zookeepr` crate; the app never links it. |
 | ar | CI check that the CLI does not link libghostty / the VT crate | D13: `zookeepr` links libghostty-vt (statically on Linux). Replaced by the D14 boundary checks (M0.B6). |
@@ -1069,7 +1090,7 @@ Items from research work lists and earlier roadmap drafts that are not mapped ab
 | u1 | `usage-report claude --chain` in M3 with a 10 s throttle | Merged into M4.Q10 (u2 version: 15 s throttle). |
 | cd | CLI basics `ls`/`read`/`send`/`wait` in M1 | Renamed to the D44 verbs `terminal list`, `terminal read`, `terminal send`, `agent wait` (M3.C2/C3); transport in M1.C1. |
 | OA-D9 | `nav.back` on `Alt+Left`; index numbers beside sidebar rows for `Alt+1…9` | Navigation history is deferred past v1; D29 reserves no digit chords and `Ctrl+Tab` switches tabs positionally. |
-| OA-D10 | Notification sound | No decision asks for sound, so v1 ships none; OS notifications are on by default (D30). |
+| OA-D10 | Notification sound | v1 shipped none. Since 2026-12-29 there are sounds, off at first (DECISIONS "Notices, sounds and a restart of an agent"). |
 | OA-D14 | `--no-focus` flag and `status --json` | D44: no focus steal unless `--focus`; CLI output is always JSON (D43). |
 | OA-D15 | Critical threshold at 95 % | D51: 90 %. |
 | `_conflicts.md` | C7 "no daemon", glossary names, cache-dir deploy path | Superseded by D6, D13, D54. |

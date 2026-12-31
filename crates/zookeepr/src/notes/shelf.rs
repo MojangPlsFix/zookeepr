@@ -19,7 +19,7 @@ pub const FILE: &str = "notes.json";
 #[derive(Default)]
 struct Inner {
     book: Book,
-    /// None without a state directory, and for a file that did not load: it stays as it is, the notes in memory.
+    /// None without a state directory.
     file: Option<Arc<Writer>>,
 }
 
@@ -64,15 +64,19 @@ impl Shelf {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Takes the notes `path` holds and keeps them there.
+    /// Takes the notes `path` holds and keeps them there. A file that does not load is kept ([`Writer::over_unread`]).
     pub fn open(&self, env: &store::Env, path: &Path) {
         let mut inner = self.inner();
         match store::load::<Book>(env, path, &SCHEMA) {
             Ok(loaded) => {
+                loaded.report.log(path);
                 inner.book = loaded.value.unwrap_or_default();
                 inner.file = Some(Writer::new(env.clone(), path));
             }
-            Err(err) => tracing::warn!(file = %path.display(), %err, "starting without notes; the file stays as it is"),
+            Err(err) => {
+                tracing::error!(%err, "{FILE} cannot be read, so zookeepr starts without its comments; the file is kept");
+                inner.file = Some(Writer::over_unread(env.clone(), path));
+            }
         }
     }
 
@@ -118,7 +122,8 @@ impl Shelf {
         let mut inner = self.inner();
         let done = change(&mut inner.book)?;
         if let Some(file) = &inner.file {
-            let failed = |what: String| ErrorBody::new(ErrorCode::Internal, format!("cannot save the notes: {what}"));
+            let failed =
+                |what: String| ErrorBody::new(ErrorCode::Internal, format!("cannot save the comments: {what}"));
             let bytes = to_bytes(&inner.book).map_err(|err| failed(err.to_string()))?;
             file.commit(&bytes).map_err(|err| failed(err.to_string()))?;
         }

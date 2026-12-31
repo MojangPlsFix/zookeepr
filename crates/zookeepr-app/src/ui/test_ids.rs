@@ -65,17 +65,18 @@ pub fn record(_: &mut gpui::App, _: &gpui::Window, _: String, _: gpui::Bounds<gp
 /// element of its own to wrap); nothing without the `ui-test` feature.
 #[cfg(feature = "ui-test")]
 pub fn record(cx: &mut gpui::App, window: &gpui::Window, id: String, bounds: gpui::Bounds<gpui::Pixels>) {
-    let mask = window.content_mask().bounds;
-    let visible = !bounds.is_empty() && !bounds.intersect(&mask).is_empty();
+    let seen = bounds.intersect(&window.content_mask().bounds);
     let ids = cx.default_global::<UiIds>();
     let order = ids.records.len();
     ids.records.push(UiIdRecord {
         id: id.into(),
         bounds,
+        seen,
         order,
-        visible,
+        visible: !bounds.is_empty() && !seen.is_empty(),
         focused: false,
         click: false,
+        disabled: false,
     });
 }
 
@@ -97,6 +98,8 @@ mod recording {
         pub id: SharedString,
         /// Logical bounds.
         pub bounds: Bounds<Pixels>,
+        /// The part of them inside the current content mask: where a pointer can reach it.
+        pub seen: Bounds<Pixels>,
         /// Prepaint order within the frame (parents before children, earlier siblings first).
         pub order: usize,
         /// False when the bounds are empty or entirely outside the current content mask.
@@ -105,6 +108,8 @@ mod recording {
         pub focused: bool,
         /// The wrapped element itself has a click listener.
         pub click: bool,
+        /// A screen reader hears that it is disabled.
+        pub disabled: bool,
     }
 
     /// One painted icon ([`super::ui_icon`]): its asset path (`icons/<key>.svg`, `glyph/<hex>.svg`).
@@ -149,6 +154,7 @@ mod recording {
         /// `id` is an icon's asset path ([`super::ui_icon`]).
         pub icon: bool,
         pub click: bool,
+        pub disabled: bool,
         pub child: AnyElement,
     }
 
@@ -164,6 +170,7 @@ mod recording {
                 focused: false,
                 icon: false,
                 click: node.supports_action(AccessibleAction::Click),
+                disabled: node.is_disabled(),
                 child: element.into_any_element(),
             }
         }
@@ -200,8 +207,8 @@ mod recording {
             window: &mut Window,
             cx: &mut App,
         ) {
-            let mask = window.content_mask().bounds;
-            let visible = !bounds.is_empty() && !bounds.intersect(&mask).is_empty();
+            let seen = bounds.intersect(&window.content_mask().bounds);
+            let visible = !bounds.is_empty() && !seen.is_empty();
             let ids = cx.default_global::<UiIds>();
             if self.icon {
                 ids.icons.push(UiIconRecord {
@@ -214,10 +221,12 @@ mod recording {
                 ids.records.push(UiIdRecord {
                     id: self.id.clone(),
                     bounds,
+                    seen,
                     order,
                     visible,
                     focused: self.focused,
                     click: self.click,
+                    disabled: self.disabled,
                 });
             }
             self.child.prepaint(window, cx);

@@ -8,8 +8,20 @@ use zookeepr_proto::msg::ActivateResult;
 use zookeepr_proto::msg::Response;
 use zookeepr_proto::notify::NotifyResult;
 
-use super::{DaemonInfo, Live, Snapshot, TestClockResult, response, to_value};
+use super::{DaemonInfo, Live, Snapshot, response, to_value};
 use crate::core::info::Waiting;
+
+/// `test.clock` params.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+pub struct TestClockParams {
+    pub advance_ms: u64,
+}
+
+/// `test.clock` result.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct TestClockResult {
+    pub now_ms: u64,
+}
 
 /// The `test.clock` answer for request `id` once the clock reads `now_ms`.
 pub fn clock_reply(id: u64, now_ms: u64) -> Response {
@@ -101,7 +113,7 @@ mod tests {
 
     fn terminal(n: u32, worktree: &str, kind: TermKind) -> TerminalRec {
         TerminalRec {
-            line_unfinished: None,
+            input_left: None,
             id: TerminalId::from_u32(n),
             worktree: EnvPath(worktree.to_owned()),
             kind,
@@ -119,6 +131,11 @@ mod tests {
             quiet: false,
             unread_hold: false,
             typed_agent: None,
+            pinned: false,
+            pinned_here: false,
+            program: None,
+            folders: Default::default(),
+            style: Default::default(),
         }
     }
 

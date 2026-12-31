@@ -1,4 +1,4 @@
-//! A host over the real Agents page, palette and start confirmation, with a fake daemon per environment that answers
+//! A host over the real Agents page and palette, with a fake daemon per environment that answers
 //! from given rows and records every request.
 
 use std::{cell::Cell, collections::BTreeMap, rc::Rc};
@@ -17,7 +17,6 @@ use zookeepr_app::{
         theme,
     },
     vm::{
-        env_chooser::{self, Command as EnvCommand, StartPrompt},
         harness_versions::HarnessVersions,
         keymap::{Focus, Keymap, Route, dispatch},
         palette::{Mode, Outcome, Palette},
@@ -73,7 +72,7 @@ fn rail(arch: EnvState) -> Vec<EnvButton> {
             },
         ],
         servers: Vec::new(),
-        add_server: false,
+        add: None,
         hidden: Vec::new(),
         order: Vec::new(),
         selected: Some("native".into()),
@@ -94,7 +93,6 @@ pub struct Host {
     terminal: FocusHandle,
     page: Option<Entity<SkillsView>>,
     pub palette: Option<Entity<PaletteView>>,
-    prompt: Option<StartPrompt>,
     pub states: States,
     /// What each environment's connection knows of the versions.
     versions: BTreeMap<String, HarnessVersions>,
@@ -103,7 +101,7 @@ pub struct Host {
     /// What it asked for a harness with open sessions: to update it (`true`) or not to wait any more.
     pub sessions: Vec<(String, String, bool)>,
     log: Vec<Req>,
-    /// Distros the start confirmation started.
+    /// Distros the page's line started.
     pub started: Vec<String>,
     /// How many times the page asked for focus restore to the invoker.
     pub closed: u32,
@@ -164,7 +162,7 @@ impl Host {
                 window.focus(&this.terminal, cx);
                 cx.notify();
             }
-            SkillsEvent::Run(command) => this.run_command(command.clone(), window, cx),
+            SkillsEvent::Run(command) => this.run_command(command.clone(), cx),
         })
         .detach();
         window.focus(&view.focus_handle(cx), cx);
@@ -175,8 +173,12 @@ impl Host {
         cx.notify();
     }
 
-    fn run_command(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
+    fn run_command(&mut self, command: Command, cx: &mut Context<Self>) {
         match command {
+            Command::Close => {
+                let page = self.page.clone().expect("a page");
+                page.update(cx, |_, cx| cx.emit(SkillsEvent::Close));
+            }
             Command::Send { env, key, action } => {
                 let call = action.call(&key);
                 let at = self.states.iter().position(|(e, k, _)| *e == env && *k == key);
@@ -200,12 +202,7 @@ impl Host {
                     self.updates.push((env, harness));
                 }
             }
-            Command::Start(env) => {
-                if let Some((palette, prompt)) = env_chooser::start_confirmation(&self.rail, &env) {
-                    self.prompt = Some(prompt);
-                    self.open_palette(palette, window, cx);
-                }
-            }
+            Command::Start(env) => self.start(&env, cx),
         }
     }
 
@@ -219,7 +216,6 @@ impl Host {
     /// The palette closed: focus goes back to the page that is open, else the terminal.
     fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.palette = None;
-        self.prompt = None;
         match &self.page {
             Some(page) => window.focus(&page.focus_handle(cx), cx),
             None => window.focus(&self.terminal, cx),
@@ -227,7 +223,7 @@ impl Host {
         cx.notify();
     }
 
-    /// A confirmed start: the distro is starting, and the page follows the rail.
+    /// The user's start: the distro is starting, and the page follows the rail.
     fn start(&mut self, env: &str, cx: &mut Context<Self>) {
         self.started.push(env.to_owned());
         for e in &mut self.rail {
@@ -248,12 +244,9 @@ impl Host {
     }
 
     fn run_row(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let command = self.prompt.as_ref().and_then(|p| p.resolve(id));
         self.close_palette(window, cx);
-        match (command, id) {
-            (Some(EnvCommand::Start(env)), _) => self.start(&env, cx),
-            (_, "skills.open") => self.open_skills(window, cx),
-            _ => {}
+        if id == "skills.open" {
+            self.open_skills(window, cx);
         }
     }
 
@@ -363,7 +356,6 @@ pub fn open_scene(id: &str, states: States, size: (f32, f32)) -> Opened {
             terminal,
             page: None,
             palette: None,
-            prompt: None,
             states,
             versions: BTreeMap::new(),
             updates: Vec::new(),
@@ -453,10 +445,10 @@ impl Opened {
             .unwrap_or(false)
     }
 
-    /// FIXTURES §7.12: `action palette.open`, `type "manage agents"`, `keys "enter"` from `term` focus.
+    /// FIXTURES §7.12: `action palette.open`, `type "open agents page"`, `keys "enter"` from `term` focus.
     pub fn open_page(&mut self) {
         self.driver.keys("ctrl-shift-p");
-        self.driver.type_text("manage agents");
+        self.driver.type_text("open agents page");
         self.driver.keys("enter");
     }
 

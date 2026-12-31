@@ -6,19 +6,19 @@
 //! The field has no box of its own (R5, DD4): hosts draw the hairline. The caret is a steady 1 px bar that is
 //! only painted while the field has focus (DD5, `motion.caret_blink = false`), and so is the selection.
 
+use crate::ui::press;
 use std::{ops::Range, rc::Rc};
 
 use gpui::{
-    Action, App, Bounds, ClipboardItem, ContentMask, Context, CursorStyle, DispatchPhase, Element, ElementId,
-    ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, Hsla,
-    InspectorElementId, InteractiveElement as _, IntoElement, InvalidKeystrokeError, KeyBinding,
-    KeyBindingContextPredicate, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad,
-    ParentElement as _, Pixels, Point, Render, Role, ShapedLine, SharedString, StatefulInteractiveElement as _, Style,
-    Styled as _, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window, actions, div, fill, point,
-    prelude::FluentBuilder as _, px, relative, size,
+    Action, App, Bounds, ContentMask, Context, CursorStyle, DispatchPhase, Element, ElementId, ElementInputHandler,
+    Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, Hsla, InspectorElementId,
+    InteractiveElement as _, IntoElement, InvalidKeystrokeError, KeyBinding, KeyBindingContextPredicate, LayoutId,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, ParentElement as _, Pixels, Point, Render,
+    Role, ShapedLine, SharedString, StatefulInteractiveElement as _, Style, Styled as _, TextAlign, TextRun,
+    UTF16Selection, UnderlineStyle, Window, actions, div, fill, point, prelude::FluentBuilder as _, px, relative, size,
 };
 
-use crate::ui::theme;
+use crate::ui::{clipboard, theme};
 
 use crate::vm::text_edit::{MASK, Motion, TextEdit, scroll_for_caret};
 use zookeepr_proto::ssh_ask::Secret;
@@ -252,6 +252,20 @@ impl TextInput {
         self.after_edit(changed, window, cx);
     }
 
+    /// [`TextInput::set_text`] by a host without its window: for a field that no input method is writing in.
+    pub fn fill(&mut self, text: &str, cx: &mut Context<Self>) {
+        if self.edit.content() != text {
+            self.edit.set_text(text);
+            cx.emit(TextInputEvent::Changed);
+            cx.notify();
+        }
+    }
+
+    /// Replaces the accessible name.
+    pub fn set_name(&mut self, name: Option<String>) {
+        self.name = name.map(SharedString::from);
+    }
+
     /// Replaces the placeholder (a palette step that changes its prompt).
     pub fn set_placeholder(&mut self, placeholder: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.placeholder = placeholder.into();
@@ -287,13 +301,13 @@ impl TextInput {
 
     fn delete_with(&mut self, edit: impl FnOnce(&mut TextEdit) -> bool, window: &mut Window, cx: &mut Context<Self>) {
         let changed = edit(&mut self.edit);
-        self.after_edit(changed, window, cx);
+        self.written(changed, window, cx);
     }
 
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
             let changed = self.edit.insert(&text);
-            self.after_edit(changed, window, cx);
+            self.written(changed, window, cx);
         }
     }
 
@@ -301,7 +315,7 @@ impl TextInput {
         if !self.masked
             && let Some(text) = self.edit.copy_text()
         {
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            let _ = clipboard::copy(text, cx);
         }
     }
 
@@ -309,9 +323,17 @@ impl TextInput {
         if !self.masked
             && let Some(text) = self.edit.cut()
         {
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
-            self.after_edit(true, window, cx);
+            let _ = clipboard::copy(text, cx);
+            self.written(true, window, cx);
         }
+    }
+
+    /// He changed the text by a chord of the field, which nobody else hears.
+    fn written(&mut self, changed: bool, window: &Window, cx: &mut Context<Self>) {
+        if changed {
+            press::composed(cx);
+        }
+        self.after_edit(changed, window, cx);
     }
 
     /// The byte offset under `at` of the window.
@@ -422,6 +444,7 @@ impl EntityInputHandler for TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        press::composed(cx);
         let changed = self.edit.replace_text_in_range(range_utf16, new_text);
         self.after_edit(changed, window, cx);
     }
@@ -434,6 +457,7 @@ impl EntityInputHandler for TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        press::composed(cx);
         let changed = self
             .edit
             .replace_and_mark(range_utf16, new_text, new_selected_range_utf16);
@@ -513,7 +537,13 @@ impl Render for TextInput {
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus_handle)
             .cursor(CursorStyle::IBeam)
-            .on_action(cx.listener(|this, _: &Backspace, window, cx| this.delete_with(TextEdit::backspace, window, cx)))
+            .on_action(cx.listener(|this, _: &Backspace, window, cx| {
+                if this.text().is_empty() {
+                    // Nothing to delete: whoever has the field may take the key.
+                    cx.propagate();
+                }
+                this.delete_with(TextEdit::backspace, window, cx);
+            }))
             .on_action(cx.listener(|this, _: &Delete, window, cx| this.delete_with(TextEdit::delete, window, cx)))
             .on_action(cx.listener(|this, _: &DeleteWordLeft, window, cx| {
                 this.delete_with(TextEdit::delete_word_left, window, cx)

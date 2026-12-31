@@ -1,4 +1,4 @@
-//! What a terminal of this computer asks of the app (`zookeepr env …`, `config …`, `terminal new --program`): done through the same
+//! What a terminal of this computer asks of the app (`zookeepr env …`, `config …`, `program …`, `terminal new --program`): done through the same
 //! functions as the user's clicks, with a window or in the tray, but never with a question of `ssh`. What is refused, and
 //! every word of an answer, is `vm/app_asks.rs`'s.
 
@@ -20,11 +20,12 @@ use crate::vm::config::ChangeError;
 use crate::vm::config::servers::Step;
 use crate::vm::conn_state::Phase;
 use crate::vm::files::state::Files;
-use crate::vm::rail::NATIVE_ID;
-use crate::vm::remove::{Notice, NoticeKind};
-use crate::vm::server::Server;
+use crate::vm::notice::{Notice, NoticeKind};
+use crate::vm::rail::{NATIVE_ID, wsl_env_id};
+use crate::vm::server::{End, Server};
 use crate::vm::server_remove::There;
 use crate::vm::ssh_remove::Kept;
+use crate::vm::wsl_id;
 
 /// The questions whose answer takes a server.
 #[derive(Default)]
@@ -39,8 +40,8 @@ struct Waiting {
 }
 
 enum Waits {
-    /// Until it is connected, or is not; `added` for this question.
-    Connect { added: bool },
+    /// Until it is connected, or is not; `added` for this question; `who` wants it.
+    Connect { added: bool, who: String },
     /// Until the release check that runs has ended.
     Update,
     /// Until zookeepr is off the server and the server out of the list; who removed it, as which name.
@@ -67,6 +68,17 @@ pub(super) fn refused(error: ChangeError) -> ErrorBody {
 
 fn busy(message: String) -> ErrorBody {
     ErrorBody::new(ErrorCode::Busy, message)
+}
+
+/// The distros of this computer that the user has not added.
+fn offered_rows(cx: &gpui::App) -> impl Iterator<Item = EnvRow> {
+    let config = cx.try_global::<AppConfig>().into_iter();
+    config.flat_map(|config| {
+        config.offered().iter().map(|distro| {
+            let id = wsl_env_id(&distro.name);
+            app_asks::offered(&id, &config.config().name_of(&id, &distro.name))
+        })
+    })
 }
 
 impl RootView {
@@ -109,22 +121,59 @@ impl RootView {
         cx: &mut Context<Self>,
     ) -> Result<Done, ErrorBody> {
         let who = self.who_asks(from, asked.by.as_ref());
-        let rows = self.env_rows(cx);
-        let find = |env: &str| app_asks::find(&rows, env).cloned();
+        let mut rows = self.env_rows(cx);
+        let added = rows.len();
+        rows.extend(offered_rows(cx));
+        // What is not added is listed, and nothing else: only the user puts zookeepr into a distro.
+        let find = |env: &str| {
+            let row = app_asks::find(&rows, env)?;
+            match rows[added..].contains(row) {
+                true => Err(app_asks::not_added(&row.name)),
+                false => Ok(row.clone()),
+            }
+        };
         match asked.op {
             AppOp::EnvList => value(&rows).map(Done::Now),
+            AppOp::ProgramList => value(&programs::rows(cx)).map(Done::Now),
+            AppOp::ProgramAdd {
+                name,
+                command,
+                icon,
+                color,
+            } => {
+                let look = app_asks::edit(None, icon, color, None, self.is_native(from))?;
+                let row = self.add_program_for_agent(&name, command, &look, &who, cx)?;
+                value(&row).map(Done::Now)
+            }
+            AppOp::ProgramEdit {
+                name,
+                new_name,
+                command,
+                icon,
+                color,
+            } => {
+                let look = app_asks::edit(None, icon, color, None, self.is_native(from))?;
+                let row = self.edit_program_for_agent(&name, (new_name, command), &look, &who, cx)?;
+                value(&row).map(Done::Now)
+            }
+            AppOp::ProgramRemove { name } => {
+                let gone = self.remove_program_for_agent(&name, &who, cx)?;
+                value(&gone).map(Done::Now)
+            }
             AppOp::Program { name } => {
-                let own = programs::own(cx);
-                match own.iter().find(|program| program.name == name) {
-                    Some(program) => value(&Program {
-                        command: program.command.clone(),
-                    })
-                    .map(Done::Now),
-                    None => {
-                        let names: Vec<&str> = own.iter().map(|program| program.name.as_str()).collect();
-                        Err(app_asks::no_program(&name, &names))
-                    }
-                }
+                let program = programs::named(&name, cx)?;
+                let dress = self
+                    .session
+                    .as_ref()
+                    .map(|s| programs::dress_in(&program, &s.envs[from]));
+                let (icon, color) = dress.map(|dress| (dress.icon, dress.color)).unwrap_or_default();
+                let command = program.command;
+                value(&Program { command, icon, color }).map(Done::Now)
+            }
+            AppOp::EnvAdd { address, .. } if wsl_id::distro_of(&address).is_some() => {
+                let row = find(&address)?;
+                let there = format!("{} is there already", row.name);
+                Err(ErrorBody::new(ErrorCode::Conflict, there))
             }
             AppOp::EnvAdd { address, name } => {
                 let name = name.unwrap_or_default();
@@ -132,8 +181,10 @@ impl RootView {
                 let Some(server) = added.map_err(refused)? else {
                     return Err(ErrorBody::new(ErrorCode::Internal, "the server is not in the list"));
                 };
-                self.tell_change(app_asks::added(&who, server.name(), server.destination.as_str()));
-                Ok(Done::Later(id_of(&server.key), Waits::Connect { added: true }))
+                let id = id_of(&server.key);
+                let told = app_asks::added(&who, server.name(), server.destination.as_str());
+                self.tell_change_of(Some(id.clone()), told);
+                Ok(Done::Later(id, Waits::Connect { added: true, who }))
             }
             AppOp::EnvConnect { env } => {
                 let row = find(&env)?;
@@ -145,7 +196,7 @@ impl RootView {
                     return Err(hidden.with_hint(format!("zookeepr env show {}", row.id)));
                 }
                 self.connect_for_agent(&row, window, cx)?;
-                Ok(Done::Later(row.id, Waits::Connect { added: false }))
+                Ok(Done::Later(row.id, Waits::Connect { added: false, who }))
             }
             AppOp::EnvDisconnect { env, force } => {
                 let row = find(&env)?;
@@ -183,7 +234,7 @@ impl RootView {
             }
             AppOp::EnvRemove { env, uninstall, force } => {
                 let row = find(&env)?;
-                self.remove_for_agent(&row, uninstall, force, who, window, cx)
+                self.remove_for_agent(&row, uninstall, force, (from, who), window, cx)
             }
             AppOp::EnvEdit {
                 env,
@@ -193,8 +244,7 @@ impl RootView {
                 address,
             } => {
                 let row = find(&env)?;
-                let here = self.session.as_ref().is_some_and(|s| s.envs[from].spec.id == NATIVE_ID);
-                let change = app_asks::edit(name, icon, color, address, here)?;
+                let change = app_asks::edit(name, icon, color, address, self.is_native(from))?;
                 let moves = change.address.is_some() && row.address.is_some();
                 if moves {
                     let env = self.free(&row)?;
@@ -267,6 +317,11 @@ impl RootView {
         }
     }
 
+    /// Whether environment `env` is this computer itself, whose pictures the app can read.
+    fn is_native(&self, env: usize) -> bool {
+        self.session.as_ref().is_some_and(|s| s.envs[env].spec.id == NATIVE_ID)
+    }
+
     /// Who the user reads that did it.
     fn who_asks(&self, env: usize, by: Option<&TerminalId>) -> String {
         let terminals = self.session.as_ref().map(|s| &s.envs[env].terminals);
@@ -274,7 +329,7 @@ impl RootView {
         app_asks::who(by.map(|t| t.title.as_str()))
     }
 
-    /// Every environment the app knows: those on the rail in its order, then the hidden ones.
+    /// Every environment: those on the rail in its order, then the hidden ones.
     fn env_rows(&self, cx: &gpui::App) -> Vec<EnvRow> {
         let Some(s) = self.session.as_ref() else {
             return Vec::new();
@@ -328,9 +383,7 @@ impl RootView {
     /// How many programs run in environment `env`, as far as it said.
     fn running(&self, env: usize) -> usize {
         let conn = self.session.as_ref().map(|s| &s.envs[env]);
-        conn.map_or(0, |conn| {
-            conn.terminals.iter().filter(|t| t.running).count() + conn.unlisted()
-        })
+        conn.map_or(0, |conn| conn.running())
     }
 
     /// Refuses to end the connection of environment `env` where its terminals end with it.
@@ -372,17 +425,18 @@ impl RootView {
         Ok(())
     }
 
+    /// `by`: the environment that asks, and who the user reads it was.
     fn remove_for_agent(
         &mut self,
         row: &EnvRow,
         uninstall: bool,
         force: bool,
-        who: String,
+        (from, who): (usize, String),
         window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) -> Result<Done, ErrorBody> {
         let Some(server) = Self::server(&row.id, cx) else {
-            return Err(app_asks::servers_only(row, "removed").with_hint("zookeepr env hide takes it off the rail"));
+            return self.remove_distro_for_agent(row, uninstall, force, (from, who), window, cx);
         };
         let env = self.free(row)?;
         let name = &row.name;
@@ -424,11 +478,50 @@ impl RootView {
         .map(Done::Now)
     }
 
+    /// Takes the distro of `row` out of the list; nothing in it changes.
+    fn remove_distro_for_agent(
+        &mut self,
+        row: &EnvRow,
+        uninstall: bool,
+        force: bool,
+        (from, who): (usize, String),
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) -> Result<Done, ErrorBody> {
+        if wsl_id::distro_of(&row.id).is_none() {
+            return Err(ErrorBody::bad_request("this computer cannot be removed"));
+        }
+        if uninstall {
+            return Err(app_asks::servers_only(row, "uninstalled from here"));
+        }
+        let env = self.free(row)?;
+        let name = &row.name;
+        if env == from {
+            let inside = format!("this command runs in {name}, which ends its connection");
+            return Err(ErrorBody::new(ErrorCode::CallerInside, inside));
+        }
+        if !force && self.running(env) > 0 {
+            return Err(app_asks::runs(name, self.running(env), "would leave the window"));
+        }
+        self.remove_distro(&row.id, window, cx);
+        self.tell_change(app_asks::distro_removed(&who, name));
+        value(&EnvRemoved {
+            removed: row.id.clone(),
+            uninstalled: false,
+        })
+        .map(Done::Now)
+    }
+
     /// The user reads what an agent did, each change until he dismisses it: no other notice takes its place.
     pub(super) fn tell_change(&mut self, text: String) {
-        let notice = Notice::new(NoticeKind::Info, text);
-        if self.agent_notices.last() != Some(&notice) {
-            self.agent_notices.push(notice);
+        self.tell_change_of(None, text);
+    }
+
+    /// Likewise of the server `id`, as long as it is in the list.
+    fn tell_change_of(&mut self, id: Option<String>, text: String) {
+        let told = (Notice::new(NoticeKind::Info, text), id);
+        if self.agent_notices.last() != Some(&told) {
+            self.agent_notices.push(told);
         }
     }
 
@@ -474,10 +567,14 @@ impl RootView {
                 })
             }
             (Waits::Connect { .. }, None) => Err(ErrorBody::new(ErrorCode::EnvNotFound, "it was removed meanwhile")),
-            (Waits::Connect { added }, Some(server)) => {
+            (Waits::Connect { added, .. }, Some(server)) => {
                 let env = self.env_index(&ask.id)?;
                 let s = self.session.as_ref()?;
                 let conn = &s.envs[env];
+                // The user is asked, where he can see it.
+                if self.window.is_some() && conn.state.end().is_some_and(End::wants_set_up) {
+                    return None;
+                }
                 let result = app_asks::connected(&server, conn.state.phase(), conn.state.end(), conn.linked)?;
                 match result {
                     Ok(()) => self.row_of(&ask.id, cx),
@@ -487,6 +584,38 @@ impl RootView {
             }
         };
         Some(done)
+    }
+
+    /// The server that a command wants connected and that zookeepr is not set up on, and whose command it is.
+    pub(super) fn command_wants_set_up(&self, cx: &gpui::App) -> Option<(String, String)> {
+        let s = self.session.as_ref()?;
+        self.app_asks.0.iter().find_map(|ask| {
+            let Waits::Connect { who, .. } = &ask.what else {
+                return None;
+            };
+            let env = self.env_index(&ask.id)?;
+            let wants = s.envs[env].state.end().is_some_and(End::wants_set_up) && Self::server(&ask.id, cx).is_some();
+            wants.then(|| (ask.id.clone(), who.clone()))
+        })
+    }
+
+    /// The user does not want zookeepr on the server `id`: every command that waits for it hears so, and one that was added
+    /// for a command leaves the list.
+    pub(super) fn refuse_command(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(server) = Self::server(id, cx) else { return };
+        let mut added = false;
+        for ask in std::mem::take(&mut self.app_asks.0) {
+            match ask.what {
+                Waits::Connect { added: new, .. } if ask.id == id => {
+                    added |= new;
+                    self.answer_ask(ask.from, Err(app_asks::refused_set_up(server.name())));
+                }
+                _ => self.app_asks.0.push(ask),
+            }
+        }
+        if added {
+            self.drop_server(&server.key, Some(window), cx);
+        }
     }
 
     fn removing_server(&self, id: &str) -> bool {

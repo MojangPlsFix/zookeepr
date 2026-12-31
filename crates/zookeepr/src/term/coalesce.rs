@@ -13,6 +13,8 @@
 
 use std::time::{Duration, Instant};
 
+use zookeepr_proto::terminal::CommandState;
+
 /// Shortest time between two emissions of one field (≤ 4 Hz).
 pub const FIELD_INTERVAL: Duration = Duration::from_millis(250);
 
@@ -150,6 +152,7 @@ pub enum Change {
     Title(String),
     Cwd(String),
     Clipboard(String),
+    Command(CommandState),
 }
 
 /// Everything rate-limited about one terminal.
@@ -157,6 +160,7 @@ pub enum Change {
 pub struct Coalescer {
     title: Field<String>,
     cwd: Field<String>,
+    command: Field<CommandState>,
     activity: Pulse,
     copies: Copies,
 }
@@ -176,6 +180,12 @@ impl Coalescer {
         self.cwd.set(cwd.to_owned(), now)
     }
 
+    /// A command began or ended; one that is over within the window leaves only its end, and nothing when that is what
+    /// clients have.
+    pub fn command(&mut self, state: CommandState, now: Instant) -> Option<Instant> {
+        self.command.set(state, now)
+    }
+
     /// A clipboard write.
     pub fn copy(&mut self, text: String, now: Instant) -> Copy {
         self.copies.set(text, now)
@@ -191,16 +201,22 @@ impl Coalescer {
         let title = self.title.flush(now).map(Change::Title);
         let cwd = self.cwd.flush(now).map(Change::Cwd);
         let copy = self.copies.flush(now).map(Change::Clipboard);
-        title.into_iter().chain(cwd).chain(copy)
+        let command = self.command.flush(now).map(Change::Command);
+        title.into_iter().chain(cwd).chain(copy).chain(command)
     }
 
     /// The earliest end of an open window, if any.
     pub fn deadline(&self) -> Option<Instant> {
         let copy = self.copies.pending.as_ref().map(|&(_, due)| due);
-        [self.title.deadline(), self.cwd.deadline(), copy]
-            .into_iter()
-            .flatten()
-            .min()
+        [
+            self.title.deadline(),
+            self.cwd.deadline(),
+            copy,
+            self.command.deadline(),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
 }
 
@@ -365,5 +381,23 @@ mod tests {
         assert_eq!(c.copy("d".into(), at(t0, 1100)), Copy::Due(at(t0, 1150)));
         assert_eq!(c.flush(at(t0, 1150)).count(), 1);
         assert_eq!(c.deadline(), Some(at(t0, 1250)));
+    }
+
+    /// AC-TABS-41: a command that is over at once leaves only its end, and the same end again nothing.
+    #[test]
+    fn a_short_command_tells_only_how_it_ended() {
+        let t0 = Instant::now();
+        let mut c = Coalescer::new();
+        let ended = |code| CommandState::Ended { code: Some(code) };
+        assert_eq!(c.command(CommandState::Running, t0), Some(at(t0, 250)));
+        assert_eq!(c.command(ended(0), at(t0, 10)), None);
+        assert_eq!(c.deadline(), Some(at(t0, 250)));
+        assert_eq!(c.flush(at(t0, 250)).collect::<Vec<_>>(), [Change::Command(ended(0))]);
+        c.command(CommandState::Running, at(t0, 300));
+        c.command(ended(0), at(t0, 310));
+        assert_eq!(c.flush(at(t0, 550)).count(), 0);
+        c.command(CommandState::Running, at(t0, 600));
+        let long = c.flush(at(t0, 850)).collect::<Vec<_>>();
+        assert_eq!(long, [Change::Command(CommandState::Running)]);
     }
 }

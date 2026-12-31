@@ -4,7 +4,7 @@
 //! request waits for the start's update, a switch a later one replaced is skipped, and an opt-out made while the start
 //! still waits for the login shell's environment always ends removed.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
@@ -12,8 +12,8 @@ use std::thread;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::setup::SetupStatus;
 use zookeepr_proto::skill::SkillStatus;
+use zookeepr_proto::variables::Named;
 
-use crate::agent::harness::{self, Harness};
 use crate::agent::hooks::Roots;
 use crate::agent::setup::sys::{self, Place};
 use crate::agent::sys::Agents;
@@ -91,16 +91,15 @@ impl Setup {
         }
     }
 
-    /// The transcript file of session `id` of `harness` started in `cwd`, in this environment's config dirs (it may
-    /// wait for the login shell's environment); `None` when zookeepr cannot tell.
-    pub(crate) fn transcript(&self, harness: Harness, cwd: &str, id: &str) -> Option<PathBuf> {
-        let dir = harness.spec().transcript?.dir;
-        harness::session_file(harness, dir(&self.roots()?), cwd, id)
+    /// The harness config dirs that an agent started in `cwd` finds in a terminal with `folders` of the user's own variables
+    /// ([`folders`](crate::agent::harness::folders)): what is looked up for one terminal is looked up here. It may wait for the login shell's
+    /// environment; `None` for a server that sets nothing up.
+    pub(crate) fn terminal_roots(&self, folders: &Named, cwd: &str) -> Option<Roots> {
+        Some(self.place.as_ref()?.terminal_roots(folders, Path::new(cwd)))
     }
 
-    /// The harness config dirs of this environment (it may wait for the login shell's environment); `None` for a
-    /// server that sets nothing up.
-    pub(crate) fn roots(&self) -> Option<Roots> {
+    /// Those of the login environment, for what belongs to no terminal: the setup and the updates. As above.
+    pub(crate) fn login_roots(&self) -> Option<Roots> {
         Some(self.place.as_ref()?.roots())
     }
 
@@ -135,7 +134,7 @@ impl Setup {
             match op {
                 SetupOp::Status => Ok(sys::status(&site, &found, on)),
                 SetupOp::Install(only) => sys::install(&site, &found, on, only.as_deref()),
-                SetupOp::Remove(harness) => sys::remove(&site, &found, on, harness),
+                SetupOp::Remove(harness) => sys::remove(&site, &found, on, &harness),
                 SetupOp::Answer(answer) => sys::answer(&site, &found, on, answer),
             }
         })

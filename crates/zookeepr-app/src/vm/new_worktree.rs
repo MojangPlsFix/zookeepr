@@ -14,6 +14,7 @@
 
 use crate::{
     icons::Icon,
+    vm::old_branch,
     vm::palette::{Group, Lead, PaletteItem},
 };
 
@@ -45,6 +46,8 @@ pub struct Branch {
     pub checkout: Option<Checkout>,
     /// Counters and age (`↓3  5d`, `2d`) for a branch without a checkout.
     pub end: Option<String>,
+    /// How many commits the branch it follows is further, and which that is.
+    pub behind: Option<(u32, String)>,
 }
 
 /// What the steps are built from: one project of the current environment.
@@ -106,10 +109,11 @@ const DAY_MS: u64 = 24 * HOUR_MS;
 const WEEK_MS: u64 = 7 * DAY_MS;
 const YEAR_MS: u64 = 365 * DAY_MS;
 
-/// A tip's age as the rows show it (`4m`, `2h`, `5d`, `1w`, `2y`); a tip in the future reads `0m`.
+/// A tip's age as the rows show it (`now`, `4m`, `2h`, `5d`, `1w`, `2y`).
 pub fn age(now_ms: u64, then_ms: u64) -> String {
     let ago = now_ms.saturating_sub(then_ms);
     match ago {
+        _ if ago < MINUTE_MS => "now".to_owned(),
         _ if ago < HOUR_MS => format!("{}m", ago / MINUTE_MS),
         _ if ago < DAY_MS => format!("{}h", ago / HOUR_MS),
         _ if ago < WEEK_MS => format!("{}d", ago / DAY_MS),
@@ -179,7 +183,7 @@ fn branch_item(branch: &Branch, key: &str) -> PaletteItem {
             item.second(text, vec![mono]).end(OPEN_WORKTREE)
         }
         (Some(Checkout { path: None, .. }), _) => item.end(OPEN_WORKTREE),
-        (None, Some(end)) => item.end(end.clone()),
+        (None, Some(end)) => item.counted_end(end.clone()),
         (None, None) => item,
     }
 }
@@ -233,13 +237,25 @@ pub fn name_items(source: &Source, query: &str) -> Vec<PaletteItem> {
     items
 }
 
+/// `item` to start a new branch from `branch`: one that is far behind says so, whatever else stands at the end.
+fn old_item(branch: &Branch, item: PaletteItem) -> PaletteItem {
+    match &branch.behind {
+        Some((count, of)) if *count >= old_branch::FAR => item.counted_end(old_branch::told(*count, of)),
+        _ => item,
+    }
+}
+
 /// The `from ›` rows: the base first (once known), then the other local and remote branches.
 pub fn from_items(source: &Source) -> Vec<PaletteItem> {
     let base = source.base.as_ref().map(|base| {
-        PaletteItem::new(format!("ref:{base}"), base.clone())
+        let item = PaletteItem::new(format!("ref:{base}"), base.clone())
             .group(Group::Choices)
             .lead(Lead::Icon(Icon::Branch))
-            .mono(vec![0..base.len()])
+            .mono(vec![0..base.len()]);
+        match source.branches.iter().find(|b| b.name == *base) {
+            Some(branch) => old_item(branch, item),
+            None => item,
+        }
     });
     base.into_iter()
         .chain(
@@ -247,7 +263,7 @@ pub fn from_items(source: &Source) -> Vec<PaletteItem> {
                 .branches
                 .iter()
                 .filter(|b| source.base.as_ref() != Some(&b.name))
-                .map(|b| branch_item(b, "ref")),
+                .map(|b| old_item(b, branch_item(b, "ref"))),
         )
         .collect()
 }
@@ -315,6 +331,7 @@ mod tests {
                         path: Some("~/src/zookeepr".into()),
                     }),
                     end: None,
+                    behind: None,
                 },
                 Branch {
                     name: "fix/login-firefox".into(),
@@ -325,6 +342,7 @@ mod tests {
                         path: Some("~/src/zookeepr.worktrees/login-firefox".into()),
                     }),
                     end: None,
+                    behind: None,
                 },
                 Branch {
                     name: "feat/login".into(),
@@ -335,30 +353,35 @@ mod tests {
                         path: Some("~/src/zookeepr-login".into()),
                     }),
                     end: None,
+                    behind: None,
                 },
                 Branch {
                     name: "feat/login-sso".into(),
                     remote: false,
                     checkout: None,
                     end: Some("↓3  5d".into()),
+                    behind: None,
                 },
                 Branch {
                     name: "origin/hotfix/login-fix".into(),
                     remote: true,
                     checkout: None,
                     end: Some("2d".into()),
+                    behind: None,
                 },
                 Branch {
                     name: "origin/feat/login-magic-link".into(),
                     remote: true,
                     checkout: None,
                     end: Some("1w".into()),
+                    behind: None,
                 },
                 Branch {
                     name: "origin/main".into(),
                     remote: true,
                     checkout: None,
                     end: None,
+                    behind: None,
                 },
             ],
         }
@@ -424,7 +447,7 @@ mod tests {
         assert_eq!(local.ranges, [4..12, 16..17], "`login-fi` and `x`");
         let firefox = row(&p, "branch:fix/login-firefox");
         assert_eq!(
-            (firefox.group, firefox.lead, firefox.mono.clone()),
+            (firefox.group, firefox.lead.clone(), firefox.mono.clone()),
             (Group::Local, Lead::Icon(Icon::Branch), vec![0..17])
         );
         assert_eq!(firefox.end.as_deref(), Some(OPEN_WORKTREE));
@@ -561,6 +584,34 @@ mod tests {
         assert!(matches!(p.mode(), Mode::Text(Step::From(..))));
     }
 
+    /// AC-WT-15: a branch that is far behind the one it follows says so where a new one can start from it, checked out or the
+    /// base itself; where branches are opened nothing changes.
+    #[test]
+    fn a_ref_that_is_old_says_how_old() {
+        let mut old = source();
+        old.branches[0].behind = Some((400, "origin/main".into()));
+        old.branches[1].behind = Some((9, "origin/fix/login-firefox".into()));
+        old.branches[3].behind = Some((10, "origin/feat/login-sso".into()));
+        let end = |items: &[PaletteItem], key: &str| {
+            let item = items.iter().find(|item| item.id == key).expect(key);
+            item.end.as_deref().map(str::to_owned)
+        };
+        let from = from_items(&old);
+        assert_eq!(end(&from, "ref:main").as_deref(), Some("400 behind origin/main"));
+        assert_eq!(end(&from, "ref:fix/login-firefox").as_deref(), Some(OPEN_WORKTREE));
+        let sso = end(&from, "ref:feat/login-sso");
+        assert_eq!(sso.as_deref(), Some("10 behind origin/feat/login-sso"));
+        assert_eq!(
+            end(&name_items(&old, ""), "branch:main").as_deref(),
+            Some(OPEN_WORKTREE)
+        );
+        // A repository without a default at `origin` starts from its own main.
+        old.base = Some("main".into());
+        let from = from_items(&old);
+        assert_eq!(from[0].id, "ref:main");
+        assert_eq!(end(&from, "ref:main").as_deref(), Some("400 behind origin/main"));
+    }
+
     #[test]
     fn create_waits_for_the_cores_base() {
         let pending = Source { base: None, ..source() };
@@ -675,6 +726,7 @@ mod tests {
                 path: None,
             }),
             end: None,
+            behind: None,
         });
         let mut p = Palette::text(Step::NewWorktree(s), "");
         p.set_query("feat/by-hand");
@@ -712,8 +764,8 @@ mod tests {
     #[test]
     fn ages_and_end_text() {
         let now = 100 * YEAR_MS;
-        assert_eq!(age(now, now), "0m");
-        assert_eq!(age(now, now + 5), "0m", "a future tip");
+        assert_eq!(age(now, now), "now");
+        assert_eq!(age(now, now + 5), "now", "a future tip");
         assert_eq!(age(now, now - 59 * MINUTE_MS), "59m");
         assert_eq!(age(now, now - HOUR_MS), "1h");
         assert_eq!(age(now, now - 23 * HOUR_MS), "23h");

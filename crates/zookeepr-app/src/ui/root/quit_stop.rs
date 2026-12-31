@@ -2,8 +2,10 @@
 //! follows the lists while it asks, then stops the cores of this computer and exits. What it says is decided in
 //! `vm/quit_stop.rs`. Everything else that ends the app leaves the cores and their terminals running.
 
+use crate::vm::notice::could_not;
 use gpui::{Context, Task, Window};
 
+use super::front::ByItself as _;
 use super::{RootEvent, RootView, Session};
 use crate::conn::env::EnvConn;
 use crate::vm::close::{Action, QUIT_READS, QuitProgress, QuitStop, STOP_ANSWERS, StopResult};
@@ -78,7 +80,7 @@ impl RootView {
         let late = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(QUIT_READS).await;
             // The app may be gone by then.
-            let _ = this.update(cx, |this, cx| this.judge_quit(cx));
+            let _ = this.by_itself(cx, |this, cx| this.judge_quit(cx));
         });
         s.asking = Some(Asking::Reads(reads, late));
     }
@@ -124,8 +126,11 @@ impl RootView {
         s.asking = None;
         let dialog = quit_stop::dialog(&stake(s, cx));
         self.withdraw_question(window, cx);
-        self.dismiss_overlays(cx);
-        self.open_dialog(dialog, window, cx);
+        // his-hand: he quits, and this is what that comes to.
+        self.as_his(|this| {
+            this.dismiss_overlays(cx);
+            this.open_dialog(dialog, window, cx);
+        });
     }
 
     /// What the user calls environment `id`.
@@ -156,7 +161,8 @@ impl RootView {
         if stake.is_nothing() {
             s.envs[at].restart_here();
         } else if at == s.selected {
-            self.open_dialog(quit_stop::restart_dialog(&stake), window, cx);
+            let dialog = quit_stop::restart_dialog(&stake);
+            self.ask_at(at, dialog, |why| could_not("restart the core", why), Some(window), cx);
         }
     }
 
@@ -202,7 +208,7 @@ impl RootView {
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(STOP_ANSWERS).await;
             // The app may be gone by then.
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.by_itself(cx, |this, cx| {
                 for env in asked {
                     let quit = this.session.as_ref().and_then(|s| s.quit.as_ref());
                     if quit.is_some_and(|quit| quit.waiting().any(|id| id == env))
@@ -246,7 +252,8 @@ impl RootView {
                         StopResult::Failed(why) => why,
                         _ => "no answer",
                     };
-                    tracing::error!(shown, env, detail, "a core did not stop");
+                    // No kept error: the user is asked about it (`follow_unstopped`).
+                    tracing::warn!(shown, env, detail, "a core did not stop");
                 }
                 if !shown {
                     cx.emit(RootEvent::ShowWindow);
@@ -282,8 +289,11 @@ impl RootView {
         }
         let named: Vec<_> = failed.into_iter().map(|(id, why)| (self.env_name(&id), why)).collect();
         self.withdraw_question(window, cx);
-        self.dismiss_overlays(cx);
-        self.open_dialog(quit_stop::unstopped(&named), window, cx);
+        // his-hand: he quits, and this is what that comes to.
+        self.as_his(|this| {
+            this.dismiss_overlays(cx);
+            this.open_dialog(quit_stop::unstopped(&named), window, cx);
+        });
     }
 
     /// The stop is over and the app stays: what stopped, or was lost meanwhile, is connected again as after any loss.

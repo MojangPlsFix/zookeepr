@@ -16,7 +16,7 @@ impl Notice {
         let first = open.next()?;
         Some(match open.count() {
             0 => first.to_string(),
-            more => format!("{first} +{more} more"),
+            more => format!("{first} And {more} more."),
         })
     }
 

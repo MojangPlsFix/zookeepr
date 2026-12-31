@@ -93,15 +93,19 @@ impl RootView {
             let (kind, target, of) = match &d.action {
                 Action::CloseTab { id, .. } => ("close_tab", Some(id.as_str()), Some(Kind::Terminal)),
                 Action::Paste { terminal, .. } => ("paste", Some(terminal.as_str()), Some(Kind::Terminal)),
+                Action::CloseOthers(all) => ("close_others", Some(all.kept.as_str()), Some(Kind::Terminal)),
                 Action::Quit => ("quit", None, None),
                 Action::RestartHere => ("restart_here", None, None),
                 Action::Leave => ("leave", None, None),
                 Action::StayOpen => ("stay_open", None, None),
                 Action::RemoveServer { .. } => ("remove_server", None, None),
+                Action::RemoveDistro { .. } => ("remove_distro", None, None),
+                Action::SetUp { .. } => ("set_up", None, None),
                 Action::Agents(_) => ("agents", None, None),
                 Action::UpdateFirst { .. } => ("update_first", None, None),
                 Action::RemoveWorktree(r) => ("remove_worktree", Some(r.id.as_str()), Some(Kind::Worktree)),
-                Action::RemoveProject { id, .. } => ("remove_project", Some(id.as_str()), Some(Kind::Project)),
+                Action::RemoveProject(p) => ("remove_project", Some(p.id.as_str()), Some(Kind::Project)),
+                Action::RestartAgent { id } => ("restart_agent", Some(id.as_str()), Some(Kind::Terminal)),
                 Action::HideWorktree(h) => ("hide_worktree", Some(h.id.as_str()), Some(Kind::Worktree)),
             };
             let env = target.zip(of).and_then(|(id, of)| owner(s, of, id));
@@ -109,7 +113,6 @@ impl RootView {
         });
         let palette = self.palette().map(|p| {
             let target = match p.read(cx).palette().mode() {
-                Mode::Text(Step::RenameTab(id)) => Some((Kind::Terminal, id.as_str())),
                 Mode::Text(Step::NewWorktree(source) | Step::From(source, _)) => {
                     Some((Kind::Project, source.project.as_str()))
                 }

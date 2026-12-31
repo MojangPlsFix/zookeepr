@@ -12,13 +12,14 @@
 //! runs that harness's resume argv, queued like an agent; a record that does not validate, whose session file is
 //! gone, that was lost again within its resume's early window, or whose session another shell of the plan resumes
 //! already, leaves a plain shell, which forgets it (as its prompt's return would). Safe mode and
-//! `[resume] enabled = false` stop everything.
+//! `[resume] enabled = false` stop everything. The record of an agent whose harness this build does not support stays as
+//! it is ([`unsupported`]), so that the release that does brings it back.
 
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::{TermKind, TermState, TerminalRec, TypedAgent};
 
 use super::program::{Identity, codex_thread};
-use crate::agent::harness::{Harness, Unrecorded};
+use crate::agent::harness::{self, Harness, Unrecorded};
 use crate::agent::launch::Kind;
 use crate::agent::options;
 use crate::agent::typed::{self, Session};
@@ -28,12 +29,16 @@ pub const SAFE_MODE: &str = "safe_mode";
 pub const DISABLED: &str = "resume_disabled";
 pub const WORKTREE_MISSING: &str = "worktree_missing";
 pub const STILL_RUNNING: &str = "still_running";
-/// A nonempty stored session id is not a canonical UUID (or the harness is unknown): it is never put in an argv.
+/// A nonempty stored session id is not a canonical UUID: it is never put in an argv.
 pub const SESSION_INVALID: &str = "session_invalid";
+/// This build does not support the agent's harness. Never stored: what a tab is told instead of its state.
+pub const HARNESS_UNSUPPORTED: &str = zookeepr_proto::model::HARNESS_UNSUPPORTED;
 /// A second Codex terminal without a captured id in the same worktree: `resume --last` would guess the same one.
 pub const SESSION_AMBIGUOUS: &str = "session_ambiguous";
 /// Another tab has the agent's conversation open, or gets it back.
 pub const SESSION_OPEN: &str = "session_open";
+/// The agent would come back without a restriction it was started with.
+pub const RESTRICTION_LOST: &str = zookeepr_proto::model::RESTRICTION_LOST;
 
 /// The session an agent tab comes back with.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -141,24 +146,78 @@ pub struct Reported {
     pub cwd: Option<String>,
     /// The owner's directory when the report was accepted.
     pub owner_cwd: Option<String>,
+    /// The options its harness gives it on a resume, by its own command line, when they are known.
+    pub options: Option<Vec<String>>,
 }
 
-/// The harness a reported command starts, by its program's name.
+/// The harness a reported command starts, by its program or the script that node runs.
 pub fn program_harness(argv: &[String]) -> Option<Harness> {
-    let name = argv.first()?.rsplit(['/', '\\']).next().unwrap_or_default();
-    Harness::from_key(name.strip_suffix(".exe").unwrap_or(name))
+    harness::supported().find(|harness| options::arguments(*harness, argv).is_some())
+}
+
+/// The command that a program in `rec` reported, by the options it was started with ([`options::added`]): an agent tab's are
+/// those of its launch, those of one typed by hand its process's, else what its hook left on the record. `None` where a
+/// restriction would be gone. In an agent tab that is another program's, which nobody could tell one: the tab comes back by
+/// its harness's own resume.
+fn as_started(rec: &TerminalRec, reported: &Reported, cwd: &str, world: &dyn World) -> Option<Vec<String>> {
+    let argv = &reported.argv;
+    let is_dir = |folder: &str| world.is_dir(&typed::from_cwd(cwd, folder));
+    if let TermKind::Agent { harness, .. } = &rec.kind
+        && let Some(harness) = Harness::from_key(harness)
+    {
+        let kept = options::repeated(harness, &rec.argv, &is_dir).ok()?;
+        return options::added(harness, argv, &kept).or_else(|| {
+            let lost = options::loses_restriction(harness, &kept, &[]);
+            (!lost).then(|| argv.clone())
+        });
+    }
+    let Some(harness) = program_harness(argv) else {
+        return Some(argv.clone());
+    };
+    let kept = reported
+        .options
+        .as_deref()
+        .or_else(|| held(rec, harness))
+        .unwrap_or_default();
+    let kept = options::keep(harness, kept, &is_dir);
+    if options::restriction_lost(&kept) {
+        return None;
+    }
+    options::added(harness, argv, &kept)
+}
+
+/// The options on the record of the agent of `harness` that was typed into `rec`.
+fn held(rec: &TerminalRec, harness: Harness) -> Option<&[String]> {
+    let typed = rec
+        .typed_agent
+        .as_ref()
+        .filter(|typed| typed.harness == harness.key())?;
+    Some(&typed.options)
+}
+
+/// The harness of the program that reported how it is resumed in the shell `rec`, and does not come back because a
+/// restriction would be gone.
+pub fn left_behind(rec: &TerminalRec, world: &dyn World) -> Option<Harness> {
+    let reported = last_reported(rec, world)?;
+    let harness = program_harness(&reported.argv)?;
+    let options = reported.options.as_deref().or_else(|| held(rec, harness))?;
+    options::restriction_lost(options).then_some(harness)
+}
+
+/// What the program in `rec`'s last run reported. A record belongs to the run whose first process `rec.pid_start` names: a
+/// later run that could not replace the records file (a newer build's, left as it is) has another, so no build resumes an
+/// earlier run's command.
+fn last_reported(rec: &TerminalRec, world: &dyn World) -> Option<Reported> {
+    let first = |reported: &Reported| (reported.root.pid, reported.root.start);
+    world
+        .reported(rec)
+        .filter(|reported| rec.pid_start == Some(first(reported)))
 }
 
 /// The [`Respawn::Reported`] of `rec`, if its program reported one in the terminal's last run: in the reported cwd
 /// (none when it is gone), else the owner's, else the first of `fallback` that is a dir, else home.
-///
-/// A record belongs to the run whose first process `rec.pid_start` names. A later run that could not replace the
-/// records file (a newer build's, left as it is) has another, so no build resumes an earlier run's command.
 fn reported(rec: &TerminalRec, world: &dyn World, fallback: &[Option<&str>], in_shell: bool) -> Option<Respawn> {
-    let reported = world.reported(rec)?;
-    if rec.pid_start != Some((reported.root.pid, reported.root.start)) {
-        return None;
-    }
+    let reported = last_reported(rec, world)?;
     let cwd = match &reported.cwd {
         Some(cwd) if world.is_dir(cwd) => cwd.clone(),
         Some(_) => return None,
@@ -168,10 +227,11 @@ fn reported(rec: &TerminalRec, world: &dyn World, fallback: &[Option<&str>], in_
         },
     };
     reported.argv.first()?;
+    let argv = as_started(rec, &reported, &cwd, world)?;
     Some(Respawn::Reported {
         owner: reported.owner,
-        harness: program_harness(&reported.argv),
-        argv: reported.argv,
+        harness: program_harness(&argv),
+        argv,
         cwd,
         in_shell,
     })
@@ -188,9 +248,15 @@ fn typed(rec: &TerminalRec, world: &dyn World, cwd: &str) -> Option<(Harness, Ve
     path.is_none_or(there).then_some((harness, argv))
 }
 
-/// Whether `typed`'s restrictions can all be repeated ([`options::restriction_lost`]).
-fn resumes_whole(typed: &TypedAgent) -> bool {
-    !options::restriction_lost(&typed.options)
+/// Whether there is nothing to say of `typed` when its shell comes back without it: its harness is supported and its
+/// restrictions can all be repeated ([`options::restriction_lost`]).
+fn quietly_left(typed: &TypedAgent) -> bool {
+    Harness::from_key(&typed.harness).is_some() && !options::restriction_lost(&typed.options)
+}
+
+/// Whether `rec` is the tab of an agent whose harness this build does not support: retired, or only known to a newer one.
+pub fn unsupported(rec: &TerminalRec) -> bool {
+    matches!(&rec.kind, TermKind::Agent { harness, .. } if Harness::from_key(harness).is_none())
 }
 
 /// What makes two hand-typed agents one session: harness, id and file, and the cwd the shell comes back in.
@@ -263,6 +329,15 @@ pub fn decide(rec: &TerminalRec, world: &dyn World) -> Decision {
     if world.alive(rec) {
         return Decision::Stop(STILL_RUNNING);
     }
+    if unsupported(rec) {
+        return Decision::Stop(HARNESS_UNSUPPORTED);
+    }
+    if let TermKind::Agent { harness, .. } = &rec.kind
+        && let Some(harness) = Harness::from_key(harness)
+        && options::repeated(harness, &rec.argv, &|_| true).is_err()
+    {
+        return Decision::Stop(RESTRICTION_LOST);
+    }
     let last = rec.last_cwd.as_ref().map(|cwd| cwd.as_str());
     let start = Some(rec.start_cwd.as_str());
     let agent = matches!(rec.kind, TermKind::Agent { .. });
@@ -279,13 +354,20 @@ pub fn decide(rec: &TerminalRec, world: &dyn World) -> Decision {
             }
         }
         TermKind::Unknown => return Decision::Stop(SESSION_INVALID),
-        TermKind::Command { argv } => Respawn::Command {
-            cwd: first_dir(world, &[last, start]),
-            command: argv.join(" "),
-        },
+        TermKind::Command { argv } => {
+            let cwd = first_dir(world, &[last, start]);
+            // Its tab may have come back as a shell before, into which he typed an agent.
+            match typed(rec, world, &cwd) {
+                Some((harness, argv)) => Respawn::Typed { harness, argv, cwd },
+                None => Respawn::Command {
+                    cwd,
+                    command: argv.join(" "),
+                },
+            }
+        }
         TermKind::Agent { harness, session_id } => {
             let Some(harness) = Harness::from_key(harness) else {
-                return Decision::Stop(SESSION_INVALID);
+                return Decision::Stop(HARNESS_UNSUPPORTED);
             };
             let shown = typed::shown(rec).map(|shown| AgentSession::Shown {
                 id: shown.id.to_owned(),
@@ -470,7 +552,8 @@ pub fn decide_among(records: &[TerminalRec], rec: &TerminalRec, world: &dyn Worl
 pub fn plan(records: &[TerminalRec], gate: Gate, with_safe_mode: bool, world: &dyn World) -> Plan {
     let mut plan = Plan::default();
     let mut agents: Vec<(&TerminalRec, Respawn)> = Vec::new();
-    for rec in records.iter().filter(|rec| resumable(rec, with_safe_mode)) {
+    let concerned = |rec: &&TerminalRec| resumable(rec, with_safe_mode) && !unsupported(rec);
+    for rec in records.iter().filter(concerned) {
         let decision = match gate {
             Gate::SafeMode => Decision::Stop(SAFE_MODE),
             Gate::Disabled => Decision::Stop(DISABLED),
@@ -479,8 +562,10 @@ pub fn plan(records: &[TerminalRec], gate: Gate, with_safe_mode: bool, world: &d
         match decision {
             Decision::Stop(reason) => plan.stops.push((rec.id.clone(), reason)),
             Decision::Respawn(respawn) if respawn.is_agent() => agents.push((rec, respawn)),
-            // One left out for a restriction stays on the record until its shell has said so.
-            Decision::Respawn(Respawn::Shell { .. }) if rec.typed_agent.as_ref().is_some_and(resumes_whole) => {
+            // One left out for a reason the user is told stays on the record until its shell has said so.
+            Decision::Respawn(Respawn::Shell { .. } | Respawn::Command { .. })
+                if rec.typed_agent.as_ref().is_some_and(quietly_left) =>
+            {
                 plan.shells.push(rec.id.clone());
                 plan.forget.push(rec.id.clone());
             }

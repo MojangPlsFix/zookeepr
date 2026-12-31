@@ -2,25 +2,31 @@
 //! from every environment the rail shows, laying the sections out each frame, persisting the splitter caps, and going to
 //! a place (M3.U11).
 
+use crate::ui::root::front::Wants;
+use crate::vm::notice::{Notice, NoticeKind};
 use std::time::Duration;
 
 use gpui::{AppContext as _, Context, Entity, MouseButton, MouseMoveEvent, Subscription, Task, Window};
 
 use super::focus::Focus;
 use super::{Errand, RootView, UiZoom};
-use crate::ui::agents::{AgentsView, AttentionView, PanelAgents, PanelEvent};
+use crate::ui::agents::{AgentsView, AttentionView, PanelAgents, PanelEvent, PinnedView};
 use crate::ui::projects::ProjectsView;
 use crate::ui::{panel_filter, panel_search};
-use crate::vm::agents::{EnvLists, Session, sessions};
+use crate::vm::agents::{EnvLists, Session, sessions, unread};
 use crate::vm::attention::mark_target;
+use crate::vm::conn_state::Phase;
 use crate::vm::rail::{EnvState, env_label};
 use crate::vm::sections::{self, Caps};
 use crate::vm::session::{Jump, Target, listed};
+use crate::vm::trust::is_server;
 
-/// `agent.next_blocked` (palette, unbound by default, M3.U7).
+/// `agent.next_blocked` (`Ctrl+Shift+J`, M3.U7, AC-KEY-18): the next agent that needs the user.
 pub(super) const AGENT_NEXT_BLOCKED: &str = "agent.next_blocked";
 /// `agent.mark_unread` (palette, unbound): on the focused Attention or Agents row, else the visible tab's agent.
 pub(super) const AGENT_MARK_UNREAD: &str = zookeepr_proto::agent::AGENT_MARK_UNREAD;
+/// `agents.mark_read` (palette, and the button of the Attention header, AC-PANEL-61).
+pub(super) const AGENTS_MARK_READ: &str = "agents.mark_read";
 /// `agents.focus` (`Ctrl+Shift+A`).
 pub(super) const AGENTS_FOCUS: &str = "agents.focus";
 /// `panel.reset_sections` (`copy.action_reset_panel_sections`, AC-PANEL-43).
@@ -30,11 +36,12 @@ const TICK: Duration = Duration::from_secs(60);
 
 /// The panel lists and their views.
 pub(super) struct Lists {
-    model: Entity<PanelAgents>,
+    pub(super) model: Entity<PanelAgents>,
+    pub(super) pinned: Entity<PinnedView>,
     pub(super) agents: Entity<AgentsView>,
     attention: Entity<AttentionView>,
-    /// The tab of the Attention or Agents row the keyboard was on when the palette opened or the action ran.
-    row: Option<String>,
+    /// The tab of the Pinned, Attention or Agents row the keyboard was on when the palette opened or the action ran.
+    pub(super) row: Option<String>,
     /// A jump into an environment that is not connected yet, kept until its lists arrive.
     pub(super) jump: Jump,
     /// The minute tick, running while the window is focused.
@@ -50,11 +57,13 @@ impl Lists {
     pub(super) fn new(projects: &Entity<ProjectsView>, cx: &mut Context<RootView>) -> Lists {
         let model = cx.new(|_| PanelAgents::default());
         let attention = cx.new(|cx| AttentionView::new(model.clone(), cx));
+        let pinned = cx.new(|cx| PinnedView::new(model.clone(), cx));
         let agents = cx.new(|cx| AgentsView::new(model.clone(), cx));
         let strip = attention.clone();
         projects.update(cx, |p, cx| p.set_attention(strip.into(), cx));
         Lists {
             model,
+            pinned,
             agents,
             attention,
             row: None,
@@ -65,6 +74,9 @@ impl Lists {
         }
     }
 }
+
+/// The jump of a search ends where he is at something else by the time its place is there.
+const NOT_GONE_TO: &str = "What you chose is there now. It was not opened, because you are at something else.";
 
 impl RootView {
     /// The window-bound subscriptions: the lists' events, and the minute tick following window focus.
@@ -145,7 +157,11 @@ impl RootView {
             .map(|s| s.env().spec.id.clone())
             .unwrap_or_default();
         let now = self.clock.unix_ms();
-        self.lists.model.update(cx, |m, cx| m.set(all, &selected, now, cx));
+        let order = &self.ui.pinned_order;
+        self.lists.model.update(cx, |m, cx| {
+            m.set_pinned_order(order, cx);
+            m.set(all, &selected, now, cx);
+        });
     }
 
     /// Lays the sections out for this frame: the panel below the head, the search row and the filter while it is open.
@@ -224,20 +240,32 @@ impl RootView {
                     self.open_session(Target::of(&s), window, cx);
                 }
             }
+            PanelEvent::Menu { env, tab } => self.open_tab_menu(&env, &tab, window, cx),
             PanelEvent::MoreAttention => {
                 let shown = self.lists.model.read(cx).layout().attention_rows;
                 self.open_more_attention(shown, window, cx);
             }
+            PanelEvent::Arranged(order) => {
+                self.lists.model.update(cx, |m, cx| m.set_pinned_order(&order, cx));
+                self.ui.pinned_order = order;
+                self.changed(cx);
+            }
+            PanelEvent::MarkRead => self.mark_all_read(cx),
             PanelEvent::Leave => self.focus_shown(window, cx),
             PanelEvent::Reset(split) => self.set_caps(sections::reset(self.caps(), split), cx),
         }
     }
 
-    /// Keeps the row the keyboard is on, before the palette takes the focus or an action runs.
+    /// Keeps the row the keyboard is on, of the lists, the tree or the files, before the palette takes the focus or an action runs.
     pub(super) fn note_row(&mut self, window: &Window, cx: &gpui::App) {
-        let attention = self.lists.attention.read(cx).focused_tab(window);
-        let row = attention.or_else(|| self.lists.agents.read(cx).focused_tab(window));
+        let pinned = self.lists.pinned.read(cx).focused_tab(window);
+        let row = pinned.or_else(|| self.lists.attention.read(cx).focused_tab(window));
+        let row = row.or_else(|| self.lists.agents.read(cx).focused_tab(window));
         self.lists.row = row.map(str::to_owned);
+        let projects = self.projects.read(cx);
+        let row = projects.tree().cursor().filter(|_| projects.is_focused(window));
+        self.tree_row = row.cloned();
+        self.files.on_rows = self.files.list.read(cx).on_rows(window);
     }
 
     /// The environment (index) and tab `agent.mark_unread` acts on now: the noted row, else the visible tab
@@ -247,7 +275,7 @@ impl RootView {
         let visible = self.seen_terminal();
         let visible = visible.map(|(at, tab)| (s.envs[at].spec.id.as_str(), tab));
         let listed = self.lists.model.read(cx).sessions();
-        let found = mark_target(listed, self.lists.row.as_deref(), visible)?;
+        let found = mark_target(listed, self.row_tab(), visible)?;
         let at = s.envs.iter().position(|e| e.spec.id == found.env)?;
         s.envs[at].marks_unread().then(|| (at, found.tab.clone()))
     }
@@ -266,11 +294,27 @@ impl RootView {
         Some(session.label.clone())
     }
 
-    pub(super) fn mark_unread(&mut self, cx: &gpui::App) {
+    pub(super) fn mark_unread(&mut self, cx: &mut Context<Self>) {
         if let Some((env, tab)) = self.mark_target(cx)
             && let Some(s) = self.session.as_mut()
         {
-            s.envs[env].mark_unread(&tab);
+            let sent = s.envs[env].mark_unread(&tab);
+            self.tell_unsent(env, sent, "mark the agent as unread", cx);
+        }
+    }
+
+    /// Whether any connected environment has a result nobody looked at.
+    pub(super) fn anything_unread(&self, cx: &gpui::App) -> bool {
+        !unread(self.lists.model.read(cx).sessions()).is_empty()
+    }
+
+    /// `agents.mark_read`: every result counts as seen, in each environment; the cores' `status` events take the marks away.
+    pub(super) fn mark_all_read(&mut self, cx: &gpui::App) {
+        let Some(s) = self.session.as_mut() else { return };
+        for result in unread(self.lists.model.read(cx).sessions()) {
+            if let Some(conn) = s.envs.iter_mut().find(|conn| conn.spec.id == result.env) {
+                conn.mark_read(&result.tab);
+            }
         }
     }
 
@@ -285,10 +329,19 @@ impl RootView {
         self.rail_action(crate::vm::rail::RailAction::SelectEnv(target.env.clone()), window, cx);
         match state {
             EnvState::Stopped | EnvState::Away => {
-                self.ask_to_start(window, cx);
-                self.lists.jump.ask(target);
+                self.note_asked(Wants::Front, window, cx);
+                self.ask_to_start(&target.env, window, cx);
+                if is_server(&target.env) {
+                    // It is being connected already.
+                    self.lists.jump.wait(target);
+                } else {
+                    self.lists.jump.ask(target);
+                }
             }
-            EnvState::Starting => self.lists.jump.wait(target),
+            EnvState::Starting => {
+                self.note_asked(Wants::Front, window, cx);
+                self.lists.jump.wait(target);
+            }
             EnvState::Connected => self.show_session(&target, window, cx),
         }
     }
@@ -305,7 +358,31 @@ impl RootView {
             (t.tab.is_none() || conn.terminals_live()) && listed(t, &conn.terminals, conn.projects(), conn.worktrees())
         });
         if let Some(target) = target {
-            self.show_session(&target, window, cx);
+            if self.may_come(window, cx) {
+                self.show_session(&target, window, cx);
+            } else {
+                self.notice = Some(Notice::new(NoticeKind::Info, NOT_GONE_TO.to_owned()));
+                cx.notify();
+            }
+        }
+    }
+
+    /// After every change of the root: a jump whose environment will not come is over, and what says why stands there.
+    pub(super) fn follow_jump(&mut self, cx: &mut Context<Self>) {
+        let now = self.now_ms(cx);
+        let Some(conn) = self.session.as_ref().map(|s| s.env()) else {
+            return;
+        };
+        let id = &conn.spec.id;
+        let over = if is_server(id) {
+            // While `ssh` asks, or before it runs, it may come yet.
+            let ended = matches!(conn.rail_state(), EnvState::Stopped | EnvState::Away) && !self.signing_in(id);
+            ended || matches!(conn.state.phase(), Phase::Refused { .. })
+        } else {
+            matches!(conn.state.phase(), Phase::Refused { .. } | Phase::Disconnected { .. }) && conn.state.given_up(now)
+        };
+        if over {
+            self.lists.jump.given_up(id);
         }
     }
 
@@ -314,11 +391,7 @@ impl RootView {
         if let Some(worktree) = &target.worktree {
             self.open_worktree(worktree, window, cx);
         } else if let Some(project) = &target.project {
-            self.projects.update(cx, |p, cx| p.select_project(project, cx));
-            // As `open_worktree` does: remembered now, before a list update makes the previous worktree current again.
-            if let Some(worktree) = self.selected_worktree(cx) {
-                self.remember_worktree(&worktree, cx);
-            }
+            self.open_project(project, window, cx);
         }
         if let Some(tab) = &target.tab {
             self.select_tab(Some(tab.clone()), window, cx);

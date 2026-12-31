@@ -127,6 +127,18 @@ impl Mgmt {
         }
     }
 
+    fn status(&mut self) -> Option<Value> {
+        match self.call(CORE_STATUS, json!({})) {
+            Ok(Reply::Ok(status)) => Some(status),
+            _ => None,
+        }
+    }
+
+    /// The core's process.
+    fn pid(&mut self) -> Option<u32> {
+        self.status()?["pid"].as_u64()?.try_into().ok()
+    }
+
     /// Blocks until the daemon closes the connection (it does so as the last step of its drain).
     fn wait_eof(&mut self) {
         while matches!(self.recv(), Ok(Some(_))) {}
@@ -171,16 +183,31 @@ fn transport(message: impl Into<String>) -> i32 {
     print_err(&ErrorBody::new(ErrorCode::Unavailable, message), EXIT_TRANSPORT)
 }
 
-/// Waits until no process holds `core.lock` (the old daemon has exited), up to [`WAIT`].
-fn wait_lock_free(layout: &Layout) -> bool {
+/// What stands where the core that was asked to go stood.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum After {
+    /// No process holds `core.lock`.
+    Nothing,
+    /// Another command has started the next core already.
+    Another,
+}
+
+/// Waits until the core with the process `old` has exited, up to [`WAIT`]. Without `old`, only a free lock says so.
+fn wait_gone(env: &Env, layout: &Layout, old: Option<u32>) -> Option<After> {
     let deadline = Instant::now() + WAIT;
     loop {
         if let Ok(Some(lock)) = CoreLock::try_acquire(&layout.core_lock()) {
             drop(lock);
-            return true;
+            return Some(After::Nothing);
+        }
+        if old.is_some() {
+            let serving = Mgmt::connect(env, &layout.socket).ok().and_then(|mut mgmt| mgmt.pid());
+            if serving.is_some() && serving != old {
+                return Some(After::Another);
+            }
         }
         if Instant::now() >= deadline {
-            return false;
+            return None;
         }
         std::thread::sleep(POLL);
     }
@@ -320,6 +347,8 @@ pub fn run(layout: &Layout, cmd: CoreCmd) -> i32 {
         CoreCmd::Stop(Then::Removed) => (CORE_STOP, json!({"removed":true})),
         CoreCmd::Restart { if_idle } => (CORE_RESTART, json!({"if_idle":if_idle})),
     };
+    let restarts = matches!(cmd, CoreCmd::Restart { .. });
+    let old = if restarts { mgmt.pid() } else { None };
     let result = match mgmt.call(method, params) {
         Ok(Reply::Ok(result)) => result,
         Ok(Reply::Err(error)) => return print_err(&error, 1),
@@ -330,13 +359,21 @@ pub fn run(layout: &Layout, cmd: CoreCmd) -> i32 {
         return print_ok(&result);
     }
     mgmt.wait_eof();
-    if !wait_lock_free(layout) {
+    let Some(after) = wait_gone(&env, layout, old) else {
         return transport("the core did not exit");
-    }
-    if then.is_none()
+    };
+    if restarts
+        && after == After::Nothing
         && let Err(err) = start_own_build(layout)
     {
         return transport(format!("cannot start the new core: {err}"));
+    }
+    // A command of another build may have started its own.
+    let serving = Mgmt::connect(&env, &layout.socket).ok().filter(|_| restarts);
+    let build = serving.and_then(|mut mgmt| mgmt.status()?["build"].as_str().map(str::to_owned));
+    if let Some(build) = build.filter(|build| build != launch::own_build()) {
+        let why = format!("the core was restarted, but by a command of another build: {build} runs now");
+        return print_err(&ErrorBody::new(ErrorCode::Conflict, why).with_hint("run it again"), 1);
     }
     print_ok(&result)
 }
@@ -381,6 +418,42 @@ mod tests {
         assert_eq!(run(&layout, CoreCmd::Stop(Then::Resume)), EXIT_TRANSPORT);
         let err = Mgmt::connect(&env, &layout.socket).err().expect("refused").to_string();
         assert!(err.ends_with(r#"reply: {"hi":1}"#), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Another command may start the next core before `core restart` sees that the old one is gone: its lock is never free then.
+    #[test]
+    fn another_core_that_answers_says_that_the_old_one_is_gone() {
+        let dir = std::env::temp_dir().join(format!("zkw{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let env = Env::new().with("ZOOKEEPR_HOME", dir.to_str().expect("UTF-8"));
+        let mut layout = resolve(&Inputs {
+            platform: current_platform(),
+            env: &env,
+            cwd: dir.to_str().expect("UTF-8"),
+            facts: &RealFacts::new(),
+        })
+        .expect("layout");
+        layout.socket = dir.join("s");
+        std::fs::create_dir_all(layout.core_lock().parent().expect("a folder")).expect("state dir");
+        let lock = CoreLock::try_acquire(&layout.core_lock()).expect("lock").expect("free");
+        let listener = platform::sys_bind_owner_only(&layout.socket).expect("bind");
+        // Not joined, as above. The old core still answers at first.
+        std::thread::spawn(move || {
+            for pid in [1, 2] {
+                let mut peer = platform::sys_accept(&listener).expect("accept");
+                let answers = [json!({"welcome":{}}), json!({"id":1,"ok":{"pid":pid}})];
+                for answer in answers {
+                    read_frame(&mut peer, Origin::Client).expect("asked");
+                    let bytes = serde_json::to_vec(&answer).expect("JSON");
+                    write_frame(&mut peer, 0, Kind::Msg, &bytes).expect("answer");
+                }
+            }
+        });
+        assert_eq!(wait_gone(&env, &layout, Some(1)), Some(After::Another));
+        drop(lock);
+        assert_eq!(wait_gone(&env, &layout, Some(1)), Some(After::Nothing));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

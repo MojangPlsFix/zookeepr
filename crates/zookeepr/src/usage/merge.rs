@@ -40,6 +40,14 @@ fn same_window(a: &Window, b: &Window) -> bool {
     }
 }
 
+/// The other accounts' windows, as [`live`]; an account without one is gone.
+fn live_others(reading: &mut Reading, now_ms: i64) {
+    for other in &mut reading.others {
+        other.windows = live(&other.windows, now_ms);
+    }
+    reading.others.retain(|other| !other.windows.is_empty());
+}
+
 /// Windows whose reset is still ahead (or unknown).
 fn live(windows: &[Window], now_ms: i64) -> Vec<Window> {
     windows
@@ -83,6 +91,7 @@ fn settle(mut reading: Reading, now_ms: i64) -> Reading {
     } else {
         Vec::new()
     };
+    live_others(&mut reading, now_ms);
     reading
 }
 
@@ -242,7 +251,7 @@ fn after_error(old: &Reading, err: Reading, now_ms: i64) -> Reading {
 /// Applies time to a held reading: windows past their reset are dropped, and an error's kept windows are cleared
 /// once its limit has passed. Returns whether anything changed.
 pub fn expire(reading: &mut Reading, now_ms: i64) -> bool {
-    let before = reading.windows.len();
+    let before = (reading.windows.len(), reading.others.clone());
     let over = matches!(reading.status, Status::Error | Status::Unavailable)
         && now_ms.saturating_sub(reading.observed_at_ms) > keep_limit_ms(reading.failure);
     reading.windows = if over {
@@ -250,14 +259,16 @@ pub fn expire(reading: &mut Reading, now_ms: i64) -> bool {
     } else {
         live(&reading.windows, now_ms)
     };
-    reading.windows.len() != before
+    live_others(reading, now_ms);
+    (reading.windows.len(), &reading.others) != (before.0, &before.1)
 }
 
 fn pct(w: &Window) -> i32 {
     w.used_pct.round() as i32
 }
 
-/// Whether `a` and `b` look the same to the user: everything but the timestamps, with percentages rounded to 1 %.
+/// Whether `a` and `b` look the same to the user: everything but the timestamps, with percentages rounded to 1 %. The age of
+/// the other accounts' numbers is shown, so it counts.
 /// This is what decides `usage.changed`.
 pub fn same_view(a: Option<&Reading>, b: Option<&Reading>) -> bool {
     let (a, b) = match (a, b) {
@@ -274,6 +285,7 @@ pub fn same_view(a: Option<&Reading>, b: Option<&Reading>) -> bool {
         && a.failure == b.failure
         && a.message == b.message
         && a.source == b.source
+        && a.others == b.others
         && a.windows.len() == b.windows.len()
         && a.windows.iter().zip(&b.windows).all(|(x, y)| {
             x.kind == y.kind && pct(x) == pct(y) && x.window_min == y.window_min && x.resets_at_ms == y.resets_at_ms

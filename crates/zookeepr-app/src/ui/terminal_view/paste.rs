@@ -7,10 +7,11 @@
 
 use std::rc::Rc;
 
-use gpui::{ClipboardEntry, ClipboardItem, Context, ExternalPaths, ImageFormat as GpuiFormat};
+use gpui::{ClipboardEntry, ClipboardItem, Context, ExternalPaths, ImageFormat as GpuiFormat, Window};
 use zookeepr_vt::input::{self, BRACKETED_PASTE, PasteError};
 
 use super::{TerminalEvent, TerminalView, report};
+use crate::ui::files::DraggedFile;
 use crate::vm::input_hold::HeldInput;
 use crate::vm::paste::{self, Clip, ImageFormat, ImageRoute, PasteKind, PasteTarget, ShellKind};
 
@@ -61,22 +62,9 @@ impl TerminalView {
                 server: None,
                 harness: None,
                 takes_files: false,
+                marks: false,
             }
         })
-    }
-
-    /// `edit.copy`: the selection's text to the clipboard (and, on Linux, the primary selection).
-    pub fn copy(&mut self, cx: &mut Context<Self>) {
-        match self.term.selection_format_alloc() {
-            Ok(Some(text)) => {
-                // GPUI has a primary selection on Linux only.
-                #[cfg(target_os = "linux")]
-                cx.write_to_primary(ClipboardItem::new_string(text.clone()));
-                cx.write_to_clipboard(ClipboardItem::new_string(text));
-            }
-            Ok(None) => {}
-            Err(e) => report(Err(e)),
-        }
     }
 
     /// `edit.paste`: the clipboard's text, its copied files, or its image ([`paste::clip`]); false when nothing
@@ -141,6 +129,17 @@ impl TerminalView {
             return;
         }
         self.paste(cx);
+    }
+
+    pub(super) fn drop_external(&mut self, paths: &ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
+        self.drop_paths(paths, cx);
+    }
+
+    /// A file of the sidebar, which is on the terminal's machine: the host knows its whole path there.
+    pub(super) fn drop_file(&mut self, file: &DraggedFile, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
+        cx.emit(TerminalEvent::DropFile(file.path.clone()));
     }
 
     /// Copied files, or files dropped on the terminal (GPUI's external drop): their paths, which a server gets once it has

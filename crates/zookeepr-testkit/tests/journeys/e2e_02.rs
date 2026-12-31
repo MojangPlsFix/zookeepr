@@ -196,6 +196,8 @@ zk_journey! {
             let shown = agent.ok("notify \"tests added\"");
             assert_eq!(shown["shown"], true, "{shown}");
             let state = wait_for("the toasts", PATIENCE, || {
+                // The end of the turn is told once it stood for a second (AC-NOTIF-26).
+                app.advance(Duration::from_secs(1));
                 let state = app.query();
                 (toasts(&state, &t, "notify") == 1 && toasts(&state, &t2, "done") == 1).then_some(state)
             });

@@ -7,7 +7,7 @@ const LIMITS: ClosedLimits = ClosedLimits { tabs: 3, days: 7 };
 
 fn rec(n: u32, kind: TermKind, argv: &[&str]) -> TerminalRec {
     TerminalRec {
-        line_unfinished: None,
+        input_left: None,
         id: TermId::from_u32(n),
         worktree: EnvPath("/w".into()),
         kind,
@@ -28,6 +28,11 @@ fn rec(n: u32, kind: TermKind, argv: &[&str]) -> TerminalRec {
         typed_agent: None,
         quiet: true,
         unread_hold: true,
+        pinned: false,
+        pinned_here: false,
+        program: None,
+        folders: Default::default(),
+        style: Default::default(),
     }
 }
 
@@ -50,8 +55,20 @@ fn a_note_holds_the_session_or_folder_and_no_program_or_prompt() {
     assert_eq!((shell.status, shell.pid_start), (AgentStatus::default(), None));
     let prompted = rec(2, agent(), &["claude", "--session-id", U, "--", "the secret plan"]);
     let kept = note(&prompted, 5).unwrap().terminal;
-    assert_eq!((kept.argv.len(), &kept.kind), (0, &prompted.kind));
+    // Its name alone says that there was nothing to repeat; the notes of alpha 7 had not even that.
+    assert_eq!(
+        (&kept.argv[..], &kept.kind),
+        (&["claude".to_owned()][..], &prompted.kind)
+    );
     assert!(kept.quiet && !kept.unread_hold);
+    // The options it had come back with it, a restriction among them, without the prompt.
+    let restricted = ["claude", "--session-id", U, "--tools", "Read", "--", "the secret plan"];
+    let kept = note(&rec(2, agent(), &restricted), 5).unwrap().terminal;
+    assert_eq!(kept.argv, ["claude", "--tools", "Read"]);
+    // One that cannot be repeated is not forgotten: the tab says so instead of opening without it.
+    let secret = ["claude", "--session-id", U, "--tools", "sk-1", "--", "the secret plan"];
+    let kept = note(&rec(2, agent(), &secret), 5).unwrap().terminal;
+    assert_eq!(kept.argv, ["claude", options::RESTRICTION_LOST]);
     // Options without a prompt are what a session with nothing to resume starts with again.
     let plain = rec(3, agent(), &["claude", "--session-id", U, "--model", "opus"]);
     assert_eq!(note(&plain, 5).unwrap().terminal.argv, plain.argv);
@@ -104,13 +121,18 @@ fn a_tab_comes_back_where_it_was_and_not_without_its_worktree() {
 
     let closed = [note_of(1, TermKind::Shell, "/w"), note_of(2, agent(), "/gone")];
     let is_dir = |dir: &str| dir.starts_with("/w");
-    let shown = rows(&closed, 100, LIMITS, &is_dir);
-    assert_eq!(shown.len(), 1);
+    let listed = HashSet::from([EnvPath("/w".into()), EnvPath("/gone".into())]);
+    let shown = rows(&closed, &is_dir, &listed);
+    assert_eq!((shown.len(), shown[0].off_list), (1, false));
     assert_eq!((shown[0].title.as_str(), shown[0].harness.as_deref()), ("sub", None));
     // The last closed one that can be opened, not the last closed.
-    let last = choose(&closed, None, 100, LIMITS, &is_dir).unwrap();
+    let last = choose(&closed, None, &is_dir, &listed).unwrap();
     assert_eq!(last.terminal.id, TermId::from_u32(1));
-    assert_eq!(choose(&closed, Some(&TermId::from_u32(2)), 100, LIMITS, &is_dir), None);
-    // A note that is too old is not opened even before the next close drops it.
-    assert_eq!(choose(&closed, None, 100 + 8 * DAY_MS, LIMITS, &is_dir), None);
+    let two = TermId::from_u32(2);
+    assert_eq!(choose(&closed, Some(&two), &is_dir, &listed), None);
+    // Off the list it is told, and opened by its name alone: there it hears why not.
+    let off = HashSet::from([EnvPath("/gone".into())]);
+    assert!(rows(&closed, &is_dir, &off)[0].off_list);
+    assert_eq!(choose(&closed, None, &is_dir, &off), None);
+    assert!(choose(&closed, Some(&TermId::from_u32(1)), &is_dir, &off).is_some());
 }

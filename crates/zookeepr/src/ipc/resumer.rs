@@ -18,32 +18,33 @@ use std::thread;
 
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::ids::TerminalId;
-use zookeepr_proto::model::TypedAgent;
 use zookeepr_proto::model::{Retry, TermKind, TermState, TerminalRec};
 use zookeepr_proto::msg::{TerminalInfo, TerminalNew};
-use zookeepr_proto::terminal::{command_note, restriction_note};
+use zookeepr_proto::terminal::command_note;
 
 use super::clock::DaemonClock;
 use super::hub::Hub;
 use super::server::Shared;
-use crate::agent::harness::{Harness, Unrecorded};
-use crate::agent::launch::{Kind, start_flags};
+use crate::agent::harness::{Harness, name_of, no_longer};
 use crate::agent::options;
-use crate::agent::sys::{Request, launch_settings};
 use crate::agent::update::gate::Starting;
 use crate::agent::update::rounds::Rounds;
 use crate::core::info::{DaemonInfo, Waiting};
 use crate::core::startup::Run;
-use crate::resume::plan::{self, AgentSession, Decision, Gate, Respawn};
+use crate::resume::plan::{self, Decision, Gate, Respawn};
 use crate::resume::retry;
-use crate::resume::returns::{there, typed_there};
+use crate::resume::returns::typed_there;
 use crate::resume::sched::{Lane, Sched};
 use crate::term::registry::Resumed;
 use crate::term::{Records, Watch};
 
+mod agent_tab;
+mod folders;
 mod reopen;
+mod restart;
+use restart::no_terminal;
 mod returns;
-pub(crate) use returns::returning;
+pub(crate) use returns::{refusal, returning};
 mod rounds;
 mod world;
 use world::Real;
@@ -83,10 +84,13 @@ struct Launched {
     harness: Option<Harness>,
 }
 
-/// What a shell says that comes back without the agent `typed` for a restriction that would be gone.
-fn left_out(typed: Option<TypedAgent>) -> Option<String> {
-    let typed = typed.filter(|typed| options::restriction_lost(&typed.options))?;
-    Harness::from_key(&typed.harness).map(|harness| restriction_note(harness.name()))
+/// Why `rec` stays stopped, for `reason` of [`plan`].
+fn told(rec: &TerminalRec, reason: &str) -> String {
+    match &rec.kind {
+        TermKind::Agent { harness, .. } if reason == plan::HARNESS_UNSUPPORTED => no_longer(harness),
+        _ if reason == plan::RESTRICTION_LOST => returns::kept_from(rec).unwrap_or(options::LOST).to_owned(),
+        _ => reason.to_owned(),
+    }
 }
 
 /// What a plan is made for.
@@ -140,6 +144,8 @@ impl Resumer {
         let waiting = Waiting {
             resuming: sched.resuming(),
             updates: rounds.shown(|harness| sched.parked(harness)),
+            // Told by others.
+            ..Waiting::default()
         };
         if self.hub.set_waiting(waiting) || announce {
             self.hub.publish_core(&self.info);
@@ -334,6 +340,7 @@ impl Resumer {
                 });
                 match stopped {
                     Ok(()) => terminals.state_changed(id),
+                    Err(err) if err.code == ErrorCode::TerminalNotFound => {}
                     Err(err) => tracing::error!(terminal = %id, error = %err.message, "cannot record a stopped resume"),
                 }
                 return;
@@ -439,7 +446,9 @@ impl Resumer {
             }
             Ok(()) => self.change(|sched| sched.cancel(id)),
             Err(err) => {
-                tracing::error!(terminal = %id, error = %err.message, "cannot record a resume failure");
+                if err.code != ErrorCode::TerminalNotFound {
+                    tracing::error!(terminal = %id, error = %err.message, "cannot record a resume failure");
+                }
                 self.change(|sched| sched.cancel(id));
             }
         }
@@ -456,19 +465,25 @@ impl Resumer {
     /// `worktree_not_found` when its worktree is gone, `busy` while its harness is being updated. A failed launch is a failed attempt like any other: recorded,
     /// and retried after its backoff.
     pub(crate) fn resume_one(&self, shared: &Shared, id: &TerminalId) -> Result<TerminalInfo, ErrorBody> {
-        let _round = lock(&self.launching);
-        let records = shared.projects.terminals();
-        let mut rec = records
-            .iter()
-            .find(|rec| rec.id == *id)
-            .cloned()
-            .ok_or_else(|| ErrorBody::new(ErrorCode::TerminalNotFound, format!("no terminal {id}")))?;
+        let rec = shared.terminals.rec(id).ok_or_else(|| no_terminal(id))?;
         if !matches!(rec.kind, TermKind::Agent { .. }) {
             return Err(ErrorBody::new(
                 ErrorCode::NotAnAgent,
                 format!("terminal {id} is not an agent"),
             ));
         }
+        self.bring_back(shared, id)
+    }
+
+    /// Starts terminal `id` again now, the shell of a hand-typed agent too.
+    fn bring_back(&self, shared: &Shared, id: &TerminalId) -> Result<TerminalInfo, ErrorBody> {
+        let _round = lock(&self.launching);
+        let records = shared.projects.terminals();
+        let mut rec = records
+            .iter()
+            .find(|rec| rec.id == *id)
+            .cloned()
+            .ok_or_else(|| no_terminal(id))?;
         if shared.terminals.is_live(id) {
             return Err(ErrorBody::new(ErrorCode::Conflict, format!("terminal {id} is running")));
         }
@@ -487,13 +502,14 @@ impl Resumer {
                 ));
             }
             Decision::Stop(reason) => {
-                return Err(ErrorBody::bad_request(format!("{id} cannot be resumed: {reason}")));
+                let why = told(&rec, reason);
+                return Err(ErrorBody::bad_request(format!("{id} cannot be resumed: {why}")));
             }
         };
         let taken = match &rec.kind {
             TermKind::Agent { harness, .. } if plan::guess_taken(&records, &rec) => Some(format!(
                 "another {} terminal in {} already resumes its latest session",
-                Harness::from_key(harness).map_or(harness.as_str(), |h| h.name()),
+                name_of(harness),
                 rec.worktree.as_str()
             )),
             _ => None,
@@ -529,18 +545,31 @@ impl Resumer {
     fn spawn(&self, shared: &Shared, mut rec: TerminalRec, respawn: Respawn) -> Result<TerminalInfo, ErrorBody> {
         let (settings, display) = shared.prefs_now();
         let agent = respawn.is_agent();
+        let on_disk = |rec: &TerminalRec, harness, cwd: &str, id: &str| folders::on_disk(shared, rec, harness, cwd, id);
         let mut run = Resumed::default();
         let (cwd, argv, note) = match respawn {
-            Respawn::Shell { cwd } => (cwd, Vec::new(), left_out(rec.typed_agent.take())),
-            Respawn::Command { cwd, command } => (cwd, Vec::new(), Some(command_note(&command))),
+            Respawn::Shell { cwd } => {
+                let note = returns::left_out(shared, &rec);
+                rec.typed_agent = None;
+                (cwd, Vec::new(), note)
+            }
+            Respawn::Command { cwd, command } => {
+                let note = returns::left_out(shared, &rec).unwrap_or_else(|| command_note(&command));
+                rec.typed_agent = None;
+                (cwd, Vec::new(), Some(note))
+            }
             Respawn::Typed { harness, argv, cwd } => {
                 // A session whose transcript is gone has nothing to resume: the shell forgets it.
-                let on_disk = |harness, cwd: &str, id: &str| returns::on_disk(shared, harness, cwd, id);
                 let available = typed_there(harness, &rec, &cwd, &Real::of(shared), &on_disk);
                 run.inside = available
                     .then(|| shared.agents.typed_resume(harness, argv))
                     .flatten()
                     .map(|argv| (Some(harness), argv));
+                let note = returns::options_note(&rec, harness).filter(|_| run.inside.is_some());
+                if let Some(typed) = rec.typed_agent.as_ref().filter(|_| run.inside.is_some()) {
+                    let session = (typed.session_id.as_str(), typed.path.as_deref());
+                    run.folders = Some(folders::of(shared, &rec, harness, &cwd, session));
+                }
                 if !available {
                     rec.typed_agent = None;
                 }
@@ -551,7 +580,7 @@ impl Resumer {
                         tracing::warn!(terminal = %rec.id, harness = harness.key(), "harness not found; the shell resumes without its agent")
                     }
                 }
-                (cwd, Vec::new(), None)
+                (cwd, Vec::new(), note)
             }
             Respawn::Reported {
                 harness,
@@ -562,53 +591,23 @@ impl Resumer {
             } => {
                 // Until its early window has passed (`recovered`), a loss resumes neither its new records nor the
                 // hand-typed agent the record may also hold. An agent tab falls back to the session it showed.
+                let note = harness.and_then(|harness| returns::reported_note(shared, &rec, harness));
                 run.reported = true;
+                run.folders.clone_from(&rec.folders);
                 if let Some(typed) = rec.typed_agent.as_mut().filter(|_| in_shell) {
                     typed.resumed = true;
                 }
                 if in_shell {
                     run.inside = Some((harness, argv));
-                    (cwd, Vec::new(), None)
+                    (cwd, Vec::new(), note)
                 } else {
-                    (cwd, shared.agents.reported(argv), None)
+                    (cwd, shared.agents.reported(argv), note)
                 }
             }
             Respawn::Agent { harness, session, cwd } => {
-                let on_disk = |harness, cwd: &str, id: &str| returns::on_disk(shared, harness, cwd, id);
-                let there = session
-                    .as_ref()
-                    .and_then(|session| there(harness, session, &cwd, &Real::of(shared), &on_disk));
-                let kind = if harness.unrecorded() == Unrecorded::Fresh && session.is_none() {
-                    Kind::New { prompt: None }
-                } else {
-                    plan::agent_start(harness, session.as_ref(), there)
-                };
-                let fresh = matches!(kind, Kind::New { .. });
-                let injected = launch_settings(harness, &settings.usage.claude, Some(cwd.as_str()));
-                let flags = fresh.then(|| start_flags(harness, &rec.argv)).flatten();
-                let launch = shared.agents.plan(&Request {
-                    harness,
-                    kind,
-                    codex_no_daemon: settings.agents.codex_no_daemon,
-                    settings: injected.as_deref(),
-                    extra: flags.unwrap_or_default(),
-                })?;
-                if fresh || !matches!(session, Some(AgentSession::Shown { .. })) {
-                    rec.typed_agent = None;
-                }
-                if session.is_none() && harness.unrecorded() == Unrecorded::Latest {
-                    rec.session_ambiguous = true;
-                }
-                if fresh {
-                    rec.session_ambiguous = false;
-                    tracing::info!(terminal = %rec.id, harness = harness.key(), "no resumable session; the agent starts a fresh session");
-                    rec.kind = TermKind::Agent {
-                        harness: harness.key().to_owned(),
-                        // Codex names its new one itself.
-                        session_id: launch.session_id.clone().unwrap_or_default(),
-                    };
-                }
-                (cwd, launch.argv, None)
+                let note = returns::options_note(&rec, harness);
+                let argv = agent_tab::launch(shared, &settings, &mut rec, &mut run, (harness, session.as_ref(), &cwd))?;
+                (cwd, argv, note)
             }
         };
         let params = TerminalNew {
@@ -654,7 +653,10 @@ fn recovered(shared: &Shared, id: &TerminalId) {
             stored.retry = None;
         }
     });
-    if let Err(err) = cleared {
+    // It may have been closed meanwhile.
+    if let Err(err) = cleared
+        && err.code != ErrorCode::TerminalNotFound
+    {
         tracing::error!(terminal = %id, error = %err.message, "cannot record a recovered resume");
     }
 }

@@ -37,10 +37,23 @@ pub fn config_over(file: MemConfig, distros: Vec<Distro>) -> AppConfig {
     )
 }
 
+/// `text` with each `{home}…` of a double-quoted TOML string as the path this platform's core has there.
+fn under_home(text: &str, home: &str) -> String {
+    let mut parts = text.split("{home}");
+    let mut out = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        let (rest, after) = part.split_at(part.find('"').unwrap_or(part.len()));
+        let path = format!("{home}{}", rest.replace('/', std::path::MAIN_SEPARATOR_STR));
+        out.push_str(&path.replace('\\', "\\\\"));
+        out.push_str(after);
+    }
+    out
+}
+
 /// Sets up the app of the FakeCore scene `key` before its root is built: discovery found the fixture's distros and
 /// the native environment runs the OS it is named after (`Windows`). Returns the root's `ui.json`: the rail's
 /// order, the selected environment, and each seeded environment's project, worktree and tab. `text` is the scene's
-/// `config.toml`, which a test finds as the [`MemConfig`] global; its `[servers]` are the fixture's `ssh:` environments.
+/// `config.toml`, in which `{home}` is the folder of the selected one, and which a test finds as the [`MemConfig`] global; its `[servers]` are the fixture's `ssh:` environments.
 pub fn prepare(cx: &mut HeadlessAppContext, key: &str, text: &str) -> UiState {
     let core = FakeCore::get(key);
     let distros = core
@@ -66,7 +79,11 @@ pub fn prepare(cx: &mut HeadlessAppContext, key: &str, text: &str) -> UiState {
             other => panic!("{key}: native environment {other:?} is neither Windows nor Linux"),
         });
     cx.update(|cx| {
-        let file = MemConfig::new(text);
+        let home = core.envs[core.selected]
+            .core
+            .as_ref()
+            .map(|core| core.home.to_string_lossy());
+        let file = MemConfig::new(&under_home(text, home.as_deref().unwrap_or_default()));
         cx.set_global(file.clone());
         cx.set_global(config_over(file, distros));
         if let Some(os) = native {

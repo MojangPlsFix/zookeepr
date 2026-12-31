@@ -451,6 +451,29 @@ fn ac_usage_08_clock_texts_tick_only_while_focused() {
     );
 }
 
+/// AC-TRAY-01: the popover goes with its window, and does not stand there when that comes back from the tray.
+#[test]
+fn ac_tray_01_a_window_close_drops_the_popover() {
+    case(
+        "ac_tray_01_a_window_close_drops_the_popover",
+        Some("AC-TRAY-01"),
+        "c3-usage",
+        "interact",
+        || {
+            let mut d = Scenario::new("c3-main").backend(crate::harness::Backend::NoGpu).open();
+            d.click("rail.usage:claude");
+            assert!(popover_open(&mut d));
+            let root = root_of(&mut d);
+            d.cx.update(|cx| root.update(cx, |r, cx| r.detach_window(cx)));
+            d.cx.update_window(d.window, |_, window, cx| {
+                root.update(cx, |r, cx| r.attach_window(window, cx))
+            })
+            .expect("window open");
+            assert!(!popover_open(&mut d) && !d.layout().has_id("usage.popover"));
+        },
+    );
+}
+
 #[test]
 fn ac_usage_09_open_dismiss_and_focus_return() {
     case(
@@ -525,6 +548,86 @@ fn ac_usage_10_an_error_shows_its_reason_instead_of_values() {
             }
             assert!(d.text_dump().has("updates the next time Codex runs"));
             assert_ink(&shot, "usage.popover.reason:codex", token("bg"), token("muted"));
+        },
+    );
+}
+
+#[test]
+fn ac_usage_16_copilot_says_what_is_missing() {
+    case(
+        "ac_usage_16_copilot_says_what_is_missing",
+        Some("AC-USAGE-16"),
+        "s-usage-accounts",
+        "probe, unit",
+        || {
+            let mut d = Scenario::new("s-usage-accounts").open();
+            let signed_out = usage_fixture::of("s-usage-accounts", "wsl:Ubuntu", "usage_b");
+            d.deliver(usage_fixture::changed(&signed_out));
+            d.cx.run_until_parked();
+            d.capture().assert_absent("rail.usage.value:copilot");
+            d.click("rail.usage:copilot");
+            assert!(d.capture().has_id("usage.popover.reason:copilot"));
+            assert!(d.text_dump().has("not signed in here; run copilot login"));
+        },
+    );
+}
+
+#[test]
+fn ac_usage_17_the_other_accounts_stand_below_the_one_in_use() {
+    case(
+        "ac_usage_17_the_other_accounts_stand_below_the_one_in_use",
+        Some("AC-USAGE-17"),
+        "s-usage-accounts",
+        "layout, probe, unit",
+        || {
+            let mut d = Scenario::new("s-usage-accounts").open();
+            let bg = token("bg");
+            // The rail is the account in use: 36 %, and in its colour although the other has used 91 %.
+            assert_glyph(&d.capture(), "rail.usage.value:copilot", bg, token("muted"));
+            d.click("rail.usage:copilot");
+            let shot = d.capture();
+            let dump = d.text_dump();
+            for text in ["octo-made-up", "36%", "mona-made-up", "2h ago", "0%", "91%"] {
+                assert!(dump.has(text), "{text}");
+            }
+            let at = |part: &str| shot.bounds_of(&format!("usage.popover.{part}"));
+            let (used, other) = (at("account:copilot"), at("account:copilot.0"));
+            assert_eq!((used.x, used.h), (other.x, other.h));
+            let (value, other_value) = (at("value:copilot:0"), at("value:copilot.0:0"));
+            assert_eq!(value.right(), other_value.right());
+            assert!(at("bar:copilot:0").bottom() < other.y, "one block below the other");
+            assert_glyph(&shot, "usage.popover.value:copilot.0:1", bg, status("error"));
+        },
+    );
+}
+
+#[test]
+fn ac_usage_18_accounts_that_do_not_fit_scroll() {
+    case(
+        "ac_usage_18_accounts_that_do_not_fit_scroll",
+        Some("AC-USAGE-18"),
+        "s-usage-accounts",
+        "layout, probe",
+        || {
+            let mut d = Scenario::new("s-usage-accounts").size(800.0, 500.0).open();
+            let mut many = usage_fixture::of("s-usage-accounts", "wsl:Ubuntu", "usage");
+            let copilot = many.iter_mut().find(|reading| !reading.others.is_empty()).unwrap();
+            copilot.others = vec![copilot.others[0].clone(); 12];
+            d.deliver(usage_fixture::changed(&many));
+            d.cx.run_until_parked();
+            d.click("rail.usage:copilot");
+            let shot = d.capture();
+            shot.assert_inside("usage.popover", "window.root");
+            shot.assert_inside("usage.popover.refresh", "usage.popover");
+            let before = shot.bounds_of("usage.popover.account:copilot").y;
+            d.wheel("usage.popover.account:copilot", -5000.0);
+            let shot = d.capture();
+            shot.assert_inside("usage.popover.bar:copilot.11:1", "usage.popover");
+            shot.assert_inside("usage.popover.refresh", "usage.popover");
+            assert!(
+                !shot.has_id("usage.popover.account:copilot")
+                    || shot.bounds_of("usage.popover.account:copilot").y < before
+            );
         },
     );
 }

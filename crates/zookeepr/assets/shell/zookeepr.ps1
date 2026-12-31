@@ -1,7 +1,8 @@
 # zookeepr shell integration for PowerShell 7 and Windows PowerShell 5.1 (UTF-8 console, OSC 7 / 9;9 cwd, OSC 133).
 # zookeepr passes this whole text to -EncodedCommand, which runs after the profiles loaded (so it works under a
 # Restricted execution policy and wraps the user's prompt).
-if (-not $global:__zk_integrated) {
+# Every name is known to be set before it is read: a profile may ask for that (Set-StrictMode -Version Latest).
+if (-not (Test-Path Variable:global:__zk_integrated)) {
     $global:__zk_integrated = $true
     try {
         [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
@@ -16,6 +17,8 @@ if (-not $global:__zk_integrated) {
         }
     }
     $global:__zk_ran = $false
+    function global:__zk_last_error { if ($global:Error.Count) { $global:Error[0] } }
+    $global:__zk_error = __zk_last_error
     $global:__zk_user_prompt = $function:prompt
     function global:__zk_cwd_sequence {
         $e = [char]27; $bel = [char]7
@@ -32,7 +35,12 @@ if (-not $global:__zk_integrated) {
     function global:prompt {
         $ok = $?
         $code = 0
-        if (-not $ok) { $code = 1; if ($global:LASTEXITCODE) { $code = $global:LASTEXITCODE } }
+        # A new error is a cmdlet's, which has no code: the last one is that of a program before it.
+        if (-not $ok) {
+            $code = 1
+            $last = Get-Variable LASTEXITCODE -Scope Global -ValueOnly -ErrorAction Ignore
+            if ($last -and [object]::ReferenceEquals($global:__zk_error, (__zk_last_error))) { $code = $last }
+        }
         $e = [char]27; $bel = [char]7
         $mark = ''
         if ($global:__zk_ran) { $mark = "$e]133;D;$code$bel"; $global:__zk_ran = $false }
@@ -40,6 +48,7 @@ if (-not $global:__zk_integrated) {
         # The user's prompt sees the status of the last command.
         if (-not $ok) { Write-Error 'failure' -ErrorAction Ignore }
         $text = & $global:__zk_user_prompt
+        $global:__zk_error = __zk_last_error
         return "$text$e]133;B$bel"
     }
     if (Get-Command PSConsoleHostReadLine -ErrorAction Ignore) {
@@ -53,6 +62,28 @@ if (-not $global:__zk_integrated) {
             $line = & $global:__zk_user_readline
             if ("$line".Trim()) { [Console]::Write("$([char]27)]133;C$([char]7)"); $global:__zk_ran = $true }
             $line
+        }
+    }
+    # zookeepr cleared the terminal and presses this key, which no keyboard has: PSReadLine 2.0.0, the one of Windows
+    # PowerShell, goes on drawing at the row its prompt had, so the prompt with what is typed is drawn anew at the top.
+    if (Get-Command Set-PSReadLineKeyHandler -ErrorAction Ignore) {
+        $redraw = {
+            [Console]::Write("$([char]27)[H$([char]27)[J")
+            [Microsoft.PowerShell.PSConsoleReadLine]::InvokePrompt($null, 0)
+        }
+        try {
+            Set-PSReadLineKeyHandler -Chord F24 -ScriptBlock $redraw
+            if ((Get-PSReadLineOption).EditMode -eq 'Vi') { Set-PSReadLineKeyHandler -Chord F24 -ViMode Command -ScriptBlock $redraw }
+        } catch {}
+    }
+    # Tab behind zookeepr: the words come from the program itself; where it has none PowerShell offers files.
+    Register-ArgumentCompleter -Native -CommandName 'zookeepr', 'zookeepr.exe' -ScriptBlock {
+        param($word, $ast, $at)
+        $words = @($ast.CommandElements | Where-Object { $_.Extent.EndOffset -lt $at } | Select-Object -Skip 1 | ForEach-Object { "$_" })
+        & zookeepr core complete "=$word" @words 2>$null | ForEach-Object {
+            $name, $about = $_ -split "`t", 2
+            if (-not $about) { $about = $name }
+            [Management.Automation.CompletionResult]::new($name, $name, 'ParameterValue', $about)
         }
     }
 }

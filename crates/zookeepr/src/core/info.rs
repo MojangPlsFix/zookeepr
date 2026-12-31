@@ -2,6 +2,7 @@
 //! snapshot's `core` banner (PLAN §Handshake, §Requests). Values come from the IO shell; shaping them is pure.
 
 use serde_json::{Map, Value};
+use zookeepr_proto::clone::CloneState;
 use zookeepr_proto::handshake::{EnvInfo, EnvKind, PROTO, Persistence, Refused, RefusedCode, Welcome};
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::layout::{Layout, Platform};
@@ -73,6 +74,10 @@ pub const LOGOUT_ENDS_TERMINALS: &str = "logout_ends_terminals";
 /// keeps for a user at the desktop (Credential Manager: git's credential manager, `gh`).
 pub const NETWORK_LOGIN: &str = "network_login";
 
+/// `warnings` code: `~/.local/bin/zookeepr` is the app's link, but the login shell does not look there
+/// ([`crate::env::command`]).
+pub const COMMAND_HIDDEN: &str = "command_hidden";
+
 /// What a user can do about [`LOGOUT_ENDS_TERMINALS`]. The core and its terminals stay in the session they were started
 /// in, so linger helps those started after it.
 pub const LOGOUT_ENDS_TERMINALS_NOTE: &str = "Programs here end when you log out. To keep them running, run \
@@ -117,6 +122,8 @@ pub struct Live {
     pub safe_mode: bool,
     /// The logout of the login over SSH ends the daemon or what it holds ([`LOGOUT_ENDS_TERMINALS`]).
     pub logout_ends: bool,
+    /// The user's other terminals do not find `zookeepr` ([`COMMAND_HIDDEN`]).
+    pub command_hidden: bool,
 }
 
 /// What the daemon knows about itself from start-up on.
@@ -172,7 +179,8 @@ impl DaemonInfo {
     /// The warnings reported now.
     fn warnings(&self, live: Live) -> Vec<String> {
         let logout = live.logout_ends.then(|| LOGOUT_ENDS_TERMINALS.to_owned());
-        self.warnings.iter().cloned().chain(logout).collect()
+        let hidden = live.command_hidden.then(|| COMMAND_HIDDEN.to_owned());
+        self.warnings.iter().cloned().chain(logout).chain(hidden).collect()
     }
 
     /// [`DaemonInfo::persistence`] for terminal records, over the hub's flags.
@@ -238,17 +246,20 @@ impl DaemonInfo {
             persistence: self.persistence(live),
             warnings: self.warnings(live),
             updates: waiting.updates.clone(),
+            clones: waiting.clones.clone(),
         }
     }
 }
 
-/// What the `core` banner says of the sessions that are not there yet.
+/// What the `core` banner says of the sessions and projects that are not there yet.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Waiting {
     /// The terminals waiting to be resumed.
     pub resuming: Vec<TerminalId>,
     /// The harnesses updated together with their sessions.
     pub updates: Vec<SessionUpdate>,
+    /// The clones a window asked for.
+    pub clones: Vec<CloneState>,
 }
 
 /// The daemon's environment: `native` on a host, `wsl:<distro>` inside WSL (an empty distro name is no distro, as
@@ -332,6 +343,7 @@ mod tests {
         keeper_connected: false,
         safe_mode: true,
         logout_ends: false,
+        command_hidden: false,
     };
 
     #[test]
@@ -418,6 +430,7 @@ mod tests {
         let waiting = Waiting {
             resuming: vec![TerminalId::from_u32(7)],
             updates: vec![SessionUpdate::default()],
+            clones: Vec::new(),
         };
         let told = info.core_event(LIVE, &waiting);
         assert_eq!((told.resuming, told.updates), (waiting.resuming, waiting.updates));
@@ -467,6 +480,19 @@ mod tests {
             Persistence::Degraded
         );
         assert!(OUTER_KILL_JOB_NOTE.starts_with("Closing the program that started zookeepr"));
+    }
+
+    #[test]
+    fn a_command_no_shell_finds_is_a_warning_while_it_is_so() {
+        let mut info = info();
+        info.warnings.clear();
+        assert!(info.welcome(LIVE).warnings.is_empty());
+        let live = Live {
+            command_hidden: true,
+            ..LIVE
+        };
+        assert_eq!(info.welcome(live).warnings, ["command_hidden"]);
+        assert_eq!(info.core_event(live, &Waiting::default()).warnings, ["command_hidden"]);
     }
 
     #[test]

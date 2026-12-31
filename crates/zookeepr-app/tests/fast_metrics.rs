@@ -665,11 +665,11 @@ fn palette_picks_set_one_target() {
     let picks: Vec<ZoomPick> = ZoomPick::all().collect();
     assert_eq!(picks.len(), 26);
     let titles: Vec<String> = picks.iter().map(|p| p.title()).collect();
-    assert_eq!(titles[0], "Zoom: 50 %");
-    assert_eq!(titles[4], "Zoom: 90 %");
-    assert_eq!(titles[12], "Zoom: 300 %");
-    assert_eq!(titles[13], "UI zoom: 50 %");
-    assert_eq!(titles[25], "UI zoom: 300 %");
+    assert_eq!(titles[0], "Zoom: 50%");
+    assert_eq!(titles[4], "Zoom: 90%");
+    assert_eq!(titles[12], "Zoom: 300%");
+    assert_eq!(titles[13], "UI zoom: 50%");
+    assert_eq!(titles[25], "UI zoom: 300%");
     for (i, pick) in picks.iter().enumerate() {
         assert_eq!(ZoomPick::from_id(pick.id()), Some(*pick), "{}", pick.id());
         assert!(picks[i + 1..].iter().all(|p| p.id() != pick.id()), "{}", pick.id());

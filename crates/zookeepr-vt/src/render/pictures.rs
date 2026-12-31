@@ -54,6 +54,10 @@ pub(super) struct Stamps {
 }
 
 impl Stamps {
+    pub(super) fn is_empty(&self) -> bool {
+        self.images.is_empty()
+    }
+
     pub(super) fn read(&mut self, term: &Terminal) -> Result<(), Error> {
         let generation = term.stamps_generation();
         if generation == self.generation {
@@ -103,9 +107,11 @@ impl RenderState {
             return Ok(Arc::clone(last));
         }
         let mut out = Vec::new();
-        if !self.stamps.images.is_empty() {
-            self.at_cells(&mut out)?;
-            self.in_text(rows, &mut out);
+        if !self.stamps.is_empty() {
+            self.at_cells(None, &mut out)?;
+            for (y, row) in rows.iter().enumerate() {
+                self.in_text(y, row, &mut out);
+            }
             out.sort_by_key(|picture: &Picture| picture.z);
         }
         Ok(match last {
@@ -115,7 +121,8 @@ impl RenderState {
     }
 
     /// Those placed at a cell, the newest last: it is drawn over the others of its z. libghostty has them in a hash map.
-    fn at_cells(&mut self, out: &mut Vec<Picture>) -> Result<(), Error> {
+    /// `stamps`: those of another state of the same terminal.
+    pub(super) fn at_cells(&mut self, stamps: Option<&Stamps>, out: &mut Vec<Picture>) -> Result<(), Error> {
         let mut found = Vec::new();
         if self.images_it.is_null() {
             // SAFETY: NULL selects the default allocator and the out pointer is valid.
@@ -133,7 +140,7 @@ impl RenderState {
             let kind: GhosttyRenderStateKittyPlacementKind =
                 self.image_get(GhosttyRenderStateImageData_GHOSTTY_RENDER_STATE_IMAGE_DATA_KITTY_KIND)?;
             let id: u32 = self.image_get(GhosttyRenderStateImageData_GHOSTTY_RENDER_STATE_IMAGE_DATA_IMAGE_ID)?;
-            let Some(stamp) = self.stamps.images.get(&id).filter(|_| {
+            let Some(stamp) = stamps.unwrap_or(&self.stamps).images.get(&id).filter(|_| {
                 kind == GhosttyRenderStateKittyPlacementKind_GHOSTTY_RENDER_STATE_KITTY_PLACEMENT_KIND_FIXED
             }) else {
                 continue;
@@ -172,42 +179,39 @@ impl RenderState {
         Ok(())
     }
 
-    /// Those the text places. Rows that go on one another are one picture.
-    fn in_text(&self, rows: &[Row], out: &mut Vec<Picture>) {
-        let first = out.len();
-        for (y, row) in rows.iter().enumerate() {
-            for run in row.placeholders.iter().flat_map(|runs| runs.iter()) {
-                let Some((stamp, [cols, lines])) = self.stamps.of_run(run) else {
-                    continue;
+    /// Those the text of `row`, the `y`-th, places. Rows that go on one another are one picture.
+    pub(super) fn in_text(&self, y: usize, row: &Row, out: &mut Vec<Picture>) {
+        for run in row.placeholders.iter().flat_map(|runs| runs.iter()) {
+            let Some((stamp, [cols, lines])) = self.stamps.of_run(run) else {
+                continue;
+            };
+            let (x, y) = (i32::from(run.x), y as i32);
+            let picture = Picture {
+                key: stamp.key,
+                width: stamp.width,
+                height: stamp.height,
+                source: stamp.source,
+                area: [
+                    x as f32 - run.col as f32,
+                    y as f32 - run.row as f32,
+                    cols as f32,
+                    lines as f32,
+                ],
+                fit: true,
+                cells: [x, y, u32::from(run.width).min(cols - run.col) as i32, 1],
+                z: -1,
+            };
+            let above = out.iter_mut().rev().find(|above| {
+                let [x, y, width, height] = above.cells;
+                let goes_on = Picture {
+                    cells: [x, y + height, width, 1],
+                    ..**above
                 };
-                let (x, y) = (i32::from(run.x), y as i32);
-                let picture = Picture {
-                    key: stamp.key,
-                    width: stamp.width,
-                    height: stamp.height,
-                    source: stamp.source,
-                    area: [
-                        x as f32 - run.col as f32,
-                        y as f32 - run.row as f32,
-                        cols as f32,
-                        lines as f32,
-                    ],
-                    fit: true,
-                    cells: [x, y, u32::from(run.width).min(cols - run.col) as i32, 1],
-                    z: -1,
-                };
-                let above = out[first..].iter_mut().rev().find(|above| {
-                    let [x, y, width, height] = above.cells;
-                    let goes_on = Picture {
-                        cells: [x, y + height, width, 1],
-                        ..**above
-                    };
-                    goes_on == picture
-                });
-                match above {
-                    Some(above) => above.cells[3] += 1,
-                    None => out.push(picture),
-                }
+                goes_on == picture
+            });
+            match above {
+                Some(above) => above.cells[3] += 1,
+                None => out.push(picture),
             }
         }
     }

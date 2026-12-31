@@ -23,6 +23,7 @@ examine_globs = [                      # in scope: pure logic (deciding code, no
   "crates/zookeepr/src/changes/patch.rs",  # hunks, moved lines, bounds and line endings of a patch
   "crates/zookeepr/src/changes/part.rs",   # which lines a partial stage moves, and the patch of them
   "crates/zookeepr/src/changes/ends.rs",   # the short gaps a diff closes
+  "crates/zookeepr/src/clone/**/*.rs",     # where a clone goes, what git's failure means, what is cleaned up (sys.rs is IO, excluded)
   "crates/zookeepr/src/notes/book.rs",     # who may change which note
   "crates/zookeepr/src/notes/place.rs",    # where a note's lines are now
   "crates/zookeepr/src/notes/message.rs",  # what is typed into an agent, file text fenced and cleaned
@@ -55,6 +56,7 @@ examine_globs = [                      # in scope: pure logic (deciding code, no
   "crates/zookeepr-app/src/wsl.rs",        # WSL path conversion and refusal rules (registry IO lives in wsl_sys.rs)
   "crates/zookeepr-app/src/vm/**/*.rs",    # view models: tree order, tabs, attention queue, palette ranking, usage text (no `gpui` import)
   "crates/zookeepr-app/src/applog.rs",    # app.log rotation, ZOOKEEPR_LOG filter, bridge line prefixing
+  "crates/zookeepr-app/src/raster.rs",     # which picture formats are read, and within which limits
   "crates/zookeepr-app/src/reveal_plan.rs", # what opens a folder in the file manager (explorer.exe, wslpath -w mapping, xdg-open)
   "crates/zookeepr-app/src/open_plan.rs",  # which program opens a file
   "crates/zookeepr-app/src/editor_plan.rs",  # the editor of the setting or the one found, and how it takes a line
@@ -77,6 +79,8 @@ exclude_globs = [                      # out of scope (D18a); exclusion wins ove
   "crates/zookeepr/src/ipc/agent_verbs.rs", # IO shell: `agent list|send|output|wait` gather facts and block on the pulse; decisions live in agent/rows.rs and agent/wait.rs
   "crates/zookeepr/src/ipc/agent_ops.rs", # IO shell: `agent.spawn` placement, prompt file read; decisions live in agent/
   "crates/zookeepr/src/ipc/resumer.rs",  # IO shell: resume start, launch thread, `terminal.resume`/`core.resume_all`; decisions live in resume/
+  "crates/zookeepr/src/ipc/clones.rs",   # IO shell: the clones that run, their git and its thread; decisions live in clone/
+  "crates/zookeepr/src/clone/sys.rs",    # IO shell: a clone's folders, its git, clones.json (covered by its own unit tests and project_clone)
   "crates/zookeepr/src/ipc/clock.rs",   # IO shell; decisions live in core/ and ipc/launch/
   "crates/zookeepr/src/ipc/conn.rs",   # IO shell; decisions live in core/ and ipc/launch/
   "crates/zookeepr/src/ipc/conn/perform.rs",   # IO shell; decisions live in core/ and ipc/launch/
@@ -101,6 +105,7 @@ exclude_globs = [                      # out of scope (D18a); exclusion wins ove
   "crates/zookeepr/src/term/registry_records.rs", # part of the registry shell: wire records of its sessions
   "crates/zookeepr/src/term/registry_program.rs", # IO shell; OSC 7577 token, hook, records file and process reads, decisions in resume/osc7577.rs and resume/program.rs
   "crates/zookeepr/src/layout/sys.rs",     # platform syscalls
+  "crates/zookeepr/src/agent/own_sys.rs",      # IO shell: a harness's `--version` run and its cache; the rule is the harness's
   "crates/zookeepr/src/agent/report_sys.rs",   # IO shell: env, bounded stdin, the reporter connection; decisions in agent/report.rs
   "crates/zookeepr/src/agent/relaunch_sys.rs", # IO shell: launch-file write/claim/sweep and the hand-over (covered by its own unit tests and resume_typed); decisions in agent/relaunch.rs
   "crates/zookeepr/src/agent/hooks/sys.rs",    # IO shell: harness config file reads and writes; decisions in agent/hooks/{mod,codex,ext,jsonc}.rs
@@ -136,6 +141,12 @@ exclude_globs = [                      # out of scope (D18a); exclusion wins ove
   "**/*_tests.rs",                         # unit-test modules
   "**/tests/**",                           # unit-test module trees (e.g. vm/tree/tests/)
   "crates/zookeepr-app/src/font_files.rs", # embedded font data and licence table
+  "crates/zookeepr-app/src/apart.rs",      # IO shell: a process of its own, its pipes and limits
+  "crates/zookeepr-app/src/diagram.rs",    # needs `gui` (merman), which the mutation suite builds without; its own unit tests, those of svg.rs and tests/svg_process.rs
+  "crates/zookeepr-app/src/pdf.rs",        # needs `gui` (hayro), which the mutation suite builds without; its own unit tests and tests/pdf_process.rs
+  "crates/zookeepr-app/src/pdf_sys.rs",    # IO shell: the process that draws the pages of a PDF
+  "crates/zookeepr-app/src/svg.rs",        # needs `gui` (resvg), which the mutation suite builds without; its own unit tests and tests/svg_process.rs
+  "crates/zookeepr-app/src/svg_sys.rs",    # IO shell: the process that draws an SVG, its pipes and limits
   "crates/zookeepr-app/src/win_job.rs",    # Windows job objects and CREATE_NO_WINDOW spawn (syscalls)
   "crates/zookeepr-app/src/errors.rs",     # IO shell: the app's kept errors (log layer, file, run note); decisions in zookeepr-proto and vm/errors.rs
   "crates/zookeepr-app/src/run_sys.rs",    # platform reads: the login or boot the app runs in
@@ -147,6 +158,7 @@ exclude_globs = [                      # out of scope (D18a); exclusion wins ove
   "crates/zookeepr-app/src/ssh_hosts.rs",     # IO shell: reads ~/.ssh/config; its hosts in vm/ssh_config.rs
   "crates/zookeepr-app/src/ssh_remove.rs",    # IO shell: the `ssh` that takes zookeepr off a server; its answer in vm/ssh_remove.rs
   "crates/zookeepr-app/src/tray_sys/**",   # tray icon and Run value IO (Shell_NotifyIconW, StatusNotifierItem over D-Bus); decisions live in vm/tray.rs and vm/autostart.rs
+  "crates/zookeepr-app/src/sound_sys/**",  # playing a sound (PlaySoundW, the desktop's player) and asking whether it disturbs; decisions live in vm/sounds.rs
   "crates/zookeepr-app/src/notify_sys/**", # OS notification IO (WinRT toasts, org.freedesktop.Notifications over D-Bus); decisions live in vm/attention.rs and vm/toast.rs
   "crates/zookeepr-app/src/conn/upgrade.rs", # unit tests only (the upgrade flow through a connection); decisions live in vm/upgrade.rs and conn/env/
   "crates/zookeepr-app/src/dozen.rs",      # process bootstrap: WSL-only self re-exec (D25a)

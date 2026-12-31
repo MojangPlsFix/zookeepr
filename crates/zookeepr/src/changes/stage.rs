@@ -217,6 +217,7 @@ fn patch_of_new(view: &View<'_>, path: &str) -> Result<Vec<u8>, ErrorBody> {
         };
         patch_of(view, &empty, &[], &[path], Some(&index))
     })();
+    // whose-path: made here, in the repository's own folder.
     let _ = std::fs::remove_file(&index);
     made
 }
@@ -260,8 +261,9 @@ pub fn stage_part(view: &View<'_>, path: &str, part: &Part, stage: bool) -> Resu
         if !stage || !untracked(view, &[path])?.0.iter().any(|name| name == path) {
             return Err(stale());
         }
-        let (id, _) = view.read(&["hash-object", "--", path])?;
-        (new_stamp(id.trim()), patch_of_new(view, path)?, None)
+        // Not git's own look at the path: it opens what a link leads to.
+        let id = content_ids(view, &[path])?.remove(path).ok_or_else(stale)?;
+        (new_stamp(&id), patch_of_new(view, path)?, None)
     };
     if now != part.stamp || !made_of(&truth, &now) {
         return Err(stale());

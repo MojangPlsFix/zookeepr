@@ -8,9 +8,11 @@ use gpui::{
 use zookeepr_app::{
     ui::{
         actions,
+        agents::{AgentsView, PanelAgents},
         close_confirm::ConfirmView,
         edit_modal::EditModal,
         palette::PaletteView,
+        projects::ProjectsView,
         rail::Rail,
         tabs::Tabs,
         theme::{CURATED_ICONS, SWATCHES},
@@ -19,10 +21,11 @@ use zookeepr_app::{
         edit::Edit,
         keymap::Keymap,
         metrics::ZoomStep,
-        palette::{Mode, Palette},
+        new_worktree::Source,
+        palette::{Mode, Palette, Step},
         quit_stop::{Stake, dialog},
         rail::{EnvState, RailInput, RailModel},
-        tabs::{Chrome, Harness, StripInput, TabInput, TabRequests},
+        tabs::{Chrome, Harness, StripInput, TabInput, TabRequests, TabStatus},
     },
 };
 
@@ -45,7 +48,6 @@ struct NoDaemon;
 
 impl TabRequests for NoDaemon {
     fn update_order(&mut self, _: &str, _: usize) {}
-    fn update_title(&mut self, _: &str, _: &str) {}
 }
 
 /// The controls side by side in one window.
@@ -90,6 +92,8 @@ fn tab(id: &str, name: &str) -> TabInput {
         user_title: None,
         status: None,
         msg: None,
+        pinned: false,
+        style: Default::default(),
     }
 }
 
@@ -144,7 +148,7 @@ fn ac_a11y_08_controls_are_named_where_gpui_exposes_them(cx: &mut TestAppContext
     assert_eq!(role("zsh"), Some("Tab"));
     assert_eq!(role("New tab"), Some("Button"));
     assert_eq!(role("Minimize"), Some("Button"));
-    assert_eq!(role("Open config"), Some("ListBoxOption"));
+    assert_eq!(role("Open config file"), Some("ListBoxOption"));
     for field in ["Name", "Glyph name or codepoint", "Hex colour"] {
         assert_eq!(role(field), Some("TextInput"), "{field}");
     }
@@ -188,10 +192,17 @@ struct Path {
 
 const POINTER_ONLY: &[Path] = &[
     Path {
-        id: "tabs.tab.close",
+        id: "tabs.tab.close.hit",
         scene: "c3-main",
         keys: ("ctrl-shift-w", "", ""),
-        effect: Effect::Shows("Close a blocked agent?"),
+        effect: Effect::Shows("Close an agent that waits for you?"),
+    },
+    // Running it would take the shared core's result away; `panel_signs.rs` runs it on its own.
+    Path {
+        id: "panel.attention.read",
+        scene: "c3-main",
+        keys: ("ctrl-shift-p", "mark everything", ""),
+        effect: Effect::Shows("Mark everything as read"),
     },
     Path {
         id: "panel.tree.header.add",
@@ -211,12 +222,25 @@ const POINTER_ONLY: &[Path] = &[
         keys: ("ctrl-shift-e ctrl-shift-p", "new worktree", "enter"),
         effect: Effect::Shows("New worktree ›"),
     },
-    // `⋯` opens the palette on the row's actions; the palette lists them for the tree cursor.
+    // The menu key of the row itself.
+    Path {
+        id: "panel.agents.row.more",
+        scene: "c3-main",
+        keys: ("ctrl-shift-a shift-f10", "", ""),
+        effect: Effect::Shows("Move to worktree…"),
+    },
+    Path {
+        id: "panel.attention.row.more",
+        scene: "c3-main",
+        keys: ("ctrl-shift-e shift-tab shift-f10", "", ""),
+        effect: Effect::Shows("Move to worktree…"),
+    },
+    // The menu key opens the same menu at the row.
     Path {
         id: "panel.tree.row.actions.more.hit",
         scene: "c3-main",
-        keys: ("ctrl-shift-e ctrl-shift-p", "", ""),
-        effect: Effect::Shows("Remove worktree…"),
+        keys: ("ctrl-shift-e shift-f10", "", ""),
+        effect: Effect::Shows("Remove…"),
     },
     Path {
         id: "palette.row",
@@ -356,7 +380,10 @@ fn every_clickable_has_a_path(name: &str, scene: &str, known: &[&str]) {
             assert!(found.contains(*known), "{known} not seen as clickable: {found:?}");
         }
 
-        let stops: BTreeSet<&str> = super::walk::FOCUS_IDS.iter().map(|id| part(id)).collect();
+        // The arrows are stops while they lead somewhere, which they do not in the walk (AC-TABS-45 has theirs).
+        let arrows = ["tabs.back", "tabs.forward"];
+        let walked = super::walk::FOCUS_IDS.iter().chain(&arrows);
+        let stops: BTreeSet<&str> = walked.map(|id| part(id)).collect();
         let unreachable: Vec<&String> = found
             .iter()
             .filter(|id| !stops.contains(id.as_str()) && !POINTER_ONLY.iter().any(|p| p.id == id.as_str()))
@@ -376,7 +403,7 @@ fn ac_a11y_06_every_pointer_only_control_has_a_keyboard_path() {
     every_clickable_has_a_path(
         "ac_a11y_06_every_pointer_only_control_has_a_keyboard_path",
         "c3-main",
-        &["rail.config", "tabs.tab.close", "panel.tree.row.actions.more.hit"],
+        &["rail.config", "tabs.tab.close.hit", "panel.tree.row.actions.more.hit"],
     );
 }
 
@@ -414,10 +441,13 @@ macro_rules! path_cases {
 }
 
 path_cases! {
-    ac_a11y_06_path_tab_close => "tabs.tab.close",
+    ac_a11y_06_path_tab_close => "tabs.tab.close.hit",
+    ac_a11y_06_path_mark_read => "panel.attention.read",
     ac_a11y_06_path_header_add => "panel.tree.header.add",
     ac_a11y_06_path_header_filter => "panel.tree.header.filter",
     ac_a11y_06_path_row_add => "panel.tree.row.actions.add.hit",
+    ac_a11y_06_path_agents_row_more => "panel.agents.row.more",
+    ac_a11y_06_path_attention_row_more => "panel.attention.row.more",
     ac_a11y_06_path_row_more => "panel.tree.row.actions.more.hit",
     ac_a11y_06_path_palette_row => "palette.row",
     ac_a11y_06_path_palette_scrim => "palette.scrim",
@@ -432,6 +462,120 @@ fn run_path(name: &str, id: &str) {
     crate::harness::case(name, Some("AC-A11Y-06"), path.scene, "interact", || run(path));
 }
 
+/// The two lists whose rows the arrows go through while the list has the keyboard.
+struct Lists {
+    projects: Entity<ProjectsView>,
+    sessions: Entity<PanelAgents>,
+    agents: Entity<AgentsView>,
+}
+
+impl Render for Lists {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let column = div().size_full().flex().flex_col();
+        column.child(self.projects.clone()).child(self.agents.clone())
+    }
+}
+
+/// AC-A11Y-08: a screen reader hears the row the keyboard is on, not the window.
+#[gpui::test]
+fn ac_a11y_08_the_row_with_the_keyboard_is_reported(cx: &mut TestAppContext) {
+    let (host, cx) = cx.add_window_view(|_, cx| {
+        let model = cx.new(|_| PanelAgents::default());
+        Lists {
+            projects: cx.new(ProjectsView::new),
+            agents: cx.new(|cx| AgentsView::new(model.clone(), cx)),
+            sessions: model,
+        }
+    });
+    let (projects, agents) = cx.read(|cx| (host.read(cx).projects.clone(), host.read(cx).agents.clone()));
+    let listed: Vec<ProjectView> = ["one", "two"]
+        .iter()
+        .enumerate()
+        .map(|(order, name)| {
+            serde_json::from_value(serde_json::json!({
+                "env": "native", "id": format!("p_0000000{order}"), "name": name,
+                "root": format!("/src/{name}"), "kind": "git", "order": order
+            }))
+            .expect("project view")
+        })
+        .collect();
+    let (sessions, now) = crate::copy::fixture_sessions("base-c3");
+    cx.update(|_, cx| {
+        projects.update(cx, |view, cx| view.refresh(&listed, &[], cx));
+        let model = host.read(cx).sessions.clone();
+        model.update(cx, |model, cx| {
+            model.set(sessions, "native", now, cx);
+            model.compute(ZoomStep::default(), 800.0, 800.0, Default::default());
+        });
+    });
+    cx.simulate_accessibility_activation();
+    let heard = |cx: &mut gpui::VisualTestContext| {
+        let tree = strip_tree(cx);
+        let named = |key: &Option<String>| {
+            let node = &tree.nodes[key.as_ref().expect("reported")];
+            (node.role.clone(), node.label.clone().unwrap_or_default())
+        };
+        (named(&tree.focus), named(&tree.active))
+    };
+    let told = |role: &str, name: &str| (role.to_owned(), name.to_owned());
+    cx.update(|window, cx| projects.update(cx, |view, cx| view.focus_tree(window, cx)));
+    assert_eq!(heard(cx), (told("Tree", "Projects"), told("TreeItem", "one")));
+    cx.simulate_keystrokes("down");
+    assert_eq!(heard(cx).1, told("TreeItem", "two"));
+
+    cx.update(|window, cx| assert!(agents.update(cx, |view, cx| view.focus_list(window, cx))));
+    let (list, first) = heard(cx);
+    assert_eq!((list, first.0.as_str()), (told("List", "Agents"), "ListItem"));
+    cx.simulate_keystrokes("down");
+    let (_, second) = heard(cx);
+    assert!(second.0 == "ListItem" && second != first, "{second:?}");
+}
+
+/// AC-A11Y-08: the step of a new worktree that has no placeholder says what it is, and the rows of the custom icons are
+/// named buttons.
+#[gpui::test]
+fn ac_a11y_08_a_field_without_a_placeholder_has_a_name(cx: &mut TestAppContext) {
+    let source = Source {
+        project: "p_00000001".into(),
+        root: "/src/zookeepr".into(),
+        home: "/home/dev".into(),
+        base: None,
+        branches: Vec::new(),
+    };
+    let step = Mode::Text(Step::From(source, "fix-login".into()));
+    assert_eq!(step.name().as_deref(), Some("New worktree › fix-login › from"));
+    let (host, cx) = cx.add_window_view(|_, cx| Picking {
+        palette: cx.new(|cx| PaletteView::new(Palette::open(step, Vec::new()), cx)),
+        modal: cx.new(edit_project),
+    });
+    cx.simulate_accessibility_activation();
+    let modal = cx.read(|cx| host.read(cx).modal.clone());
+    cx.update(|window, cx| window.focus(&gpui::Focusable::focus_handle(modal.read(cx), cx), cx));
+    cx.simulate_input("rocket");
+    let tree = strip_tree(cx);
+    let role = |label: &str| tree.find_label(label).map(|n| n.role.as_str());
+    assert_eq!(role("New worktree › fix-login › from"), Some("TextInput"));
+    assert_eq!(role("Back to icons"), Some("Button"));
+    let first = cx.read(|cx| {
+        modal.read(cx).edit().glyphs().expect("the custom icons").0[0]
+            .name
+            .to_string()
+    });
+    assert_eq!(role(&first), Some("Button"), "{first}");
+}
+
+/// A step of the palette and the custom icons.
+struct Picking {
+    palette: Entity<PaletteView>,
+    modal: Entity<EditModal>,
+}
+
+impl Render for Picking {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().child(self.palette.clone()).child(self.modal.clone())
+    }
+}
+
 /// The strip alone, for the zoom label.
 struct StripHost(Entity<Tabs>);
 
@@ -439,6 +583,46 @@ impl Render for StripHost {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div().size_full().child(self.0.clone())
     }
+}
+
+fn strip_tree(cx: &mut gpui::VisualTestContext) -> A11yTree {
+    cx.run_until_parked();
+    let json = cx.update(|window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+        window.debug_a11y_tree_json()
+    });
+    A11yTree::parse(&json.expect("a11y tree after activation")).expect("tree json")
+}
+
+/// AC-TABS-35: the number of the tabs out of sight is a button whose name says how many, where, and which one asks.
+#[gpui::test]
+fn ac_tabs_35_the_number_names_what_is_out_of_sight(cx: &mut TestAppContext) {
+    let (_, cx) = cx.add_window_view(|_, cx| {
+        let mut tabs: Vec<_> = (0..60).map(|i| tab(&format!("t_{i}"), "zsh")).collect();
+        tabs[59].status = Some(TabStatus::Blocked);
+        let strip = StripInput {
+            tabs,
+            active: Some("t_0".into()),
+            ..StripInput::new(Chrome::LinuxClient)
+        };
+        StripHost(cx.new(|cx| Tabs::new(strip, Box::new(NoDaemon), cx)))
+    });
+    cx.simulate_accessibility_activation();
+    let tree = strip_tree(cx);
+    let walk = tree.walk();
+    let more = walk
+        .iter()
+        .filter(|node| node.label.as_deref().is_some_and(|label| label.contains(" more tabs")));
+    let [node] = more.collect::<Vec<_>>()[..] else {
+        panic!("one edge has tabs beyond it")
+    };
+    let label = node.label.as_deref().unwrap_or_default();
+    assert!(
+        label.ends_with(" more tabs to the right · Waits for you: zsh"),
+        "{label}"
+    );
+    assert_eq!(node.role, "Button");
 }
 
 /// AC-TABS-26: the terminal zoom label is a button whose accessible name is its value, with the reset as its
@@ -455,18 +639,9 @@ fn ac_tabs_26_the_zoom_labels_name_carries_its_value(cx: &mut TestAppContext) {
     });
     cx.simulate_accessibility_activation();
     let tabs = cx.read(|cx| host.read(cx).0.clone());
-    let tree = |cx: &mut gpui::VisualTestContext| {
-        cx.run_until_parked();
-        let json = cx.update(|window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
-            window.debug_a11y_tree_json()
-        });
-        A11yTree::parse(&json.expect("a11y tree after activation")).expect("tree json")
-    };
-    assert!(tree(cx).find_label("Zoom 125%").is_none(), "no label at 100 %");
+    assert!(strip_tree(cx).find_label("Zoom 125%").is_none(), "no label at 100 %");
     cx.update(|_, cx| tabs.update(cx, |tabs, cx| tabs.set_zoom(ZoomStep::new(2), cx)));
-    let tree = tree(cx);
+    let tree = strip_tree(cx);
     let node = tree.find_label("Zoom 125%").expect("the label is named by its value");
     assert_eq!(node.role, "Button");
     assert_eq!(node.description.as_deref(), Some("Reset zoom"));

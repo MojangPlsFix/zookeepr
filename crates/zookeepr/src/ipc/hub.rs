@@ -124,6 +124,8 @@ struct Registry {
     ends: Ends,
     /// Safe mode (M3.A9): set by a crash-loop start, cleared by `core.resume_all`.
     safe_mode: bool,
+    /// [`Live::command_hidden`].
+    command_hidden: bool,
     /// The sessions that are not there yet (`ipc::resumer`), for the `core` banner; `resuming` is `pending` too.
     waiting: Waiting,
     /// The lists being built ([`Hub::reply_list`]).
@@ -168,6 +170,7 @@ impl Registry {
             app_attached: self.has_role(Role::App),
             keeper_connected: self.has_role(Role::Keepalive),
             safe_mode: self.safe_mode,
+            command_hidden: self.command_hidden,
             logout_ends: self.logout_ends(),
             ..self.gate.live()
         }
@@ -577,8 +580,9 @@ impl Hub {
 
     /// Sets the sessions that are not there yet; the terminals waiting to be resumed are the pending work idle exit and `restart_if_idle` see
     /// (from the resume plan on; before it, the lost records the daemon started with). Returns whether they changed.
-    pub(crate) fn set_waiting(&self, waiting: Waiting) -> bool {
+    pub(crate) fn set_waiting(&self, mut waiting: Waiting) -> bool {
         let mut reg = self.lock();
+        waiting.clones.clone_from(&reg.waiting.clones);
         let pending = u32::try_from(waiting.resuming.len()).unwrap_or(u32::MAX);
         if reg.gate.set_pending(pending) {
             reg.retime();
@@ -606,6 +610,11 @@ impl Hub {
     /// Enters or leaves safe mode; every later `welcome`, `core.status` and `core` banner says so.
     pub(crate) fn set_safe_mode(&self, on: bool) {
         self.lock().safe_mode = on;
+    }
+
+    /// Every later `welcome`, `core.status` and `core` banner says it.
+    pub(crate) fn set_command_hidden(&self) {
+        self.lock().command_hidden = true;
     }
 
     /// Arms the resume schedule's next deadline (ms on the daemon clock) on the timer thread, or cancels it.

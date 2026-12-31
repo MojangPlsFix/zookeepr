@@ -16,6 +16,7 @@ use std::time::Instant;
 use zookeepr_proto::error::ErrorBody;
 use zookeepr_proto::model::{AgentStatus, EnvId, EnvPath, Retry, TermId, TermState, TerminalRec};
 use zookeepr_proto::msg::EventBody;
+use zookeepr_proto::variables::Place;
 
 use crate::core::keeper::Durability;
 use crate::env::Probe;
@@ -33,6 +34,7 @@ pub mod owner;
 pub mod pictures;
 pub mod program;
 pub mod queue;
+pub mod ran;
 pub mod registry;
 pub mod session;
 pub mod signals;
@@ -40,7 +42,7 @@ pub mod spawn;
 pub mod uploads;
 pub mod waiting;
 
-pub use session::{Clock, Mark, Session, Sink, SystemClock, VtEvent};
+pub use session::{Clock, Drawer, Mark, Session, Sink, SystemClock, VtEvent};
 
 /// What the daemon's terminals need from the server: events for subscribers, the live count for `core.status`
 /// and idle exit, and the timer for coalesced VT reports.
@@ -79,6 +81,8 @@ pub trait Records: Send + Sync {
     /// Records a new terminal; durable. Returns the worktree it joined: the deepest project worktree at or above
     /// its start cwd, else that cwd.
     fn add(&self, rec: TerminalRec) -> Result<EnvPath, ErrorBody>;
+    /// The project and the worktree that hold `folder`.
+    fn place(&self, folder: &str) -> Place;
     /// Forgets a closed terminal; durable.
     fn remove(&self, id: &TermId) -> Result<(), ErrorBody>;
     /// [`Records::remove`] of a tab that is closed at `now_ms`, a note of which is kept ([`crate::model::closed`]);
@@ -87,7 +91,7 @@ pub trait Records: Send + Sync {
     /// A running terminal ended (exit, kill) and its record takes `state`; durable. A record that is no longer
     /// running keeps its state.
     fn end(&self, id: &TermId, state: TermState) -> Result<(), ErrorBody>;
-    /// A resume-relevant change to one record (state, retry, argv, process); durable.
+    /// A resume-relevant change to one record (state, retry, argv, process), or its pin, which moves the tab; durable.
     fn update(&self, id: &TermId, change: &mut dyn FnMut(&mut TerminalRec)) -> Result<(), ErrorBody>;
     /// The same to every record that `change` says it changed, in one durable write.
     fn update_all(&self, change: &mut dyn FnMut(&mut TerminalRec) -> bool) -> Result<(), ErrorBody>;
@@ -97,8 +101,10 @@ pub trait Records: Send + Sync {
     fn command_finished(&self, id: &TermId);
     /// The user's title (`None` clears it); debounced.
     fn set_title(&self, id: &TermId, title: Option<&str>) -> Result<(), ErrorBody>;
-    /// Moves the tab to `order` among its worktree's tabs (clamped); debounced.
+    /// Moves the tab to `order` among its worktree's tabs, the pinned ones before the others; debounced.
     fn move_to(&self, id: &TermId, order: usize) -> Result<(), ErrorBody>;
+    /// Moves the tab behind the tabs of `worktree`, a pinned one behind the pinned; durable: a removed worktree takes its tabs with it.
+    fn move_to_worktree(&self, id: &TermId, worktree: &EnvPath) -> Result<(), ErrorBody>;
     /// The agent status changed (M3.A1); debounced.
     fn set_status(&self, id: &TermId, status: &AgentStatus);
     /// An agent pane reported its session id (Codex, M3.A7); durable. An id another record holds is not bound twice.

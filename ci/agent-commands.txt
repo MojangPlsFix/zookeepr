@@ -1,22 +1,25 @@
 # What an agent types for each action of the app (`ACTIONS` in crates/zookeepr-app/src/ui/actions.rs), or why there is
 # nothing (AGENTS.md; DECISIONS "Agents and the environments"). `ci/test-policy.py` (rule agent-commands) fails on an
 # action without a line, a line without its action, and a command the guide (`zookeepr skill`) does not name.
+# `tab.new_<agent>` stands for the quick launch of every agent in the app's table (vm/tabs/harness.rs).
 #   <action> = <noun> [<verb>]      the command
 #   <action> - <reason>             none: what an agent does instead, or why it is the user's alone
 palette.open - the window's own: it leads to the other actions
 tab.new = terminal new
 tab.new_shell = terminal new
-tab.new_claude = agent spawn
-tab.new_codex = agent spawn
-tab.new_omp = agent spawn
-tab.new_pi = agent spawn
-tab.new_opencode = agent spawn
+tab.new_<agent> = agent spawn
 tab.close = terminal close
+tab.close_others = terminal close
 tab.reopen = terminal reopen
 tab.closed = terminal closed
 tab.next - the user's view: `terminal new --focus` and `agent spawn --focus` show a tab he asked for
 tab.prev - as tab.next
+nav.back - the user's view
+nav.forward - the user's view
 tab.rename = terminal rename
+tab.copy_path - the user's clipboard; `terminal list` has every tab's folder
+tab.to_worktree = terminal move
+tab.pin = terminal pin
 tab.move_left = terminal move
 tab.move_right = terminal move
 worktree.create = worktree create
@@ -26,15 +29,20 @@ worktree.rename = worktree rename
 worktree.move = worktree move
 worktree.remove = worktree remove
 worktree.reveal - opens the user's file manager
+worktree.copy_path - the user's clipboard: `worktree list` has the path
+worktree.copy_branch - as worktree.copy_path
 project.add = project add
 project.rename = project rename
 project.remove = project remove
+project.undo_remove - the user's own slip: `project add`, or `worktree create` of the same branch, lists it again
 group.create = group create
 group.rename = group rename
 group.remove = group remove
 session.goto - an agent finds a session with `agent list`, `terminal list` and `worktree list`
 agent.next_blocked = agent list
+agent.restart = agent restart
 agent.mark_unread - what the user has read is his
+agents.mark_read - what the user has read is his
 panel.search - the user's view
 sidebar.focus - the user's view
 agents.focus - the user's view
@@ -50,22 +58,26 @@ files.find - the user's view; an agent finds with `files find`
 changes.show = changes open
 change.next - the user's view; `changes show` prints every change
 change.prev - the user's view
+change.fold - the user's view
 changes.base = changes open
 changes.split - the user's view
+changes.as_list - the user's view
+changes.as_tree - the user's view
 changes.spacing - the user's view; `changes list --ignore-spacing` leaves them out
 file.show = files open
+file.code - the user's view; an agent reads the file itself, and `files open --line` shows him its code
 changes.stage = changes stage
 changes.unstage = changes unstage
 changes.stage_part = changes stage
 changes.unstage_part = changes unstage
-comment.add = changes note
-comment.next - the user's view; `changes notes` prints every comment
+comment.add = changes comment
+comment.next - the user's view; `changes comments` prints every comment
 comment.prev - the user's view
-comment.edit = changes note-edit
-comment.done = changes note-done
-comment.remove = changes note-remove
+comment.edit = changes comment-edit
+comment.done = changes comment-done
+comment.remove = changes comment-remove
 comments.send - the user's words go to an agent by his click alone (DECISIONS "Files and changes in a sidebar")
-changes.explain - the user asks an agent for it; an agent leaves notes by itself with `changes note`
+changes.explain - the user asks an agent for it; an agent leaves notes by itself with `changes comment`
 file.give = terminal send
 file.copy_path - the user's clipboard
 file.copy_relative_path - the user's clipboard
@@ -74,6 +86,7 @@ file.reveal - opens the user's file manager
 edit.copy - the user's clipboard; an agent reads with `terminal read`
 edit.paste = terminal send
 edit.find - an agent searches the text of `terminal read --lines 2000` itself
+terminal.clear - only the user deletes what he can read there; `terminal send` of `clear` does it in a shell
 scroll.page_up - the user's view; `terminal read` has the history
 scroll.page_down - the user's view
 scroll.top - the user's view
@@ -83,10 +96,13 @@ scroll.prompt_next - the user's view
 zoom.in - the user's view
 zoom.out - the user's view
 zoom.reset - the user's view
+window.full_screen - the user's view
 server.add = env add
+distro.add - the user alone puts zookeepr into a distro; `env list` shows those he has not added
 server.connect = env connect
 server.disconnect = env disconnect
 server.remove = env remove
+distro.remove = env remove
 env.edit = env edit
 env.hide = env hide
 env.move_up = env move
@@ -94,6 +110,7 @@ env.move_down = env move
 update.check = update check
 usage.refresh - the user's limits are his (DECISIONS "Scope review")
 settings.open = config list
+variables.open - they may be the user's passwords and keys
 config.open - the user's editor
 config.reload - the app follows the file by itself
 skills.open - opens a page; `agent update` and `skill install` do what stands on it

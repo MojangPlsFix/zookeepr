@@ -132,6 +132,11 @@ impl Git {
         })
     }
 
+    /// Which git runs, for a clone, which runs too long for a [`Runner`].
+    pub(crate) fn search(&self) -> &Search {
+        &self.search
+    }
+
     /// The git the core found, for what reads a worktree outside the refresh: somebody waits for that.
     pub(crate) fn runner(&self) -> Runner {
         Arc::clone(&self.waited)
@@ -273,6 +278,11 @@ impl Git {
         );
     }
 
+    /// The project at `root` is in the list again: its worktrees and their statuses are read anew.
+    pub(crate) fn list_again(&self, root: &str) {
+        self.refresh(root, Scope::Project, None);
+    }
+
     /// Refreshes every root in `roots` (whole projects) and returns once each outcome is applied.
     fn refresh_all(&self, roots: &[String]) {
         let (tx, rx) = mpsc::channel();
@@ -302,8 +312,9 @@ impl Git {
         shared.holds.before_git_apply();
         let mut guard = shared.projects.lock();
         // A number on screen stays on screen; only a focused window has it counted. Read under the model lock: a view
-        // that comes later finds what is applied here ([`Git::count_selected`]), so one of the two starts the count.
-        let (shown, focused) = (shared.hub.visible_worktrees(), shared.hub.focused_worktrees());
+        // that comes later finds what is applied here ([`Git::count_missing`]), so one of the two starts the count.
+        let shown = shared.hub.any_view(|view| view.visible);
+        let focused = shared.hub.any_view(|view| view.visible && view.focused);
         let Some(model) = guard.as_mut() else { return };
         if self.adoptions(root) != asked {
             return;
@@ -345,7 +356,7 @@ impl Git {
             let Ok(path) = normalize(style, &path) else { continue };
             let wt = worktree_id(&env, &EnvPath(path.clone()));
             if let Some(status) = &mut status
-                && shown.contains(&wt)
+                && shown
                 && lines::changed(status)
             {
                 // Until it is counted again the count stays as it was.
@@ -353,8 +364,12 @@ impl Git {
                     .workspace()
                     .worktree_status(wt.as_str())
                     .and_then(|before| before.lines);
-                if focused.contains(&wt) && lines::dirty(status) {
-                    to_count.push((wt.clone(), path));
+                if lines::dirty(status) {
+                    to_count.push(lines::Dirty {
+                        root: root.to_owned(),
+                        id: wt.clone(),
+                        path,
+                    });
                 }
             }
             // A worktree the model does not know (listing failed or raced) keeps nothing.
@@ -364,10 +379,11 @@ impl Git {
         }
         // Published under the model lock: a stale record never follows a newer one (`Model::publish`).
         shared.projects.publish(&events);
+        self.outdate(&to_count);
         drop(guard);
         // After the status is out: counting never holds it up.
-        for (id, path) in to_count {
-            self.count_lines(root, id, path);
+        if focused {
+            self.count(shared, to_count);
         }
         shared.terminals.discard(&closed, ExitWait::real(Duration::ZERO));
         if listed {
@@ -589,7 +605,7 @@ impl Git {
                 .collect();
             (focus, unlisted)
         };
-        self.count_selected(shared);
+        self.count_missing(shared);
         let mut triggers = lock(&self.triggers);
         let loading = !focus.is_empty() && triggers.focus().is_empty();
         let mut due = triggers.view(shared.clock.mono_ms(), focus);

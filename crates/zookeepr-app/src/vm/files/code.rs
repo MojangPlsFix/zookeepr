@@ -1,92 +1,14 @@
-//! What a line of code is made of, for its colours: `syntect` reads it with the syntaxes it brings and the few of
-//! [`langs`], and every name of a scope becomes one of a handful of [`Ink`]s. Slow: on a background thread, once per file.
+//! What makes the lines of a [`Doc`] easier to read: the colours of its code and the words that changed. Slow: on a
+//! background thread, once per file.
 
 use std::ops::Range;
-use std::sync::LazyLock;
 
-use syntect::parsing::{ParseState, Scope, ScopeStack, SyntaxReference, SyntaxSet};
 use zookeepr_proto::files::LineKind;
 
 use super::doc::Doc;
-use super::words;
-
-#[path = "langs.rs"]
-mod langs;
-
-/// A line longer than this stays plain: one of a minified file can take seconds.
-const LINE_MAX: usize = 1_000;
-/// So does a file with more code than this.
-const FILE_MAX: usize = 1 << 20;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Ink {
-    Keyword,
-    Text,
-    Comment,
-    Constant,
-    Type,
-    Name,
-}
-
-/// Which scopes have a colour; the innermost that is listed wins, `None` ends the search plain.
-static INKS: LazyLock<Vec<(Scope, Option<Ink>)>> = LazyLock::new(|| {
-    let ink = |names: &str, ink| {
-        let scopes = names.split(' ').filter_map(|name| Scope::new(name).ok());
-        scopes.map(|scope| (scope, ink)).collect::<Vec<_>>()
-    };
-    [
-        ink("comment", Some(Ink::Comment)),
-        // Before what they stand in.
-        ink("keyword.operator punctuation.section.interpolation meta.interpolation source", None),
-        ink("keyword storage entity.name.tag markup.heading", Some(Ink::Keyword)),
-        ink("string markup.raw markup.inline.raw", Some(Ink::Text)),
-        ink("constant support.constant variable.language markup.list.numbered.bullet", Some(Ink::Constant)),
-        ink(
-            "entity.name.type entity.name.class entity.name.struct entity.name.enum entity.name.trait entity.name.namespace \
-             entity.name.impl entity.other.inherited-class entity.other.attribute-name support.type support.class",
-            Some(Ink::Type),
-        ),
-        ink("entity.name.function support.function variable.function entity.name.section", Some(Ink::Name)),
-    ]
-    .concat()
-});
-
-fn ink(scope: Scope) -> Option<Option<Ink>> {
-    INKS.iter()
-        .find(|(name, _)| name.is_prefix_of(scope))
-        .map(|(_, ink)| *ink)
-}
-
-/// The syntaxes `syntect` brings.
-static BUNDLED: LazyLock<SyntaxSet> = LazyLock::new(SyntaxSet::load_defaults_newlines);
-static OWN: LazyLock<SyntaxSet> = LazyLock::new(langs::set);
-
-/// The syntax for the file `path`, by its whole name or its ending.
-fn syntax(path: &str) -> Option<(&'static SyntaxSet, &'static SyntaxReference)> {
-    let name = super::tree::name(path).to_ascii_lowercase();
-    let ending = name.rsplit_once('.').map_or("", |(_, ending)| ending);
-    let find = |set: &'static SyntaxSet, token: &str| {
-        let named = |syntax: &&SyntaxReference| {
-            syntax
-                .file_extensions
-                .iter()
-                .any(|file| file.eq_ignore_ascii_case(token))
-        };
-        set.syntaxes().iter().find(named).map(|syntax| (set, syntax))
-    };
-    let ending = match ending {
-        "jsonc" | "json5" | "webmanifest" => "json",
-        "mjs" | "cjs" => "js",
-        "pyi" => "py",
-        "svg" | "xaml" | "csproj" | "props" => "xml",
-        "ksh" => "sh",
-        other => other,
-    };
-    [&*OWN, &*BUNDLED]
-        .into_iter()
-        .find_map(|set| find(set, &name).or_else(|| find(set, ending)))
-        .filter(|(_, syntax)| syntax.name != "Plain Text")
-}
+use super::{tree, words};
+use crate::vm::ansi::{self, Style};
+use crate::vm::syntax::{CODE_MAX, Ink, LINE_MAX, Syntax, weight};
 
 /// Spans of each line, one after another.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -127,11 +49,13 @@ impl<T> Spans<T> {
     }
 }
 
-/// What makes the lines of a [`Doc`] easier to read: colours, and the words that changed.
+/// The dress of a [`Doc`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Dress {
     inks: Spans<Ink>,
     words: Spans<()>,
+    /// The colours a terminal's codes gave the lines; instead of the inks.
+    styles: Spans<Style>,
 }
 
 impl Dress {
@@ -143,11 +67,29 @@ impl Dress {
         self.words.line(line).iter().map(|(range, ())| range)
     }
 
+    pub fn styles(&self, line: u32) -> &[(Range<u32>, Style)] {
+        self.styles.line(line)
+    }
+
+    /// `doc` without its terminal codes, in their colours; `None` when it has none.
+    pub fn coloured(doc: &Doc) -> Option<(Doc, Dress)> {
+        if !doc.whole().contains('\u{1b}') {
+            return None;
+        }
+        let (text, lines) = ansi::read(doc.whole());
+        let dress = Dress {
+            styles: Spans::of(lines),
+            ..Dress::default()
+        };
+        Some((Doc::plain(&text, doc.more), dress))
+    }
+
     /// The dress of `doc`, the file `path`.
     pub fn of(path: &str, doc: &Doc) -> Dress {
         Dress {
             inks: Spans::of(inks(path, doc)),
             words: Spans::of(changed_words(doc)),
+            ..Dress::default()
         }
     }
 }
@@ -174,11 +116,10 @@ fn changed_words(doc: &Doc) -> Vec<Vec<(Range<u32>, ())>> {
 /// must not colour the other.
 fn inks(path: &str, doc: &Doc) -> Vec<Vec<(Range<u32>, Ink)>> {
     let mut lines = vec![Vec::new(); doc.lines.len()];
-    let size: usize = (0..doc.lines.len() as u32).map(|line| doc.text(line).len()).sum();
-    let Some((set, syntax)) = syntax(path).filter(|_| size <= FILE_MAX) else {
+    let size: usize = (0..doc.lines.len() as u32).map(|line| weight(doc.text(line))).sum();
+    let Some(syntax) = Syntax::of_file(tree::name(path)).filter(|_| size <= CODE_MAX) else {
         return lines;
     };
-    let mut buffer = String::new();
     for run in doc.runs() {
         for (own, other) in [
             (LineKind::Added, LineKind::Removed),
@@ -189,38 +130,9 @@ fn inks(path: &str, doc: &Doc) -> Vec<Vec<(Range<u32>, Ink)>> {
             if old && !doc.lines[run.clone()].iter().any(|line| line.kind == own) {
                 continue;
             }
-            let mut state = ParseState::new(syntax);
-            let mut stack = ScopeStack::new();
-            for at in run.clone().filter(|at| doc.lines[*at].kind != other) {
-                let text = doc.text(at as u32);
-                if text.len() > LINE_MAX {
-                    continue;
-                }
-                buffer.clear();
-                buffer.push_str(text);
-                buffer.push('\n');
-                let Ok(ops) = state.parse_line(&buffer, set) else { break };
-                let mut spans: Vec<(Range<u32>, Ink)> = Vec::new();
-                let mut from = 0;
-                let mut paint = |range: Range<usize>, stack: &ScopeStack| {
-                    let range = range.start as u32..range.end.min(text.len()) as u32;
-                    let found = stack.as_slice().iter().rev().find_map(|scope| ink(*scope)).flatten();
-                    let Some(ink) = found.filter(|_| range.start < range.end) else {
-                        return;
-                    };
-                    match spans.last_mut() {
-                        Some((last, same)) if last.end == range.start && *same == ink => last.end = range.end,
-                        _ => spans.push((range, ink)),
-                    }
-                };
-                for (at, op) in &ops {
-                    paint(from..*at, &stack);
-                    from = *at;
-                    if stack.apply(op).is_err() {
-                        break;
-                    }
-                }
-                paint(from..text.len(), &stack);
+            let side = run.clone().filter(|at| doc.lines[*at].kind != other);
+            let inks = syntax.inks(side.clone().map(|at| doc.text(at as u32)));
+            for (at, spans) in side.zip(inks) {
                 if !old || doc.lines[at].kind == own {
                     lines[at] = spans;
                 }
@@ -285,7 +197,7 @@ mod tests {
                 "{path}: {missing:?} not in {got:?}"
             );
         }
-        for (name, text) in langs::samples() {
+        for (name, text) in crate::vm::syntax::samples() {
             assert!(!colours(name, text).is_empty(), "{name}");
         }
     }
@@ -323,6 +235,14 @@ mod tests {
         let words = |line| dress.words(line).cloned().collect::<Vec<_>>();
         assert_eq!((words(0).len(), words(1).len(), words(2).len()), (1, 1, 0));
         assert_eq!(words(1)[0], 12..16);
+    }
+
+    /// Each line is begun anew: a file of nothing but line ends takes minutes.
+    #[test]
+    fn a_file_of_very_many_lines_stays_plain() {
+        let of = |lines: usize| Dress::of("a.rs", &Doc::plain(&"1\n".repeat(lines), false));
+        assert!(!of(10).inks(0).is_empty());
+        assert!(of(CODE_MAX / 16 + 1).inks(0).is_empty());
     }
 
     #[test]

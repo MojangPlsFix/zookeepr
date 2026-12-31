@@ -271,7 +271,24 @@ scripted model server. The plugin was tried on 1.15.0, 1.17.0, 1.18.0, 1.19.6, 2
   computer). It does not do so in the usual config folder.
 - **Seen without our plugin too:** 1 sometimes drops an Enter that comes within the first second.
 
-### 2c. Options a hand-typed agent comes back with (checked 2026-12-27)
+### 2c. GitHub Copilot CLI (checked 2026-12-30)
+
+`@github/copilot` 1.0.129 (npm), run in a throwaway home without network against a local model; `copilot --help`, `copilot help environment|hooks|input|permissions`, https://docs.github.com/copilot/how-tos/copilot-cli and https://github.com/github/copilot-cli.
+
+- **Status**: OSC 7501 with `app=copilot`, by itself since 1.0.107: `working`, `done`, `idle`, `error`, `blocked` with `permission` or `question`. While it asks whether to trust the folder: `idle`.
+- **Its input box has two looks**: `┃` in a frame of half blocks where it has truecolor (`COLORTERM`) and the terminal answers for its background (OSC 11), as in zookeepr; else `❯` between two rules.
+- **Session**: `--session-id <uuid>` opens or creates it, also after a quit before the first message. `--resume=<id>` fails for one it does not know; its value is optional, so it stands in the same word. `--continue` takes the latest of the repository.
+- **Resume report**: OSC 7577 `copilot --resume=<id>` with its permission options, since 1.0.119, after the first message; not with a `COPILOT_HOME`, nor with `--sandbox`.
+- **Prompt**: `-i`, `--interactive <prompt>`; there is no operand. A prompt that looks like an option has to stand in the same word.
+- **Hook**: every `*.json` in `<config>/hooks`, `{"version": 1, "hooks": {"SessionStart": [{"type": "command", "bash": …, "powershell": …, "timeoutSec": …}]}}`. With the event in Pascal case the input has Claude Code's names (`hook_event_name`, `session_id`, `source`), without a transcript. It runs at the first message of a session, not when one is only opened; `source` is `new` or `resume`. It inherits the terminal's variables.
+- **A Copilot in the shell of another**: that shell has `COPILOT_AGENT_SESSION_ID`, the outer session, and the hooks of the inner one inherit it.
+- **Folders**: `$COPILOT_HOME`, else `~/.copilot`; cache `$COPILOT_CACHE_HOME`, else `$XDG_CACHE_HOME/copilot`, `~/.cache/copilot` or `%LOCALAPPDATA%\copilot`. Skills also from `~/.agents/skills`.
+- **Images**: a pasted path of an image is attached (`copilot help input`; not tried).
+- **Updates**: `copilot update` asks nothing and reads `api.github.com/repos/github/copilot-cli/releases/latest` for npm and standalone alike (its program text); `tag_name` is `v<version>`. By itself it also downloads newer versions into its cache and runs those.
+- **`--version`**: `GitHub Copilot CLI 1.0.129.` It asks no network, writes no log and nothing into its folder (traced with 1.0.107 and 1.0.129), with or without `--no-auto-update`. Where that version was never started it unpacks itself into its cache first, as its first start does.
+- **Installs**: npm (a node entry, `npm-loader.js`; a `.cmd` on Windows), winget and its own script (one program file).
+
+### 2d. Options a hand-typed agent comes back with (checked 2026-12-27)
 
 The table is `Spec::options` in `crates/zookeepr/src/agent/harness/<name>.rs`: model, effort, profile, added folders and
 permission settings (restrictions too, since leaving one out would give more access than was typed). Sources:
@@ -283,10 +300,44 @@ permission settings (restrictions too, since leaving one out would give more acc
 | omp | `omp --help` of 19.8.14 |
 | Pi | [`docs/cli.md`](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/cli.md) and `src/cli/args.ts` |
 | OpenCode | 1: [CLI docs](https://opencode.ai/docs/cli/); 2: [`commands.ts`](https://github.com/anomalyco/opencode/blob/v2/packages/cli/src/commands/commands.ts), whose interface takes no `--model` |
+| Copilot | `copilot --help` of 1.0.129. What takes a value or none (`--resume`, `--allow-tool`) is not listed, since its next word may be an option |
 
-Seen on Linux: Claude Code's native program and omp under `bun` keep their arguments in `/proc/<pid>/cmdline`. omp
+Seen on Linux: Claude Code's native program, Copilot (1.0.129), OpenCode (1.19.6) and omp under `bun` keep their arguments in `/proc/<pid>/cmdline`. Pi (1.6.1) does not: it sets
+Node's `process.title`, which leaves `pi` and nothing but zero bytes, so its extension tells zookeepr `process.argv`. omp
 (19.4.1), Pi (1.7.0) and Codex (0.176.0, not on Windows) also report how to resume themselves over OSC 7577, which
 takes precedence: those come back with what they chose to report.
+
+### 2e. Folders (checked 2026-12-30)
+
+The variables that move where a program keeps its settings, its login or its conversations, as its own code names them (`Spec::folder_vars`); `HOME` moves all of them.
+
+| Harness | Variables |
+|---|---|
+| Claude Code (2.1.358) | `CLAUDE_CONFIG_DIR`: everything, transcripts under `projects/` too; `~` is not expanded, and `.claude.json` moves into it |
+| Codex (0.180.0) | `CODEX_HOME`: everything; `CODEX_SQLITE_HOME`: its database |
+| omp | `PI_CODING_AGENT_DIR`, `PI_CONFIG_DIR` (the name of its folder), `PI_CODING_AGENT_SESSION_DIR`, `XDG_DATA_HOME`, `XDG_STATE_HOME` |
+| Pi | `PI_CODING_AGENT_DIR`, `PI_CODING_AGENT_SESSION_DIR` |
+| OpenCode (1.19.6) | `OPENCODE_CONFIG_DIR`, `XDG_CONFIG_HOME`: settings and plugins; `XDG_DATA_HOME`, `XDG_STATE_HOME`, `OPENCODE_DB`: conversations and login |
+| Copilot | `COPILOT_HOME`: everything |
+
+### 2f. What a first character does in a prompt (checked 2026-12-30)
+
+Each program was started with the prompt as its launch passes it, in a folder it trusts, against a made-up model.
+
+| Prompt | Claude Code 2.1.358, omp 19.9.0, Pi 1.12.0, OpenCode 2.7.0 | Codex 0.180.0, Copilot 1.0.129 |
+|---|---|---|
+| `!touch x` | text for the model | **runs `touch x`** without a question; not with a space or a second `!` before it |
+| `/exit`, `/help` | its own commands, where it has them | the same; Copilot `/allow-all` too |
+| `@file`, `#note`, `$x`, `&x` | text, or the file for the model; Pi attaches `@file` | text, or the file for the model |
+
+Typed into its composer (pasted, then Enter), in OpenCode all of it is text (checked 2026-12-31):
+
+| Harness | Runs at once | Behind |
+|---|---|---|
+| Claude Code | `!touch x` | nothing |
+| Codex | `!touch x` | control characters, which it drops (U+0001, U+0085); behind a blank it is text |
+| omp | `!touch x`, `!!…`; `$ …` and `$$ …` as Python, not `$x` nor a `$ …` that looks copied from a shell (`$ cargo test`, `$ a \| b`) | any blank, also U+00A0, U+3000, U+FEFF, U+2028 |
+| Pi, Copilot | `!touch x` | the same blanks |
 
 ### 3. Agent launch
 

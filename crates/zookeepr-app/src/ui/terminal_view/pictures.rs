@@ -53,6 +53,7 @@ impl TerminalView {
 
     /// The pictures of `frame` that are there, from low to high. What is still on its way stays empty.
     pub(super) fn drawn(&mut self, frame: &Frame, cells: &Cells, scale: f32, cx: &mut Context<Self>) -> Vec<Drawn> {
+        let grid = self.shown_grid();
         let Some(source) = &mut self.pictures else {
             return Vec::new();
         };
@@ -63,7 +64,7 @@ impl TerminalView {
         }
         let cell = (cells.metrics.advance, cells.metrics.height);
         let places: Vec<(usize, Place)> = (frame.pictures.iter().enumerate())
-            .filter_map(|(n, picture)| Some((n, place(picture, cell, self.grid)?)))
+            .filter_map(|(n, picture)| Some((n, place(picture, cell, grid)?)))
             .collect();
         let wants = places.iter().map(|(n, place)| {
             let picture = &frame.pictures[*n];

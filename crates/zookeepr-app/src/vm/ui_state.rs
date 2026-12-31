@@ -28,12 +28,15 @@ use zookeepr_proto::errors::ErrorsFile;
 use zookeepr_proto::statefile::{self, Migration, Parsed, Schema, StateFile};
 pub use zookeepr_proto::statefile::{Plan, bak_path, quarantine_name, tmp_path};
 
-use crate::vm::files::bar;
-use crate::vm::files::state::Side;
+use crate::vm::distro_list::Added;
 use crate::vm::metrics::{ZoomState, ZoomStep};
 use crate::vm::programs;
 use crate::vm::tabs::Harness;
 use crate::vm::update::Memory;
+
+mod files;
+
+pub use files::{FilesState, PageTab};
 
 /// The file name inside the app state dir (PLAN §Paths).
 pub const FILE_NAME: &str = "ui.json";
@@ -48,6 +51,11 @@ pub const DEFAULT_PANEL_WIDTH: u32 = 220;
 /// A restored window must overlap some display by this much in both axes, so its caption (the 32 px tab strip,
 /// `metrics.strip.height`) stays reachable; otherwise it opens centred.
 pub const MIN_VISIBLE: f32 = 32.0;
+
+/// `limits.palette_last_used`: how many rows of the command palette are remembered.
+pub const LAST_USED: usize = 5;
+/// The row that is never among them.
+const NOT_ON_TOP: &str = "core.stop";
 
 /// The whole `ui.json` document. Missing keys take their defaults; `version` is checked before this is parsed.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -75,8 +83,20 @@ pub struct UiState {
     /// user's own): preselected on the next open (AC-TABS-21, AC-TABS-29).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_new_tab_kind: Option<String>,
+    /// The rows chosen last in the command palette, the latest first (AC-PAL-28).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub last_used: Vec<String>,
+    /// How the user put the pinned rows of the panel (`vm/pinned.rs`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pinned_order: Vec<String>,
     /// The update notice's memory (D55).
     pub updates: Memory,
+    /// The environments whose `command_notice` was shown.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub command_told: Vec<String>,
+    /// The WSL distros the user added; `None` until the first start that found any decided about those of an older app.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub distros: Option<Vec<Added>>,
 }
 
 impl Default for UiState {
@@ -93,7 +113,11 @@ impl Default for UiState {
             selected_env: None,
             selection: BTreeMap::new(),
             last_new_tab_kind: None,
+            last_used: Vec::new(),
+            pinned_order: Vec::new(),
             updates: Memory::default(),
+            command_told: Vec::new(),
+            distros: None,
         }
     }
 }
@@ -119,7 +143,12 @@ impl UiState {
     pub fn forget_env(&mut self, env: &str) {
         self.env_order.retain(|other| other != env);
         self.selection.remove(env);
-        self.files.open.remove(env);
+        self.files.forget_env(env);
+        self.command_told.retain(|told| told != env);
+        let pin = format!("{env}/");
+        self.pinned_order.retain(|row| !row.starts_with(&pin));
+        self.last_used
+            .retain(|row| crate::vm::env_chooser::of_row(row) != Some(env));
         self.selected_env.take_if(|selected| selected == env);
     }
 
@@ -163,6 +192,18 @@ impl UiState {
     pub fn new_tab_program(&self) -> Option<&str> {
         let key = self.last_new_tab_kind.as_deref()?;
         programs::of_row(key).map(|_| key)
+    }
+
+    /// Row `id` of the command palette was chosen; true when that changes what stands on top of it. Quitting never does: it
+    /// would be one Enter away.
+    pub fn record_used(&mut self, id: &str) -> bool {
+        if id == NOT_ON_TOP || self.last_used.first().is_some_and(|last| last == id) {
+            return false;
+        }
+        self.last_used.retain(|used| used != id);
+        self.last_used.insert(0, id.to_owned());
+        self.last_used.truncate(LAST_USED);
+        true
     }
 
     /// The tab last visible in `worktree` of `env`.
@@ -226,61 +267,6 @@ impl Default for PanelState {
             agents_collapsed: false,
             attention_height: None,
             agents_height: None,
-        }
-    }
-}
-
-/// The sidebar "Files and changes".
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct FilesState {
-    pub width: u32,
-    pub visible: bool,
-    pub side: Side,
-    /// A change shows its old lines beside the new ones where there is room.
-    pub split: bool,
-    /// Per environment id and worktree id: the open folders.
-    pub open: BTreeMap<String, BTreeMap<String, Vec<String>>>,
-}
-
-impl Default for FilesState {
-    fn default() -> Self {
-        Self {
-            width: bar::DEFAULT_WIDTH,
-            visible: false,
-            side: Side::default(),
-            split: false,
-            open: BTreeMap::new(),
-        }
-    }
-}
-
-impl FilesState {
-    /// The folders left open in `worktree` of environment `env`.
-    pub fn open_in(&self, env: &str, worktree: &str) -> Vec<String> {
-        let open = self.open.get(env).and_then(|env| env.get(worktree));
-        open.cloned().unwrap_or_default()
-    }
-
-    /// `open` are the open folders of `worktree` now; true when that is new. One without any takes no place.
-    pub fn record_open(&mut self, env: &str, worktree: &str, open: Vec<String>) -> bool {
-        if self.open_in(env, worktree) == open {
-            return false;
-        }
-        let worktrees = self.open.entry(env.to_owned()).or_default();
-        if open.is_empty() {
-            worktrees.remove(worktree);
-        } else {
-            worktrees.insert(worktree.to_owned(), open);
-        }
-        self.open.retain(|_, worktrees| !worktrees.is_empty());
-        true
-    }
-
-    /// Of environment `env` only the worktrees `listed` are remembered.
-    pub fn keep(&mut self, env: &str, listed: impl Fn(&str) -> bool) {
-        if let Some(worktrees) = self.open.get_mut(env) {
-            worktrees.retain(|worktree, _| listed(worktree));
         }
     }
 }
@@ -379,6 +365,52 @@ impl Document for UiState {
             Migration {
                 from: 2,
                 // Up to alpha 6 there was no sidebar for the files, whose defaults are its first state.
+                apply: Ok,
+            },
+            Migration {
+                from: 3,
+                // Up to alpha 7 a file was always shown as its code.
+                apply: Ok,
+            },
+            Migration {
+                from: 4,
+                // Version 4 had no tables to keep as code.
+                apply: Ok,
+            },
+            Migration {
+                from: 5,
+                // Up to version 5 every distro was an environment. Which of them the user had in use takes the
+                // snapshots to tell (`distro_list::used_before`).
+                apply: Ok,
+            },
+            Migration {
+                from: 6,
+                // Version 6 had no diagrams to keep as code.
+                apply: Ok,
+            },
+            Migration {
+                from: 7,
+                // Version 7 did not remember which files were opened last.
+                apply: Ok,
+            },
+            Migration {
+                from: 8,
+                // Version 8 had no order of the pinned rows, and the palette did not start with what was used last.
+                apply: Ok,
+            },
+            Migration {
+                from: 9,
+                // Versions 8 and 9 remembered which changed files he had ticked as seen.
+                apply: |mut doc| {
+                    if let Some(files) = doc.get_mut("files").and_then(serde_json::Value::as_object_mut) {
+                        files.remove("ticks");
+                    }
+                    Ok(doc)
+                },
+            },
+            Migration {
+                from: 10,
+                // Version 10 did not know which file was open in a tab, and where that stood.
                 apply: Ok,
             },
         ],
@@ -758,5 +790,7 @@ impl<D: Document> Store<D> {
 mod compat_tests;
 #[cfg(test)]
 mod files_tests;
+#[cfg(test)]
+mod last_used_tests;
 #[cfg(test)]
 pub(crate) mod tests;

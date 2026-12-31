@@ -6,6 +6,7 @@ use gpui::{AppContext as _, Context, Entity, Focusable as _, KeyDownEvent, Task,
 use zookeepr_proto::errors::KeptError;
 
 use super::RootView;
+use super::front::ByItself as _;
 use crate::errors::{self, Files};
 use crate::ui::actions;
 use crate::ui::errors::ErrorsView;
@@ -36,7 +37,7 @@ impl Errors {
             loop {
                 changed.next().await;
                 crate::ui::press::released(cx).await;
-                if this.update(cx, |root, cx| root.read_app_errors(cx)).is_err() {
+                if this.by_itself(cx, |root, cx| root.read_app_errors(cx)).is_err() {
                     return;
                 }
             }
@@ -162,8 +163,8 @@ impl RootView {
         })
         .detach();
         self.note_invoker(window, cx);
-        window.focus(&view.focus_handle(cx), cx);
-        self.replace_leaving();
+        self.focus_opened(&view.focus_handle(cx), window, cx);
+        self.replace_leaving(cx);
         self.errors.view = Some(view);
         self.show_error_count(cx);
         cx.notify();

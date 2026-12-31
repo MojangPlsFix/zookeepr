@@ -20,8 +20,9 @@
 //!   coalesced change asks the sink for a [`Session::flush`] at the end of its window ([`Sink::flush_at`]); the
 //!   session runs no timer of its own.
 //!
-//! Nothing here touches the disk: screens and scrollback live in memory only (D23).
+//! Nothing here touches the disk (D23).
 
+mod clear;
 mod input;
 mod reporter;
 
@@ -38,18 +39,22 @@ use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::msg::{InputRejected, RejectReason, Scrollback};
 use zookeepr_proto::notify::Notify;
 use zookeepr_proto::picture::{PictureKey, PicturePart};
+use zookeepr_proto::terminal::CommandState;
 use zookeepr_vt::{Hooks, Mode, ProgramStatus, Terminal};
 
 use super::attach::{Key, OnWritten, Outlet, Streams};
 use super::coalesce::Change;
 use super::pictures::{self, Pictures};
 use super::program::Program;
+use super::queue::Guard;
+use super::ran::Ran;
 use super::signals::{Reads, Signals};
 use super::{flow, owner};
 use crate::core::holder::Replay;
 use crate::core::holder_proto::Screen;
 use crate::ipc::holder::link::{Held, Holders, Remote};
 use crate::pty::{self, Exit, Foreground, Processes, Pty, Size, Spawn};
+pub use clear::Drawer;
 use input::{Input, Writer};
 use reporter::Reporter;
 
@@ -89,8 +94,12 @@ pub trait Sink: Send + Sync {
 pub enum VtEvent {
     /// The window title (OSC 0/2); empty after a full reset. ≤ 4 Hz.
     Title(String),
+    /// The shell's command began or ended. ≤ 4 Hz.
+    Command(CommandState),
     /// The working directory the shell reported (OSC 7 from this host, OSC 9;9, OSC 1337 `CurrentDir`). ≤ 4 Hz.
     Cwd(String),
+    /// A command of the shell's that ran for long is over.
+    Ran(Ran),
     /// An OSC 133 mark.
     Mark(Mark),
     /// A desktop notification (OSC 9, OSC 777 `notify`), with `terminal` set.
@@ -127,21 +136,6 @@ pub struct SystemClock;
 impl Clock for SystemClock {
     fn now(&self) -> Instant {
         Instant::now()
-    }
-}
-
-/// What a session's sink may do to its own session, also from the reader thread (it takes no session lock): type
-/// into it. It never keeps the session alive.
-pub struct Handle {
-    input: Weak<Input>,
-}
-
-impl Handle {
-    /// [`Session::send_then`]; `false` when the input was refused or the session is gone.
-    pub fn send_then(&self, bytes: Vec<u8>, tail: &[u8], delay: Duration) -> bool {
-        self.input
-            .upgrade()
-            .is_some_and(|input| input.admit_then(bytes, tail.to_vec(), delay).is_ok())
     }
 }
 
@@ -306,10 +300,10 @@ impl Session {
             Replay::Blank => {}
         }
         quiet.store(false, Ordering::Release);
-        let nudge = (!matches!(replay, Replay::Exact { .. }) && held.end().get().is_none()).then_some(held.size);
+        let nudge = !matches!(replay, Replay::Exact { .. }) && held.end().get().is_none();
         let remote = Remote::adopt(held, output, exited, writer)?;
-        if let Some(size) = nudge {
-            remote.nudge(size);
+        if nudge {
+            remote.nudge();
         }
         Ok(parts.session(Program::Held(remote)))
     }
@@ -518,13 +512,6 @@ impl Session {
         self.shared.exit.get().copied()
     }
 
-    /// A [`Handle`] on this session for its sink.
-    pub fn handle(&self) -> Handle {
-        Handle {
-            input: Arc::downgrade(&self.shared.input),
-        }
-    }
-
     /// Logical input (`terminal.send`, `agent.send`): admitted whole, or refused with nothing written. The caller
     /// answers a refusal with [`super::queue::send_error`].
     pub fn send(&self, bytes: Vec<u8>) -> Result<(), RejectReason> {
@@ -542,6 +529,11 @@ impl Session {
     /// ([`Session::send_then`]).
     pub fn send_parts(&self, parts: Vec<Vec<u8>>, delay: Duration) -> Result<(), RejectReason> {
         self.shared.input.admit_parts(parts, delay)
+    }
+
+    /// [`Session::send_parts`], each part only when `guard` says so right before it is written.
+    pub fn send_guarded(&self, parts: Vec<Vec<u8>>, delay: Duration, guard: Guard) -> Result<(), RejectReason> {
+        self.shared.input.admit_guarded(parts, delay, guard)
     }
 
     /// The user's line, the commands and the end of this terminal.
@@ -616,6 +608,7 @@ impl Session {
                 Change::Title(title) => VtEvent::Title(title),
                 Change::Cwd(cwd) => VtEvent::Cwd(cwd),
                 Change::Clipboard(text) => VtEvent::Clipboard(text),
+                Change::Command(state) => VtEvent::Command(state),
             };
             self.reporter.emit(event);
         }
@@ -647,11 +640,13 @@ impl Session {
     /// The program in front with its command line, read now: what a program typed into this shell runs as. `None` while
     /// the terminal's own program is in front, after it exited, or when the process cannot be read.
     pub fn front(&self, proc: &Path) -> Option<Foreground> {
-        if self.exit().is_some() {
-            return None;
-        }
-        let front = self.program.foreground(proc, &Processes::default()).ok()?;
-        (front.pid != self.pid()).then_some(front)
+        self.program_in_front(proc).filter(|front| front.pid != self.pid())
+    }
+
+    /// [`Session::front`], or the terminal's own program while that is in front.
+    pub fn program_in_front(&self, proc: &Path) -> Option<Foreground> {
+        let running = self.exit().is_none();
+        running.then(|| self.program.foreground(proc, &Processes::default()).ok())?
     }
 
     /// Starts killing the program: hangup now, `SIGKILL` after the grace unless it exits. Its attach streams close
@@ -718,7 +713,7 @@ impl Session {
         });
         match applied {
             Ok(()) => {
-                self.shared.streams().resized(size);
+                self.shared.streams().resized(vt, size);
                 true
             }
             Err(err) => {
@@ -730,7 +725,11 @@ impl Session {
 
     /// `CREDIT` on stream `key`.
     pub fn credit(&self, key: Key, n: u32) {
-        self.shared.streams().credit(key, n);
+        let due = self.shared.streams().credit(key, n);
+        if due {
+            let vt = self.vt();
+            self.shared.streams().paint_due(&vt, key);
+        }
     }
 
     /// `FOCUS` on an attached stream: `CSI I` / `CSI O` to the program when it asked for focus reports (mode 1004).

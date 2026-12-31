@@ -6,6 +6,9 @@ use super::super::changes::tests::change;
 use super::super::pace::POLL_MS;
 use super::*;
 
+#[path = "state/walk_tests.rs"]
+mod walk;
+
 const TREE: Showing = Showing {
     list: Some(Side::Files),
     page: false,
@@ -28,6 +31,8 @@ fn status(checked_at_ms: u64, working: bool) -> Status {
         counts: None,
         working,
         comments: false,
+        versions: false,
+        gone: false,
     }
 }
 
@@ -50,7 +55,8 @@ fn sent(files: &mut Files) -> (Vec<String>, Vec<Ask>) {
         Call::Find(text) => format!("find {text}"),
         Call::Changes(of) => format!("list {:?}", of.against),
         Call::Diff { files, .. } => format!("diff {}", files.len()),
-        Call::Bases => "bases".to_owned(),
+        Call::Bases(None) => "bases".to_owned(),
+        Call::Bases(Some(of)) => format!("bases of {of}"),
         Call::Stage { stage, part, .. } => {
             format!("stage {stage}{}", if part.is_some() { " part" } else { "" })
         }
@@ -93,6 +99,40 @@ fn a_closed_sidebar_asks_nothing() {
     assert_eq!((files.due(), sent(&mut files).0.len()), (None, 0));
     files.show(TREE, 10_000);
     assert_eq!(sent(&mut files).0, ["list Commit", "dir "]);
+}
+
+/// AC-FILES-76: the branch compared with is old from ten commits on; a core that answers only for the usual base says it of
+/// that one. The question goes with the choice, and an answer about the branch before says nothing of this one.
+#[test]
+fn an_old_base_is_named_from_ten_commits_on() {
+    let behind =
+        |branch: &str, count: u32| json!({ "branch": branch, "of": format!("origin/{branch}"), "count": count });
+    let told = |files: &Files| files.old_base().map(|b| (b.of.clone(), b.count));
+    let mut files = files(LIST);
+    let (_, asks) = sent(&mut files);
+    let old = json!({ "branches": ["main", "next"], "behind": behind("main", 400) });
+    answer(&mut files, &asks[1], old.clone(), 100);
+    assert_eq!(told(&files), None, "compared with the last commit");
+
+    files.compare_with(Against::Branch("main".into()), 200);
+    let (names, asks) = sent(&mut files);
+    assert_eq!(names, ["list Branch(\"main\")", "bases of main"]);
+    assert_eq!(told(&files), Some(("origin/main".to_owned(), 400)));
+
+    files.compare_with(Against::Branch("next".into()), 300);
+    assert_eq!(told(&files), None);
+    let (names, newer) = sent(&mut files);
+    assert_eq!(names, ["list Branch(\"next\")", "bases of next"]);
+    for (count, shown) in [(9, None), (10, Some(("origin/next".to_owned(), 10)))] {
+        let mut answered = old.clone();
+        answered["compared"] = behind("next", count);
+        answer(&mut files, &newer[1], answered, 400);
+        assert_eq!(told(&files), shown);
+    }
+    let mut late = old;
+    late["compared"] = behind("main", 400);
+    answer(&mut files, &asks[1], late, 500);
+    assert_eq!(told(&files), None);
 }
 
 /// While an agent works, what is shown is asked for 3 s after the last answer; a move of the status alone does not hurry it.
@@ -160,7 +200,7 @@ fn the_first_look_is_asked_after_only_when_it_found_something_else() {
                 files.set_status(look(counts), 50);
                 assert_eq!(sent(&mut files).0, Vec::<String>::new(), "one at a time");
             }
-            let list = asks.iter().find(|ask| matches!(ask.call, Call::Changes(_)));
+            let list = asks.iter().find(|ask| matches!(ask.call, Call::Changes(..)));
             let list = list.expect("the list is asked for");
             answer(&mut files, list, listed(&[("a", ChangeKind::Modified)]), 100);
             if !before {
@@ -191,7 +231,7 @@ fn the_answer_to_another_comparison_is_not_shown() {
     let main = Against::Branch("main".into());
     files.compare_with(main.clone(), 1);
     let (names, second) = sent(&mut files);
-    assert_eq!(names, [format!("list {main:?}")]);
+    assert_eq!(names, [format!("list {main:?}"), "bases of main".to_owned()]);
     answer(&mut files, &second[0], listed(&[("new", ChangeKind::Modified)]), 5);
     answer(&mut files, &first[0], listed(&[("old", ChangeKind::Modified)]), 9);
     assert_eq!(files.list.files()[0].path, "new");
@@ -455,6 +495,52 @@ fn the_same_lines_are_staged_once() {
         .expect("it");
     files.answer(stage, Reply::of(stage, Err("busy".to_owned())), 1);
     assert_eq!(press(&mut files).0, 1, "refused");
+
+    // The answer comes while he is elsewhere, and he may be back before it: the same.
+    for (back, reply, again) in [
+        (false, Err("busy".to_owned()), 1),
+        (true, Err("busy".to_owned()), 1),
+        (false, Ok(json!({})), 0),
+        (true, Ok(json!({})), 0),
+    ] {
+        let mut files = files_of_taken();
+        let (_, asks) = press(&mut files);
+        let stage = asks
+            .iter()
+            .find(|ask| matches!(ask.call, Call::Stage { .. }))
+            .expect("it");
+        files.leave();
+        if back {
+            files.set_live(true, 2);
+            assert_eq!(press(&mut files).0, 0, "it is still on its way");
+            files.answer(stage, Reply::of(stage, reply), 3);
+        } else {
+            files.answer_away(stage, Reply::of(stage, reply));
+            files.set_live(true, 3);
+        }
+        assert_eq!(press(&mut files).0, again, "back {back}");
+    }
+
+    // The connection ends before the answer, here or while he is elsewhere.
+    for elsewhere in [false, true] {
+        let mut files = files_of_taken();
+        assert_eq!(press(&mut files).0, 1);
+        if elsewhere {
+            files.leave();
+            files.lose_message();
+        } else {
+            files.set_live(false, 2);
+        }
+        files.set_live(true, 3);
+        assert_eq!(press(&mut files).0, 1, "elsewhere {elsewhere}");
+    }
+}
+
+/// The changes in front, with nothing on its way.
+fn files_of_taken() -> Files {
+    let mut files = files(PAGE);
+    sent(&mut files);
+    files
 }
 
 #[test]
@@ -484,7 +570,7 @@ fn a_search_goes_on_after_a_lost_connection() {
     assert_eq!(names.iter().filter(|name| *name == "find cart").count(), 1, "{names:?}");
     let find = asks.iter().find(|ask| matches!(ask.call, Call::Find(_))).expect("it");
     answer(&mut files, find, json!({ "paths": ["cart.ts"] }), 5);
-    assert_eq!(files.find.paths(), ["cart.ts"]);
+    assert_eq!(files.find.rows()[0].path, "cart.ts");
 }
 
 #[test]

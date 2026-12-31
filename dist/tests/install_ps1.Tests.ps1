@@ -306,12 +306,23 @@ class Stub {
             $sb = $ctx.Sb
             $menu = Join-Path $sb.Root 'Menu'
             $r1 = New-Release (Join-Path $sb.Root 'rel1') 'v1'
-            $i = Invoke-Installer @('-Archive', $r1.Zip, '-NoLaunch', '-StartMenuDir', $menu); Assert-True ($i.Code -eq 0) "install failed: $($i.Out)"
+            $i = Invoke-Installer @('-Archive', $r1.Zip, '-NoLaunch', '-StartMenuDir', $menu, '-NoPath'); Assert-True ($i.Code -eq 0) "install failed: $($i.Out)"
+            $seed = Get-RegPath
+            # An update keeps -NoPath.
+            $u = Invoke-AppUpdate (New-Update 'up1' $r1)
+            Assert-True ((Get-RegPath).Value -ceq $seed.Value) "the update put it on PATH: $($u.Out)"
+            Stop-Scratch
+            # An install by 0.1.0-alpha.7 says nothing about it: the update adds the entry.
+            $file = Join-Path $sb.Install 'install-options.json'
+            $options = Get-Content $file -Raw | ConvertFrom-Json
+            $options.PSObject.Properties.Remove('NoPath')
+            Set-Content $file ($options | ConvertTo-Json) -Encoding UTF8
             $dir = New-Update 'up2' (New-Release (Join-Path $sb.Root 'rel2') 'v2')
             Remove-Item $sb.Log -ErrorAction SilentlyContinue
             $u = Invoke-AppUpdate $dir
             Assert-True ((Get-Version) -eq 'v2') "not updated: $($u.Out)"
             Assert-True (-not (Test-Path (Join-Path $dir 'error.txt'))) "an error was reported: $($u.Out)"
+            Assert-True ((Get-RegPath).Value -ceq "$($seed.Value);$($sb.Install)") "PATH after the update: $((Get-RegPath).Value)"
             Assert-True (-not (Test-Path "$($sb.Install).old") -and -not (Test-Path "$($sb.Install).new")) 'a staging or backup dir was left'
             Assert-True ((Get-ItemProperty -LiteralPath $sb.Uninstall).DisplayVersion -ceq '0.0.2') 'the Installed apps entry names the old version'
             $now = Get-App
@@ -452,7 +463,7 @@ class Stub {
             Assert-True (@(Get-ChildItem (Join-Path $sb.Root 'Temp') -Force).Count -eq 0) 'temp files left behind'
             Assert-True (Test-Path $sb.Lnk) 'no Start-menu shortcut'
             $envAfter = Get-RegPath
-            Assert-True ($envAfter.Value -ceq $envBefore.Value -and $envAfter.Kind -eq $envBefore.Kind) 'PATH changed without -AddToPath'
+            Assert-True ($envAfter.Value -ceq "$($envBefore.Value);$($sb.Install)" -and $envAfter.Kind -eq $envBefore.Kind) "PATH: $($envAfter.Value)"
             # It launched zookeepr-app.exe from the install dir.
             $deadline = (Get-Date).AddSeconds(10)
             while (-not (Test-Path $sb.Log) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 200 }
@@ -578,16 +589,14 @@ Add-Type -TypeDefinition ([regex]::Match((Get-Content -Raw '$($ctx.Installer)'),
     }
 
     # AC-PKG-12
-    It 'path_opt_in_idempotent' {
+    It 'path_gets_one_entry_or_none' {
         Invoke-InShells 'path' {
             $sb = $ctx.Sb
             $rel = New-Release (Join-Path $sb.Root 'rel') 'v1'
             $seed = Get-RegPath
-            $r = Invoke-Installer @('-Archive', $rel.Zip, '-NoLaunch'); Assert-True ($r.Code -eq 0) "install failed: $($r.Out)"
-            $now = Get-RegPath
-            Assert-True ($now.Value -ceq $seed.Value -and $now.Kind -eq $seed.Kind) 'PATH changed without -AddToPath'
-            foreach ($i in 1, 2) {
-                $r = Invoke-Installer @('-Archive', $rel.Zip, '-NoLaunch', '-AddToPath'); Assert-True ($r.Code -eq 0) "install -AddToPath #$i failed: $($r.Out)"
+            # -AddToPath is what asked for it before 0.1.0-alpha.8.
+            foreach ($more in @(), @('-AddToPath')) {
+                $r = Invoke-Installer (@('-Archive', $rel.Zip, '-NoLaunch') + $more); Assert-True ($r.Code -eq 0) "install $more failed: $($r.Out)"
             }
             $now = Get-RegPath
             $entries = @($now.Value -split ';')
@@ -597,19 +606,36 @@ Add-Type -TypeDefinition ([regex]::Match((Get-Content -Raw '$($ctx.Installer)'),
             $r = Invoke-Installer @('-Uninstall'); Assert-True ($r.Code -eq 0) "uninstall failed: $($r.Out)"
             $now = Get-RegPath
             Assert-True ($now.Value -ceq $seed.Value -and $now.Kind -eq $seed.Kind) "uninstall did not restore PATH: $($now.Value)"
+            # -NoPath leaves it out, and takes off again what an install before added.
+            foreach ($more in @('-NoPath'), @(), @('-NoPath')) {
+                $r = Invoke-Installer (@('-Archive', $rel.Zip, '-NoLaunch') + $more); Assert-True ($r.Code -eq 0) "install $more failed: $($r.Out)"
+                $now = Get-RegPath
+                $on = @($now.Value -split ';' | Where-Object { $_ -ieq $sb.Install }).Count -eq 1
+                Assert-True ($on -eq (-not $more)) "after install ${more}: $($now.Value)"
+            }
+            Assert-True ($now.Value -ceq $seed.Value -and $now.Kind -eq $seed.Kind) "-NoPath did not restore PATH: $($now.Value)"
+            # The folder is found by another spelling, which stays; and a PATH longer than setx could write stays whole.
+            $long = "%LOCALAPPDATA%\Programs\zookeepr\;C:\zk-" + ('x' * 3000) + ';'
+            Set-ItemProperty -LiteralPath "$($sb.Reg)\Environment" -Name Path -Value $long -Type ExpandString
+            $r = Invoke-Installer @('-Archive', $rel.Zip, '-NoLaunch'); Assert-True ($r.Code -eq 0) "install failed: $($r.Out)"
+            Assert-True ((Get-RegPath).Value -ceq $long) "another spelling: $((Get-RegPath).Value)"
+            $long = 'C:\zk-' + ('x' * 3000) + ';'
+            Set-ItemProperty -LiteralPath "$($sb.Reg)\Environment" -Name Path -Value $long -Type ExpandString
+            $r = Invoke-Installer @('-Archive', $rel.Zip, '-NoLaunch'); Assert-True ($r.Code -eq 0) "install failed: $($r.Out)"
+            Assert-True ((Get-RegPath).Value -ceq ($long + $sb.Install)) "a long PATH: $((Get-RegPath).Value)"
         }
     }
 
     # AC-PKG-25 (Windows)
-    It 'default_install_not_on_path' {
-        Invoke-InShells 'notonpath' {
+    It 'default_install_is_a_command' {
+        Invoke-InShells 'command' {
             $sb = $ctx.Sb
             $rel = New-Release (Join-Path $sb.Root 'rel') 'v1'
             $r = Invoke-Installer @('-Archive', $rel.Zip, '-NoLaunch'); Assert-True ($r.Code -eq 0) "install failed: $($r.Out)"
-            # A new cmd takes the user PATH from this registry value: with the install dir absent, zookeepr is not found.
+            # A new cmd takes the user PATH from this registry value.
             $userPath = [Environment]::ExpandEnvironmentVariables((Get-RegPath).Value)
             $found = & cmd.exe /d /c "set PATH=$userPath&& %SystemRoot%\System32\where.exe zookeepr 2>nul"
-            Assert-True ($LASTEXITCODE -ne 0) "where.exe found zookeepr: $found"
+            Assert-True ($found -ieq (Join-Path $sb.Install 'zookeepr.exe')) "where.exe found: $found"
         }
     }
 
@@ -622,7 +648,7 @@ Add-Type -TypeDefinition ([regex]::Match((Get-Content -Raw '$($ctx.Installer)'),
             $aumidKey = "$($sb.Reg)\Software\Classes\AppUserModelId\zookeepr.app"
             $seedPath = Get-RegPath
             function Prepare {
-                $i = Invoke-Installer @('-Archive', $rel.Zip, '-NoLaunch', '-AddToPath'); Assert-True ($i.Code -eq 0) "install failed: $($i.Out)"
+                $i = Invoke-Installer @('-Archive', $rel.Zip, '-NoLaunch'); Assert-True ($i.Code -eq 0) "install failed: $($i.Out)"
                 New-Item -ItemType Directory (Join-Path $sb.Data 'x') -Force | Out-Null
                 Set-Content (Join-Path $sb.Data 'config.toml') 'a=1' -Encoding ASCII
                 New-Item -ItemType Directory (Join-Path $sb.LocalData 'core\0.0.1-abcd1234') -Force | Out-Null

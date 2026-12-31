@@ -196,6 +196,7 @@ zk_journey! {
     id = "E2E-17", milestone = "M2", platforms = "linux,windows", tier = "fast",
     fn e2e_17_isolation(j) {
         let inst = j.instance(|b| b.fake_harnesses(&HARNESSES));
+        inst.start_at_login();
         #[cfg(target_os = "linux")]
         let audit = zookeepr_testkit::FsAudit::install(&inst);
 

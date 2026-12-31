@@ -61,12 +61,12 @@ Compared with Zed PR #67766, this patch parks after 1 tick without demand instea
 
 **Drop when.** A `gpui_platform_linux` release has a demand-driven X11 refresh loop (Zed #67766 or equivalent), and D25's exact pin moves to that release.
 
-## gpui_platform_windows 0.3.0: idle redraws, GPU device latency, bundled fallback fonts, embedded-fonts text system, glyph-run faces, face styles
+## gpui_platform_windows 0.3.0: idle redraws, GPU device latency, bundled fallback fonts, embedded-fonts text system, glyph-run faces, face styles, side buttons over the caption, a pop-up without the focus, a system caret, no PNG copy of a picture
 
 | | |
 |---|---|
 | Upstream | `gpui_platform_windows` 0.3.0 (crates.io, checksum `95287a8a84146797f782a341fabb59650cb433cb24c5b02711406c3a5b30b700`), a dependency of the pinned `gpui_platform =0.3.0` |
-| Copy / diff | `vendor/gpui_platform_windows-0.3.0/` / `vendor/gpui_platform_windows-0.3.0.diff` (+705 / −87 in `src/{platform,vsync,window,events,direct_manipulation,direct_write,gpui_platform_windows}.rs` and `Cargo.toml`; six independent fixes, below) |
+| Copy / diff | `vendor/gpui_platform_windows-0.3.0/` / `vendor/gpui_platform_windows-0.3.0.diff` (+997 / −127 in `src/{platform,vsync,window,events,direct_manipulation,direct_write,keyboard,clipboard,gpui_platform_windows}.rs` and `Cargo.toml`; eleven independent changes, below) |
 | Upstream | No released fix for any of the six. (1) Same design as https://github.com/zed-industries/zed/pull/66796 (closed unmerged as a stale draft) and https://github.com/zed-industries/zed/pull/63182 (closed; "internal plans to refactor this"). (3) Same fix as https://github.com/zed-industries/zed/pull/66177 (open) and https://github.com/zed-industries/zed/pull/67787 (closed unmerged). (2) and (4) No upstream equivalent found. (5) None either: `zed-industries/gpui` main (checked 2026-12-18) still keys `DrawGlyphRun`'s faces by address; its #729 fixes the italic/oblique swap in `font_style_from_dwrite`, one cause of the lossy round trip below. (6) Port of `zed-industries/gpui` #729 (commit `5dbca35046`, unreleased) |
 
 Measurements are in `docs/perf.md` §Windows, "Windows S3 fixes".
@@ -168,7 +168,45 @@ The app hits both whenever bold or italic text falls back to another family, for
 
 **Effect.** The UI suite on Windows, with every kit reused: 600 passed, 0 failed. Other runs failed 3–14 text-dump tests in any build, af60751 included, depending on test order. The cause was the harness, not DirectWrite: two descriptors for one face (`Geist` and GPUI's default `.SystemUIFont`) share its glyph runs' id, and the text recorder took runs named by the `.SystemUIFont` id for fallback glyphs. The recorder now resolves `.SystemUIFont` to the kit's UI family; the suite then passed 3 runs in a row on Windows.
 
-**Drop when.** For each fix separately: a `gpui_platform_windows` release has a demand-driven Windows frame loop (1), bundled fallback families (3), an early or async device creation (2), a missing-glyph sink and a system-font-free text system (4), glyph runs named by a held face or a stable face identity (5), or upstream #729 (6), and D25's exact pin moves to it.
+### 7. Runs of one font are as wide as one run (`direct_write.rs`)
+
+**Why.** Every second run is laid out a hair larger (`next_up`) to keep ligatures from joining runs. `↑2 ↓1` in three coloured runs was 36.000004 px wide, in one run 36.0. GPUI rounds a text's width up, so the coloured one took 37 px, and the counters of a tree row stood one pixel off at 125 %.
+
+**Diff.** `layout_line_without_separators` rounds the width to 1/1024 px.
+
+**Effect.** `ac_a11y_10_the_layout_scales_proportionally_at_125` passes on Windows; the UI suite there: 1120 passed, 0 failed.
+
+### 8. The side buttons over the caption (`events.rs`)
+
+**Why.** Upstream handles `WM_XBUTTONDOWN` and `WM_XBUTTONUP`, but over what a window calls its caption Windows sends `WM_NCXBUTTONDOWN` and `WM_NCXBUTTONUP`. Our caption is the free part of the tab strip, so back and forward (AC-TABS-45) did nothing there.
+
+**Diff.** The two messages, and `WM_NCXBUTTONDBLCLK` as a second press, go the way of the other buttons over the caption, with the button read as for `WM_XBUTTONDOWN`.
+
+### 9. A pop-up without the focus (`window.rs`, `events.rs`)
+
+**Why.** zookeepr's own notification (AC-NOTIF-27) opens as `WindowKind::PopUp` with `focus: false`. Upstream gives such a window a caption's frame, answers `WM_MOUSEACTIVATE` with `MA_ACTIVATE`, so that a click takes the keyboard from the user's program, and first creates it at a default place and moves it, after which Windows scales its size once more on a screen of another scale.
+
+**Diff.** `passive` marks a pop-up opened without the focus. It is a bare `WS_POPUP` with `WS_EX_NOACTIVATE`, `WS_EX_TOOLWINDOW` and `WS_EX_TOPMOST`, created at its place in the scale of its screen and shown by `SetWindowPos` with `SWP_NOACTIVATE`. It answers `MA_NOACTIVATE`. A new size keeps its lower right corner and puts it above the other topmost windows again. Other windows behave as before.
+
+**Effect.** `tests/notify_window.rs` reads the styles, the place, the answer and the focus of the real window, and closes it by its cross.
+
+### 10. A system caret (`window.rs`, `events.rs`)
+
+**Why.** Windows opens the clipboard history, the emoji panel and voice typing at the text cursor. Upstream tells it of the cursor only when an input method starts to compose, so they opened on another display (AC-TERM-39).
+
+**Diff.** After each drawn frame `update_caret` asks the input handler for the place of its cursor and, when it changed, sets a caret there with `CreateCaret` and `SetCaretPos`, never `ShowCaret`; the IME's place goes along unless something is composed. `WM_KILLFOCUS` destroys it, `WM_SETFOCUS` asks for a frame. A test in `keyboard.rs` holds that a letter without a scan code is read.
+
+**Effect.** `tests/caret_windows.rs` reads the caret of the real window from another process.
+
+### 11. No PNG copy of a picture on the clipboard (`clipboard.rs`, size)
+
+**Why.** Upstream puts a PNG beside a picture of another format. For that it calls `image` with a format known only at run time, so every decoder and encoder that GPUI asks for, OpenEXR and TIFF among them, was compiled into this crate once more: about 0.5 MB beside the copies in GPUI and in the app. zookeepr puts only text on the clipboard.
+
+**Diff.** `write_image` writes the format the picture has; `convert_to_png` and `gpui_to_image_format` are gone. Reading pictures is as before.
+
+**Effect.** With the app's own decoders in one place (`raster.rs`) the Windows app is smaller by what `docs/perf.md` "Binary sizes" says.
+
+**Drop when.** For each fix separately: a `gpui_platform_windows` release has a demand-driven Windows frame loop (1), bundled fallback families (3), an early or async device creation (2), a missing-glyph sink and a system-font-free text system (4), glyph runs named by a held face or a stable face identity (5), upstream #729 (6), runs kept apart without a larger size (7), the side buttons over the caption (8), a pop-up that is never activated and keeps a corner (9), a system caret at the text cursor (10), or a clipboard that decodes with GPUI's own copy (11), and D25's exact pin moves to it.
 
 ## gpui_platform_linux 0.3.0 and gpui_platform_windows 0.3.0: key equivalents for non-US layouts (M1.U11)
 
@@ -233,6 +271,22 @@ The app hits both whenever bold or italic text falls back to another family, for
 
 **Drop when.** A `gpui_platform_linux` release enables detectable autorepeat on X11.
 
+## gpui_platform_linux 0.3.0: a held key says so on X11 (review round 8, 2026-12-31)
+
+| | |
+|---|---|
+| Upstream | The same crate and checksum as above |
+| Copy / diff | The same copy and diff file: `src/linux/x11/client.rs`, a field and four lines |
+| Upstream | No fix. `zed-industries/gpui` main still passes `is_held: false` for every press (checked 2026-12-31) |
+
+**Why.** The X11 client gave every key press as a new one, so what counts a held key once (a removal, a switch, the recording of a shortcut) ran with every repeat: `Delete` held for 1.5 s on the settings page removed 27 variables. Wayland and Windows tell repeats apart.
+
+**Diff.** The client remembers the key that went down last. A second press of it without a release between them, which detectable autorepeat makes sure of, has `is_held: true`. A release of that key and the loss of the focus forget it. Modifiers do not count: they do not repeat, and a held key goes on beside them.
+
+**Effect.** `KeyDownEvent::is_held` means the same on X11 as on Wayland and Windows.
+
+**Drop when.** A `gpui_platform_linux` release sets `is_held` on X11.
+
 ## gpui_platform_linux 0.3.0: no keyring and no `notify-rust` (size, 2026-12-27)
 
 | | |
@@ -248,3 +302,50 @@ The app hits both whenever bold or italic text falls back to another family, for
 **Effect.** The Linux app is 2.2 MB smaller. Windows is unchanged.
 
 **Drop when.** `gpui_platform_linux` makes both optional, or uses one zbus for everything.
+
+## gpui_platform_linux 0.3.0: no KDE blur protocol (licence, 2026-12-30)
+
+| | |
+|---|---|
+| Upstream | The same crate and checksum as above |
+| Copy / diff | The same copy and diff file: `Cargo.toml`, `src/linux/wayland/{client,window}.rs`; lines only go |
+| Upstream | Not reported: GPUI has no feature to leave it out |
+
+**Why.** The bindings for KDE's blur protocol are generated from `blur.xml`, which is under `LGPL-2.1-or-later`, a licence `deny.toml` does not allow, inside the crate `wayland-protocols-plasma`, which says MIT. zookeepr never asks for a blurred window.
+
+**Diff.** The dependency is gone, and with it the fallback to `org_kde_kwin_blur`. A window that asks for a blurred background is blurred where the compositor has `ext-background-effect`, and else is as on a compositor without either.
+
+**Effect.** No LGPL source goes into the Linux app.
+
+**Drop when.** `wayland-protocols-plasma` is optional in a `gpui_platform_linux` release, or the description is under an allowed licence.
+
+## gpui_platform_linux 0.3.0: a pop-up in a corner of the work area (own notifications, 2026-12-30)
+
+| | |
+|---|---|
+| Upstream | The same crate and checksum as above |
+| Copy / diff | The same copy and diff file: `src/linux/x11/window.rs`, `src/linux/wayland.rs`, `src/linux/wayland/client.rs`, `src/linux.rs`, `src/gpui_platform_linux.rs` |
+| Upstream | No released fix |
+
+**Why.** zookeepr's own notification (AC-NOTIF-27) stands in the lower right corner of a monitor, and changes its size there. On Wayland only a layer shell places a window, and the app has to know before it opens one whether there is one: without it the desktop shows the notification.
+
+**Diff.**
+- X11: a pop-up opens exactly where it is told to, without the 2 px that upstream adds, and a new size keeps its lower right corner and puts it above the others again.
+- Wayland: `has_layer_shell()` says whether the compositor offers `zwlr_layer_shell_v1`.
+
+**Effect.** `tests/notify_window.rs` opens the real window on Xvfb, with a panel's work area. Other windows open as before.
+
+**Drop when.** A `gpui_platform_linux` release places pop-ups exactly, keeps their corner and says whether there is a layer shell.
+
+## gpui_platform_linux 0.3.0: X11 tells of changed displays (own notifications, 2026-12-30)
+
+| | |
+|---|---|
+| Upstream | As above; a dependency of the pinned `gpui_platform =0.3.0` |
+| Copy / diff | The same copy and diff file: `src/linux/x11/{client,display}.rs`, +33 / −3 |
+
+**Why.** On X11 GPUI never calls the app's `observe_displays`, and `X11Display` has the screen's size of when the app connected. A notification stayed where a monitor had been, and after a change of the resolution the next one was placed by the old size.
+
+**Diff.** The client selects RandR's `SCREEN_CHANGE_NOTIFY` on the root window and calls the displays callback for each, as the Wayland client does for its outputs. `X11Display::new` asks for the root window's size now.
+
+**Drop when.** A `gpui_platform_linux` release reports changed displays on X11.

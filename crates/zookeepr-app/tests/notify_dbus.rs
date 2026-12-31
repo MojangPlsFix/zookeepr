@@ -8,10 +8,12 @@
 //!   recorded platform has no registry) and clicks it with `toast activate`.
 //! - AC-TRAY-18, AC-NOTIF-09: the click opens the window on that exact tab, not the first one.
 //! - M3.C1: `zookeepr notify` from a managed terminal is a toast tagged with that terminal.
+//! - AC-NOTIF-22: the notification of the agent the user looked at is taken back, on Linux with `CloseNotification`; the
+//!   one of another agent stays, until that agent goes on or the app does.
 //! - AC-TRAY-21: after Quit, a status change raises no notification.
 //! - AC-TRAY-28 to 30: the tray's menu names the blocked agent, its icon and tooltip say so, and a click on the row
 //!   opens that tab, with the window closed and with it open; Settings opens the settings page from the tray.
-//! - AC-TRAY-16, AC-NOTIF-07: with `notify.os_toasts = false` the same blocked agent raises none.
+//! - AC-TRAY-16, AC-NOTIF-07: a config of alpha 7 with `notify.os_toasts = false` stays silent.
 //!
 //! It drives `target/e2e/bin/` (`just e2e-build`), so it runs only with the `int-tests` feature (`just test-int`).
 #![cfg(all(feature = "int-tests", any(target_os = "linux", windows)))]
@@ -126,7 +128,7 @@ fn ac_tray_15_18_21_tray_only_toast_and_click_open_the_exact_tab() {
     let toast = &state["toasts"][0];
     assert_eq!(toast["kind"], "blocked", "{toast}");
     assert_eq!(toast["terminal"], blocked.as_str(), "{toast}");
-    assert_eq!(toast["title"], "claude-b needs input", "{toast}");
+    assert_eq!(toast["title"], "claude-b waits for you", "{toast}");
     assert_eq!(toast["body"], MSG, "{toast}");
     let attribution = toast["attribution"].as_str().expect("attribution");
     assert!(attribution.starts_with("Claude Code · "), "{toast}");
@@ -135,7 +137,7 @@ fn ac_tray_15_18_21_tray_only_toast_and_click_open_the_exact_tab() {
         assert_eq!(toast["route"], "fdo_app_icon", "{toast}");
         let call = wait_for("one Notify", PATIENCE, || host.0.notify_calls().into_iter().next());
         assert_eq!(call.app_name, "zookeepr");
-        assert_eq!(call.summary, "claude-b needs input");
+        assert_eq!(call.summary, "claude-b waits for you");
         assert_eq!(call.body, format!("{MSG}\n{attribution}"));
         assert!(call.actions.iter().any(|a| a == "default"), "{call:?}");
         let icon = call.app_icon.strip_prefix("file://").expect("a file URI app_icon");
@@ -156,6 +158,12 @@ fn ac_tray_15_18_21_tray_only_toast_and_click_open_the_exact_tab() {
     let state = app.wait(json!({"path": "$.active_tab", "eq": blocked}));
     assert_eq!(state["toasts"].as_array().map(Vec::len), Some(1), "{state:#}");
     assert_ne!(first, blocked);
+    // AC-NOTIF-22: the tab shows in the focused window, so its notification goes.
+    app.wait(json!({"path": "$.toasts[0].withdrawn", "eq": true}));
+    #[cfg(target_os = "linux")]
+    wait_for("the notification to close", PATIENCE, || {
+        (host.0.closed() == [1]).then_some(())
+    });
 
     // M3.C1: `zookeepr notify` from the other agent's terminal is a toast tagged with that terminal.
     let shown = inst
@@ -186,6 +194,15 @@ fn ac_tray_15_18_21_tray_only_toast_and_click_open_the_exact_tab() {
         );
     }
 
+    // AC-NOTIF-22: nobody looked at that one, so it stands. A third agent asks and goes on by itself.
+    let (third, third_ctl) = agent(&inst, "claude-d");
+    report(&inst, &third, &third_ctl, "working");
+    report(&inst, &third, &third_ctl, "blocked");
+    app.wait(json!({"path": "$.toasts", "len": 3}));
+    report(&inst, &third, &third_ctl, "working");
+    let state = app.wait(json!({"path": "$.toasts[2].withdrawn", "eq": true}));
+    assert_eq!(state["toasts"][1]["withdrawn"], false, "{state:#}");
+
     // AC-TRAY-21: without the app no status change raises a notification.
     app.leave();
     // A terminal that never raised one: the daemon limits attention per terminal (5 s), so re-blocking `blocked`
@@ -200,11 +217,15 @@ fn ac_tray_15_18_21_tray_only_toast_and_click_open_the_exact_tab() {
         "no app is left to show a toast"
     );
     #[cfg(target_os = "linux")]
-    assert_eq!(host.0.notify_calls().len(), 2, "no Notify after Quit");
+    {
+        assert_eq!(host.0.notify_calls().len(), 3, "no Notify after Quit");
+        // AC-NOTIF-22: the one that stood went with the app.
+        assert_eq!(host.0.closed(), [1, 3, 2]);
+    }
 }
 
 #[test]
-fn ac_tray_16_os_toasts_off_raises_none() {
+fn ac_tray_16_a_config_that_had_them_off_stays_silent() {
     let inst = instance();
     let host = Host::start();
     let config = inst.path("config");
@@ -215,8 +236,14 @@ fn ac_tray_16_os_toasts_off_raises_none() {
     report(&inst, &blocked, &ctl, "working");
     report(&inst, &blocked, &ctl, "blocked");
     app.wait(json!({"path": "$.attention", "len": 1}));
-    // The daemon sends its events in order: once the app shows a later change, it has handled this one's
-    // `attention` event.
+    // What a program says is told at once, an agent that asks only after a while (AC-NOTIF-26).
+    inst.cli()
+        .env("ZOOKEEPR_SOCKET", inst.socket().to_str().expect("UTF-8"))
+        .env("ZOOKEEPR_TERMINAL_ID", blocked.as_str())
+        .args(["notify", "build done"])
+        .run()
+        .assert_ok();
+    // The daemon sends its events in order: once the app shows a later change, it has handled this one's `notify`.
     report(&inst, &blocked, &ctl, "working");
     app.wait(json!({"path": "$.attention", "len": 0}));
     let state: Value = app.query();
@@ -300,7 +327,7 @@ fn ac_tray_30_a_row_opens_its_tab_and_settings_open_from_the_tray() {
     report(&inst, &blocked, &ctl, "blocked");
     let state = app.wait(json!({"path": "$.tray.attention", "eq": true}));
     assert_eq!(
-        state["tray"]["tooltip"], "zookeepr · 1 blocked · 1 working",
+        state["tray"]["tooltip"], "zookeepr · 1 waits for you · 1 working",
         "{state:#}"
     );
     let row = state["tray_menu"][0].as_str().expect("a row").to_owned();
@@ -313,13 +340,13 @@ fn ac_tray_30_a_row_opens_its_tab_and_settings_open_from_the_tray() {
         "1 working",
         "-",
         "Open zookeepr",
-        "Settings",
+        "Open settings",
         "-",
         "Quit zookeepr (stops terminals)",
     ];
     assert_eq!(rest, want, "{state:#}");
 
-    click_row(&mut app, &host, "Settings");
+    click_row(&mut app, &host, "Open settings");
     app.wait(json!({"path": "$.window_open", "eq": true}));
     settings_page(&mut app, true);
     app.window_close();
@@ -329,7 +356,7 @@ fn ac_tray_30_a_row_opens_its_tab_and_settings_open_from_the_tray() {
     app.wait(json!({"path": "$.window_open", "eq": true}));
     app.wait(json!({"path": "$.active_tab", "eq": blocked}));
     // Reading it does not answer it: the row stays, and leads back from another place.
-    click_row(&mut app, &host, "Settings");
+    click_row(&mut app, &host, "Open settings");
     settings_page(&mut app, true);
     click_row(&mut app, &host, &row);
     settings_page(&mut app, false);

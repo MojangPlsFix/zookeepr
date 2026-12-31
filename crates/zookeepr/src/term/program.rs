@@ -29,6 +29,15 @@ impl Program {
         }
     }
 
+    /// Has the console the program writes to forget its screen but for the row of the cursor, which goes to the top. False
+    /// where that did not happen; a Unix terminal has no screen of its own.
+    pub(crate) fn clear(&self) -> bool {
+        match self {
+            Program::Local(pty) => pty.clear(),
+            Program::Held(remote) => remote.clear(),
+        }
+    }
+
     /// The program in front, read now (a held one from its process: the core has no descriptor of its terminal).
     pub(crate) fn foreground(&self, proc: &Path, seen: &Processes) -> io::Result<Foreground> {
         match self {

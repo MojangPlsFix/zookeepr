@@ -1,4 +1,4 @@
-//! Long operations (PLAN §Requests): `worktree.create` and `worktree.remove` answer with an op id at once and
+//! Long operations (PLAN §Requests): `worktree.create`, `worktree.remove` and `project.clone` answer with an op id at once and
 //! their final result later on the same request id. The operation goes on when the client leaves; its result is
 //! kept for 10 min after it finished, for `op.result {op}` and the `status` listing. Pure: ids come from the
 //! injected source, times are the daemon clock's.

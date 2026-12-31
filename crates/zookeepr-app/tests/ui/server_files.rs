@@ -6,8 +6,8 @@ use std::path::PathBuf;
 
 use gpui::{ClipboardEntry, ClipboardItem, ExternalPaths, Image, ImageFormat};
 use zookeepr_app::conn::Item;
+use zookeepr_app::vm::notice::NoticeKind;
 use zookeepr_app::vm::paste::sends::Line;
-use zookeepr_app::vm::remove::NoticeKind;
 use zookeepr_app::vm::tree::RowKey;
 
 use crate::conn::{App, Home};
@@ -145,11 +145,11 @@ fn a_folder_or_a_large_file_sends_nothing_and_says_why() {
     for (paths, want) in [
         (
             vec![small, folder],
-            "Could not send 2 files to Build box: photos is a folder, and only files can be sent",
+            "Could not send 2 files to Build box: photos is a folder, and only files can be sent.",
         ),
         (
             vec![large],
-            "Could not send large.iso to Build box: it is larger than 1 GiB",
+            "Could not send large.iso to Build box: it is larger than 1 GB.",
         ),
     ] {
         paste_files(&mut app, &paths);
@@ -203,7 +203,7 @@ fn cancel_ends_an_upload_at_once() {
     assert_eq!(line(&mut app), None, "not yet");
     under_way(&mut app, &server);
     app.wait("the second file", |a| {
-        line(a).is_some_and(|(text, percent)| text == "Sending long.bin to Build box, 2 of 2" && percent < Some(100))
+        line(a).is_some_and(|(text, percent)| text == "Sending long.bin to Build box, 2 of 2…" && percent < Some(100))
     });
     paste_files(&mut app, &[next]);
     app.driver.type_text("echo typed-$((40+2))").keys("enter");
@@ -239,7 +239,7 @@ fn escape_is_the_programs_unless_the_line_has_the_keys() {
     assert!(line(&mut app).is_some());
     let (root, window) = (app.root.clone(), app.driver.window);
     let tree = app.driver.cx.update_window(window, |_, window, cx| {
-        root.update(cx, |r, cx| r.run_action("sidebar.focus", window, cx))
+        root.update(cx, |r, cx| r.hand(cx).run_action("sidebar.focus", window, cx))
     });
     assert!(tree.expect("the window"));
     let on_button = |app: &mut App| app.driver.capture().focus() == Some("term.sending.action");

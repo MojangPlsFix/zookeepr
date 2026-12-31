@@ -14,30 +14,35 @@ use zookeepr_proto::files::Against;
 
 use super::changes_rows::COMMENTED;
 use super::hub::{Hub, HubEvent, Place};
-use super::rows::{chevron, comment_mark, counts, cursor, dot, letter, name, note, plain, row};
+use super::rows::{chevron, comment_mark, counts, cursor, dot, dragged, letter, name, note, plain, row};
 use super::{changes_rows, look};
 use crate::icons::Icon;
 use crate::ui::actions::{chord_from_keystroke, is_menu_key};
-use crate::ui::fonts::ui_font;
+use crate::ui::button::MORE;
+use crate::ui::clock::WallClock;
+use crate::ui::fonts::{tabular_font, ui_font};
 use crate::ui::icons::icon;
 use crate::ui::root::{HEAD_HEIGHT, UiZoom};
 use crate::ui::scrollbar::scrollbar;
-use crate::ui::tabs::keep_focus;
+use crate::ui::tabs::{keep_focus, note_tooltip, tooltip};
 use crate::ui::test_ids::{ui_focus_id, ui_id};
 use crate::ui::text_input::{TextInput, TextInputEvent, TextInputStyle};
 use crate::ui::theme::{self, Hairlines as _, RowState};
 use crate::ui::titlebar::CaptionDrag;
+use crate::ui::{menu, press};
 use crate::vm::a11y::activates;
 use crate::vm::files::state::{Page, Side};
 use crate::vm::files::tree::{Kind, Outcome, Row, parent};
-use crate::vm::files::{changes, tree};
+use crate::vm::files::{changes, find, recent, tree};
 use crate::vm::keymap::{self, Focus, Keymap, ListKey, Route};
 use crate::vm::metrics::ZoomStep;
+use crate::vm::rail::Tooltip;
 use crate::vm::tabs::Chrome;
 
 const CHANGES_INSIDE: &str = "changes inside";
 
 pub const FIND: &str = "Find a file";
+const LAST_OPENED: &str = "Last opened";
 /// The least a head may show of its counts: under it only the two sides stand there.
 const COUNTS_ROOM: f32 = 230.0;
 
@@ -48,7 +53,8 @@ pub struct FilesList {
     /// The keyboard focus of the tree and of the list of changes; their cursors move inside.
     pub(super) focus: FocusHandle,
     side_focus: [FocusHandle; 2],
-    pub(super) scope_focus: [FocusHandle; 2],
+    /// `Not committed`, `Against main`, the line about a `main` that is old, and the menu.
+    pub(super) scope_focus: [FocusHandle; 4],
     tree_scroll: UniformListScrollHandle,
     find_scroll: UniformListScrollHandle,
     pub(super) change_scroll: UniformListScrollHandle,
@@ -58,7 +64,8 @@ pub struct FilesList {
     pub(super) keymap: Keymap,
     caption: CaptionDrag,
     /// Its width with the left hairline, and how much of its head's right end the caption buttons take.
-    width: f32,
+    pub(super) width: f32,
+    seen: f32,
     caption_width: f32,
     chrome: Chrome,
 }
@@ -87,7 +94,7 @@ impl FilesList {
             find,
             focus: stop(cx),
             side_focus: [stop(cx), stop(cx)],
-            scope_focus: [stop(cx), stop(cx)],
+            scope_focus: std::array::from_fn(|_| stop(cx)),
             tree_scroll: UniformListScrollHandle::new(),
             find_scroll: UniformListScrollHandle::new(),
             change_scroll: UniformListScrollHandle::new(),
@@ -96,6 +103,7 @@ impl FilesList {
             keymap,
             caption: CaptionDrag::default(),
             width: 0.0,
+            seen: 0.0,
             caption_width: 0.0,
             chrome: Chrome::LinuxServer,
         }
@@ -112,15 +120,16 @@ impl FilesList {
         }
     }
 
-    /// Where it stands: its width, and what the caption buttons of `chrome` cover of its head.
-    pub fn place(&mut self, width: f32, chrome: Chrome, cx: &mut Context<Self>) {
+    /// Where it stands: its width, how much of that is `seen`, and what the caption buttons of `chrome` cover of its head.
+    pub fn place(&mut self, width: f32, seen: f32, chrome: Chrome, cx: &mut Context<Self>) {
         let caption = if chrome.caption_buttons() {
             3.0 * crate::vm::tabs::CAPTION_BUTTON_WIDTH
         } else {
             0.0
         };
-        if (self.width, self.caption_width, self.chrome) != (width, caption, chrome) {
-            (self.width, self.caption_width, self.chrome) = (width, caption, chrome);
+        let now = (width, seen, caption, chrome);
+        if (self.width, self.seen, self.caption_width, self.chrome) != now {
+            (self.width, self.seen, self.caption_width, self.chrome) = now;
             cx.notify();
         }
     }
@@ -162,6 +171,11 @@ impl FilesList {
         cx.notify();
     }
 
+    /// Whether the keyboard is on a row, the one with the cursor.
+    pub fn on_rows(&self, window: &Window) -> bool {
+        self.focus.is_focused(window)
+    }
+
     /// Whether he writes in the field that finds a file.
     pub fn is_finding(&self, window: &Window, cx: &App) -> bool {
         self.find.focus_handle(cx).is_focused(window)
@@ -169,14 +183,11 @@ impl FilesList {
 
     /// Whether the keyboard is anywhere in it.
     pub fn is_focused(&self, window: &Window, cx: &App) -> bool {
-        let own = [
-            &self.focus,
-            &self.side_focus[0],
-            &self.side_focus[1],
-            &self.scope_focus[0],
-            &self.scope_focus[1],
-        ];
-        own.iter().any(|handle| handle.is_focused(window)) || self.find.focus_handle(cx).is_focused(window)
+        let mut own = [&self.focus]
+            .into_iter()
+            .chain(&self.side_focus)
+            .chain(&self.scope_focus);
+        own.any(|handle| handle.is_focused(window)) || self.is_finding(window, cx)
     }
 
     pub(super) fn show_row(&self, at: Option<usize>) {
@@ -195,8 +206,9 @@ impl FilesList {
         self.focus_rows(window, cx);
     }
 
-    /// The menu of the row at `path`: its actions are about that file.
-    pub(super) fn open_menu(&mut self, path: &str, cx: &mut Context<Self>) {
+    /// The menu of the row `row`, at `path`: its actions are about that file.
+    pub(super) fn open_menu(&mut self, row: &str, path: &str, cx: &mut Context<Self>) {
+        menu::from(row, cx);
         self.hub.update(cx, |_, cx| cx.emit(HubEvent::Menu(path.to_owned())));
     }
 
@@ -360,20 +372,17 @@ impl FilesList {
             _ => return,
         };
         cx.stop_propagation();
-        if !typed {
-            // Down from the empty field leads into the tree.
-            if key == ListKey::Down {
-                self.focus_rows(window, cx);
-            }
-            return;
-        }
-        let open = self
+        let did = self
             .hub
             .update(cx, |hub, cx| hub.act(cx, |files, _| files.find.key(key)));
         let at = self.hub.read(cx).files().find.cursor();
         self.find_scroll.scroll_to_item(at, ScrollStrategy::Nearest);
-        if let Some(path) = open {
-            self.hub.update(cx, |_, cx| cx.emit(HubEvent::OpenFile(path)));
+        match did {
+            find::Outcome::None => {}
+            find::Outcome::Tree => self.focus_rows(window, cx),
+            find::Outcome::Open(path, line) => {
+                self.hub.update(cx, |_, cx| cx.emit(HubEvent::OpenFile(path, line)));
+            }
         }
     }
 
@@ -385,7 +394,7 @@ impl FilesList {
         if is_menu_key(&event.keystroke) {
             if let Some(path) = self.hub.read(cx).files().tree.cursor().map(str::to_owned) {
                 cx.stop_propagation();
-                self.open_menu(&path, cx);
+                self.open_menu(&format!("files.tree.row:{path}"), &path, cx);
             }
             return;
         }
@@ -415,7 +424,7 @@ impl FilesList {
 
     pub(super) fn did(&mut self, outcome: Outcome, cx: &mut Context<Self>) {
         let event = match outcome {
-            Outcome::Open(path) => HubEvent::OpenFile(path),
+            Outcome::Open(path) => HubEvent::OpenFile(path, None),
             Outcome::Leave => HubEvent::Leave,
             Outcome::None | Outcome::Moved | Outcome::Folded => return,
         };
@@ -431,7 +440,7 @@ impl FilesList {
                 }
             });
             if !dir {
-                cx.emit(HubEvent::OpenFile(path.to_owned()));
+                cx.emit(HubEvent::OpenFile(path.to_owned(), None));
             }
         });
         if dir {
@@ -490,6 +499,10 @@ impl FilesList {
             return ui_id(line.child(name(shown)), id).into_any_element();
         }
         let id = format!("files.tree.row:{}", of.path);
+        let state = RowState {
+            hovered: state.hovered || menu::held(&id, cx),
+            ..state
+        };
         let (open, mark) = match of.kind {
             Kind::Dir { open, .. } => (Some(open), None),
             Kind::File { mark } => (None, mark),
@@ -505,8 +518,17 @@ impl FilesList {
             true => format!("{label}, {COMMENTED}"),
             false => label,
         };
-        let lead = open.map_or_else(|| div().w(px(look::LEAD)).flex_none(), chevron);
-        let (click, menu, hover) = (of.path.clone(), of.path.clone(), of.path.clone());
+        // A file has its letter where a folder has its chevron, as in the changes.
+        let lead = match (open, mark) {
+            (Some(open), _) => chevron(open),
+            (None, Some(mark)) => letter(mark),
+            (None, None) => div().w(px(look::LEAD)).flex_none(),
+        };
+        let tip = Tooltip {
+            title: plain(&of.path).to_string(),
+            note: mark.map(|mark| changes::word(mark).to_owned()),
+        };
+        let (click, menu, hover, owner) = (of.path.clone(), of.path.clone(), of.path.clone(), id.clone());
         let line = row(&id, of.level, state, zoom)
             .role(Role::TreeItem)
             .aria_label(label)
@@ -514,11 +536,11 @@ impl FilesList {
             .aria_selected(state.selected)
             .when_some(open, |d, open| d.aria_expanded(open))
             .when(of.ignored && !state.selected, |d| d.text_color(theme::MUTED))
+            .tooltip(move |_, cx| note_tooltip(tip.clone(), cx))
             .child(lead)
             .child(name(shown))
             .child(div().flex_1())
             .children(commented.then(comment_mark))
-            .children(mark.map(letter))
             .children(changed.then(dot))
             .children(self.more(&id, &of.path, state, cx))
             .children(cursor(state, window))
@@ -531,15 +553,16 @@ impl FilesList {
                     let path = menu.clone();
                     this.hub
                         .update(cx, |hub, cx| hub.act(cx, |files, _| files.tree.set_cursor(&path)));
-                    this.open_menu(&menu, cx);
+                    this.open_menu(&owner, &menu, cx);
                 }),
             )
+            .children(menu::stand(&id, cx))
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                 let (path, hovered) = (hover.clone(), *hovered);
                 this.hub
                     .update(cx, |hub, cx| hub.act(cx, |files, _| files.tree.hover(&path, hovered)));
             }));
-        ui_focus_id(line, id, focused).into_any_element()
+        ui_focus_id(dragged(line, &of.path), id, focused).into_any_element()
     }
 
     /// The `⋯` of a hovered row, or of the one with the keyboard's cursor.
@@ -548,11 +571,12 @@ impl FilesList {
             return None;
         }
         let id = format!("{row}.more");
-        let path = path.to_owned();
+        let (path, owner) = (path.to_owned(), row.to_owned());
         let button = div()
             .id(SharedString::from(id.clone()))
             .role(Role::Button)
-            .aria_label("More actions")
+            .aria_label(MORE)
+            .tooltip(|_, cx| tooltip(MORE, cx))
             .h_full()
             .w(px(look::LEAD))
             .flex_none()
@@ -562,7 +586,7 @@ impl FilesList {
             .child(icon(Icon::More, look::ICON_SMALL, theme::MUTED))
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 cx.stop_propagation();
-                this.open_menu(&path, cx);
+                this.open_menu(&owner, &path, cx);
             }));
         Some(ui_id(button, id).into_any_element())
     }
@@ -571,21 +595,26 @@ impl FilesList {
         let zoom = UiZoom::get(cx);
         let hub = self.hub.clone();
         let find = &hub.read(cx).files().find;
-        let at = find.cursor();
+        let (at, to, now) = (find.cursor(), find.line(), WallClock::of(cx).unix_ms());
         let start = range.start;
-        let paths: Vec<String> = find.paths().get(range).unwrap_or_default().to_vec();
-        let one = |(i, path): (usize, String)| {
+        let rows: Vec<find::Row> = find.rows().get(range).unwrap_or_default().to_vec();
+        let small = px(zoom.scaled(look::SMALL_TEXT));
+        let one = |(i, find::Row { path, at_ms }): (usize, find::Row)| {
             let state = RowState {
                 selected: start + i == at,
                 ..RowState::default()
             };
             let id = format!("files.found:{path}");
-            let (open, menu) = (path.clone(), path.clone());
+            let (open, menu, owner, pressed) = (path.clone(), path.clone(), id.clone(), id.clone());
+            // The line it opens at, else when it was opened last.
+            let told = to.map(|line| format!("line {line}"));
+            let told = told.or_else(|| at_ms.map(|at| recent::told(now, at)));
             let line = row(&id, 0, state, zoom)
                 .role(Role::ListItem)
                 .aria_label(plain(&path))
                 .gap(px(look::LEAD_GAP + look::LEAD_GAP))
                 .when(!state.selected, |d| d.hover(|s| s.bg(theme::FILL_HOVER)))
+                .when(!state.selected && menu::held(&id, cx), |d| d.bg(theme::FILL_HOVER))
                 .child(
                     div()
                         .flex_none()
@@ -594,25 +623,36 @@ impl FilesList {
                         .child(plain(tree::name(&path))),
                 )
                 .child(name(plain(parent(&path))).text_color(theme::MUTED))
+                .child(div().flex_1())
+                .children(told.map(|told| {
+                    let told = div().flex_none().text_size(small).text_color(theme::MUTED).child(told);
+                    told.font(tabular_font(400))
+                }))
                 .children(cursor(state, window))
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.hub.update(cx, |_, cx| cx.emit(HubEvent::OpenFile(open.clone())));
+                .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                    // The one opened last comes to the top.
+                    if !press::means(&pressed, event.click_count(), cx) {
+                        return;
+                    }
+                    this.hub
+                        .update(cx, |_, cx| cx.emit(HubEvent::OpenFile(open.clone(), to)));
                 }))
                 .on_mouse_down(
                     MouseButton::Right,
-                    cx.listener(move |this, _: &MouseDownEvent, _, cx| this.open_menu(&menu, cx)),
-                );
-            ui_id(line, id).into_any_element()
+                    cx.listener(move |this, _: &MouseDownEvent, _, cx| this.open_menu(&owner, &menu, cx)),
+                )
+                .children(menu::stand(&id, cx));
+            ui_id(dragged(line, &path), id).into_any_element()
         };
-        paths.into_iter().enumerate().map(one).collect()
+        rows.into_iter().enumerate().map(one).collect()
     }
 
-    fn files_side(&mut self, zoom: ZoomStep, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn files_side(&mut self, zoom: ZoomStep, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let field = self.find_field(zoom, window, cx).into_any_element();
         let files = self.hub.read(cx).files();
         let side = div().size_full().flex().flex_col().child(field);
         if files.find.is_on() {
-            let count = files.find.paths().len();
+            let count = files.find.rows().len();
             let told = files
                 .find
                 .note()
@@ -630,8 +670,34 @@ impl FilesList {
             .track_scroll(&self.tree_scroll)
             .flex_1()
             .min_h_0();
-        side.child(self.rows_frame("files.tree", list.into_any_element(), &self.tree_scroll, cx))
-            .into_any_element()
+        let tree = self.rows_frame("files.tree", list.into_any_element(), &self.tree_scroll, cx);
+        let last = self.is_finding(window, cx).then(|| self.last_opened(zoom, window, cx));
+        side.children(last.flatten()).child(tree).into_any_element()
+    }
+
+    /// While he is in the empty field: the files he opened last, over the tree.
+    fn last_opened(&mut self, zoom: ZoomStep, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let count = self.hub.read(cx).files().find.rows().len();
+        if count == 0 {
+            return None;
+        }
+        let rows = self.found_rows(0..count, window, cx);
+        let title = div()
+            .px(px(look::PADDING))
+            .pt(px(look::LEAD_GAP))
+            .text_size(px(zoom.scaled(look::SMALL_TEXT)))
+            .text_color(theme::MUTED)
+            .child(LAST_OPENED);
+        let last = div()
+            .flex_none()
+            .w_full()
+            .flex()
+            .flex_col()
+            .pb(px(look::LEAD_GAP))
+            .child(title)
+            .children(rows)
+            .hairlines(theme::Sides::BOTTOM, theme::LINE, window);
+        Some(ui_id(last, "files.last").into_any_element())
     }
 
     /// The frame of a list with its keyboard focus and its scrollbar.
@@ -690,7 +756,15 @@ impl Render for FilesList {
             Side::Files => self.files_side(zoom, window, cx),
             Side::Changes => self.changes_side(zoom, window, cx),
         };
-        let head = self.head(zoom, window, cx);
+        // Under the caption buttons nothing of it is seen, also while it goes past them.
+        let head = div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .w(px((self.seen - self.caption_width).max(0.0)))
+            .h(px(zoom.scaled(HEAD_HEIGHT)))
+            .overflow_hidden()
+            .child(self.head(zoom, window, cx));
         ui_id(
             div()
                 .relative()

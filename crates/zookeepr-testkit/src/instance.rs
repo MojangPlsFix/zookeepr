@@ -89,7 +89,7 @@ fn mode_of(meta: &fs::Metadata) -> u32 {
 }
 
 /// Sets `path`'s permissions to `mode` (Windows: read-only unless `mode` has an owner write bit).
-fn chmod(path: &Path, mode: u32) -> std::io::Result<()> {
+pub(crate) fn chmod(path: &Path, mode: u32) -> std::io::Result<()> {
     #[cfg(unix)]
     let perms = fs::Permissions::from_mode(mode);
     #[cfg(windows)]
@@ -237,7 +237,7 @@ pub fn prune_abandoned(parent: &Path) {
         for p in procs::scan(&base, false) {
             procs::kill9(p.pid, p.stat.start);
         }
-        remove_tree(&base);
+        crate::remove::remove_tree(&base);
     }
 }
 
@@ -297,6 +297,13 @@ impl TestHome {
     /// `<h>/<rel>`.
     pub fn path(&self, rel: &str) -> PathBuf {
         self.0.root.join(rel)
+    }
+
+    /// The user turned `app.start_at_login` on; call it before the app starts.
+    pub fn start_at_login(&self) {
+        let dir = self.path("config");
+        std::fs::create_dir_all(&dir).must("config");
+        std::fs::write(dir.join("config.toml"), "[app]\nstart_at_login = true\n").must("config.toml");
     }
 
     /// The instance layout, resolved exactly as the product resolves it.
@@ -701,30 +708,13 @@ impl Drop for Instance {
             artifacts::collect(&self.home, &self.artifacts, snapshot.as_deref(), leak.as_deref());
         }
         live().retain(|b| *b != self.home.0.base);
-        remove_tree(&self.home.0.base);
+        crate::remove::remove_tree(&self.home.0.base);
         if let Some(leak) = leak
             && !failing
         {
             panic!("{leak}artefacts: {}", self.artifacts.display());
         }
     }
-}
-
-/// Removes `dir`, first making every directory under it writable (sentinels, mode-000 test dirs; Windows: every
-/// read-only file).
-pub fn remove_tree(dir: &Path) {
-    fn open_up(dir: &Path) {
-        let _ = chmod(dir, 0o700);
-        for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
-            if entry.file_type().is_ok_and(|t| t.is_dir()) {
-                open_up(&entry.path());
-            } else if cfg!(windows) {
-                let _ = chmod(&entry.path(), 0o600);
-            }
-        }
-    }
-    open_up(dir);
-    let _ = fs::remove_dir_all(dir);
 }
 
 #[cfg(test)]
@@ -770,7 +760,7 @@ mod tests {
         assert_ne!(mode, content);
         fs::write(dir.join("g"), "").unwrap();
         assert_ne!(fingerprint(&dir), mode);
-        remove_tree(&dir);
+        crate::remove::remove_tree(&dir);
         assert!(!dir.exists());
     }
 
@@ -823,7 +813,7 @@ mod tests {
         assert_eq!(parse_owner("12 345\n"), Some((12, 345)));
         assert_eq!(parse_owner("12"), None);
         assert_eq!(parse_owner("x 1"), None);
-        remove_tree(&parent);
+        crate::remove::remove_tree(&parent);
     }
 
     #[test]
@@ -834,7 +824,7 @@ mod tests {
         chmod(&dir.join("locked/ro"), 0o444).unwrap();
         chmod(&dir.join("locked/inner"), 0o000).unwrap();
         chmod(&dir.join("locked"), 0o555).unwrap();
-        remove_tree(&dir);
+        crate::remove::remove_tree(&dir);
         assert!(!dir.exists());
     }
 }

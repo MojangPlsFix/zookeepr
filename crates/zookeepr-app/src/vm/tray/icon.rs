@@ -76,7 +76,7 @@ const SIZES: [usize; 4] = [ICON_SIZE, 20, 24, 32];
 const DOT: f32 = 4.0;
 const DOT_GAP: f32 = 1.0;
 /// `status.blocked.color`, as the same state has on the rail.
-const DOT_RGB: [u8; 3] = [0xff, 0xc0, 0x44];
+pub(super) const DOT_RGB: [u8; 3] = [0xff, 0xc0, 0x44];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Pixel {
@@ -106,7 +106,7 @@ fn huddle(side: usize) -> Result<Vec<u8>, String> {
         return Ok(grid.iter().flatten().map(|&on| if on { 0xff } else { 0 }).collect());
     }
     let left: usize = SIZES.into_iter().take_while(|&s| s < side).sum();
-    let strip = image::load_from_memory_with_format(STRIP, image::ImageFormat::Png)
+    let strip = crate::raster::decode(STRIP, image::ImageFormat::Png, image::Limits::default())
         .map_err(|e| format!("the tray icon strip: {e}"))?
         .into_rgba8();
     Ok(strip

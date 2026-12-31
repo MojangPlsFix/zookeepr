@@ -25,11 +25,13 @@ use gpui::{
 };
 
 use crate::ui::scrollbar::scrollbar;
+use crate::ui::{menu, press};
 use crate::{
     icons::Icon,
     ui::{
         actions::{chord_from_keystroke, is_menu_key},
-        fonts::{mono_font, ui_font},
+        button::MORE,
+        fonts::{mono_font, tabular_font, ui_font},
         icons,
         panel_filter::{self, FilterEvent, PanelFilter},
         root::UiZoom,
@@ -44,7 +46,7 @@ use crate::{
         keymap::{self, Focus, Keymap, Route},
         metrics::ZoomStep,
         status::TreeStatus,
-        tree::{Folder, IconDraw, Outcome, Reorder, Row, RowKey, RowKind, Tree, WorktreeRow, icon_draw, tint},
+        tree::{Folder, Outcome, Reorder, Row, RowKey, RowKind, Tree, WorktreeRow},
     },
 };
 use zookeepr_proto::model::{ProjectView, Worktree};
@@ -72,8 +74,6 @@ const ICON_SMALL: f32 = 12.0;
 /// `metrics.icon_box` and `metrics.tree.project_icon_margin`.
 const ICON_BOX: f32 = 14.0;
 const ICON_MARGIN: f32 = 8.0;
-/// `limits.custom_icon_px`: an image icon, untinted (AC-TREE-09).
-const CUSTOM_ICON: f32 = 16.0;
 /// `metrics.tree.branch_margin`, `metrics.tree.counters_padding`.
 const BRANCH_MARGIN: f32 = 8.0;
 const COUNTERS_PADDING: f32 = 8.0;
@@ -89,11 +89,14 @@ const BRANCH_SHRINK: f32 = 1000.0;
 pub const HEADER_TITLE: &str = "Projects";
 pub const EMPTY_LINE: &str = "No projects added.";
 pub const EMPTY_ACTION: &str = "Add project…";
-/// The accessible name of the header's `+` (it has no tooltip; the palette row is `Add project…`).
+/// The name of the header's `+`; the palette row is `Add project…`.
 const HEADER_ADD_NAME: &str = "Add project";
+/// `copy.tooltip_add_worktree`: a row's `+`; its action carries the chord.
+const ADD_WORKTREE: &str = "New worktree";
+const WORKTREE_CREATE: &str = "worktree.create";
 /// `copy.no_matches` (AC-PANEL-12).
 pub const NO_MATCHES: &str = "No matches";
-/// `type.roles.section_count` weight: a collapsed project's blocked count (AC-TREE-21).
+/// `type.roles.section_count` weight: the blocked count of a folded row (AC-TREE-21).
 const COUNT_WEIGHT: u16 = 500;
 /// `type.roles.match`: matched characters (R4).
 const MATCH_WEIGHT: f32 = 600.0;
@@ -103,10 +106,14 @@ const ANCESTOR_WEIGHT: u16 = 400;
 const PANEL_SEARCH: &str = "panel.search";
 
 mod cells;
+mod drag;
+mod follow;
 mod header;
+mod name_on_top;
 
 pub(crate) use cells::dim_branch;
-use cells::{folder_cells, project_count, worktree_cells};
+use cells::{folder_cells, waits_inside, worktree_cells};
+pub(crate) use drag::landing_line;
 
 /// What the tree asks of the root view.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -128,7 +135,7 @@ pub enum ProjectsEvent {
     AddRequested,
     /// A row's `+`: the `New worktree ›` step for this project (AC-TREE-12).
     NewWorktree(String),
-    /// A row's `⋯`: the palette of this row's actions; the row has the cursor, so they act on it (AC-TREE-12).
+    /// A row's `⋯`: the menu of this row's actions (AC-TREE-12).
     Actions(RowKey),
 }
 
@@ -145,13 +152,23 @@ pub struct ProjectsView {
     filter: Entity<PanelFilter>,
     /// The rows come from a cached snapshot, not (yet) from the core.
     stale: bool,
-    /// Worktree glyphs and collapsed-project counts (M3.U3).
+    /// The connection is lost: the rows are as they were then.
+    frozen: bool,
+    /// Worktree glyphs and what waits in each project and group (M3.U3).
     status: TreeStatus,
     /// The Attention strip (M3.U2), above the header while there are projects.
     attention: Option<gpui::AnyView>,
+    /// The row on its way to another place.
+    dragging: Option<drag::Dragging>,
+    follow: follow::Follow,
 }
 
 impl EventEmitter<ProjectsEvent> for ProjectsView {}
+
+/// The id of the row `key`.
+fn row_id(key: &RowKey) -> String {
+    format!("panel.tree.row:{}", key.ui_key())
+}
 
 impl ProjectsView {
     pub fn new(cx: &mut Context<Self>) -> Self {
@@ -177,8 +194,11 @@ impl ProjectsView {
             keymap: Keymap::defaults(),
             filter,
             stale: false,
+            frozen: false,
             status: TreeStatus::default(),
             attention: None,
+            dragging: None,
+            follow: follow::Follow::default(),
         }
     }
 
@@ -203,6 +223,14 @@ impl ProjectsView {
         }
     }
 
+    /// Whether the connection these rows came over is lost (drawn dimmed, AC-STATE-08).
+    pub fn set_frozen(&mut self, frozen: bool, cx: &mut Context<Self>) {
+        if self.frozen != frozen {
+            self.frozen = frozen;
+            cx.notify();
+        }
+    }
+
     /// Places the Attention strip above the `Projects` header.
     pub fn set_attention(&mut self, attention: gpui::AnyView, cx: &mut Context<Self>) {
         self.attention = Some(attention);
@@ -219,6 +247,12 @@ impl ProjectsView {
             window.focus(&self.filter.focus_handle(cx), cx);
         }
         cx.notify();
+    }
+
+    /// The field of the filter.
+    #[cfg(feature = "ui-test")]
+    pub fn filter_input(&self, cx: &gpui::App) -> Entity<crate::ui::text_input::TextInput> {
+        self.filter.read(cx).input().clone()
     }
 
     /// Whether the filter has keyboard focus.
@@ -260,36 +294,10 @@ impl ProjectsView {
         cx.notify();
     }
 
-    /// Makes worktree `id` current.
-    pub fn select(&mut self, id: &str, cx: &mut Context<Self>) {
-        if self.tree.select(id) {
-            cx.emit(ProjectsEvent::Selected(id.to_owned()));
-            cx.notify();
-        }
-    }
-
-    /// Makes the first worktree of project `id` current.
-    pub fn select_project(&mut self, id: &str, cx: &mut Context<Self>) {
-        if self.tree.select_project(id)
-            && let Some(id) = self.tree.selected_id()
-        {
-            cx.emit(ProjectsEvent::Selected(id.to_owned()));
-            cx.notify();
-        }
-    }
-
-    /// `worktree.next` / `worktree.prev`.
-    pub fn step(&mut self, forward: bool, cx: &mut Context<Self>) {
-        if let Some(id) = self.tree.step(forward) {
-            cx.emit(ProjectsEvent::Selected(id));
-            cx.notify();
-        }
-    }
-
     /// `sidebar.focus`: keyboard focus with the cursor on the current row (AC-TREE-15).
     pub fn focus_tree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(index) = self.tree.focus() {
-            self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
+            self.reveal(index);
         }
         window.focus(&self.focus, cx);
         cx.notify();
@@ -300,10 +308,9 @@ impl ProjectsView {
         self.focus.is_focused(window)
     }
 
-    /// The palette's `project.move_up/down` (`project`) or `worktree.move_up/down`: the reorder for the cursor row
-    /// of that kind, else for the current worktree or its project; `None` past the first or last sibling.
-    pub fn move_request(&self, project: bool, down: bool) -> Option<Reorder> {
-        match self.tree.reorder(&self.tree.move_target(project)?, down) {
+    /// The palette's `project.move_up/down` or `worktree.move_up/down` of `row`; `None` past the first or last sibling.
+    pub fn move_request(&self, row: &RowKey, down: bool) -> Option<Reorder> {
+        match self.tree.reorder(row, down) {
             Outcome::Reorder(reorder) => Some(reorder),
             _ => None,
         }
@@ -314,6 +321,7 @@ impl ProjectsView {
             && let Some(row) = self.tree.cursor().cloned()
         {
             cx.stop_propagation();
+            menu::from(&row_id(&row), cx);
             cx.emit(ProjectsEvent::Actions(row));
             return;
         }
@@ -348,7 +356,7 @@ impl ProjectsView {
             Outcome::Reorder(reorder) => cx.emit(ProjectsEvent::Reorder(reorder)),
         }
         if let Some(index) = self.tree.cursor_index() {
-            self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
+            self.reveal(index);
         }
         cx.notify();
     }
@@ -372,12 +380,13 @@ impl ProjectsView {
         self.apply(outcome, before, cx);
     }
 
-    /// A row action's click: `+` asks for a worktree in the row's project, `⋯` puts the cursor on the row (where
-    /// its actions act) and asks for its palette. The row's own click does not run.
+    /// A row action's click: `+` asks for a worktree in the row's project, `⋯` puts the cursor on the row and
+    /// asks for its menu. The row's own click does not run.
     fn row_action(&mut self, key: &RowKey, more: bool, cx: &mut Context<Self>) {
         cx.stop_propagation();
         if more {
             self.tree.set_cursor(key);
+            menu::from(&row_id(key), cx);
             cx.emit(ProjectsEvent::Actions(key.clone()));
         } else if let Some(project) = self.tree.project_of(key) {
             cx.emit(ProjectsEvent::NewWorktree(project.to_owned()));
@@ -385,28 +394,29 @@ impl ProjectsView {
     }
 
     fn rows(&mut self, range: Range<usize>, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let focused = self.focus.is_focused(window);
-        let at = self.tree.cursor().filter(|_| focused).cloned();
-        let cursor = at.clone().filter(|_| window.last_input_was_keyboard());
-        let this = &*self;
-        let start = range.start;
-        this.tree
-            .rows()
-            .get(range)
-            .unwrap_or_default()
-            .iter()
-            .enumerate()
-            .map(|(i, row)| {
-                let selected = matches!(&row.key, RowKey::Worktree(id) if this.tree.selected_id() == Some(id.as_str()));
-                let state = RowState {
-                    selected,
-                    hovered: this.tree.hovered() == Some(&row.key),
-                    cursor: cursor.as_ref() == Some(&row.key),
-                };
-                let marks = this.tree.marks().get(start + i);
-                this.row(row, state, at.as_ref() == Some(&row.key), marks, window, cx)
+        // The row that stands on top of the list is drawn there alone. Its place keeps its height, which the list takes
+        // that of all its rows from.
+        let on_top = self.on_top(range.start);
+        let height = px(UiZoom::get(cx).scaled(ROW_HEIGHT));
+        let empty = || div().h(height).into_any_element();
+        range
+            .map(|index| {
+                let row = (on_top != Some(index)).then(|| self.draw(index, window, cx));
+                row.flatten().unwrap_or_else(empty)
             })
             .collect()
+    }
+
+    /// Row `index` as it is now.
+    fn draw(&self, index: usize, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let row = self.tree.rows().get(index)?;
+        let at = self.tree.cursor() == Some(&row.key) && self.focus.is_focused(window);
+        let state = RowState {
+            selected: matches!(&row.key, RowKey::Worktree(id) if self.tree.selected_id() == Some(id.as_str())),
+            hovered: self.tree.hovered() == Some(&row.key),
+            cursor: at && window.last_input_was_keyboard(),
+        };
+        Some(self.row(row, state, at, self.tree.marks().get(index), window, cx))
     }
 
     fn row(
@@ -422,7 +432,11 @@ impl ProjectsView {
         let ancestor = marks.is_some_and(|m| m.ancestor);
         let marks = marks.cloned().unwrap_or_default();
         let key = row.key.ui_key();
-        let element_id = format!("panel.tree.row:{key}");
+        let element_id = row_id(&row.key);
+        let state = RowState {
+            hovered: state.hovered || menu::held(&element_id, cx),
+            ..state
+        };
         let (name, open) = match &row.kind {
             RowKind::Folder(folder) => (folder.name.clone(), Some(folder.open)),
             RowKind::Worktree(worktree) => match &worktree.branch {
@@ -430,12 +444,20 @@ impl ProjectsView {
                 None => (worktree.name.clone(), None),
             },
         };
-        let mut body = div()
-            .id(SharedString::from(element_id.clone()))
+        // The actions stand over the row's end, however wide it is: that gives way whole.
+        let acts = state.hovered || state.cursor;
+        let shown_name = match &row.kind {
+            RowKind::Folder(folder) => &folder.name,
+            RowKind::Worktree(worktree) => &worktree.name,
+        };
+        let body = div().id(SharedString::from(element_id.clone()));
+        let mut body = self
+            .draggable(body, &row.key, shown_name, cx)
             .role(Role::TreeItem)
             .aria_label(name)
             .aria_level(row.level + 1)
             .aria_selected(state.selected)
+            .when(focused, |d| d.aria_active_descendant())
             .when_some(open, |d, open| d.aria_expanded(open))
             .relative()
             .w_full()
@@ -455,12 +477,12 @@ impl ProjectsView {
             .when_some(state.fill(), |d, fill| d.bg(fill));
         body = match &row.kind {
             RowKind::Folder(folder) => {
-                let count = match &row.key {
-                    RowKey::Project(id) if !folder.open => self.status.project_count(id),
-                    _ => None,
-                };
+                let inside = (!folder.open).then(|| self.status.inside(&key));
+                let waits = inside.and_then(|inside| waits_inside(&key, inside, zoom, cx));
+                let tip = folder.tooltip.clone();
                 body.children(folder_cells(&key, folder, row, &marks))
-                    .children(count.map(|count| project_count(&key, count, zoom)))
+                    .children(waits.map(|waits| waits.when(acts, |d| d.invisible())))
+                    .tooltip(move |_, cx| tooltip(&tip, cx))
             }
             RowKind::Worktree(worktree) => {
                 let tip = worktree.tooltip.clone();
@@ -477,17 +499,34 @@ impl ProjectsView {
                         )
                         .into_any_element()
                     });
-                body.children(worktree_cells(&key, worktree, glyph, &marks, zoom))
-                    .tooltip(move |_, cx| tooltip(&tip, cx))
+                // The list is laid out before its rows: this frame's width.
+                let width = f32::from(self.scroll.0.borrow().base_handle.bounds().size.width);
+                let before = INDENT_BASE + row.level as f32 * INDENT_STEP + LEAD + LEAD_MARGIN;
+                let room = width - before - PADDING_RIGHT;
+                body.children(worktree_cells(
+                    &key,
+                    worktree,
+                    glyph,
+                    &marks,
+                    (room, acts),
+                    window,
+                    zoom,
+                ))
+                .tooltip(move |_, cx| tooltip(&tip, cx))
             }
         };
-        let click = row.key.clone();
+        let (click, pressed) = (row.key.clone(), element_id.clone());
         let menu = row.key.clone();
         let hover = row.key.clone();
         let body = body
             .child(self.actions(&key, &row.key, state, cx))
+            .children(menu::stand(&element_id, cx))
             .when_some(state.outline(), |d, ink| d.child(outline(ink, window)))
-            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| this.clicked(&click, window, cx)))
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                if press::means(&pressed, event.click_count(), cx) {
+                    this.clicked(&click, window, cx);
+                }
+            }))
             // A right-click opens the `⋯` menu, as on any desktop list.
             .on_mouse_down(
                 MouseButton::Right,
@@ -513,11 +552,14 @@ impl ProjectsView {
     fn actions(&self, ui_key: &str, key: &RowKey, state: RowState, cx: &mut Context<Self>) -> AnyElement {
         let shown = state.hovered || state.cursor;
         let half = LEAD_MARGIN / 2.0;
-        let button = |part: &str, c: Icon, more: bool, cx: &mut Context<Self>| {
+        let button = |part: &str, tip: String, c: Icon, more: bool, cx: &mut Context<Self>| {
             let key = key.clone();
             let hit = format!("panel.tree.row.actions.{part}.hit:{ui_key}");
             let target = div()
                 .id(SharedString::from(hit.clone()))
+                .role(Role::Button)
+                .aria_label(a11y::Name::of(&tip).label.to_owned())
+                .tooltip(move |_, cx| tooltip(&tip, cx))
                 .h_full()
                 .pl(px(if more { half } else { LEAD_MARGIN }))
                 .pr(px(if more { PADDING_RIGHT } else { half }))
@@ -545,8 +587,11 @@ impl ProjectsView {
             }
         };
         let worktrees = self.tree.has_worktrees(key);
-        let add = worktrees.then(|| button("add", Icon::Add, false, cx));
-        let more = button("more", Icon::More, true, cx);
+        let add = worktrees.then(|| {
+            let tip = a11y::tooltip(ADD_WORKTREE, self.keymap.chord_for(WORKTREE_CREATE));
+            button("add", tip, Icon::Add, false, cx)
+        });
+        let more = button("more", MORE.to_owned(), Icon::More, true, cx);
         let strip = div()
             .absolute()
             .top_0()
@@ -596,10 +641,15 @@ impl ProjectsView {
             .hover(|s| s.bg(theme::FILL_HOVER))
             .child(EMPTY_ACTION)
             .when_some(state.outline(), |d, ink| d.child(outline(ink, window)))
-            .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(ProjectsEvent::AddRequested)))
+            // Enter and Space act on key down; GPUI's key-up click for them is ignored.
+            .on_click(cx.listener(|_, event: &ClickEvent, _, cx| {
+                if !event.is_keyboard() {
+                    cx.emit(ProjectsEvent::AddRequested);
+                }
+            }))
             .on_key_down(cx.listener(|_, event: &KeyDownEvent, _, cx| {
                 let stroke = &event.keystroke;
-                if stroke.key == "enter" && !stroke.modifiers.modified() {
+                if a11y::activates(&stroke.key, !stroke.modifiers.modified()) {
                     cx.stop_propagation();
                     cx.emit(ProjectsEvent::AddRequested);
                 }
@@ -654,20 +704,28 @@ impl Render for ProjectsView {
                 "panel.tree.no_matches",
             ));
         } else {
+            self.show_current();
+            let landing = self.landing_line(window, cx);
             let list = uniform_list("panel.tree.list", self.tree.rows().len(), cx.processor(Self::rows))
+                .with_decoration(name_on_top::NameOnTop(cx.entity()))
                 .track_scroll(&self.scroll)
                 .flex_1()
                 .min_h_0();
             tree = tree.child(ui_id(
-                div()
-                    .id("panel.tree.list")
+                Self::drop_target(div().id("panel.tree.list"), cx)
+                    .role(Role::Tree)
+                    .aria_label("Projects")
                     .track_focus(&self.focus)
                     .on_key_down(cx.listener(Self::key_down))
+                    .relative()
                     .flex_1()
                     .min_h_0()
                     .flex()
                     .flex_col()
                     .child(list)
+                    .children(landing)
+                    // Muted rows are weak enough.
+                    .when(self.frozen && !self.stale, |d| d.child(theme::dim()))
                     .child(scrollbar("panel.tree.scrollbar", &self.scroll.0.borrow().base_handle)),
                 "panel.tree.list",
             ));

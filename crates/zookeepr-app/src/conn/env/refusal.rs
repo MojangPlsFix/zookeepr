@@ -1,30 +1,33 @@
 //! A request the core refused or could not do: what the log says, and what the user reads where the action started.
 
-use zookeepr_proto::agent::{AGENT_MARK_UNREAD, AGENT_SPAWN};
+use zookeepr_proto::agent::{AGENT_MARK_UNREAD, AGENT_RESTART, AGENT_SPAWN};
+use zookeepr_proto::clone::{CANCELLED, PROJECT_CLONE, PROJECT_CLONE_CANCEL, PROJECT_CLONE_PLAN};
 use zookeepr_proto::closed::TERMINAL_CLOSED;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::errors::{ERRORS_APP, ERRORS_LIST};
 use zookeepr_proto::linger::CORE_LINGER;
 use zookeepr_proto::mgmt::{CORE_RESTART, CORE_STATUS, CORE_STOP};
 use zookeepr_proto::msg::{
-    CORE_RESUME_ALL, EVENTS_SUBSCRIBE, TERMINAL_ATTACH, TERMINAL_CLOSE, TERMINAL_LIST, TERMINAL_NEW, TERMINAL_RESUME,
+    CORE_RESUME_ALL, EVENTS_SUBSCRIBE, OP_RESULT, TERMINAL_ATTACH, TERMINAL_CLOSE, TERMINAL_LIST, TERMINAL_NEW,
+    TERMINAL_READ, TERMINAL_RESUME,
 };
 use zookeepr_proto::picture::TERMINAL_PICTURE;
 use zookeepr_proto::setup::{SETUP_ANSWER, SETUP_INSTALL, SETUP_REMOVE, SETUP_STATUS};
 use zookeepr_proto::terminal::{
-    TERMINAL_DETACHED, TERMINAL_LINE_EMPTY, TERMINAL_PUT_FILE, TERMINAL_PUT_PART, TERMINAL_UPDATE,
+    TERMINAL_CLEAR, TERMINAL_DETACHED, TERMINAL_LINE_EMPTY, TERMINAL_LOCATE, TERMINAL_PUT_FILE, TERMINAL_PUT_PART,
+    TERMINAL_UPDATE,
 };
 use zookeepr_proto::update::{AGENT_UPDATE, AGENT_VERSIONS};
 use zookeepr_proto::usage::USAGE_REFRESH;
 use zookeepr_proto::workspace::{
-    FS_COMPLETE, GROUP_CREATE, GROUP_RENAME, PROJECT_ADD, PROJECT_LIST, PROJECT_REMOVE, PROJECT_RENAME, PROJECT_UPDATE,
-    WORKTREE_HIDE, WORKTREE_LIST, WORKTREE_MOVE, WORKTREE_RENAME, WORKTREE_UPDATE,
+    FS_COMPLETE, GROUP_CREATE, GROUP_REMOVE, GROUP_RENAME, PROJECT_ADD, PROJECT_LIST, PROJECT_REMOVE, PROJECT_RENAME,
+    PROJECT_UNDO_REMOVE, PROJECT_UPDATE, WORKTREE_HIDE, WORKTREE_LIST, WORKTREE_MOVE, WORKTREE_RENAME, WORKTREE_UPDATE,
 };
 use zookeepr_proto::worktree::{WORKTREE_BRANCHES, WORKTREE_CREATE, WORKTREE_REMOVE};
 
 use super::harnesses::HarnessCall;
 use super::{Pending, Update};
-use crate::vm::remove::{Notice, NoticeKind};
+use crate::vm::notice;
 use crate::vm::setup::SetupCall;
 
 /// What the user could not do when `method`, whose answer nothing else waits for, fails; `None` for one the app sends
@@ -41,8 +44,11 @@ fn action(method: &str) -> Option<&'static str> {
         CORE_LINGER => "keep the programs running",
         USAGE_REFRESH => "reload the usage",
         AGENT_MARK_UNREAD => "mark the agent as unread",
+        AGENT_RESTART => "restart the agent",
         TERMINAL_LINE_EMPTY => "send the message",
+        TERMINAL_CLEAR => "clear the terminal",
         PROJECT_UPDATE => "move the project",
+        PROJECT_CLONE_CANCEL => "cancel the clone",
         WORKTREE_UPDATE => "move the worktree",
         WORKTREE_MOVE => "move the worktree to the group",
         PROJECT_RENAME | WORKTREE_RENAME | GROUP_RENAME | GROUP_CREATE => "save the change",
@@ -57,10 +63,12 @@ fn closed_already(method: &str, code: ErrorCode) -> bool {
 
 /// The notice for `method` failing with `err`, when the user started it.
 pub(super) fn refused(method: &str, err: &ErrorBody) -> Vec<Update> {
-    let notice = action(method)
-        .filter(|_| !closed_already(method, err.code))
-        .map(|what| Notice::new(NoticeKind::Error, format!("Could not {what}: {}", err.message)));
-    notice.map(Update::Refused).into_iter().collect()
+    let what = action(method).filter(|_| !closed_already(method, err.code));
+    what.map_or_else(Vec::new, |what| could_not(what, err))
+}
+
+pub(super) fn could_not(what: &str, err: &ErrorBody) -> Vec<Update> {
+    vec![Update::Refused(notice::could_not(what, &err.message))]
 }
 
 /// The method `pending` waits for.
@@ -68,9 +76,12 @@ fn method(pending: &Pending) -> &'static str {
     match pending {
         Pending::RestartIfIdle => CORE_RESTART,
         Pending::Subscribe => EVENTS_SUBSCRIBE,
-        Pending::TerminalList | Pending::CloseCheck { .. } | Pending::RemovalCheck(_) | Pending::QuitCheck => {
-            TERMINAL_LIST
-        }
+        Pending::TerminalList
+        | Pending::CloseCheck(_)
+        | Pending::OthersCheck(_)
+        | Pending::RemovalCheck(_)
+        | Pending::QuitCheck => TERMINAL_LIST,
+        Pending::Peek(_) => TERMINAL_READ,
         Pending::Detached => TERMINAL_DETACHED,
         Pending::ProjectList => PROJECT_LIST,
         Pending::WorktreeList { .. } => WORKTREE_LIST,
@@ -78,14 +89,20 @@ fn method(pending: &Pending) -> &'static str {
         Pending::AgentSpawn { .. } => AGENT_SPAWN,
         Pending::Attach { .. } => TERMINAL_ATTACH,
         Pending::ProjectAdd { .. } => PROJECT_ADD,
+        Pending::ClonePlan(_) => PROJECT_CLONE_PLAN,
+        Pending::Clone(_) => PROJECT_CLONE,
+        Pending::CloneEnd(..) => OP_RESULT,
         Pending::Branches { .. } => WORKTREE_BRANCHES,
         Pending::FsComplete { .. } => FS_COMPLETE,
         Pending::Close { .. } => TERMINAL_CLOSE,
+        Pending::AgentRestart { .. } => AGENT_RESTART,
         Pending::ClosedTabs => TERMINAL_CLOSED,
         Pending::Stop | Pending::RestartHere => CORE_STOP,
         Pending::WorktreeCreate { .. } => WORKTREE_CREATE,
         Pending::WorktreeRemove(_) => WORKTREE_REMOVE,
         Pending::ProjectRemove { .. } => PROJECT_REMOVE,
+        Pending::GroupRemove { .. } => GROUP_REMOVE,
+        Pending::UndoRemove { .. } => PROJECT_UNDO_REMOVE,
         Pending::Hide { .. } => WORKTREE_HIDE,
         Pending::CoreStatus | Pending::StopReady => CORE_STATUS,
         Pending::ResumeAll => CORE_RESUME_ALL,
@@ -101,6 +118,7 @@ fn method(pending: &Pending) -> &'static str {
         Pending::PutPart { .. } => TERMINAL_PUT_PART,
         Pending::Picture { .. } => TERMINAL_PICTURE,
         Pending::Files(ask) => ask.method(),
+        Pending::Locate { .. } => TERMINAL_LOCATE,
         Pending::Errors => ERRORS_LIST,
         Pending::Fire(method) => method,
     }
@@ -113,17 +131,37 @@ fn in_background(pending: &Pending) -> bool {
         | Pending::TerminalList
         | Pending::ProjectList
         | Pending::WorktreeList { .. }
-        | Pending::CloseCheck { .. }
-        | Pending::RemovalCheck(_)
         | Pending::QuitCheck
+        | Pending::Peek(_)
         | Pending::Detached
         | Pending::CoreStatus
         | Pending::Harness(HarnessCall::Versions)
         | Pending::Setup(SetupCall::Status | SetupCall::Answer { .. })
+        | Pending::Locate { .. }
         | Pending::Errors => true,
         Pending::Fire(method) => action(method).is_none(),
         _ => false,
     }
+}
+
+/// Whether the user hears of `pending` when its link ends before the answer. Not of what the end of the link itself tells of, or
+/// is what was asked for; pending tabs, files and updates have their own ways.
+pub(super) fn is_waited_for(pending: &Pending) -> bool {
+    let told_elsewhere = matches!(
+        pending,
+        Pending::Attach { .. }
+            | Pending::Picture { .. }
+            | Pending::FsComplete { .. }
+            | Pending::Files(_)
+            | Pending::TerminalNew { .. }
+            | Pending::AgentSpawn { .. }
+            | Pending::RestartIfIdle
+            | Pending::RestartHere
+            | Pending::Linger
+            | Pending::Harness(_)
+            | Pending::Fire(CORE_RESTART)
+    );
+    !told_elsewhere && !in_background(pending)
 }
 
 /// How a refusal is logged: `None` for one that is an answer like any other.
@@ -140,6 +178,8 @@ fn weigh(pending: &Pending, code: ErrorCode) -> Option<Weight> {
         // The core decides whether it may restart, whether the text names a folder, whether a folder is a repository.
         // Pictures come and go with what a program shows.
         Pending::RestartIfIdle | Pending::FsComplete { .. } | Pending::Picture { .. } => None,
+        // So does where a clone may go, for every letter; and only the core that ran one knows how it ended.
+        Pending::ClonePlan(_) | Pending::CloneEnd(..) => None,
         Pending::ProjectAdd { folder: false, .. } if code == ErrorCode::NotARepo => None,
         pending if closed_already(method(pending), code) => None,
         // A core that is stopping.
@@ -155,6 +195,9 @@ fn weigh(pending: &Pending, code: ErrorCode) -> Option<Weight> {
 /// Logs why the request `pending` failed. The reason may quote git, a program or the user, so it goes into `detail`,
 /// which is not kept.
 pub(super) fn log_refusal(pending: &Pending, err: &ErrorBody) {
+    if err.detail.as_deref() == Some(CANCELLED) {
+        return;
+    }
     let (method, detail) = (method(pending), err.message.as_str());
     let code = serde_json::to_value(err.code).unwrap_or_default();
     let code = code.as_str().unwrap_or_default();
@@ -168,6 +211,7 @@ pub(super) fn log_refusal(pending: &Pending, err: &ErrorBody) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vm::notice::{Notice, NoticeKind};
 
     /// AC-ERR-05: what the user started says why it failed; what the app does on its own shows nothing there.
     #[test]

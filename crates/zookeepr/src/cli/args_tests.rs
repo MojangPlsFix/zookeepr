@@ -77,6 +77,24 @@ fn project_verbs_map_to_their_requests() {
         wired(&["project", "add", &srv("repo")]),
         ("project.add", json!({"path":srv("repo"),"folder":false,"focus":false}))
     );
+    assert_eq!(
+        wired(&["project", "clone", "github.com/o/zoo"]),
+        (
+            "project.clone",
+            json!({"address":"github.com/o/zoo","path":CWD,"into":true,"focus":false})
+        )
+    );
+    assert_eq!(
+        wired(&["project", "clone", "git@h.example:zoo", "app", "--focus"]),
+        (
+            "project.clone",
+            json!({"address":"git@h.example:zoo","path":under("app"),"focus":true})
+        )
+    );
+    assert_eq!(
+        wired(&["project", "clone-cancel", "op_1"]),
+        ("project.clone_cancel", json!({"op":"op_1"}))
+    );
     assert_eq!(wired(&["project", "list"]), ("project.list", json!({})));
     assert_eq!(
         wired(&["project", "remove", "p_1"]),
@@ -216,6 +234,20 @@ fn worktree_and_group_verbs_map() {
         wired(&["worktree", "rename", "w_1", "n"]),
         ("worktree.rename", json!({"id":"w_1","name":"n"}))
     );
+    // As a project's and a group's: by the same words, and one of the three has to be there.
+    let style = ["--icon", "img/z.svg", "--color", "none"];
+    for (noun, id, method) in [
+        ("worktree", "w_1", "worktree.rename"),
+        ("terminal", "t_1", "terminal.update"),
+    ] {
+        let given = [&[noun, "rename", id], &style[..]].concat();
+        let icon = icon_path("img/z.svg".into(), Path::new(CWD));
+        assert_eq!(
+            wired(&given),
+            (method, json!({"id": id, "icon": icon, "color": "none"}))
+        );
+        assert!(Cli::try_parse_from(["zookeepr", noun, "rename", id]).is_err());
+    }
     assert_eq!(
         wired(&["worktree", "move", "w_1", "--group", "g"]),
         ("worktree.move", json!({"id":"w_1","group":"g"}))
@@ -336,9 +368,19 @@ fn terminal_verbs_map() {
         wired(&["terminal", "rename", "t_1", ""]),
         ("terminal.update", json!({"id":"t_1","title":""}))
     );
+    for (verb, pinned) in [("pin", true), ("unpin", false)] {
+        assert_eq!(
+            wired(&["terminal", verb, "t_1"]),
+            ("terminal.update", json!({"id":"t_1","pinned":pinned}))
+        );
+    }
     assert_eq!(
         wired(&["terminal", "move", "t_1", "3"]),
         ("terminal.update", json!({"id":"t_1","order":3}))
+    );
+    assert_eq!(
+        wired(&["terminal", "move", "t_1", "--worktree", "fix"]),
+        ("terminal.update", json!({"id":"t_1","worktree":"fix"}))
     );
     assert_eq!(
         wired(&["terminal", "close", "t_1"]),
@@ -485,6 +527,7 @@ fn usage_errors_are_rejected_by_the_grammar() {
         &["worktree", "move", "w_1", "--group", "g", "--order", "1"],
         &["project", "move", "app"],
         &["terminal", "move", "t_1", "left"],
+        &["terminal", "move", "t_1"],
         &["terminal", "rename", "t_1"],
         &["group", "rename", "g"],
         &["skill", "install", "--target", "codex"],
@@ -514,8 +557,8 @@ fn help_lists_every_public_noun_and_nothing_internal() {
     // AC-CLI-15 (text half).
     let help = Cli::command().render_long_help().to_string();
     for noun in [
-        "status", "project", "worktree", "group", "terminal", "agent", "env", "config", "update", "notify", "skill",
-        "core",
+        "status", "project", "worktree", "group", "terminal", "agent", "env", "config", "program", "update", "notify",
+        "skill", "core",
     ] {
         assert!(
             help.lines().any(|line| line.trim_start().starts_with(noun)),
@@ -527,4 +570,60 @@ fn help_lists_every_public_noun_and_nothing_internal() {
         assert!(!word.starts_with("usage "), "{line}");
     }
     assert!(!help.contains("report-claude"));
+}
+
+/// A message that tells its reader to run a command names one there is.
+#[test]
+fn every_command_that_a_message_names_exists() {
+    fn sources(folder: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                sources(&path, found);
+            } else if path.extension().is_some_and(|end| end == "rs" || end == "md") {
+                found.push(path);
+            }
+        }
+    }
+    let mut files = Vec::new();
+    sources(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+        &mut files,
+    );
+    let root = Cli::command();
+    let mut named = 0;
+    for file in files {
+        let text = std::fs::read_to_string(&file).unwrap();
+        // Comments speak of the programs' own commands too, which nobody types.
+        let told = text.lines().filter(|line| !line.trim_start().starts_with("//"));
+        let text = told.collect::<Vec<_>>().join("\n");
+        for quoted in text.split('`').skip(1).step_by(2) {
+            let mut words = quoted.strip_prefix("zookeepr ").unwrap_or(quoted).split(' ');
+            let (Some(group), Some(verb)) = (words.next(), words.next()) else {
+                continue;
+            };
+            let group = root.find_subcommand(group).filter(|group| group.has_subcommands());
+            let is_word = !verb.is_empty() && verb.chars().all(|c| c.is_ascii_lowercase() || c == '-');
+            let Some(group) = group.filter(|_| is_word && !verb.starts_with('-')) else {
+                continue;
+            };
+            assert!(group.find_subcommand(verb).is_some(), "{}: `{quoted}`", file.display());
+            named += 1;
+        }
+    }
+    assert!(named > 20, "{named}");
+}
+
+/// The two forms that the usage error names for a text that begins with `-`.
+#[test]
+fn a_text_with_a_dash_is_taken_in_the_forms_that_are_told() {
+    for args in [
+        ["agent", "spawn", "claude", "--prompt=- a"].as_slice(),
+        &["terminal", "new", "--title=- a"],
+        &["agent", "send", "t_00000001", "--", "- a"],
+        &["agent", "send", "t_00000001", "--", "--force me"],
+    ] {
+        let parsed = Cli::try_parse_from(std::iter::once("zookeepr").chain(args.iter().copied()));
+        assert!(parsed.is_ok(), "{args:?}");
+    }
 }

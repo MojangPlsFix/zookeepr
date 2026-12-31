@@ -1,7 +1,8 @@
 //! Panel sections (M3.U1, M3.U2, M3.U13; D26; user 2026-12-14; AC-PANEL-21, AC-PANEL-26, AC-PANEL-28,
 //! AC-PANEL-42, AC-PANEL-43): how tall Attention and Agents are drawn, and the splitters that set their caps.
 //!
-//! The panel body below the filter holds Attention (when it has items), a `section_gap`, Projects (which takes the
+//! The panel body below the filter holds Pinned (when something is, AC-PANEL-59) and Attention (when it has items), each with a
+//! `section_gap` below, Projects (which takes the
 //! rest) and Agents (when there are agents). Without a stored cap Attention draws at most
 //! `limits.attention_max_rows` items plus a `+N` row and Agents at most `limits.agents_max_height_fraction` of the
 //! panel; a stored cap (`ui.json` `panel.attention_height` / `panel.agents_height`, logical px) replaces that
@@ -11,10 +12,13 @@
 //! header plus `limits.projects_min_visible_rows` rows under the default caps, and only its header once a splitter
 //! has stored a cap. When the window is too short, Agents shrinks first, then Attention, never below its header plus
 //! `limits.section_min_rows` rows, and the stored caps stay as they are. Below that the panel scrolls
-//! (AC-PANEL-28).
+//! (AC-PANEL-28). What the agents said last stands under their names only where every row fits with it: in a full panel each
+//! is one line (AC-PANEL-62).
 
 /// `limits.attention_max_rows`.
 pub const ATTENTION_MAX_ROWS: usize = 2;
+/// `limits.pinned_max_rows`: more pinned rows scroll.
+pub const PINNED_MAX_ROWS: usize = 6;
 /// `limits.agents_max_height_fraction`.
 pub const AGENTS_MAX_FRACTION: f32 = 0.40;
 /// `limits.projects_min_visible_rows`.
@@ -46,11 +50,15 @@ pub struct Content {
     pub height: f32,
     /// The panel's height, of which Agents takes at most [`AGENTS_MAX_FRACTION`] by default.
     pub panel: f32,
+    /// Pinned rows; 0: no Pinned section.
+    pub pinned: usize,
     /// Each Attention item's height, in order; empty: no Attention section.
     pub attention: Vec<f32>,
     /// Agents rows with every agent listed, and with the idle ones folded into one row; 0: no Agents section.
     pub agents: usize,
     pub agents_folded: usize,
+    /// What the lines under the agents' names add when they are drawn.
+    pub words: f32,
 }
 
 /// The stored caps (`ui.json`); `None` is the default.
@@ -63,6 +71,8 @@ pub struct Caps {
 /// How the sections are drawn.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Layout {
+    /// The Pinned section's height with its header (0: not drawn), not counting the gap below it; more rows scroll.
+    pub pinned: f32,
     /// Attention's height with its header (0: not drawn), not counting the gap below it.
     pub attention: f32,
     /// Attention items drawn; the rest is the `+N` entry.
@@ -72,6 +82,8 @@ pub struct Layout {
     pub agents: f32,
     /// The idle agents are folded into `+n idle`.
     pub folded: bool,
+    /// The lines under the agents' names are drawn (AC-PANEL-62): all of them, where every row fits with them.
+    pub words: bool,
     /// The smallest body height that shows everything at its minimum; past it the panel scrolls.
     pub min_body: f32,
 }
@@ -111,6 +123,16 @@ fn agents_height(m: Metrics, rows: usize) -> f32 {
     HAIRLINE + AGENTS_PADDING_TOP + m.header + rows as f32 * m.row + AGENTS_PADDING_BOTTOM
 }
 
+/// The Pinned section with `rows` rows.
+fn pinned_height(m: Metrics, rows: usize) -> f32 {
+    m.header + rows as f32 * m.row
+}
+
+/// What `height` px of a section take with the gap below them; nothing where it is not drawn.
+fn with_gap(height: f32) -> f32 {
+    if height > 0.0 { height + SECTION_GAP } else { 0.0 }
+}
+
 /// Attention at its smallest: the header and one item (with `+N` when there are more).
 fn attention_min(m: Metrics, items: &[f32]) -> f32 {
     attention_height(m, items, SECTION_MIN_ROWS.min(items.len()))
@@ -140,6 +162,18 @@ fn projects_floor(m: Metrics, caps: Caps) -> f32 {
 pub fn layout(m: Metrics, content: &Content, caps: Caps) -> Layout {
     let items = &content.attention;
     let gap = if items.is_empty() { 0.0 } else { SECTION_GAP };
+    let floor = projects_floor(m, caps);
+    // Pinned has its rows first: the others keep their minimum below it.
+    let pinned = if content.pinned == 0 {
+        0.0
+    } else {
+        let smallest = |rows: usize| if rows == 0 { 0.0 } else { agents_min(m, rows) };
+        let attention = if items.is_empty() { 0.0 } else { attention_min(m, items) };
+        let others = attention + gap + floor + smallest(content.agents);
+        let rows = content.pinned.min(PINNED_MAX_ROWS);
+        (content.height - others - SECTION_GAP).clamp(pinned_height(m, SECTION_MIN_ROWS), pinned_height(m, rows))
+    };
+    let height = content.height - with_gap(pinned);
     // What each section asks for at its cap: by default a row count, else a height.
     let (attention_cap, max_rows) = match caps.attention {
         Some(cap) => (cap as f32, items.len()),
@@ -155,23 +189,23 @@ pub fn layout(m: Metrics, content: &Content, caps: Caps) -> Layout {
     let full = agents_height(m, content.agents);
     let folded = full > agents_cap && content.agents_folded < content.agents;
     let agents_rows = if folded { content.agents_folded } else { content.agents };
-    let agents_content = agents_height(m, agents_rows);
-    // A stored cap is the height the user dragged, past the rows too; the default stays content-sized.
-    let mut agents = match caps.agents {
-        _ if content.agents == 0 => 0.0,
-        Some(_) => agents_cap.max(agents_min(m, agents_rows)),
-        None => agents_content.min(agents_cap).max(agents_min(m, agents_rows)),
-    };
     let mut attention_limit = attention_cap.max(attention_min(m, items));
     // A short window: Agents gives way first, then Attention, each down to its minimum.
-    let floor = projects_floor(m, caps);
-    let room = content.height - floor - gap;
+    let room = height - floor - gap;
     let wanted = |attention_limit: f32| {
         if items.is_empty() {
             0.0
         } else {
             attention_height(m, items, attention_rows(m, items, max_rows, attention_limit))
         }
+    };
+    let words = content.words > 0.0 && full + content.words <= agents_cap.min(room - wanted(attention_limit));
+    let agents_content = agents_height(m, agents_rows) + if words { content.words } else { 0.0 };
+    // A stored cap is the height the user dragged, past the rows too; the default stays content-sized.
+    let mut agents = match caps.agents {
+        _ if content.agents == 0 => 0.0,
+        Some(_) => agents_cap.max(agents_min(m, agents_rows)),
+        None => agents_content.min(agents_cap).max(agents_min(m, agents_rows)),
     };
     // Each only ever lowers its section (`min`), so with room to spare both stay as they are.
     agents = (room - wanted(attention_limit))
@@ -185,12 +219,14 @@ pub fn layout(m: Metrics, content: &Content, caps: Caps) -> Layout {
         (attention_height(m, items, rows), rows)
     };
     Layout {
+        pinned,
         attention,
         attention_rows,
         attention_more: items.len() - attention_rows,
         agents,
         folded,
-        min_body: attention + gap + floor + agents,
+        words,
+        min_body: with_gap(pinned) + attention + gap + floor + agents,
     }
 }
 
@@ -255,7 +291,7 @@ impl Drag {
         }
         let gap = if content.attention.is_empty() { 0.0 } else { SECTION_GAP };
         // The drag stores a cap, so Projects gives down to its header.
-        let room = content.height - m.header - gap;
+        let room = content.height - with_gap(layout.pinned) - m.header - gap;
         let (origin, min, max) = match split {
             Split::Attention => (
                 layout.attention,

@@ -7,6 +7,7 @@
 use zookeepr_proto::app_ask::{EnvRow, EnvRowKind, EnvRowState};
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::model::{Choice, EnvId, Icon, is_none_word, parse_color, parse_icon};
+use zookeepr_proto::workspace::{Taken, TakenOff};
 
 use super::conn_state::Phase;
 use super::env_look::{self, EnvEdit};
@@ -18,6 +19,8 @@ use super::tabs::short_name;
 
 /// The most characters of a terminal's title and of a server's name in a notice.
 const TITLE_MAX: usize = 40;
+/// The most characters of a command in a notice; behind them it says how many are left out.
+const COMMAND_MAX: usize = 200;
 /// After a sign-in was refused, an agent's next attempt before this many ms gets the same answer without one: servers lock
 /// out an address that keeps failing.
 const REFUSED_FOR_MS: u64 = 30_000;
@@ -141,6 +144,23 @@ pub fn servers_only(row: &EnvRow, what: &str) -> ErrorBody {
     )
 }
 
+/// The row of the distro `id`, called `name`, that the user has not added.
+pub fn offered(id: &str, name: &str) -> EnvRow {
+    EnvRow {
+        reason: Some(only_he_adds(name)),
+        ..row(id, name, EnvState::Stopped, None, None)
+    }
+}
+
+fn only_he_adds(name: &str) -> String {
+    format!("{name} is not added: only the user adds a WSL distro, with + below the environments in zookeepr")
+}
+
+/// An agent asked for something in, or for the adding of, the distro called `name`: putting zookeepr there is the user's.
+pub fn not_added(name: &str) -> ErrorBody {
+    error(ErrorCode::NeedsUser, only_he_adds(name))
+}
+
 /// Why `server` is not connected, for an agent: what it can do, or what only the user can.
 pub fn not_connected(server: &Server, end: &End) -> ErrorBody {
     let name = server.name();
@@ -169,10 +189,8 @@ pub fn not_connected(server: &Server, end: &End) -> ErrorBody {
             ErrorCode::NeedsUser,
             format!("{name} runs a newer zookeepr: the user has to update zookeepr on this computer"),
         ),
-        End::Gone => error(
-            ErrorCode::NeedsUser,
-            format!("zookeepr was removed from {name}: only the user installs it there again, in zookeepr"),
-        ),
+        End::NotSetUp => not_set_up(name, "is not set up on"),
+        End::Gone => not_set_up(name, "was removed from"),
         End::Unsupported(_) => error(
             ErrorCode::NotConnected,
             format!("{name} runs a system that zookeepr does not run on"),
@@ -182,10 +200,26 @@ pub fn not_connected(server: &Server, end: &End) -> ErrorBody {
             error(ErrorCode::NotConnected, unquoted(name, "could not start zookeepr"))
         }
         End::Same { .. } => error(ErrorCode::Conflict, server_words::failure(server, end)),
-        End::NotInstalled(_) | End::Unreachable(_) | End::Ssh(_) | End::Bundle(_) | End::Lost => {
+        End::NotInstalled(_) | End::Unreachable(_) | End::Ssh(_) | End::CannotAsk(_) | End::Bundle(_) | End::Lost => {
             error(ErrorCode::NotConnected, server_words::failure(server, end))
         }
     }
+}
+
+/// Only the user says that zookeepr may be put on the server called `name`.
+fn not_set_up(name: &str, state: &str) -> ErrorBody {
+    error(
+        ErrorCode::NeedsUser,
+        format!("zookeepr {state} {name}: the user has to open its window, choose {name} there and say yes"),
+    )
+}
+
+/// The user was asked for a command whether zookeepr may be put on the server called `name`, and said no.
+pub fn refused_set_up(name: &str) -> ErrorBody {
+    error(
+        ErrorCode::NeedsUser,
+        format!("the user does not want zookeepr on {name}: do not ask again unless he says so"),
+    )
 }
 
 fn unquoted(name: &str, what: &str) -> String {
@@ -247,6 +281,11 @@ pub fn removed(who: &str, name: &str) -> String {
     format!("{who} removed the server “{}”.", quoted(name))
 }
 
+/// `copy.agent_distro_removed`.
+pub fn distro_removed(who: &str, name: &str) -> String {
+    format!("{who} removed the WSL distro “{}” from the list.", quoted(name))
+}
+
 pub fn moved(who: &str, name: &str, address: &str) -> String {
     format!("{who} changed the address of “{}” to {address}.", quoted(name))
 }
@@ -255,6 +294,61 @@ pub fn moved(who: &str, name: &str, address: &str) -> String {
 fn quoted(raw: &str) -> String {
     let raw = raw.replace(['“', '”', '„', '‟', '"', '″', '＂', '〝', '〞', '〟', '❝', '❞'], "");
     short_name(&raw, TITLE_MAX)
+}
+
+/// `copy.agent_taken_off` and `copy.agent_tabs_closed`: what a command took off the list, and the tabs that went with it.
+pub fn taken_off(who: &str, taken: &TakenOff) -> String {
+    let what = match taken.what {
+        Taken::Project => "the project ",
+        Taken::Worktree => "the worktree ",
+        Taken::Group => "the group ",
+        Taken::Unknown => "",
+    };
+    let tabs = match taken.tabs {
+        0 => String::new(),
+        1 => " Its tab was closed.".to_owned(),
+        tabs => format!(" Its {tabs} tabs were closed."),
+    };
+    format!("{who} removed {what}“{}” from the list.{tabs}", quoted(&taken.name))
+}
+
+/// `copy.agent_programs`: the user reads what an agent did to his own programs, with the command.
+pub fn program_added(who: &str, name: &str, command: &str) -> String {
+    format!(
+        "{who} added the program “{}”. It runs “{}”.",
+        quoted(name),
+        line(command)
+    )
+}
+
+pub fn program_removed(who: &str, name: &str, command: &str) -> String {
+    format!(
+        "{who} removed the program “{}”. It ran “{}”.",
+        quoted(name),
+        line(command)
+    )
+}
+
+pub fn program_renamed(who: &str, old: &str, new: &str) -> String {
+    format!("{who} renamed the program “{}” to “{}”.", quoted(old), quoted(new))
+}
+
+pub fn program_changed(who: &str, name: &str, (old, new): (&str, &str)) -> String {
+    let (name, old, new) = (quoted(name), line(old), line(new));
+    format!("{who} changed the program “{name}” from “{old}” to “{new}”.")
+}
+
+pub fn program_looks(who: &str, name: &str) -> String {
+    format!("{who} changed the icon or colour of the program “{}”.", quoted(name))
+}
+
+/// `command`, which an agent may have chosen, on one line inside the quotes of a sentence.
+fn line(command: &str) -> String {
+    let command = &command.replace(['“', '”', '„', '‟'], "\"");
+    match command.chars().count().saturating_sub(COMMAND_MAX) {
+        0 => short_name(command, COMMAND_MAX),
+        more => format!("{} ({more} more characters)", short_name(command, COMMAND_MAX)),
+    }
 }
 
 /// `copy.agent_who`: the terminal called `title` that asked, or a command that ran in none.
@@ -269,7 +363,7 @@ pub fn who(title: Option<&str>) -> String {
 /// There is no program `name` among the user's `names`.
 pub fn no_program(name: &str, names: &[&str]) -> ErrorBody {
     let hint = if names.is_empty() {
-        "there are none: the user adds them as [[programs]] in config.toml, or run the command after --".to_owned()
+        "there are none: zookeepr program add NAME -- COMMAND adds one when the user asks for it".to_owned()
     } else {
         format!("there are: {}", names.join(", "))
     };

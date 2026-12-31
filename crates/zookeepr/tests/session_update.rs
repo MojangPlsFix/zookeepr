@@ -673,6 +673,35 @@ fn a_session_that_would_not_come_back_is_never_ended() {
     assert_eq!((states(&inst), updaters(&inst).len()), (vec![json!("running"); 2], 0));
 }
 
+/// AC-AGENT-54: one whose restriction cannot be repeated has a session; what it has not is a way back with the same limits.
+#[test]
+fn an_agent_whose_limits_cannot_be_set_again_goes_on() {
+    let inst = plain("version 1.2.0\n");
+    let mut app = app(&inst, Some("ask"));
+    let cwd = inst.path("src/w").to_string_lossy().into_owned();
+    let spawn = [
+        "agent", "spawn", KEY, "--cwd", &cwd, "--prompt", "hello", "--", "--tools",
+    ];
+    let spawned = ok(
+        &inst,
+        &[&spawn[..], &["WebFetch(domain:abcdefghij0123456789xyz.example)"]].concat(),
+    );
+    let id = |key: &str| spawned[key].as_str().map(str::to_owned);
+    let terminal = spawned["terminal"]["id"].as_str().unwrap().to_owned();
+    let title = spawned["terminal"]["title"].as_str().unwrap();
+    idle(&inst, &[(terminal, id("session_id").unwrap())]);
+    let running = row(&inst)["running"][0].clone();
+    assert_eq!(
+        (&running["limited"], running.get("returns")),
+        (&json!(true), None),
+        "{running}"
+    );
+    answer(&mut app, true);
+    let why = format!("the limits “{title}” was started with cannot be set again, so it keeps running as it is");
+    assert_eq!(phase(&mut app, "failed")["error"]["message"], why);
+    assert_eq!((states(&inst), updaters(&inst).len()), (vec![json!("running")], 0));
+}
+
 /// A core killed with the sessions told to end, before the updater ran, and one killed while it runs: each session comes
 /// back once.
 #[test]

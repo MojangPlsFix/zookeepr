@@ -38,12 +38,19 @@ fn the_versions_row_leads_to_its_news() {
     let page = |line: Line, about: &About| {
         let config = Config::default();
         Page::build(&Input {
+            os: NativeOs::Windows,
+            own_notices: true,
+            places: &[Spot::default()],
+            place: "",
+            variables: Data::default(),
             config: &config,
             is_set: &|_| false,
             problems: &[],
             broken: None,
             distros: &[],
+            offered: &[],
             servers: &[],
+            pc: None,
             actions: &ACTIONS,
             keymap: &Keymap::defaults(),
             version: &line,

@@ -2,12 +2,16 @@
 //! what takes a value away: the cross of a shortcut and `Reset`.
 
 use super::*;
-use crate::ui::tabs;
+use crate::ui::{button, tabs};
 
 impl SettingsView {
     /// The field of `cell` while its value is typed.
-    fn input(&self, cell: &Cell, window: &Window) -> Option<AnyElement> {
-        let edit = self.editing.as_ref().filter(|edit| edit.stop == cell.id)?;
+    fn input(&self, cell: &Cell, window: &Window, cx: &gpui::App) -> Option<AnyElement> {
+        let edit = self.edit_in(&cell.id)?;
+        // What was typed was refused, which its row says too.
+        let refused = edit.wrong.is_some();
+        let focused = edit.input.read(cx).focus_handle(cx).is_focused(window);
+        let line = if refused { theme::ERROR.color } else { theme::FG_STRONG };
         let field = div()
             .relative()
             .w(px(EDIT_WIDTH))
@@ -19,12 +23,12 @@ impl SettingsView {
             .overflow_hidden()
             .rounded(px(theme::RADIUS_MAX))
             .child(edit.input.clone())
-            .hairline_frame(theme::FG_STRONG, window);
-        Some(ui_focus_id(field, cell.id.clone(), true).into_any_element())
+            .hairline_frame(line, window);
+        Some(ui_focus_id(field, cell.id.clone(), focused).into_any_element())
     }
 
     pub(super) fn cell(&self, cell: &Cell, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        if let Some(input) = self.input(cell, window) {
+        if let Some(input) = self.input(cell, window, cx) {
             return input;
         }
         let live = cell.act.is_some();
@@ -35,11 +39,22 @@ impl SettingsView {
         } else {
             (cell.label.clone(), cell.name.clone())
         };
+        // A sound set to none, or settings that cannot be changed.
+        if !live && matches!(cell.look, Look::Remove | Look::Play) {
+            let off = button::Off {
+                id: cell.id.clone().into(),
+                focus: None,
+                sign: sign_of(cell.look),
+                size: (CELL_HEIGHT, CLOSE_ICON),
+                label: name.into(),
+            };
+            return button::off(off, window, move |_, cx| tabs::tooltip(&label, cx));
+        }
         let ink = match cell.look {
-            _ if !live => theme::FAINT,
+            _ if !live => theme::MUTED,
             _ if recording => theme::FG_STRONG,
             Look::Word { chosen: true } => theme::FG_STRONG,
-            Look::Switch(true) | Look::Field { set: true } | Look::Action => theme::FG,
+            Look::Switch(true) | Look::Field { set: true } | Look::Select | Look::Action => theme::FG,
             _ => theme::MUTED,
         };
         let base = div()
@@ -72,7 +87,8 @@ impl SettingsView {
                 .gap(px(COLUMN_GAP))
                 // Its frame ends where the fields' do.
                 .mr(px(-COLUMN_GAP))
-                .child(label)
+                // As wide on as off: what stands before it stays in its column.
+                .child(div().min_w(px(SWITCH_WORD)).flex().justify_end().child(label))
                 .child(switch(on, if live { ink } else { theme::FAINT }, window)),
             Look::Word { chosen } => base
                 .role(Role::RadioButton)
@@ -80,6 +96,7 @@ impl SettingsView {
                 .when(chosen, |d| d.bg(theme::FILL_SELECTED))
                 .child(label),
             Look::Field { .. } | Look::Action => base
+                // one-look: the value of a setting, which a press turns into the field it looks like
                 .role(Role::Button)
                 .min_w(px(FIELD_WIDTH))
                 .font(tabular_font(400))
@@ -92,18 +109,20 @@ impl SettingsView {
                     },
                     window,
                 ),
+            Look::Select => self.select_box(base, cell, window, cx),
             // While it waits for the keys it is a field like the others.
             Look::Unset if recording => base
+                // one-look: as the fields
                 .role(Role::Button)
                 .child(label)
                 .hairline_frame(theme::FG_STRONG, window),
             Look::Unset | Look::Button => base.role(Role::Button).child(label),
-            Look::Remove => base
+            Look::Remove | Look::Play => base
                 .role(Role::Button)
                 .w(px(CELL_HEIGHT))
                 .px_0()
                 .tooltip(move |_, cx| tabs::tooltip(&label, cx))
-                .child(icon(Icon::Close, CLOSE_ICON, theme::MUTED)),
+                .child(icon(sign_of(cell.look), CLOSE_ICON, theme::MUTED)),
         };
         self.control(drawn, cell, !recording, window, cx)
     }
@@ -144,12 +163,14 @@ impl SettingsView {
                 .text_color(color)
                 .child(text)
         };
-        let refused = self.refused.as_ref().filter(|(path, _)| *path == row.id);
+        let refused = self.refused.as_ref().filter(|(path, _)| row.holds(path));
         let wrong = refused
             .map(|(_, why)| why.clone())
+            .or_else(|| self.wrong_in(row).cloned())
             .or_else(|| row.problem.clone())
             .or_else(|| row.failed.clone());
-        let tall = row.about.is_some() && row.group.is_none();
+        let shortcut = row.shortcut();
+        let tall = row.about.is_some() && !shortcut;
         let names = div()
             .flex_grow_1()
             .flex_basis(px(if tall { NAMES_WIDTH } else { SHORT_WIDTH }))
@@ -168,7 +189,7 @@ impl SettingsView {
                 // The default stays on one line with its name.
                 small(about.replace("Default: ", "Default:\u{a0}"), theme::MUTED)
             }))
-            .children(wrong.map(|why| ui_id(small(why, theme::BLOCKED.color), format!("settings.error:{}", row.id))));
+            .children(wrong.map(|why| ui_id(small(why, theme::ERROR.color), format!("settings.error:{}", row.id))));
         // The cross shows while the pointer is on the row or the focus in it; it can always be found by its name.
         let group = SharedString::from(format!("settings.row:{}", row.id));
         let cells = || row.cells.iter().chain(&row.reset);
@@ -183,10 +204,10 @@ impl SettingsView {
         let trails = cross.is_some() || row.reset.is_some();
         let mut reset = row.reset.as_ref().map(|cell| self.cell(cell, window, cx));
         // In a narrow page `Reset` of a shortcut stands below its keys, beside the line that says the default.
-        let below = reset.take_if(|_| self.narrow && !self.tight && row.group.is_some());
+        let below = reset.take_if(|_| self.narrow && !self.tight && shortcut);
         let tight = self.tight;
         // In a narrow page only the shortcuts keep the room for what may come: their keys are a column.
-        let trail = (trails || !tight && (!self.narrow || row.group.is_some())).then(|| {
+        let trail = (trails || !tight && (!self.narrow || shortcut)).then(|| {
             div()
                 .map(|d| {
                     if tight {
@@ -199,7 +220,7 @@ impl SettingsView {
                 })
                 .flex_none()
                 .flex()
-                .when(row.group.is_some(), |d| {
+                .when(shortcut, |d| {
                     d.child(div().flex_none().size(px(CELL_HEIGHT)).children(cross))
                 })
                 .children(reset)
@@ -266,4 +287,9 @@ fn switch(on: bool, ink: theme::Color, window: &Window) -> impl IntoElement {
         .rounded(px(theme::RADIUS_MAX))
         .child(div().size(px(KNOB)).rounded(px(theme::HAIRLINE)).bg(ink))
         .hairline_frame(if on { theme::MUTED } else { theme::LINE_STRONG }, window)
+}
+
+/// The sign of a button without a word.
+fn sign_of(look: Look) -> Icon {
+    if look == Look::Play { Icon::Play } else { Icon::Close }
 }

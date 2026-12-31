@@ -5,7 +5,7 @@ use zookeepr_app::vm::rail::{Distro, EnvState};
 use zookeepr_app::vm::tree::IconDraw;
 
 use crate::harness::case;
-use crate::pal::palette;
+use crate::menus::{choose, titles};
 use crate::servers::App;
 
 const FILE: &str = "# mine\n[servers.bee]\ndestination = \"dev@bee\"\n";
@@ -17,12 +17,6 @@ fn start(text: &str) -> App {
         guid: None,
     };
     App::start_with(text, vec![distro])
-}
-
-/// The titles of the open menu's rows.
-fn menu(app: &mut App) -> Vec<String> {
-    let rows = palette(&mut app.d).expect("a menu");
-    rows.items().iter().map(|item| item.title.to_string()).collect()
 }
 
 fn tooltip(app: &mut App, id: &str) -> String {
@@ -44,27 +38,25 @@ fn every_environment_has_a_menu() {
         "interact",
         || {
             let mut app = start(FILE);
-            let (edit, hide) = ("Edit environment…", "Hide environment");
-            let (up, down) = ("Move environment up", "Move environment down");
+            let (edit, hide, remove) = ("Edit…", "Hide", "Remove…");
             app.d.capture();
             app.d.right_click("rail.env:native");
-            assert_eq!(menu(&mut app), [edit, down]);
+            assert_eq!(titles(&mut app.d), [edit]);
             app.d.keys("escape");
             app.d.capture();
             app.d.right_click("rail.env:wsl:Ubuntu-22.04");
-            assert_eq!(menu(&mut app), [edit, hide, up, down]);
+            assert_eq!(titles(&mut app.d), [edit, hide, remove]);
             app.d.keys("escape");
             app.d.capture();
             app.d.right_click("rail.env:ssh:bee");
-            assert_eq!(menu(&mut app), [edit, "Disconnect server", hide, up, "Remove server…"]);
+            assert_eq!(titles(&mut app.d), [edit, "Disconnect", hide, remove]);
             assert_eq!(app.selected(), "native", "the menu selects nothing");
             app.picture("env-menu");
 
-            // Up it goes, and the selected one stays.
-            app.d.type_text("up");
-            app.d.keys("enter");
-            let order: Vec<String> = app.rail().into_iter().map(|(id, _)| id).collect();
-            assert_eq!(order, ["native", "ssh:bee", "wsl:Ubuntu-22.04"]);
+            // It is about the one it was opened on, and the selected one stays.
+            choose(&mut app.d, "env.edit");
+            assert!(app.d.capture().has_id("modal.address"));
+            app.d.keys("escape");
             assert_eq!(app.selected(), "native");
             // Without a menu the palette is about the selected one.
             assert!(!app.run("server.remove"));
@@ -72,13 +64,13 @@ fn every_environment_has_a_menu() {
             // The keyboard's menu key on the button, and the panel's head.
             crate::pal::walk_to(&mut app.d, "rail.env:ssh:bee");
             app.d.keys("shift-f10");
-            assert!(menu(&mut app).contains(&"Remove server…".to_owned()));
+            assert_eq!(titles(&mut app.d).last().map(String::as_str), Some(remove));
             app.d.keys("escape");
             assert_eq!(app.d.capture().focus(), Some("rail.env:ssh:bee"));
             app.d.keys("menu escape");
             app.d.capture();
             app.d.click("panel.head.more");
-            assert_eq!(menu(&mut app), [edit, down]);
+            assert_eq!(titles(&mut app.d), [edit]);
         },
     );
 }
@@ -179,7 +171,7 @@ fn an_environment_is_hidden_from_its_menu() {
     );
 }
 
-/// AC-MODAL-43: a chosen colour shows while the environment is connected, a dimmed one has none, and a picture that is no
+/// AC-MODAL-43: a chosen colour shows while the environment is connected or selected, a dimmed one has none, and a picture that is no
 /// picture leaves the environment its own icon.
 #[test]
 fn a_look_from_the_file_is_drawn() {
@@ -210,12 +202,17 @@ fn a_look_from_the_file_is_drawn() {
             let tints = |app: &mut App| -> Vec<Option<u32>> {
                 app.read(|root, cx| root.rail_envs(cx).iter().map(|env| env.tint()).collect())
             };
-            assert_eq!(tints(&mut app), [None; 5], "not connected yet");
+            let (sand, rose, teal) = (Some(0xb69d7c), Some(0xb889a1), Some(0x76a7a7));
+            let waiting = [sand, None, None, None, None];
+            assert_eq!(
+                tints(&mut app),
+                waiting,
+                "not connected yet: only the selected one is not dim"
+            );
             for env in 0..5 {
                 app.welcome(env, 1000);
             }
             // Servers by their keys: glyph, gone, letters, picture.
-            let (sand, rose, teal) = (Some(0xb69d7c), Some(0xb889a1), Some(0x76a7a7));
             assert_eq!(tints(&mut app), [sand, rose, None, teal, None]);
             assert!(app.d.text_dump().has("Desk"), "the panel's head has the name");
             app.picture("env-looks");

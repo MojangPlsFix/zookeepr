@@ -28,8 +28,8 @@ fn an_address_on_a_server_says_that_it_is_there() {
                 server: Some("Build box".into()),
                 ..target("ssh:build")
             });
-            let address = "This address is on Build box, not on this PC.";
-            let file = "This file is on Build box, not on this PC.";
+            let address = "This address is on Build box, not on this computer.";
+            let file = "This file is on Build box, not on this computer.";
             for (row, says) in [(0, address), (1, file), (3, address)] {
                 hover(&mut t, (2, row), PLAIN);
                 underlined(&mut t, (0, 4), row, true);

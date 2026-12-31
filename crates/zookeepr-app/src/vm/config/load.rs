@@ -2,15 +2,19 @@
 //!
 //! Everything that touches the disk goes through [`ConfigFs`]; the rest is pure.
 
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use super::check::{Problem, check};
-use super::edit::{Edit, EditError, Key, change};
+use super::edit::{Edit, EditError, Key, ProgramEdit, change, change_program};
+use super::keys;
 use super::servers::{self, Listed, Step};
-use super::{Config, ConfigDiff, FILE_NAME, TEMPLATE};
+use super::sheets::change_sheet;
+use super::{Config, ConfigDiff, FILE_NAME, Section, TEMPLATE};
+use crate::vm::settings::sheet::steps::{Done, Write};
 
 /// What tells one state of the file from another without reading it. The size and the file a link leads to count
 /// beside the time: a half-written file and the finished one can carry the same time, and so do the files of some
@@ -117,7 +121,7 @@ fn replace_file(file: &Path, contents: &str, unchanged: impl FnMut() -> io::Resu
     std::fs::OpenOptions::new().write(true).open(file)?;
     let (temp, new) = create_beside(file)?;
     // From here on `temp` is this call's to remove.
-    let landed = write_synced(new, permissions, contents).and_then(|()| {
+    let landed = write_synced(new, private(permissions, contents), contents).and_then(|()| {
         land(
             unchanged,
             || std::fs::rename(&temp, file),
@@ -129,6 +133,27 @@ fn replace_file(file: &Path, contents: &str, unchanged: impl FnMut() -> io::Resu
         let _ = std::fs::remove_file(&temp);
     }
     landed
+}
+
+/// `permissions` for `contents`: without those of other users where it has variables, which may be secrets. On Windows the
+/// folder keeps them out.
+fn private(permissions: std::fs::Permissions, contents: &str) -> std::fs::Permissions {
+    let sections = [
+        Section::Variables,
+        Section::ProjectVariables,
+        Section::WorktreeVariables,
+    ];
+    // One that does not parse may hold them too.
+    let file: Result<toml::Table, _> = contents.trim_start_matches('\u{feff}').parse();
+    if file.is_ok_and(|file| !sections.iter().any(|section| file.contains_key(section.name()))) {
+        return permissions;
+    }
+    #[cfg(unix)]
+    let permissions = {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::Permissions::from_mode(permissions.mode() & 0o700)
+    };
+    permissions
 }
 
 /// A new hidden file beside `file`. The time in its name keeps it apart from one that a crash left behind.
@@ -243,7 +268,7 @@ fn mistake() -> ChangeError {
     ChangeError::NotSaved(format!("{FILE_NAME} has a mistake. Fix it first"))
 }
 
-fn not_edited(e: EditError) -> ChangeError {
+pub(super) fn not_edited(e: EditError) -> ChangeError {
     match e {
         EditError::Unparsable(_) => mistake(),
         EditError::ByHand => ChangeError::NotSaved(format!(
@@ -364,10 +389,26 @@ impl<F: ConfigFs> ConfigLoader<F> {
                 Edit::Set(value) => Some(value),
                 Edit::Reset => None,
             };
-            change(text, Key::at(path), value.as_ref())
-                .map(Some)
-                .map_err(not_edited)
+            let made = change(text, Key::at(path), value.as_ref()).map_err(not_edited)?;
+            // What stood in its place in alpha 7 would go on deciding.
+            if path == keys::SHOW && value.is_none() {
+                return change(&made, Key::at(keys::OS_TOASTS), None)
+                    .map(Some)
+                    .map_err(not_edited);
+            }
+            Ok(Some(made))
         })
+    }
+
+    /// [`ConfigLoader::change`] for the lists of the settings page; what it did, and whether the file was written.
+    pub fn change_sheet(&self, write: &Write) -> Result<(bool, Done), ChangeError> {
+        let done = RefCell::new(Done::default());
+        let written = self.rewrite(|text, now| {
+            let (made, did) = change_sheet(text, now, write)?;
+            *done.borrow_mut() = did;
+            Ok(Some(made))
+        })?;
+        Ok((written, done.into_inner()))
     }
 
     /// [`ConfigLoader::change`] for `[servers]`: what `edit` makes of the entries the file has now, in one write.
@@ -377,6 +418,14 @@ impl<F: ConfigFs> ConfigLoader<F> {
             servers::apply(text, &steps, &now.environments)
                 .map(Some)
                 .map_err(not_edited)
+        })
+    }
+
+    /// [`ConfigLoader::change`] for `[[programs]]`: `edit` over the entries the file has now.
+    pub fn change_program(&self, edit: &ProgramEdit) -> Result<bool, ChangeError> {
+        self.rewrite(|text, now| match edit.refusal(&now.programs) {
+            Some(why) => Err(ChangeError::Refused(why)),
+            None => change_program(text, edit).map(Some).map_err(not_edited),
         })
     }
 

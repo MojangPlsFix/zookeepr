@@ -8,6 +8,8 @@ use std::time::Duration;
 
 use zookeepr_proto::model::{EnvId, TermId};
 use zookeepr_proto::msg::TerminalTarget;
+use zookeepr_proto::terminal::TerminalUpdate;
+use zookeepr_proto::variables::Place;
 
 use super::*;
 use crate::core::lifecycle::STOPPED_BY_USER;
@@ -47,6 +49,13 @@ impl Records for Book {
         let worktree = rec.worktree.clone();
         lock(&self.recs).push(rec);
         Ok(worktree)
+    }
+
+    fn place(&self, folder: &str) -> Place {
+        Place {
+            project: None,
+            worktree: Some(folder.to_owned()),
+        }
     }
 
     fn remove(&self, id: &TermId) -> Result<(), ErrorBody> {
@@ -106,6 +115,13 @@ impl Records for Book {
 
     fn move_to(&self, id: &TermId, order: usize) -> Result<(), ErrorBody> {
         lock(&self.log).push(format!("move {id} {order}"));
+        Ok(())
+    }
+
+    fn move_to_worktree(&self, id: &TermId, worktree: &EnvPath) -> Result<(), ErrorBody> {
+        for rec in lock(&self.recs).iter_mut().filter(|rec| rec.id == *id) {
+            rec.worktree.clone_from(worktree);
+        }
         Ok(())
     }
 
@@ -326,7 +342,8 @@ fn records_lead_the_lifecycle_events() {
 #[cfg(target_os = "linux")]
 #[test]
 fn an_idle_ends_the_turn_of_a_harness_that_never_says_done() {
-    for (app, results) in [("opencode", 1), ("pi", 0)] {
+    for harness in crate::agent::harness::supported() {
+        let (app, results) = (harness.app_ids()[0], u32::from(!harness.spec().reports_done));
         let f = fixture(Vec::new(), None);
         let script = format!(
             r"printf '\033]7501;state=working:app={app}\033\\\033]7501;state=idle:app={app}\033\\'; read -r go"
@@ -384,11 +401,15 @@ fn program_status_reaches_record_and_events() {
     );
     let seen = TerminalUpdate {
         id: info.id.clone(),
+        worktree: None,
         order: None,
         title: None,
         seen: Some(true),
+        pinned: None,
+        icon: None,
+        color: None,
     };
-    f.terms.update(&seen).expect("seen");
+    f.terms.update(&seen, None).expect("seen");
     assert_eq!(f.recs()[0].status.seen_gen, 1);
     let last = lock(&f.events.bodies).last().cloned();
     let Some(EventBody::Status { status, .. }) = last else {
@@ -663,7 +684,7 @@ fn foreground_names_the_child_and_none_for_an_idle_shell() {
 
 fn earlier(id: u32, kind: TermKind, argv: &[&str], state: TermState) -> TerminalRec {
     TerminalRec {
-        line_unfinished: None,
+        input_left: None,
         id: TermId::from_u32(id),
         worktree: EnvPath("/w".to_owned()),
         kind,
@@ -681,6 +702,11 @@ fn earlier(id: u32, kind: TermKind, argv: &[&str], state: TermState) -> Terminal
         quiet: false,
         unread_hold: false,
         typed_agent: None,
+        pinned: false,
+        pinned_here: false,
+        program: None,
+        folders: Default::default(),
+        style: Default::default(),
     }
 }
 
@@ -762,23 +788,27 @@ fn earlier_runs_are_listed_until_closed() {
         id: one.clone(),
         lines: None,
     };
-    assert_eq!(f.terms.read(&read).unwrap_err().code, ErrorCode::TerminalNotFound);
+    assert_eq!(f.terms.read(&read).unwrap_err().code, ErrorCode::NotRunning);
 
     let update = |order: Option<u32>, title: Option<&str>| TerminalUpdate {
         id: one.clone(),
+        worktree: None,
         order,
         title: title.map(str::to_owned),
         seen: None,
+        pinned: None,
+        icon: None,
+        color: None,
     };
-    f.terms.update(&update(Some(2), None)).expect("moved");
+    f.terms.update(&update(Some(2), None), None).expect("moved");
     assert_eq!(f.log(), ["move t_00000001 2"]);
-    f.terms.update(&update(None, Some("logs"))).expect("renamed");
+    f.terms.update(&update(None, Some("logs")), None).expect("renamed");
     assert_eq!(f.log()[1..], ["title Some(\"logs\")", "upsert running=false"]);
     let Some(EventBody::Upsert { value, .. }) = lock(&f.events.bodies).last().cloned() else {
         panic!("the rename is published");
     };
     assert_eq!(value["title"], "logs");
-    f.terms.update(&update(None, Some(""))).expect("cleared");
+    f.terms.update(&update(None, Some("")), None).expect("cleared");
     assert_eq!(f.recs()[0].title_user, None, "an empty title clears it");
     assert_eq!(f.terms.list()[0].title, "bash");
 
@@ -789,13 +819,11 @@ fn earlier_runs_are_listed_until_closed() {
         f.terms.close(&target(&one)).unwrap_err().code,
         ErrorCode::TerminalNotFound
     );
-    let gone = TerminalUpdate {
-        id: one,
-        order: Some(0),
-        title: None,
-        seen: None,
-    };
-    assert_eq!(f.terms.update(&gone).unwrap_err().code, ErrorCode::TerminalNotFound);
+    let gone = update(Some(0), None);
+    assert_eq!(
+        f.terms.update(&gone, None).unwrap_err().code,
+        ErrorCode::TerminalNotFound
+    );
 }
 
 /// Runs `discard` of `id` on a thread with a 10 s bound read on `now` and the hold `held`; returns the waiter.

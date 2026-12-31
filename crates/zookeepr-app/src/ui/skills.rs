@@ -20,10 +20,12 @@ use zookeepr_proto::setup::SetupState;
 
 use crate::icons::Icon;
 use crate::ui::motion::{OverlaySlide, Slides};
+use crate::ui::press;
 use crate::ui::scrollbar::scrollbar;
 use crate::ui::tabs;
 use crate::ui::theme::Hairlines as _;
 use crate::ui::{
+    button::{self, Kind, button, word},
     fonts::{mono_font, tabular_font, ui_font},
     icons::icon,
     test_ids::ui_id,
@@ -66,7 +68,7 @@ const ICON_GAP: f32 = 4.0;
 /// Space kept below the modal.
 const BOTTOM_MARGIN: f32 = 24.0;
 /// Codicon `close`, `check`, `arrow-circle-up`-like `ebff`, `edit`-like `ea73` (skills-page.html `STATUS`).
-const LOADING: &str = "Reading agents";
+const LOADING: &str = "Reading agents…";
 /// Between the sections and the footer.
 const FOOTER_GAP: f32 = 12.0;
 
@@ -204,7 +206,6 @@ impl SkillsView {
     }
 
     fn header(&self, section: &Section) -> impl IntoElement {
-        let stopped = matches!(section.body, Body::Stopped(_) | Body::Starting(_));
         ui_id(
             div()
                 .h(px(HEADER_HEIGHT))
@@ -212,7 +213,7 @@ impl SkillsView {
                 .items_center()
                 .font(ui_font(500))
                 .text_size(px(NOTE_SIZE))
-                .text_color(if stopped { theme::FAINT } else { theme::MUTED })
+                .text_color(theme::MUTED)
                 .child(SharedString::from(section.label.clone())),
             format!("skills.env:{}", section.env),
         )
@@ -230,9 +231,9 @@ impl SkillsView {
         let (glyph, ink) = match row.state {
             SetupState::NotInstalled => (None, theme::MUTED),
             SetupState::Installed => (Some(Icon::Check), theme::DONE.color),
-            SetupState::UpdateAvailable => (Some(Icon::Update), theme::BLOCKED.color),
+            SetupState::UpdateAvailable => (Some(Icon::Update), theme::FG),
             SetupState::Modified => (Some(Icon::Modified), theme::MUTED),
-            SetupState::Failed => (Some(Icon::Disconnected), theme::ERROR.color),
+            SetupState::Failed => (Some(Icon::Error), theme::ERROR.color),
             SetupState::Unknown => (None, theme::MUTED),
         };
         ui_id(
@@ -282,23 +283,11 @@ impl SkillsView {
         let focused = self.focused(&stop);
         let id = stop.id();
         ui_id(
-            div()
-                .id(SharedString::from(id.clone()))
-                .role(Role::Button)
+            button(id.clone(), label, Kind::Plain, focused, window)
                 .aria_label(name)
-                .relative()
                 .w(px(width))
-                .h(px(ACTION_HEIGHT))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(theme::RADIUS_MAX))
-                .text_color(if focused { theme::FG_STRONG } else { theme::FG })
+                .px_0()
                 .when(busy, |d| d.text_color(theme::MUTED))
-                .hover(|s| s.bg(theme::FILL_HOVER))
-                .child(label)
-                .hairline_frame(if focused { theme::FG_STRONG } else { theme::LINE_STRONG }, window)
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.click(&stop, cx))),
             id,
         )
@@ -318,25 +307,12 @@ impl SkillsView {
         let focused = self.focused(&stop);
         let id = stop.id();
         ui_id(
-            div()
-                .id(SharedString::from(id.clone()))
-                .role(Role::Button)
+            word(id.clone(), label, focused, window)
                 .aria_label(name)
-                .relative()
                 .h(px(LINE_HEIGHT))
-                .px(px(COLUMN_GAP))
-                .flex_none()
-                .flex()
-                .items_center()
-                .rounded(px(theme::RADIUS_MAX))
                 .text_size(px(BODY_SIZE))
                 .font(ui_font(400))
-                .text_color(if busy { theme::MUTED } else { theme::FG })
-                .when(!busy, |d| {
-                    d.hover(|s| s.bg(theme::FILL_HOVER).text_color(theme::FG_STRONG))
-                })
-                .child(label)
-                .when(focused, |d| d.child(theme::focus_ring(window)))
+                .when(busy, |d| d.text_color(theme::MUTED))
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.click(&stop, cx))),
             id,
         )
@@ -392,7 +368,7 @@ impl SkillsView {
                 .id(SharedString::from(id.clone()))
                 .text_size(px(NOTE_SIZE))
                 .line_height(px(NOTE_LINE_HEIGHT))
-                .text_color(if alert { theme::BLOCKED.color } else { theme::MUTED })
+                .text_color(if alert { theme::FG } else { theme::MUTED })
                 .child(SharedString::from(text))
                 .when(!detail.is_empty(), |d| {
                     d.tooltip(move |_, cx| tabs::tooltip(&detail, cx))
@@ -412,12 +388,12 @@ impl SkillsView {
     ) -> gpui::AnyElement {
         let (env, key) = (&section.env, &row.key);
         let shown = section.shown(key).unwrap_or_default();
-        // A row without an action is itself the stop.
+        // A row without an action is itself the stop, and one whose new action is not to be chosen yet.
         let stop = Stop::Row {
             env: env.to_owned(),
             key: row.key.clone(),
         };
-        let cursor = row.action.is_none() && self.focused(&stop);
+        let cursor = self.focused(&stop);
         let setup = row.error.as_ref().or(row.note.as_ref()).map(|note| {
             let what = if row.error.is_some() { "error" } else { "note" };
             let alert = row.error.is_some() || row.state == SetupState::Failed;
@@ -544,17 +520,7 @@ impl SkillsView {
                         .text_color(theme::FG)
                         .hover(|s| s.bg(theme::FILL_HOVER))
                         .child(SharedString::from(text.clone()))
-                        .when(cursor, |d| {
-                            d.child(
-                                div()
-                                    .absolute()
-                                    .top_0()
-                                    .left_0()
-                                    .size_full()
-                                    .border(theme::hairline(window))
-                                    .border_color(theme::MUTED),
-                            )
-                        })
+                        .when(cursor, |d| d.child(theme::focus_ring(window)))
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.click(&stop, cx))),
                     id,
                 )
@@ -690,19 +656,11 @@ impl Render for SkillsView {
             "skills.title",
         );
         let close = ui_id(
-            div()
-                .id("skills.close")
-                .role(Role::Button)
-                .aria_label("Close")
+            button::close("skills.close")
                 .absolute()
                 .top(px(14.0))
                 .right(px(12.0))
-                .size(px(24.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .hover(|s| s.bg(theme::FILL_HOVER))
-                .child(icon(Icon::Close, 12.0, theme::MUTED))
+                .when(self.focused(&Stop::Close), |d| d.child(theme::focus_ring(window)))
                 .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(SkillsEvent::Close))),
             "skills.close",
         );
@@ -734,6 +692,8 @@ impl Render for SkillsView {
             .children(list);
         let modal = div()
             .id("skills.page")
+            .role(Role::Dialog)
+            .aria_label(TITLE)
             .relative()
             .w(px(width))
             .max_h(px(room))
@@ -754,7 +714,7 @@ impl Render for SkillsView {
             .children(footer)
             .child(scrollbar("skills.scrollbar", &self.scroll))
             .hairline_frame(theme::LINE_STRONG, window);
-        let modal = self.slides.place(modal, cx);
+        let modal = self.slides.place(modal, window, cx);
         div()
             .absolute()
             .inset_0()
@@ -766,7 +726,7 @@ impl Render for SkillsView {
                         .absolute()
                         .inset_0()
                         .bg(theme::SCRIM.alpha(theme::SCRIM_OPACITY))
-                        .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(SkillsEvent::Close))),
+                        .on_click(press::beside(cx, |_, _, cx| cx.emit(SkillsEvent::Close))),
                     "skills.scrim",
                 )),
             )

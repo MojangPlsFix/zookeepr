@@ -42,8 +42,8 @@ use super::{
 /// Stack size of the reader, writer and waiter threads.
 const THREAD_STACK: usize = 128 * 1024;
 
-/// A program running on its own terminal. Dropping it cancels the terminal's IO and hangs up the program; the
-/// waiter still reports the exit.
+/// A program running on its own terminal. Dropping it hangs the program up, unless that was done, and
+/// cancels the terminal's IO once it has exited or [`KILL_GRACE`] is over; the waiter still reports the exit.
 pub struct Pty {
     shared: Arc<Shared>,
     pid: u32,
@@ -70,6 +70,8 @@ struct State {
     reader_done: bool,
     /// Every slave descriptor was closed.
     eof: bool,
+    /// The program was hung up. Once is enough: at a second signal bash ends at once, before it hung up its jobs.
+    hung: bool,
     /// The foreground group seen at the last hangup.
     foreground: Option<Pid>,
 }
@@ -164,6 +166,11 @@ impl Pty {
         Ok(rustix::termios::tcsetwinsize(&self.shared.master, winsize(size))?)
     }
 
+    /// A Unix terminal has no screen of its own.
+    pub fn clear(&self) -> bool {
+        true
+    }
+
     /// The foreground process group's leader, read below `proc` (Linux: `/proc` outside tests). Only ever called on
     /// demand.
     pub fn foreground(&self, proc: &Path, _seen: &Processes) -> io::Result<Foreground> {
@@ -180,8 +187,22 @@ impl Pty {
 
 impl Drop for Pty {
     fn drop(&mut self) {
-        self.shared.cancel();
         self.shared.hang_up(&mut self.shared.lock());
+        // The terminal stays open while the program ends, so that a shell can still say goodbye and end its jobs.
+        let shared = Arc::clone(&self.shared);
+        let closer = thread::Builder::new()
+            .name(format!("pty-c-{}", self.pid))
+            .stack_size(THREAD_STACK)
+            .spawn(move || {
+                drop(shared.wait_until(shared.lock(), Instant::now() + KILL_GRACE, |state| state.exited));
+                // Of one that has exited the waiter still reads the rest, and cancels then.
+                if !shared.lock().exited {
+                    shared.cancel();
+                }
+            });
+        if closer.is_err() {
+            self.shared.cancel();
+        }
     }
 }
 
@@ -277,11 +298,13 @@ impl Shared {
         }
     }
 
-    /// `SIGHUP` + `SIGCONT` to the program's group and the foreground group, unless the program was reaped.
+    /// `SIGHUP` + `SIGCONT` to the program's group and the foreground group, unless the program was reaped. While it runs
+    /// only the first call does; after its exit they go to what it left on the terminal.
     fn hang_up(&self, state: &mut State) {
-        if state.reaped {
+        if state.reaped || state.hung && !state.exited {
             return;
         }
+        state.hung = true;
         // Read the foreground group before signalling: a shell handling SIGHUP may take the terminal back first.
         // After the program exited the terminal has no foreground group, and the last one seen is kept.
         if let Ok(group) = rustix::termios::tcgetpgrp(&self.master) {
@@ -342,14 +365,51 @@ fn winsize(size: Size) -> Winsize {
     }
 }
 
+/// What a program expects to act on it unless it says otherwise. `SIGPIPE` is not here: std resets it in the child.
+const DEFAULTS: [libc::c_int; 8] = [
+    libc::SIGHUP,
+    libc::SIGINT,
+    libc::SIGQUIT,
+    libc::SIGTERM,
+    libc::SIGTSTP,
+    libc::SIGTTIN,
+    libc::SIGTTOU,
+    libc::SIGCHLD,
+];
+
+/// Gives a forked child the signals of a fresh login. An ignored signal stays ignored through `exec`, so a core started by
+/// `nohup`, or by a script with `&`, would hand it to every program: `Ctrl+C` would end nothing, and a program would
+/// outlive its closed terminal. A blocked one stays blocked the same way. Async-signal-safe: it only calls `signal`,
+/// `sigemptyset` and `sigprocmask`.
+pub fn sys_default_signals() -> io::Result<()> {
+    for signal in DEFAULTS {
+        // SAFETY: `signal` with `SIG_DFL` installs no handler of ours, takes numbers alone and is async-signal-safe.
+        if unsafe { libc::signal(signal, libc::SIG_DFL) } == libc::SIG_ERR {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    let mut none = std::mem::MaybeUninit::<libc::sigset_t>::uninit();
+    // SAFETY: `sigemptyset` fills the set that `sigprocmask` then reads, and a null old set is not written to. The forked
+    // child has one thread. Both are async-signal-safe.
+    let set = unsafe {
+        libc::sigemptyset(none.as_mut_ptr());
+        libc::sigprocmask(libc::SIG_SETMASK, none.as_ptr(), std::ptr::null_mut())
+    };
+    if set == -1 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 /// Makes the child a session leader whose controlling terminal is its stdin (the slave).
 fn sys_session_leader(command: &mut Command) {
     // SAFETY: the closure runs in the forked child between `fork` and `exec`, where only async-signal-safe work is
-    // allowed. It makes two raw syscalls (`setsid`, then `ioctl(0, TIOCSCTTY)` on the slave std has already put on
-    // stdin), allocates nothing, takes no lock and touches no memory shared with the parent; an `Errno` converts to
+    // allowed. It resets the signals (`sys_default_signals`) and makes two raw syscalls (`setsid`, then `ioctl(0,
+    // TIOCSCTTY)` on the slave std has already put on stdin), allocates nothing, takes no lock and touches no memory shared with the parent; an `Errno` converts to
     // an `io::Error` without allocating.
     unsafe {
         command.pre_exec(|| {
+            sys_default_signals()?;
             rustix::process::setsid()?;
             rustix::process::ioctl_tiocsctty(rustix::stdio::stdin())?;
             Ok(())
@@ -362,10 +422,11 @@ fn sys_session_leader(command: &mut Command) {
 /// it over (the daemon's runner, [`crate::exec`]).
 pub fn sys_new_session(command: &mut Command) {
     // SAFETY: the closure runs in the forked child between `fork` and `exec`, where only async-signal-safe work is
-    // allowed. It makes one raw syscall (`setsid`), allocates nothing, takes no lock and touches no memory shared
+    // allowed. It resets the signals (`sys_default_signals`) and makes one raw syscall (`setsid`), allocates nothing, takes no lock and touches no memory shared
     // with the parent; an `Errno` converts to an `io::Error` without allocating.
     unsafe {
         command.pre_exec(|| {
+            sys_default_signals()?;
             rustix::process::setsid()?;
             Ok(())
         });

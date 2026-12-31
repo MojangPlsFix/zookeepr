@@ -14,8 +14,9 @@
 
 use std::collections::BTreeSet;
 
-use zookeepr_proto::model::{GitStatus, Icon, ProjectView, Worktree};
+use zookeepr_proto::model::{GitStatus, Icon, LineCount, ProjectView, Style, Worktree};
 
+use crate::vm::edit::glyph;
 use crate::vm::filter::{self, Marks};
 use crate::vm::folder;
 use crate::vm::keymap::ListKey;
@@ -48,17 +49,24 @@ pub struct Folder {
     /// A swatch name or `#rrggbb` (D31); tints only a glyph icon.
     pub color: Option<String>,
     pub open: bool,
+    /// Where a project is; how many worktrees a group has.
+    pub tooltip: String,
 }
 
-/// A worktree row: glyph slot · name · branch · counters (AC-TREE-04).
+/// A worktree row: glyph slot · icon, if it has one · name · branch · counters (AC-TREE-04).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorktreeRow {
     /// The alias, else the directory name.
     pub name: String,
+    /// The user's icon and colour; without an icon the row has none.
+    pub style: Style,
     /// The branch, where the name does not say it ([`Worktree::branch_beside`]).
     pub branch: Option<String>,
     /// `* ↑2 ↓1`; empty when clean and even (DD10).
     pub counters: String,
+    /// The lines that changed, which say what the `*` does and how much (AC-TREE-28); `None` where they were not counted or
+    /// none is.
+    pub lines: Option<LineCount>,
     /// Branch (or detached commit) and path, for the tooltip.
     pub tooltip: String,
 }
@@ -105,6 +113,9 @@ pub enum Outcome {
     Reorder(Reorder),
 }
 
+/// There are changes.
+const DIRTY: &str = "*";
+
 /// `*` when anything is staged, unstaged, untracked or conflicted, then `↑n` and `↓n` when non-zero, joined by
 /// spaces; empty for a clean, even worktree or one without git facts (DD10).
 pub fn counters(status: Option<&GitStatus>) -> String {
@@ -114,7 +125,7 @@ pub fn counters(status: Option<&GitStatus>) -> String {
     let dirty = s.staged > 0 || s.unstaged > 0 || s.conflicted > 0 || s.untracked.is_some_and(|n| n > 0);
     let mut parts = Vec::new();
     if dirty {
-        parts.push("*".to_owned());
+        parts.push(DIRTY.to_owned());
     }
     if s.ahead > 0 {
         parts.push(format!("↑{}", s.ahead));
@@ -125,7 +136,14 @@ pub fn counters(status: Option<&GitStatus>) -> String {
     parts.join(" ")
 }
 
-/// What a project or group icon draws.
+impl WorktreeRow {
+    /// [`Self::counters`] beside the lines: without the `*`.
+    pub fn beside_lines(&self) -> &str {
+        self.counters.strip_prefix(DIRTY).unwrap_or(&self.counters).trim_start()
+    }
+}
+
+/// What an icon of the user's draws.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum IconDraw {
     Glyph(char),
@@ -134,8 +152,9 @@ pub enum IconDraw {
 }
 
 /// The glyph or image of `icon`. `{"nf": …}` holds a codepoint (`U+F03D2`) or a glyph name; names resolve through
-/// `curated` (`[icons] curated`), with or without the Material Design `md-` prefix. `None` (no icon, an unknown
-/// name, a codepoint that is no char) draws the default folder (AC-TREE-07).
+/// `curated` (`[icons] curated`), with or without the Material Design `md-` prefix, else through the bundled font's own
+/// names (D31: any of its glyphs). `None` (no icon, an unknown name, a codepoint that is no char) draws the default
+/// folder (AC-TREE-07).
 pub fn icon_draw(icon: Option<&Icon>, curated: &[(&str, char)]) -> Option<IconDraw> {
     match icon? {
         Icon::Image(path) => Some(IconDraw::Image(path.as_str().to_owned())),
@@ -149,7 +168,9 @@ pub fn icon_draw(icon: Option<&Icon>, curated: &[(&str, char)]) -> Option<IconDr
             curated
                 .iter()
                 .find(|(n, _)| *n == name)
-                .map(|(_, c)| IconDraw::Glyph(*c))
+                .map(|(_, c)| *c)
+                .or_else(|| glyph(spec))
+                .map(IconDraw::Glyph)
         }
         Icon::Unknown(_) => None,
     }
@@ -165,31 +186,41 @@ pub fn tint(color: Option<&str>, swatches: &[(&str, u32)]) -> Option<u32> {
     swatches.iter().find(|(n, _)| *n == color).map(|(_, rgb)| *rgb)
 }
 
-/// The palette actions `⋯` lists for a row (AC-TREE-12, D29): those that act on the tree's cursor row of its kind,
-/// in registry order once the host filters them. `New worktree…` does what the row's `+` does (user, 2026-12-26), so a folder
+/// What the menu of a row lists (AC-TREE-12), as far as it can be done: moving a row is the pointer's, the keyboard's and the
+/// palette's. `New worktree…` does what the row's `+` does (user, 2026-12-26), so a folder
 /// project (`worktrees` is false) has neither.
 pub fn row_actions(key: &RowKey, worktrees: bool) -> &'static [&'static str] {
-    let all: &[&str] = match key {
-        RowKey::Project(_) => &[
-            "worktree.create",
+    match key {
+        RowKey::Project(_) if worktrees => &[
             "project.rename",
+            "variables.open",
+            "worktree.create",
             "group.create",
-            "project.move_up",
-            "project.move_down",
             "project.remove",
         ],
-        RowKey::Group { .. } => &["worktree.create", "group.rename", "group.remove"],
-        RowKey::Worktree(_) => &[
-            "worktree.create",
+        RowKey::Project(_) => &["project.rename", "variables.open", "group.create", "project.remove"],
+        RowKey::Group { .. } if worktrees => &["group.rename", "worktree.create", "group.remove"],
+        RowKey::Group { .. } => &["group.rename", "group.remove"],
+        RowKey::Worktree(_) if worktrees => &[
             "worktree.rename",
+            "variables.open",
             "worktree.move",
             "worktree.reveal",
-            "worktree.move_up",
-            "worktree.move_down",
+            "worktree.copy_path",
+            "worktree.copy_branch",
+            "worktree.create",
             "worktree.remove",
         ],
-    };
-    if worktrees { all } else { &all[1..] }
+        RowKey::Worktree(_) => &[
+            "worktree.rename",
+            "variables.open",
+            "worktree.move",
+            "worktree.reveal",
+            "worktree.copy_path",
+            "worktree.copy_branch",
+            "worktree.remove",
+        ],
+    }
 }
 
 /// The tree's state.
@@ -321,6 +352,21 @@ impl Tree {
         }
     }
 
+    /// What the row `key` is called.
+    pub fn name_of<'a>(&'a self, key: &'a RowKey) -> &'a str {
+        match key {
+            RowKey::Project(id) => {
+                let project = self.projects.iter().find(|p| p.project.id.as_str() == id);
+                project.map_or("", |p| p.project.alias.as_deref().unwrap_or(&p.project.name))
+            }
+            RowKey::Group { name, .. } => name,
+            RowKey::Worktree(id) => {
+                let worktree = self.worktrees.iter().find(|w| w.id.as_str() == id);
+                worktree.map_or("", |w| w.display_name())
+            }
+        }
+    }
+
     /// Whether worktrees can be made in the project of `key`.
     pub fn has_worktrees(&self, key: &RowKey) -> bool {
         let id = self.project_of(key);
@@ -415,45 +461,29 @@ impl Tree {
         self.select(&first)
     }
 
-    /// The row a palette move action (`project.move_up/down`, `worktree.move_up/down`) acts on: the cursor's row
-    /// when it is of that kind, else the current worktree or its project.
-    pub fn move_target(&self, project: bool) -> Option<RowKey> {
-        let cursor = self.cursor.clone().filter(|key| match key {
-            RowKey::Project(_) => project,
-            RowKey::Worktree(_) => !project,
-            RowKey::Group { .. } => false,
-        });
-        cursor.or_else(|| {
-            let current = self.selected()?;
-            Some(if project {
-                RowKey::Project(current.project.as_str().to_owned())
-            } else {
-                RowKey::Worktree(current.id.as_str().to_owned())
-            })
-        })
+    /// The row of the current worktree, or of its nearest visible ancestor while it is folded away.
+    pub fn current_index(&self) -> Option<usize> {
+        let current = self.selected()?;
+        let project = self.projects.iter().find(|p| p.project.id == current.project);
+        let group = project.and_then(|p| group_of(p, current));
+        let id = current.project.as_str();
+        [
+            Some(RowKey::Worktree(current.id.as_str().to_owned())),
+            group.map(|name| RowKey::Group {
+                project: id.to_owned(),
+                name: name.to_owned(),
+            }),
+            Some(RowKey::Project(id.to_owned())),
+        ]
+        .into_iter()
+        .flatten()
+        .find_map(|key| self.index_of(&key))
     }
 
-    /// The tree gains keyboard focus (`sidebar.focus`): the cursor goes to the current row, or to its nearest
-    /// visible ancestor while it is folded away, else to the first row. Returns the cursor's index.
+    /// The tree gains keyboard focus (`sidebar.focus`): the cursor goes to the current row ([`Self::current_index`]), else to
+    /// the first row. Returns the cursor's index.
     pub fn focus(&mut self) -> Option<usize> {
-        let current = self.selected().map(|w| {
-            let project = self.projects.iter().find(|p| p.project.id == w.project);
-            let group = project.and_then(|p| group_of(p, w));
-            [
-                Some(RowKey::Worktree(w.id.as_str().to_owned())),
-                group.map(|name| RowKey::Group {
-                    project: w.project.as_str().to_owned(),
-                    name: name.to_owned(),
-                }),
-                Some(RowKey::Project(w.project.as_str().to_owned())),
-            ]
-        });
-        let index = current
-            .into_iter()
-            .flatten()
-            .flatten()
-            .find_map(|key| self.index_of(&key))
-            .or_else(|| (!self.rows.is_empty()).then_some(0));
+        let index = self.current_index().or_else(|| (!self.rows.is_empty()).then_some(0));
         self.cursor = index.map(|i| self.rows[i].key.clone());
         index
     }
@@ -587,6 +617,7 @@ impl Tree {
                     icon: p.icon.clone(),
                     color: p.color.clone(),
                     open,
+                    tooltip: p.root.as_str().to_owned(),
                 }),
             });
             if !open {
@@ -602,6 +633,10 @@ impl Tree {
                     name: group.name.clone(),
                 };
                 let open = filtering || !self.collapsed.contains(&key.ui_key());
+                let grouped = || {
+                    let of = |w: &&&Worktree| group_of(project, w) == Some(group.name.as_str());
+                    members.iter().filter(of)
+                };
                 rows.push(Row {
                     key,
                     level: 1,
@@ -610,13 +645,14 @@ impl Tree {
                         icon: group.icon.clone(),
                         color: group.color.clone(),
                         open,
+                        tooltip: match grouped().count() {
+                            1 => format!("{} · 1 worktree", group.name),
+                            n => format!("{} · {n} worktrees", group.name),
+                        },
                     }),
                 });
                 if open {
-                    let grouped = members
-                        .iter()
-                        .filter(|w| group_of(project, w) == Some(group.name.as_str()));
-                    rows.extend(grouped.map(|w| worktree_row(w, 2)));
+                    rows.extend(grouped().map(|w| worktree_row(w, 2)));
                 }
             }
         }
@@ -644,7 +680,9 @@ impl Tree {
     pub fn handle(&mut self, key: ListKey) -> Outcome {
         let Some(at) = self.cursor_index() else {
             return match key {
-                ListKey::Up | ListKey::Down => self.focus().map_or(Outcome::None, |_| Outcome::Moved),
+                ListKey::Up | ListKey::Down | ListKey::First | ListKey::Last => {
+                    self.focus().map_or(Outcome::None, |_| Outcome::Moved)
+                }
                 ListKey::Leave => Outcome::Leave,
                 _ => Outcome::None,
             };
@@ -657,6 +695,8 @@ impl Tree {
         match key {
             ListKey::Up => self.move_to(at.checked_sub(1)),
             ListKey::Down => self.move_to(Some(at + 1).filter(|i| *i < self.rows.len())),
+            ListKey::First => self.move_to(Some(0)),
+            ListKey::Last => self.move_to(self.rows.len().checked_sub(1)),
             ListKey::Left if folder_open == Some(true) => {
                 self.set_open(&row.key, false);
                 Outcome::Folded
@@ -681,10 +721,7 @@ impl Tree {
                 }
             },
             ListKey::Leave => Outcome::Leave,
-            ListKey::Remove => match row.key {
-                RowKey::Group { .. } => Outcome::None,
-                key => Outcome::Remove(key),
-            },
+            ListKey::Remove => Outcome::Remove(row.key),
             ListKey::ReorderUp => self.reorder(&row.key, false),
             ListKey::ReorderDown => self.reorder(&row.key, true),
             ListKey::EnvPrev | ListKey::EnvNext => Outcome::None,
@@ -700,56 +737,6 @@ impl Tree {
             None => Outcome::None,
         }
     }
-
-    /// `project.move_up/down`, `worktree.move_up/down` on `key`: the position of the neighbouring sibling (a
-    /// worktree stays among the worktrees of its project and group, behind the main checkout, which never
-    /// moves); nothing past the first or last sibling, and nothing for a group.
-    pub fn reorder(&self, key: &RowKey, down: bool) -> Outcome {
-        let neighbour = |at: usize, len: usize| {
-            if down {
-                Some(at + 1).filter(|i| *i < len)
-            } else {
-                at.checked_sub(1)
-            }
-        };
-        match key {
-            RowKey::Project(id) => {
-                let Some(at) = self.projects.iter().position(|p| p.project.id.as_str() == id) else {
-                    return Outcome::None;
-                };
-                match neighbour(at, self.projects.len()) {
-                    Some(n) => Outcome::Reorder(Reorder::Project {
-                        id: id.clone(),
-                        order: self.projects[n].project.order,
-                    }),
-                    None => Outcome::None,
-                }
-            }
-            RowKey::Worktree(id) => {
-                let Some(w) = self.worktrees.iter().find(|w| w.id.as_str() == id && !w.main) else {
-                    return Outcome::None;
-                };
-                let Some(project) = self.projects.iter().find(|p| p.project.id == w.project) else {
-                    return Outcome::None;
-                };
-                let group = group_of(project, w);
-                let siblings: Vec<&Worktree> = self
-                    .members(project)
-                    .into_iter()
-                    .filter(|s| !s.main && group_of(project, s) == group)
-                    .collect();
-                let at = siblings.iter().position(|s| s.id == w.id).unwrap_or(0);
-                match neighbour(at, siblings.len()) {
-                    Some(n) => Outcome::Reorder(Reorder::Worktree {
-                        id: id.clone(),
-                        order: siblings[n].order,
-                    }),
-                    None => Outcome::None,
-                }
-            }
-            RowKey::Group { .. } => Outcome::None,
-        }
-    }
 }
 
 fn worktree_row(w: &Worktree, level: usize) -> Row {
@@ -763,12 +750,21 @@ fn worktree_row(w: &Worktree, level: usize) -> Row {
         level,
         kind: RowKind::Worktree(WorktreeRow {
             name: w.display_name().to_owned(),
+            style: w.style.clone(),
             branch: w.branch_beside().map(str::to_owned),
             counters: counters(w.status.as_ref()),
+            lines: w
+                .status
+                .as_ref()
+                .and_then(|status| status.lines)
+                .filter(|lines| *lines != LineCount::default()),
             tooltip,
         }),
     }
 }
+
+mod places;
+pub use places::Landing;
 
 #[cfg(test)]
 mod tests;

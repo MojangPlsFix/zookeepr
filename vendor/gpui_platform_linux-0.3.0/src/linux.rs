@@ -25,6 +25,9 @@ pub(crate) use platform::*;
 pub(crate) use text_system::*;
 #[cfg(feature = "wayland")]
 pub(crate) use wayland::*;
+// zookeepr patch.
+#[cfg(feature = "wayland")]
+pub use wayland::has_layer_shell;
 #[cfg(feature = "x11")]
 pub(crate) use x11::*;
 

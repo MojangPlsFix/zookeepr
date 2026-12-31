@@ -4,24 +4,31 @@
 use gpui::{AppContext as _, Context, Entity, Focusable as _, Window};
 use zookeepr_proto::worktree::Branches;
 
-use super::{RootEvent, RootView, not_connected};
+use super::front::Wants;
+use super::{RootEvent, RootView};
+use crate::ui::menu;
 use crate::ui::motion::{Leaving, Slides};
 use crate::ui::palette::{PaletteEvent, PaletteView};
 use crate::ui::skills::SkillsEvent;
+use crate::vm::clone::Failed;
+use crate::vm::close::Subject;
 use crate::vm::closed_tabs;
+use crate::vm::conn_state::not_connected;
 use crate::vm::errors::Command as ErrorsCommand;
 use crate::vm::new_worktree::Command as WorktreeCommand;
 use crate::vm::palette::{Mode, Outcome, Palette, Step, routed_prefix};
-use crate::vm::{folder, jump, programs, tabs as tabs_vm};
+use crate::vm::{distro_add, folder, jump, programs, tabs as tabs_vm};
 
 impl RootView {
     /// `worktree.create` (`Ctrl+Shift+N`): the `New worktree ›` step for the project whose menu it was chosen in, else
     /// for the current worktree's.
     pub(super) fn open_new_worktree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let project = self.menu_project.take().or_else(|| {
-            let tree = self.projects.read(cx).tree();
-            tree.selected().map(|w| w.project.as_str().to_owned())
-        });
+        let tree = self.projects.read(cx).tree();
+        let project = match &self.menu_row {
+            Some(row) => tree.project_of(row),
+            None => tree.selected().map(|w| w.project.as_str()),
+        };
+        let project = project.map(str::to_owned);
         if let Some(project) = project {
             self.open_new_worktree_in(&project, window, cx);
         }
@@ -77,12 +84,15 @@ impl RootView {
         let now = self.clock.unix_ms();
         let source = jump::branches_source(view_project, conn.worktrees(), home, branches, now);
         if let Some(Outcome::Worktree(command)) = view.update(cx, |view, cx| view.set_source(source, cx)) {
-            self.close_palette(window, cx);
-            self.worktree_command(command, window, cx);
+            // his-hand: his Enter in the step waited for this answer.
+            self.as_his(|this| {
+                this.close_palette(window, cx);
+                this.worktree_command(command, window, cx);
+            });
         }
     }
 
-    /// The new-tab chooser in the palette (AC-TABS-21, AC-TABS-29): the programs on PATH and the user's own, the last
+    /// The new-tab menu under `+` (AC-TABS-21, AC-TABS-29): the programs on PATH and the user's own, the last
     /// used one preselected.
     pub(super) fn open_chooser(&mut self, chooser: tabs_vm::Chooser, window: &mut Window, cx: &mut Context<Self>) {
         if self.new_tab_worktree(window, cx).is_none() {
@@ -93,28 +103,34 @@ impl RootView {
             s.envs[s.selected].core_status();
         }
         let items = self.chooser_items(&chooser.entries, cx);
-        let mut palette = Palette::open(Mode::NewTab, items);
-        palette.select(&jump::harness_key(chooser.preselected()));
-        if let Some(own) = self.ui.new_tab_program() {
-            palette.select(own);
-        }
-        self.open_palette(palette, window, cx);
+        let at = |key: &str| items.iter().position(|item| item.id == key);
+        let own = self.ui.new_tab_program().and_then(at);
+        let last = own.or_else(|| at(&jump::harness_key(chooser.preselected())));
+        menu::under("tabs.add", cx);
+        self.open_menu(tabs_vm::NEW_TAB, items, last.unwrap_or(0), window, cx);
     }
 
     /// The selected environment's programs or the user's own changed: an open new-tab chooser lists them now.
     pub(super) fn refresh_chooser(&mut self, cx: &mut Context<Self>) {
-        let (Some(view), Some(s)) = (self.palette.clone(), self.session.as_ref()) else {
+        let (Some(view), Some(s)) = (self.menu().cloned(), self.session.as_ref()) else {
             return;
         };
+        if !view.read(cx).is_of("tabs.add") {
+            return;
+        }
         let entries = tabs_vm::chooser_entries(s.env().harnesses());
         let items = self.chooser_items(&entries, cx);
-        view.update(cx, |view, cx| view.replace_chooser(items, cx));
+        view.update(cx, |view, cx| view.set_items(items, cx));
     }
 
-    /// A chosen palette row that is not an action: a worktree jump or a program for a new tab.
+    /// A chosen palette row that is not an action: a distro to add, a worktree jump or a program for a new tab.
     pub(super) fn pick(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if let Some(tab) = closed_tabs::of_row(key) {
             self.reopen_tab(Some(tab), window, cx);
+            return true;
+        }
+        if let Some(id) = distro_add::of_row(key) {
+            self.choose_distro(id, false, window, cx);
             return true;
         }
         if let Some(worktree) = jump::worktree_of(key) {
@@ -136,11 +152,15 @@ impl RootView {
             }
             return self.start_program(name, window, cx);
         }
-        self.comment_pick(key, cx) || self.file_pick(key, window, cx)
+        self.tab_move_pick(key, cx)
+            || self.comment_pick(key, cx)
+            || self.file_pick(key, window, cx)
+            || self.link_pick(key, window, cx)
     }
 
     /// The new-worktree step's choice: create (UI creates focus) or open the existing checkout.
     pub(super) fn worktree_command(&mut self, command: WorktreeCommand, window: &mut Window, cx: &mut Context<Self>) {
+        self.note_asked(Wants::Front, window, cx);
         match command {
             WorktreeCommand::Open { worktree } => self.open_checkout(&worktree, window, cx),
             WorktreeCommand::Create { project, branch, from } => {
@@ -158,13 +178,21 @@ impl RootView {
         }
     }
 
-    pub(super) fn open_palette(&mut self, palette: Palette, window: &mut Window, cx: &mut Context<Self>) {
+    /// The palette or a step of it opens; false when it may not now.
+    pub(super) fn open_palette(&mut self, mut palette: Palette, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.may_come(window, cx) {
+            return false;
+        }
         self.chooser = None;
-        self.menu_env = None;
-        self.menu_project = None;
-        self.files.set_menu(None);
+        self.drop_menu(cx);
+        self.clear_targets();
         self.start_prompt = None;
         self.search = None;
+        if let (Mode::Text(Step::AddProject), Some(s)) = (palette.mode(), &self.session)
+            && let Some(help) = s.env().cannot_clone()
+        {
+            palette.cannot_clone(help);
+        }
         // Over nothing it slides in; a step replacing an open palette stays put.
         let fresh = self.palette.is_none();
         let view = cx.new(|cx| {
@@ -186,19 +214,22 @@ impl RootView {
                     }
                 }
             }
+            PaletteEvent::Clone(question) => this.plan_clone(question, window, cx),
             PaletteEvent::Clicked(mode, outcome) => this.palette_outcome(mode, outcome.clone(), window, cx),
         })
         .detach();
         self.note_invoker(window, cx);
-        window.focus(&view.focus_handle(cx), cx);
-        self.replace_leaving();
+        self.focus_opened(&view.focus_handle(cx), window, cx);
+        self.replace_leaving(cx);
         self.palette = Some(view);
         cx.notify();
+        true
     }
 
     /// Before a palette, dialog or page opens over nothing: its invoker, the chrome focus stop that has focus (`None`
     /// for the terminal). The cores hear whether it covers the terminal.
     pub(super) fn note_invoker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_menu(window, cx);
         if self.palette.is_none() && self.dialog.is_none() && !self.page_open() {
             self.invoker = self.chrome_focus(window, cx);
         }
@@ -207,8 +238,9 @@ impl RootView {
 
     /// Opens a palette text step with its starting text in the field (selected when `select`).
     pub(super) fn open_text(&mut self, palette: Palette, select: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_palette(palette, window, cx);
-        if let Some(view) = &self.palette {
+        if self.open_palette(palette, window, cx)
+            && let Some(view) = &self.palette
+        {
             view.update(cx, |view, cx| view.prefill(select, window, cx));
         }
     }
@@ -221,14 +253,12 @@ impl RootView {
 
     /// The palette and the state of its step go (a jump waiting for its start confirmation with them); the palette
     /// slides out.
-    fn drop_palette(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn drop_palette(&mut self, cx: &mut Context<Self>) {
         if let Some(view) = self.palette.take() {
             self.leave(view, cx);
         }
         self.chooser = None;
-        self.menu_env = None;
-        self.menu_project = None;
-        self.files.set_menu(None);
+        self.clear_targets();
         self.start_prompt = None;
         self.search = None;
         self.lists.jump.dismiss();
@@ -241,7 +271,8 @@ impl RootView {
         let dialog = self.dialog.is_some() && !self.asks(cx);
         let question = self.hide_question(cx);
         let modal = question || self.edit_modal().is_some() || self.server_dialog().is_some();
-        let open = self.palette.is_some() || dialog || modal || self.usage.is_some();
+        let menu = self.drop_menu(cx).is_some();
+        let open = menu || self.palette.is_some() || dialog || modal || self.usage.is_some();
         if self.palette.is_some() {
             self.drop_palette(cx);
         }
@@ -256,6 +287,36 @@ impl RootView {
             cx.notify();
         }
         open
+    }
+
+    /// The current worktree (`moved`) or the visible tab is another one: what is about something that went closes, and where it
+    /// was in front (`about`) a menu and a list of the palette about it too. The rest stays, with what was typed. True when
+    /// something was closed.
+    pub(super) fn drop_moot(&mut self, about: bool, moved: bool, cx: &mut Context<Self>) -> bool {
+        let menu = about && self.drop_moot_menu(moved, cx);
+        let conn = self.session.as_ref().map(|s| s.env());
+        let gone = |subject: Subject<'_>| conn.is_some_and(|conn| conn.lacks(subject));
+        let palette = self.palette.as_ref().is_some_and(|view| {
+            let moved = self.editing.moves().is_some_and(|id| gone(Subject::Worktree(id)));
+            match view.read(cx).palette().mode() {
+                Mode::Commands | Mode::Pick(_) => about,
+                Mode::MoveToGroup => moved,
+                Mode::Text(Step::NewWorktree(source) | Step::From(source, _)) => {
+                    gone(Subject::Project(&source.project))
+                }
+                _ => false,
+            }
+        });
+        let edit = self
+            .edit_modal()
+            .is_some_and(|view| gone(view.read(cx).edit().subject()));
+        if palette {
+            self.drop_palette(cx);
+        }
+        if edit {
+            self.close_edit_modal(cx);
+        }
+        menu || palette || edit
     }
 
     /// The Agents page and the error list close for a terminal the user goes to from outside the window; the focus is
@@ -280,7 +341,8 @@ impl RootView {
     /// An overlay opens: the closed ones still sliding out go at once, as a palette step replacing an open palette
     /// does not slide. Two dialogs in a row (a refusal after a confirmation) never show the same controls twice, and
     /// the one the user sees is the only one there.
-    pub(super) fn replace_leaving(&mut self) {
+    pub(super) fn replace_leaving(&mut self, cx: &mut Context<Self>) {
+        self.drop_menu(cx);
         self.leaving.clear();
     }
 
@@ -293,15 +355,31 @@ impl RootView {
 
     /// Opens the add-project step (`Add project ›`, paths completed through `fs.complete`).
     pub(super) fn open_add_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_text(Palette::text(Step::AddProject, ""), false, window, cx);
+        let again = self
+            .session
+            .as_mut()
+            .and_then(|s| s.envs[s.selected].failed_to_repeat());
+        // What was entered for a clone that failed, selected: typing replaces it.
+        let step = match again {
+            Some(Failed {
+                address,
+                name,
+                folder: Some(folder),
+                ..
+            }) => Palette::clone_to(&address, &name, &folder),
+            Some(failed) => Palette::text(Step::AddProject, &failed.address),
+            None => Palette::text(Step::AddProject, ""),
+        };
+        self.open_text(step, true, window, cx);
         // Nothing typed yet: the environment's home folders are the first rows.
         if let Some(view) = &self.palette {
             view.update(cx, |view, cx| view.request_completion(cx));
         }
     }
 
-    /// The text a step submitted: `project.add {path}`, or the tab's new name (`terminal.update {id, title}`).
+    /// The text a step submitted: `project.add {path}`, or a variable's value.
     pub(super) fn submit_step(&mut self, step: &Mode, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.note_asked(Wants::Front, window, cx);
         match (step, self.session.as_mut()) {
             (Mode::Text(Step::AddProject), Some(s)) => {
                 // A WSL UNC path goes to its distro's core with the Linux path (M2.P7); an environment the app
@@ -319,9 +397,6 @@ impl RootView {
                 }
             }
             (Mode::Text(Step::AddProject), None) => cx.emit(RootEvent::AddProject(text.to_owned())),
-            (Mode::Text(Step::RenameTab(id)), Some(s)) => {
-                s.tabs.update(cx, |tabs, cx| tabs.rename(id, text, cx));
-            }
             _ => {}
         }
     }

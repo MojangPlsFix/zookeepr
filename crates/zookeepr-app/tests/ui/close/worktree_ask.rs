@@ -54,13 +54,13 @@ fn ac_modal_38_remove_worktree_asks_first() {
             let action = shot.bounds_of("dialog.btn:action");
             let pad = metric("padding") + 1.0;
             assert!((action.right() + pad - dialog.right()).abs() < 1.0, "right-aligned");
-            assert!((action.x - alternate.right() - metric("buttons_gap")).abs() < 1.0);
-            shot.assert_height("dialog.btn:alternate", metric("button_height"));
+            assert!((action.x - alternate.right() - button_metric("gap")).abs() < 1.0);
+            shot.assert_height("dialog.btn:alternate", button_metric("height"));
             shot.assert_vertical_order(&["dialog.body", "dialog.option", "dialog.btn:cancel"]);
             let option = shot.bounds_of("dialog.option");
             assert!((option.y - shot.bounds_of("dialog.body").bottom() - metric("option_margin_top")).abs() < 1.0);
             assert!(
-                (shot.bounds_of("dialog.btn:cancel").y - option.bottom() - metric("buttons_margin_top")).abs() < 1.0
+                (shot.bounds_of("dialog.btn:cancel").y - option.bottom() - button_metric("margin_top")).abs() < 1.0
             );
             if shot.backend.has_pixels() {
                 let spec = Spec::get();

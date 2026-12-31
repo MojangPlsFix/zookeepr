@@ -62,33 +62,33 @@ fn a_folder_project_offers_no_worktrees() {
     assert!(tree.has_worktrees(&proj(P_HERDR)));
 }
 
-/// AC-TREE-12: `⋯` lists the actions of the row's kind.
+/// AC-TREE-12, AC-MENU-06: `⋯` lists the actions of the row's kind.
 #[test]
 fn row_actions_by_kind() {
     assert_eq!(
         row_actions(&proj(P_ZK), true),
         [
-            "worktree.create",
             "project.rename",
+            "variables.open",
+            "worktree.create",
             "group.create",
-            "project.move_up",
-            "project.move_down",
             "project.remove"
         ]
     );
     assert_eq!(
         row_actions(&group(), true),
-        ["worktree.create", "group.rename", "group.remove"]
+        ["group.rename", "worktree.create", "group.remove"]
     );
     assert_eq!(
         row_actions(&wt(W_FIX), true),
         [
-            "worktree.create",
             "worktree.rename",
+            "variables.open",
             "worktree.move",
             "worktree.reveal",
-            "worktree.move_up",
-            "worktree.move_down",
+            "worktree.copy_path",
+            "worktree.copy_branch",
+            "worktree.create",
             "worktree.remove"
         ]
     );

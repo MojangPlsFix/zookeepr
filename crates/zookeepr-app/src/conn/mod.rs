@@ -42,11 +42,11 @@ use zookeepr_proto::handshake::{Handshake, Hello, LOCAL_APP, PROTO, Role, SSH_AP
 use zookeepr_proto::model::EnvId;
 use zookeepr_proto::msg::{DaemonMsg, Request, decode_daemon_msg};
 
-use crate::ssh_deploy::Session;
+use crate::ssh_deploy::{Session, Told};
 use crate::vm::server::End;
 pub use inbox::Inbox;
 pub use launch::{Before, Launch, bin_name, locate_zookeepr, wsl_launch};
-use launch::{Opened, Process, native_build};
+use launch::{Failed, Opened, Process, native_build};
 
 /// The `build` this app reports in `hello`: its product version. What a link's core is held against is the build
 /// of the `zookeepr` its bridge runs ([`Item::Build`]).
@@ -79,10 +79,8 @@ pub fn env_file_path(path: &str, env: &str, automount_root: Option<&str>) -> Str
     }
 }
 
-/// Whether distro `name` runs now ([`crate::wsl::distro_running`]: boots nothing), `None` when that cannot be told.
-pub fn distro_running(name: &str) -> Option<bool> {
-    crate::wsl::distro_running(name)
-}
+/// The distros that run now (boots nothing), `None` when that cannot be told.
+pub use crate::wsl::running_distros;
 
 /// The WSL registrations, now and after every change of them (read from the registry, which boots nothing).
 pub use crate::wsl::watch_app as watch_distros;
@@ -105,7 +103,9 @@ pub enum Item {
         stream: u32,
         frame: StreamFrame,
     },
-    /// The program is being sent to a server: how much of it is, in percent.
+    /// zookeepr is not on the server, and [`Link::answer_set_up`] has to say whether it may be.
+    New,
+    /// The program is being sent to a server, or to a distro without a percentage: how much of it is, in percent.
     Installing(u8),
     /// Why the link of a server is about to end, just before [`Item::Ended`]: whether it is tried again depends on it.
     Why(End),
@@ -138,6 +138,9 @@ pub struct Wire {
     tx: Sender<Vec<u8>>,
     queued: Arc<AtomicUsize>,
     wheel: Arc<AtomicBool>,
+    /// What the core does not get while the harness only looks at what the app asks for.
+    #[cfg(feature = "ui-test")]
+    kept: Arc<std::sync::Mutex<Option<Vec<String>>>>,
 }
 
 impl Wire {
@@ -146,7 +149,16 @@ impl Wire {
             tx,
             queued: Arc::default(),
             wheel: Arc::default(),
+            #[cfg(feature = "ui-test")]
+            kept: Arc::default(),
         }
+    }
+
+    /// From here on nothing reaches the core; what it would have been asked comes back, each request with what it is about.
+    #[cfg(feature = "ui-test")]
+    pub fn keep(&self) -> Vec<String> {
+        let mut kept = self.kept.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        kept.replace(Vec::new()).unwrap_or_default()
     }
 
     /// The bytes no writer has taken off the queue yet: a server that stops reading makes them grow.
@@ -155,6 +167,10 @@ impl Wire {
     }
 
     fn send(&self, bytes: Vec<u8>) {
+        #[cfg(feature = "ui-test")]
+        if self.kept.lock().is_ok_and(|kept| kept.is_some()) {
+            return;
+        }
         self.queued.fetch_add(bytes.len(), Ordering::Relaxed);
         // The writer is gone only when the link ended; the reader reports that.
         let _ = self.tx.send(bytes);
@@ -197,6 +213,11 @@ impl Wire {
     }
 
     pub fn request(&self, id: u64, method: &str, params: serde_json::Value) {
+        #[cfg(feature = "ui-test")]
+        if let Ok(Some(kept)) = self.kept.lock().as_deref_mut() {
+            kept.push(format!("{method} {params}"));
+            return;
+        }
         self.msg(&Request {
             id,
             m: method.to_owned(),
@@ -279,6 +300,13 @@ impl Link {
         self.ssh.as_ref().is_some_and(|ssh| ssh.0.administrator())
     }
 
+    /// The user's answer to [`Item::New`].
+    pub fn answer_set_up(&self, yes: bool) {
+        if let Some(ssh) = &self.ssh {
+            ssh.0.answer_set_up(yes);
+        }
+    }
+
     /// The bridge's pid once it runs; `None` while a WSL link still deploys (or for an adopted wire).
     pub fn pid(&self) -> Option<u32> {
         Some(self.pid.load(Ordering::Acquire)).filter(|&pid| pid != 0)
@@ -306,6 +334,7 @@ impl Link {
         };
         let session = Session::new(&launch.label);
         let ssh = matches!(before, Before::Server(_)).then(|| CloseOnDrop(Arc::clone(&session)));
+        let is_server = ssh.is_some();
         let launch = launch.clone();
         let inbox = inbox.clone();
         let started_pid = pid.clone();
@@ -315,7 +344,12 @@ impl Link {
             .spawn(move || {
                 let push = |item| inbox.push(Incoming { env, link, item });
                 let started = launch
-                    .open(&session, |percent| push(Item::Installing(percent)))
+                    .open(&session, |told| {
+                        push(match told {
+                            Told::New => Item::New,
+                            Told::Installing(percent) => Item::Installing(percent),
+                        });
+                    })
                     .and_then(|opened| {
                         let Opened {
                             stdin,
@@ -326,8 +360,12 @@ impl Link {
                         let pid = process.pid().unwrap_or_default();
                         started_pid.store(pid, Ordering::Release);
                         tracing::info!(target: "deploy", "bridge[{}] link {link} started, pid {pid}", launch.label);
-                        pump((stdin, stdout, process), queued, &inbox, env, link, move || Some(build))
-                            .map_err(|e| e.to_string().into())
+                        pump((stdin, stdout, process), queued, &inbox, env, link, move || Some(build)).map_err(|e| {
+                            Failed {
+                                text: e.to_string(),
+                                end: is_server.then(|| End::Ssh(e.to_string())),
+                            }
+                        })
                     });
                 if let Err(failed) = started {
                     tracing::warn!(target: "deploy", "{}", failed.text);

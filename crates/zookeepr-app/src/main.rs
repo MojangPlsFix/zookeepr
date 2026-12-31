@@ -20,7 +20,15 @@ fn console() {
     reason = "`--version` and the usage are a command's output"
 )]
 fn main() {
-    // First statement, before any thread exists (D25a).
+    #[cfg(target_os = "linux")]
+    zookeepr_app::run_sys::sys_keep_exit_codes();
+    // The processes that draw an SVG or the pages of a PDF: nothing of the app is started in them.
+    match std::env::args_os().nth(1) {
+        Some(arg) if arg == zookeepr_app::svg_sys::FLAG => zookeepr_app::svg_sys::serve(),
+        Some(arg) if arg == zookeepr_app::pdf_sys::FLAG => zookeepr_app::pdf_sys::serve(),
+        _ => {}
+    }
+    // Before any thread exists (D25a).
     zookeepr_app::dozen::reexec_without_dozen();
     // The E2E control channel (testing/E2E.md §2.6): `--e2e-control stdio`, with or without `--background`.
     #[cfg(feature = "test-hooks")]

@@ -185,15 +185,12 @@ impl TestHome {
                     ("SystemDrive", sys.get(..2).unwrap_or("C:").to_owned()),
                     ("ComSpec", format!(r"{sys}\System32\cmd.exe")),
                     ("PATHEXT", ".COM;.EXE;.BAT;.CMD".to_owned()),
-                    ("USERPROFILE", home_str.clone()),
-                    ("HOMEDRIVE", home_str.get(..2).unwrap_or("C:").to_owned()),
-                    ("HOMEPATH", home_str.get(2..).unwrap_or_default().to_owned()),
-                    ("APPDATA", format!(r"{home_str}\AppData\Roaming")),
-                    ("LOCALAPPDATA", format!(r"{home_str}\AppData\Local")),
                     ("TEMP", tmp.clone()),
                     ("TMP", tmp),
                     ("ZOOKEEPR_ALLOW_ELEVATED", "1".to_owned()),
                 ]
+                .into_iter()
+                .chain(crate::profile::vars(&fake_home))
                 .map(|(k, v)| (k.to_owned(), v)),
             );
             for key in [

@@ -9,20 +9,21 @@ use crate::agent::harness::Harness;
 use crate::agent::launch;
 use crate::status;
 
-/// Whether the session file of a harness's session, started in a cwd, is there; `None` when zookeepr cannot tell.
-pub type OnDisk<'a> = &'a dyn Fn(Harness, &str, &str) -> Option<bool>;
+/// Whether the session file of a record's session of a harness, started in a cwd, is there; `None` when zookeepr cannot tell.
+pub type OnDisk<'a> = &'a dyn Fn(&TerminalRec, Harness, &str, &str) -> Option<bool>;
 
 /// Whether the hand-typed agent of `rec` still has something to resume in `cwd`. Without it its shell comes back alone.
 pub fn typed_there(harness: Harness, rec: &TerminalRec, cwd: &str, world: &dyn World, on_disk: OnDisk<'_>) -> bool {
     !harness.missing_transcript_is_fresh()
         || rec.typed_agent.as_ref().is_some_and(|typed| match &typed.path {
             Some(path) => world.transcript(harness, path) == Some(true),
-            None => on_disk(harness, cwd, &typed.session_id) == Some(true),
+            None => on_disk(rec, harness, cwd, &typed.session_id) == Some(true),
         })
 }
 
-/// Whether the file of an agent tab's `session` is there: the one its harness reported, else where it keeps those of `cwd`.
+/// Whether the file of the `session` of agent tab `rec` is there: the one its harness reported, else where it keeps those of `cwd`.
 pub fn there(
+    rec: &TerminalRec,
     harness: Harness,
     session: &AgentSession,
     cwd: &str,
@@ -31,12 +32,13 @@ pub fn there(
 ) -> Option<bool> {
     match session.file() {
         Some(file) => world.transcript(harness, file),
-        None => on_disk(harness, cwd, session.id()),
+        None => on_disk(rec, harness, cwd, session.id()),
     }
 }
 
-/// Whether what a [`Respawn`] starts can start here: its shell can run an agent inside it, the harness is installed.
-pub type Starts<'a> = &'a dyn Fn(&Respawn) -> bool;
+/// Whether what a [`Respawn`] of a record starts can start here, with no more access than the agent has now: its shell can
+/// run an agent inside it, the harness is installed, its restrictions are repeated.
+pub type Starts<'a> = &'a dyn Fn(&TerminalRec, &Respawn) -> bool;
 
 /// What a running agent comes back as.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,6 +59,17 @@ fn unwritten(rec: &TerminalRec, harness: Harness, id: &str, cwd: &str) -> bool {
         && launch::empty_start(harness, &rec.argv, id).is_some()
 }
 
+/// `rec`, running, as its loss would leave it.
+pub fn lost(rec: &TerminalRec) -> TerminalRec {
+    let mut rec = rec.clone();
+    rec.state = TermState::Lost;
+    if let Some(typed) = &mut rec.typed_agent {
+        // As `Terminals::suspend` leaves it.
+        typed.resumed = false;
+    }
+    rec
+}
+
 /// The terminals of `running` that would come back under `gate`, each with its harness and what it comes back as. A guessed
 /// session is not theirs, nor is a fresh one in place of one that was used. `world` is the one after their end.
 pub fn returning(
@@ -66,18 +79,7 @@ pub fn returning(
     on_disk: OnDisk<'_>,
     starts: Starts<'_>,
 ) -> Vec<(TerminalId, Harness, Back)> {
-    let lost: Vec<TerminalRec> = running
-        .iter()
-        .map(|rec| {
-            let mut rec = rec.clone();
-            rec.state = TermState::Lost;
-            if let Some(typed) = &mut rec.typed_agent {
-                // As `Terminals::suspend` leaves it.
-                typed.resumed = false;
-            }
-            rec
-        })
-        .collect();
+    let lost: Vec<TerminalRec> = running.iter().map(lost).collect();
     let planned = plan(&lost, gate, false, world).harnesses.into_iter();
     let back = planned.filter_map(|(id, harness)| {
         let rec = lost.iter().find(|rec| rec.id == id)?;
@@ -89,7 +91,7 @@ pub fn returning(
                 session: Some(session),
                 cwd,
                 ..
-            } => match there(harness, session, cwd, world, on_disk) {
+            } => match there(rec, harness, session, cwd, world, on_disk) {
                 Some(false) => unwritten(rec, harness, session.id(), cwd).then_some(Back::Empty),
                 _ => Some(Back::Session),
             },
@@ -97,7 +99,7 @@ pub fn returning(
             Respawn::Reported { .. } => Some(Back::Session),
             _ => None,
         }?;
-        starts(&respawn).then_some((id, harness, back))
+        starts(rec, &respawn).then_some((id, harness, back))
     });
     back.collect()
 }

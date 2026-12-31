@@ -143,6 +143,70 @@ fn a_stop_or_close_during_a_failing_resume_wins() {
     assert!(f.recs().is_empty(), "the close stays");
 }
 
+/// AC-TABS-23, AC-CLI-65, AC-CLI-67, AC-CLI-68: what the user says of a tab while its program starts again
+/// (`Restart agent`, a resume) is what the list and the apps have afterwards, not only the record.
+#[test]
+fn what_is_said_of_a_tab_while_it_starts_stays() {
+    use zookeepr_proto::terminal::TerminalUpdate;
+    let f = fixture(Vec::new(), None);
+    let first = create(&f, &["sh", "-c", "exit 3"]).expect("created");
+    wait_until("the exit", || !f.terms.is_live(&first.id));
+    let rec = f.recs()[0].clone();
+    let elsewhere = EnvPath("/elsewhere".to_owned());
+    let (begin, begun) = std::sync::mpsc::channel();
+    // The second write comes after the start took the record and before its tab is listed.
+    let book = Arc::clone(&f.book);
+    *lock(&f.book.before_update) = Some(Box::new(move || {
+        let named = Arc::clone(&book);
+        *lock(&book.before_update) = Some(Box::new(move || {
+            begin.send(()).expect("somebody waits");
+            wait_until("the pin on the record", || lock(&named.recs)[0].pinned);
+            // Time to show it, for one that does not wait for the start.
+            std::thread::sleep(Duration::from_millis(100));
+        }));
+    }));
+    std::thread::scope(|scope| {
+        let (f, first, elsewhere) = (&f, &first, &elsewhere);
+        let said = scope.spawn(move || {
+            begun.recv().expect("the start");
+            let update = TerminalUpdate {
+                id: first.id.clone(),
+                title: Some("Mine".to_owned()),
+                pinned: Some(true),
+                ..serde_json::from_value(serde_json::json!({"id": first.id})).expect("params")
+            };
+            f.terms.update(&update, None).expect("updated");
+            f.terms.move_to_worktree(&first.id, elsewhere).expect("moved");
+        });
+        f.terms
+            .respawn(
+                rec,
+                TerminalNew {
+                    argv: vec!["sleep".to_owned(), "30".to_owned()],
+                    ..TerminalNew::default()
+                },
+                None,
+                super::Resumed::default(),
+                &Settings::default(),
+                None,
+            )
+            .expect("started");
+        said.join().expect("said");
+    });
+    let shown = |tab: &serde_json::Value| ["title", "pinned", "worktree", "running"].map(|key| tab[key].clone());
+    let want = serde_json::json!(["Mine", true, "/elsewhere", true]);
+    let listed = serde_json::to_value(&f.terms.list()[0]).expect("a row");
+    assert_eq!(serde_json::json!(shown(&listed)), want);
+    let told = lock(&f.events.bodies);
+    let last = told.iter().rev().find_map(|body| match body {
+        EventBody::Upsert { value, .. } if value["id"] == first.id.as_str() => Some(shown(value)),
+        _ => None,
+    });
+    assert_eq!(serde_json::json!(last), want);
+    drop(told);
+    f.terms.close(&target(&first.id)).expect("closed");
+}
+
 /// A start writes what its program begins with (AC-RESUME-30): a plain shell drops the status its last run's program
 /// reported; an agent keeps its turn, and a shell whose agent comes back a result nobody has seen.
 #[test]
@@ -157,7 +221,15 @@ fn a_start_drops_a_plain_shells_status_only() {
         rec.status.completion_gen = 1;
         rec.status.seen_gen = u32::from(seen);
         let mut stored = rec.clone();
-        let taken = Taken::take(&mut stored, &rec, &["sh".to_owned()], (80, 24), runs, 9).expect("taken");
+        let taken = Taken::take(
+            &mut stored,
+            &rec,
+            (&["sh".to_owned()], &Default::default()),
+            (80, 24),
+            runs,
+            9,
+        )
+        .expect("taken");
         assert_eq!(stored.status.word, word, "{runs:?}, seen: {seen}");
         assert_eq!(taken.after, stored);
     }
@@ -184,6 +256,7 @@ fn a_shell_that_falls_back_keeps_no_unseen_result() {
         let run = super::Resumed {
             inside: Some((None, vec!["codex".to_owned()])),
             reported: false,
+            folders: None,
         };
         let settings = Settings {
             shell: "/bin/bash".to_owned(),
@@ -195,4 +268,66 @@ fn a_shell_that_falls_back_keeps_no_unseen_result() {
         f.terms.close(&target(&shell.id)).expect("closed");
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// What the user changed of a tab while its resume waited shows from the start.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_resumed_tab_shows_what_was_changed_while_it_waited() {
+    let f = fixture(vec![earlier(1, TermKind::Shell, &["sh"], TermState::Pending)], None);
+    let decided = f.recs()[0].clone();
+    {
+        let rec = &mut lock(&f.book.recs)[0];
+        rec.pinned = true;
+        rec.title_user = Some("mine".to_owned());
+        rec.worktree = EnvPath("/moved".to_owned());
+        rec.style.color = Some("red".to_owned());
+    }
+    let resumed = super::respawn(&f, decided).expect("resumed");
+    assert_eq!(
+        (resumed.pinned, resumed.title.as_str(), resumed.worktree.as_str()),
+        (true, "mine", "/moved")
+    );
+    assert_eq!(resumed.style.color.as_deref(), Some("red"));
+    f.terms.close(&target(&resumed.id)).expect("closed");
+}
+
+/// AC-RESUME-51: the agent of a terminal that comes back may name its session while the start still writes its record, and is
+/// heard. Its hook reports once, so its options stayed unknown.
+#[test]
+fn a_report_during_the_start_is_heard() {
+    let mut stored = lost_shell();
+    stored.pid_start = None;
+    let f = Arc::new(fixture(vec![stored.clone()], None));
+    let report = serde_json::from_value::<zookeepr_proto::agent::SessionReport>(serde_json::json!({
+        "terminal": stored.id, "harness": "codex", "session_id": "0b5e2c1a-3f4d-4e6b-8a7c-9d0e1f2a3b4c", "seq": 9
+    }))
+    .expect("a report");
+    let (tell, told) = std::sync::mpsc::channel();
+    let told = Arc::new(Mutex::new(told));
+    *lock(&f.book.before_update) = Some(Box::new({
+        let (reporter, told) = (Arc::clone(&f), Arc::clone(&told));
+        move || {
+            std::thread::spawn(move || tell.send(reporter.terms.typed_report(&report)));
+            // Refused at once, or waiting for the start to end.
+            let early = lock(&told).recv_timeout(std::time::Duration::from_millis(200));
+            assert!(early.is_err(), "answered before the terminal was there: {early:?}");
+        }
+    }));
+    let params = TerminalNew {
+        cwd: Some(std::env::temp_dir().to_string_lossy().into_owned()),
+        ..TerminalNew::default()
+    };
+    let settings = Settings {
+        shell: "/bin/sh".to_owned(),
+        ..Settings::default()
+    };
+    let run = super::Resumed::default();
+    f.terms
+        .respawn(stored.clone(), params, None, run, &settings, None)
+        .expect("started");
+    let answer = lock(&told).recv_timeout(std::time::Duration::from_secs(10));
+    answer.expect("answered").expect("taken");
+    assert_eq!(f.recs()[0].typed_agent.as_ref().map(|typed| typed.seq), Some(9));
+    f.terms.close(&target(&stored.id)).expect("closed");
 }

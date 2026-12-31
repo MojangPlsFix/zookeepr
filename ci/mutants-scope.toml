@@ -24,6 +24,7 @@ must_include = [
   "crates/zookeepr/src/changes/patch.rs",
   "crates/zookeepr/src/changes/part.rs",   # which lines a partial stage moves, and the patch of them
   "crates/zookeepr/src/changes/ends.rs",
+  "crates/zookeepr/src/clone/**/*.rs",     # where a clone goes, what git's failure means, what is cleaned up
   "crates/zookeepr/src/notes/book.rs",
   "crates/zookeepr/src/notes/place.rs",
   "crates/zookeepr/src/notes/message.rs",
@@ -31,6 +32,7 @@ must_include = [
   "crates/zookeepr/src/cli/**/*.rs",
   "crates/zookeepr-app/src/vm/**/*.rs",
   "crates/zookeepr-app/src/applog.rs",    # app.log rotation, ZOOKEEPR_LOG filter, bridge line prefixing
+  "crates/zookeepr-app/src/raster.rs",     # which picture formats are read, and within which limits
   "crates/zookeepr-app/src/reveal_plan.rs", # what opens a folder in the file manager (explorer.exe, wslpath -w mapping, xdg-open)
   "crates/zookeepr-app/src/editor_plan.rs",  # which editor, and what it is told
   "crates/zookeepr-app/src/open_plan.rs",  # which program opens a file
@@ -89,6 +91,8 @@ must_exclude = [
   "crates/zookeepr/src/errors/mod.rs",     # IO shell: the log layer, the daemon's service; decisions live in zookeepr-proto
   "crates/zookeepr/src/ipc/client.rs",
   "crates/zookeepr/src/ipc/term_ops.rs",  # IO shell: selector lookups and the timed Enter; decisions in term/control.rs
+  "crates/zookeepr/src/ipc/clones.rs",    # IO shell: the clones that run, their git and its thread; decisions in clone/
+  "crates/zookeepr/src/clone/sys.rs",     # IO shell: a clone's folders, its git, clones.json; rules in clone/
   "crates/zookeepr/src/ipc/agent_ops.rs", # IO shell: `agent.spawn` placement and prompt file read; decisions in agent/
   "crates/zookeepr/src/ipc/clock.rs",
   "crates/zookeepr/src/ipc/conn.rs",
@@ -123,6 +127,7 @@ must_exclude = [
   "crates/zookeepr/src/usage/cred_fs_sys.rs", # IO shell: credential file read; rules live in usage/claude.rs and usage/codex.rs
   "crates/zookeepr/src/env/sys.rs",        # platform syscalls
   "crates/zookeepr/src/agent/sys.rs",      # IO shell: PATH/file lookup, `codex --help`, OS randomness
+  "crates/zookeepr/src/agent/own_sys.rs",      # IO shell: a harness's `--version` run and its cache; the rule is the harness's
   "crates/zookeepr/src/agent/report_sys.rs",   # IO shell: env, bounded stdin, the reporter connection
   "crates/zookeepr/src/agent/relaunch_sys.rs", # IO shell: launch-file write/claim/sweep and the hand-over
   "crates/zookeepr/src/agent/hooks/sys.rs",    # IO shell: harness config file reads and writes
@@ -163,6 +168,12 @@ must_exclude = [
   "**/*_tests.rs",                         # unit-test modules
   "**/tests/**",                           # unit-test module trees (e.g. vm/tree/tests/)
   "crates/zookeepr-app/src/font_files.rs", # embedded font bytes, hashes and licence table (data, tested by hash checks)
+  "crates/zookeepr-app/src/apart.rs",      # IO shell: a process of its own, its pipes and limits
+  "crates/zookeepr-app/src/diagram.rs",    # needs `gui` (merman); its own unit tests, those of svg.rs and tests/svg_process.rs
+  "crates/zookeepr-app/src/pdf.rs",        # needs `gui` (hayro); its own unit tests and tests/pdf_process.rs
+  "crates/zookeepr-app/src/pdf_sys.rs",    # IO shell: the process that draws the pages of a PDF
+  "crates/zookeepr-app/src/svg.rs",        # needs `gui` (resvg); its own unit tests and tests/svg_process.rs
+  "crates/zookeepr-app/src/svg_sys.rs",    # IO shell: the process that draws an SVG, its pipes and limits
   "crates/zookeepr-app/src/win_job.rs",    # Windows job objects and CREATE_NO_WINDOW spawn (syscalls)
   "crates/zookeepr-app/src/errors.rs",     # IO shell: the app's kept errors (log layer, file, run note); decisions in zookeepr-proto and vm/errors.rs
   "crates/zookeepr-app/src/run_sys.rs",    # platform reads: the login or boot the app runs in
@@ -176,6 +187,8 @@ must_exclude = [
   "crates/zookeepr-app/src/ssh_hosts.rs",     # IO shell: reads ~/.ssh/config; its hosts in vm/ssh_config.rs
   "crates/zookeepr-app/src/ssh_remove.rs",    # IO shell: the `ssh` that takes zookeepr off a server; its answer in vm/ssh_remove.rs
   "crates/zookeepr-app/src/tray_sys/**",   # tray icon and Run value IO; decisions live in vm/tray.rs and vm/autostart.rs
+  "crates/zookeepr-app/src/sound_sys/**",  # playing a sound; decisions live in vm/sounds.rs
+  "crates/zookeepr-app/src/display_sys/**", # displays, front window and pointer; decisions live in vm/display.rs
   "crates/zookeepr-app/src/notify_sys/**", # OS notification IO; decisions live in vm/attention.rs and vm/toast.rs
   "crates/zookeepr-app/src/dozen.rs",      # process bootstrap: WSL-only self re-exec before any thread (D25a)
   "**/build.rs",                           # build scripts

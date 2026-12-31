@@ -9,7 +9,7 @@
 #   ci/site-assets.sh repos                      the demo's git repos only, in $HOME/src (ci/tests/site_assets_repos.sh)
 #
 # shots  UI harness scenes (docs/ui/FIXTURES.md data) rendered at 2x by `just ui-shots`, whole and as crops,
-#        those the site shows to site/assets/ (WebP), those the README shows to docs/assets/ (PNG).
+#        those the site shows to site/assets/ (WebP), those the README shows to docs/assets/ (PNG) and, unscaled, to docs/screenshots/.
 # demo   the real zookeepr-app and core under a private Xvfb at 2x, in a throwaway HOME and ZOOKEEPR_HOME with demo
 #        git repos and scripted stand-in agents (ci/site-demo/agent, speaking OSC 7501 like the real harnesses).
 #        The journey: an agent works, needs input, is answered, finishes; another finishes; then every process of
@@ -48,6 +48,8 @@ CROPS=(
     changes:s-site-changes:1420:900:530:0
     changes-narrow:s-site-changes-narrow:800:796:90:64
 )
+# Scenes the README shows as they are, one pixel for one: `scene:name` in docs/screenshots.
+PLAIN=(c3-main:zookeepr-1280 c3-collapsed:zookeepr-900)
 
 publish() { # publish <png> <name>: WebP for the site, PNG for the README, where they show that picture
     if grep -qF "assets/$2.webp" site/index.html; then cwebp -quiet -lossless -z 9 "$1" -o "$site/$2.webp"; fi
@@ -66,6 +68,8 @@ shots() {
     for s in "${FULL[@]}"; do
         publish "$out/${s%%:*}@2.png" "${s#*:}"
     done
+    just ui-shots "${PLAIN[@]%%:*}" || true
+    for s in "${PLAIN[@]}"; do cp "$out/${s%%:*}@1.png" "docs/screenshots/${s#*:}.png"; done
     local c
     for c in "${CROPS[@]}"; do
         IFS=: read -r name scene w h x y <<<"$c"
@@ -212,6 +216,15 @@ demo() {
         xdotool windowfocus --sync "$w"
     }
     keys() { xdotool "$@"; }
+    until_drawn() { # until_drawn [deadline s]: the window has painted; the core may be long done on a busy computer
+        local i
+        for ((i = 0; i < ${1:-60} * 5; i++)); do
+            ffmpeg -loglevel error -f x11grab -draw_mouse 0 -video_size 520x1600 -i "$DISPLAY" -frames:v 1 \
+                -pix_fmt gray -f rawvideo - 2>/dev/null | python3 -c 'import sys; sys.exit(max(sys.stdin.buffer.read(), default=0) < 128)' && return 0
+            sleep 0.2
+        done
+        echo "site-assets: the window stayed black" >&2; return 1
+    }
 
     boot 1
     app
@@ -225,6 +238,7 @@ demo() {
     zk worktree create landing-page --project zookeepr
     zk worktree create fix-resize --project zookeepr
     zk worktree create invoice-export --project ledgerline
+    for _ in $(seq 300); do [[ -e $HOME/src/zookeepr.worktrees/fix-resize/src/main.rs ]] && break; sleep 0.1; done
     echo "// wip" >>"$HOME/src/zookeepr.worktrees/fix-resize/src/main.rs"
     zk agent spawn pi --cwd "$HOME/dotfiles"
     new_shell "$HOME/src/zookeepr.worktrees/fix-resize" >/dev/null
@@ -263,10 +277,12 @@ demo() {
     app
     focus_app
     until_agent claude:done 60 # back in its session, and still unread
+    until_drawn
     "$bin/zookeepr" core status | grep -q '"start_class": *"reboot"' || { echo "site-assets: the core saw no reboot" >&2; exit 1; }
     sleep 1
     keys key ctrl+Tab
     sleep 3.5
+    until_drawn
     kill -INT "$rec"; wait "$rec" || true
     rec=''
     local kept

@@ -16,6 +16,7 @@ use crate::vm::{
     keymap::{Chord, Key, KeyLayout, Keymap, POSITIONAL},
     metrics::ZoomPick,
     palette::PaletteItem,
+    tabs::{self, AGENTS, around},
 };
 
 /// Where an action applies.
@@ -54,29 +55,46 @@ pub const TAB_NEW_SHELL: &str = "tab.new_shell";
 ///
 /// The palettes list an entry once its host handles it: tabs, panel, zoom, config and quit (M1), worktrees, groups,
 /// project editing, reordering and the filter (M2.U1–U5), the search, the Agents list, agent tabs and
-/// the skills page (M3), usage (M4).
-pub const ACTIONS: &[ActionDef] = &[
+/// the skills page (M3), usage (M4). The agents' quick launches are those of their table (`vm::tabs`).
+pub const ACTIONS: &[ActionDef] = &ALL;
+
+const ALL: [ActionDef; BEFORE.len() + AGENTS + AFTER.len()] = around(BEFORE, &AGENT_TABS, AFTER);
+
+const AGENT_TABS: [ActionDef; AGENTS] = {
+    let mut all = [def("", "", Ctx::Global); AGENTS];
+    let mut at = 0;
+    while at < AGENTS {
+        all[at] = def(tabs::ACTIONS[at], tabs::TITLES[at], Ctx::Global);
+        at += 1;
+    }
+    all
+};
+
+const BEFORE: &[ActionDef] = &[
     def(PALETTE_OPEN, "Command palette", Ctx::Global),
     def("tab.new", "New tab…", Ctx::Palette),
     // Quick launch (user decision 2026-12-14): the shell needs nothing more; the agents start with M3.
     def(TAB_NEW_SHELL, "New shell tab", Ctx::Global),
-    def("tab.new_claude", "New Claude Code tab", Ctx::Global),
-    def("tab.new_codex", "New Codex tab", Ctx::Global),
-    def("tab.new_omp", "New omp tab", Ctx::Global),
-    def("tab.new_pi", "New Pi tab", Ctx::Global),
-    def("tab.new_opencode", "New OpenCode tab", Ctx::Global),
+];
+
+const AFTER: &[ActionDef] = &[
     def("tab.close", "Close tab", Ctx::Terminal),
+    def("tab.close_others", "Close other tabs", Ctx::Terminal),
     def("tab.reopen", "Reopen last closed tab", Ctx::Global),
     def("tab.closed", "Reopen closed tab…", Ctx::Palette),
     def("tab.next", "Next tab", Ctx::Global),
     def("tab.prev", "Previous tab", Ctx::Global),
-    def("tab.rename", "Rename tab…", Ctx::Palette),
+    def("nav.back", "Go back", Ctx::Global),
+    def("nav.forward", "Go forward", Ctx::Global),
+    def("tab.rename", "Edit tab…", Ctx::Terminal),
+    def("tab.copy_path", "Copy path of tab", Ctx::Terminal),
+    def("tab.pin", "Pin tab", Ctx::Terminal),
     def("tab.move_left", "Move tab left", Ctx::Terminal),
     def("tab.move_right", "Move tab right", Ctx::Terminal),
     def("worktree.create", "New worktree…", Ctx::Palette),
     def("worktree.next", "Next worktree", Ctx::Global),
     def("worktree.prev", "Previous worktree", Ctx::Global),
-    def("worktree.rename", "Rename worktree…", Ctx::List),
+    def("worktree.rename", "Edit worktree…", Ctx::List),
     def("worktree.move", "Move worktree to group…", Ctx::Palette),
     def("worktree.remove", "Remove worktree…", Ctx::List),
     def(
@@ -88,15 +106,20 @@ pub const ACTIONS: &[ActionDef] = &[
         },
         Ctx::List,
     ),
+    def("worktree.copy_path", "Copy path of worktree", Ctx::List),
+    def("worktree.copy_branch", "Copy branch of worktree", Ctx::List),
     def("project.add", "Add project…", Ctx::Palette),
     def("project.rename", "Edit project…", Ctx::List),
     def("project.remove", "Remove project…", Ctx::List),
+    def("project.undo_remove", "Undo last removal", Ctx::Global),
     def("group.create", "New group…", Ctx::List),
     def("group.rename", "Edit group…", Ctx::List),
     def("group.remove", "Remove group", Ctx::List),
     def("session.goto", "Search everything…", Ctx::Palette),
-    def("agent.next_blocked", "Next blocked agent", Ctx::Global),
+    def("agent.next_blocked", "Next agent that needs you", Ctx::Global),
     def("agent.mark_unread", "Mark as unread", Ctx::List),
+    def("agent.restart", "Restart agent", Ctx::Terminal),
+    def("agents.mark_read", crate::ui::agents::MARK_READ, Ctx::Global),
     def("panel.search", "Filter projects", Ctx::Global),
     def("sidebar.focus", "Focus projects", Ctx::Global),
     def("agents.focus", "Focus agents", Ctx::Global),
@@ -107,6 +130,8 @@ pub const ACTIONS: &[ActionDef] = &[
     def("project.move_down", "Move project down", Ctx::List),
     def("worktree.move_up", "Move worktree up", Ctx::List),
     def("worktree.move_down", "Move worktree down", Ctx::List),
+    // Behind those of the worktrees, which are what is searched for by that word.
+    def("tab.to_worktree", "Move tab to worktree…", Ctx::Palette),
     def("files.toggle", "Toggle files and changes", Ctx::Global),
     def("files.find", "Find a file", Ctx::Global),
     def("changes.show", "Show changes", Ctx::Global),
@@ -114,8 +139,12 @@ pub const ACTIONS: &[ActionDef] = &[
     def("change.prev", "Previous change", Ctx::Global),
     def("changes.base", "Compare changes with…", Ctx::Palette),
     def("changes.split", "Show changes side by side", Ctx::Global),
+    def("changes.as_list", "Show changes as list", Ctx::Palette),
+    def("changes.as_tree", "Show changes as tree", Ctx::Palette),
     def("changes.spacing", "Hide spacing changes", Ctx::Global),
     def("file.show", "Open file", Ctx::List),
+    def("file.code", "Show code or rendered", Ctx::Global),
+    def("change.fold", "Fold file", Ctx::List),
     def("changes.stage", "Stage file", Ctx::List),
     def("changes.unstage", "Unstage file", Ctx::List),
     def("changes.stage_part", "Stage change or selected lines", Ctx::Global),
@@ -144,6 +173,7 @@ pub const ACTIONS: &[ActionDef] = &[
     def("edit.copy", "Copy", Ctx::Terminal),
     def("edit.paste", "Paste", Ctx::Terminal),
     def("edit.find", "Find in terminal", Ctx::Terminal),
+    def("terminal.clear", "Clear terminal and history", Ctx::Terminal),
     def("scroll.page_up", "Scroll page up", Ctx::Terminal),
     def("scroll.page_down", "Scroll page down", Ctx::Terminal),
     def("scroll.top", "Scroll to top", Ctx::Terminal),
@@ -153,7 +183,9 @@ pub const ACTIONS: &[ActionDef] = &[
     def("zoom.in", "Zoom in", Ctx::Global),
     def("zoom.out", "Zoom out", Ctx::Global),
     def("zoom.reset", "Reset zoom", Ctx::Global),
+    def("window.full_screen", "Enter full screen", Ctx::Global),
     def("server.add", "Add server…", Ctx::Global),
+    def("distro.add", "Add WSL distro…", Ctx::Global),
     def("env.edit", "Edit environment…", Ctx::Global),
     def("server.connect", "Connect server", Ctx::Global),
     def("server.disconnect", "Disconnect server", Ctx::Global),
@@ -161,12 +193,14 @@ pub const ACTIONS: &[ActionDef] = &[
     def("env.move_up", "Move environment up", Ctx::Global),
     def("env.move_down", "Move environment down", Ctx::Global),
     def("server.remove", "Remove server…", Ctx::Global),
+    def("distro.remove", "Remove WSL distro…", Ctx::Global),
     def("usage.refresh", "Reload usage", Ctx::Global),
     def("settings.open", "Open settings", Ctx::Global),
-    def("config.open", "Open config", Ctx::Global),
+    def("variables.open", "Edit environment variables…", Ctx::Palette),
+    def("config.open", "Open config file", Ctx::Global),
     def("config.reload", "Reload config", Ctx::Global),
     def(crate::vm::update::CHECK, "Check for updates", Ctx::Global),
-    def("skills.open", "Manage agents", Ctx::Global),
+    def("skills.open", "Open agents page", Ctx::Global),
     def("agents.install_all", "Set up all agents", Ctx::Global),
     def("errors.open", "Show errors", Ctx::Global),
     def("logs.open", "Open logs folder", Ctx::Global),
@@ -184,11 +218,16 @@ pub fn ids() -> impl Iterator<Item = &'static str> {
 }
 
 fn item(action: &'static ActionDef, keymap: &Keymap) -> PaletteItem {
-    PaletteItem::new(action.id, action.title).chord(keymap.chord_for(action.id))
+    let item = PaletteItem::new(action.id, action.title).chord(keymap.chord_for(action.id));
+    // What edits a name is looked for by that word too.
+    match action.id.strip_suffix(".rename") {
+        Some(thing) => item.keywords(format!("Rename {thing}")),
+        None => item,
+    }
 }
 
 /// What a switch does now and what it does once it is chosen, by its action: a menu and the palette name the first.
-const SWITCHES: [(&str, &str, &str); 5] = [
+const SWITCHES: [(&str, &str, &str); 9] = [
     ("sidebar.toggle", "Show panel", "Hide panel"),
     ("files.toggle", "Show files and changes", "Hide files and changes"),
     (
@@ -197,7 +236,11 @@ const SWITCHES: [(&str, &str, &str); 5] = [
         "Show changes in one column",
     ),
     ("changes.spacing", "Hide spacing changes", "Show spacing changes"),
+    ("file.code", "Show code", "Show rendered"),
+    ("change.fold", "Fold file", "Unfold file"),
+    ("tab.pin", "Pin tab", "Unpin tab"),
     ("comment.done", "Mark comment done", "Mark comment not done"),
+    ("window.full_screen", "Enter full screen", "Leave full screen"),
 ];
 
 /// Names each switch among `items` by what choosing it does; `on` says how it stands. The other name finds it too.
@@ -235,13 +278,62 @@ pub fn command_items_with_envs(keymap: &Keymap, chooser: &Chooser, handles: &dyn
     items
 }
 
-/// The rows of `ids` that `handles` accepts, in registry order, with chords from `keymap` (a tree row's `⋯`).
+/// The menu of `ids`, those that `handles` accepts, with chords from `keymap`. It keeps their order: what opens or makes
+/// something, then what changes it, then its place, and what takes it away last, so that Enter on a fresh menu never does.
 pub fn listed_items(ids: &[&str], keymap: &Keymap, handles: &dyn Fn(&str) -> bool) -> Vec<PaletteItem> {
-    ACTIONS
-        .iter()
-        .filter(|a| ids.contains(&a.id) && handles(a.id))
+    ids.iter()
+        .filter(|id| handles(id))
+        .filter_map(|id| find(id))
         .map(|a| item(a, keymap))
         .collect()
+}
+
+/// What a title says of the thing it is about, by its action, and what stands for that in the thing's own menu, where one
+/// sees it.
+const SHORT: [(&str, &str, &str); 31] = [
+    ("variables.open", "Edit environment variables", "Environment variables"),
+    ("tab.copy_path", " of tab", ""),
+    ("tab.to_worktree", " tab", ""),
+    ("tab.pin", " tab", ""),
+    ("tab.close_others", " other tabs", " others"),
+    ("tab.close", " tab", ""),
+    ("worktree.move", " worktree", ""),
+    ("worktree.copy_path", " of worktree", ""),
+    ("worktree.copy_branch", " of worktree", ""),
+    ("worktree.remove", " worktree", ""),
+    ("project.remove", " project", ""),
+    ("group.remove", " group", ""),
+    ("env.edit", " environment", ""),
+    ("env.hide", " environment", ""),
+    ("server.connect", " server", ""),
+    ("server.disconnect", " server", ""),
+    ("server.remove", " server", ""),
+    ("distro.remove", " WSL distro", ""),
+    ("file.show", " file", ""),
+    ("change.fold", " file", ""),
+    ("changes.stage", " file", ""),
+    ("changes.unstage", " file", ""),
+    ("file.give", " file", ""),
+    ("file.open_editor", " file", ""),
+    ("file.copy_path", " of file", ""),
+    ("file.copy_relative_path", " of file", ""),
+    ("file.reveal", " file", ""),
+    ("worktree.reveal", " folder", ""),
+    ("changes.base", " changes", ""),
+    ("changes.as_list", " changes", ""),
+    ("changes.as_tree", " changes", ""),
+];
+
+/// The rows of a menu in fewer words than the palette has, where nothing says what is meant.
+pub fn shorten(items: &mut [PaletteItem]) {
+    for item in items {
+        let short = SHORT.iter().find(|(id, ..)| *id == item.id);
+        if let Some((_, long, short)) = short {
+            item.title = item.title.replacen(long, short, 1).into();
+        } else if item.id.ends_with(".rename") {
+            item.title = "Edit…".into();
+        }
+    }
 }
 
 /// Whether `keystroke` opens the menu of what has the focus: the menu key, or `Shift+F10`.
@@ -299,7 +391,7 @@ mod tests {
         }
         for (title, method) in [
             ("New worktree…", "worktree.create"),
-            ("Rename worktree…", "worktree.rename"),
+            ("Edit worktree…", "worktree.rename"),
             ("Move worktree to group…", "worktree.move"),
             ("Remove worktree…", "worktree.remove"),
             ("Add project…", "project.add"),
@@ -310,6 +402,7 @@ mod tests {
             ("Remove group", "group.remove"),
             ("Reload usage", "usage.refresh"),
             ("Mark as unread", "agent.mark_unread"),
+            ("Restart agent", "agent.restart"),
             ("Quit zookeepr (stops terminals)", "core.stop"),
         ] {
             assert_eq!(ACTIONS.iter().find(|a| a.title == title).map(|a| a.id), Some(method));
@@ -318,6 +411,44 @@ mod tests {
         for (id, _) in crate::vm::keymap::DEFAULT_KEYS {
             assert!(find(id).is_some(), "{id}");
         }
+    }
+
+    /// The quick launches of the agents' table stand behind the shell's, each with its title.
+    #[test]
+    fn each_agent_has_its_action() {
+        let shell = ids().position(|id| id == TAB_NEW_SHELL).expect("the shell's");
+        for (at, harness) in tabs::Harness::ALL.iter().enumerate().skip(1) {
+            let action = &ACTIONS[shell + at];
+            assert_eq!(action.id, harness.action());
+            assert_eq!(action.title, format!("New {} tab", harness.name()));
+        }
+    }
+
+    /// AC-MENU-06: every short word is one of the spec's, and says something else than the palette.
+    #[test]
+    fn a_menu_leaves_out_what_one_sees() {
+        let spec: toml::Table = include_str!("../../../../docs/ui/ui-spec.toml")
+            .parse()
+            .expect("the spec");
+        let words = spec["copy"]["menu_rows"].as_array().expect("a list");
+        let ids = SHORT.iter().map(|(id, ..)| *id);
+        let ids = ids.chain(["tab.rename", "worktree.rename", "project.rename", "group.rename"]);
+        for id in ids {
+            let long = listed_items(&[id], &Keymap::defaults(), &|_| true);
+            let mut short = long.clone();
+            shorten(&mut short);
+            let (long, short) = (&long[0].title, short[0].title.as_ref());
+            assert_ne!(long, short, "{id}");
+            // The programs' names follow the system.
+            let known = words.iter().any(|word| word.as_str() == Some(short));
+            assert!(
+                known || short.starts_with("Show in ") || short == "Open in editor",
+                "{id}: {short}"
+            );
+        }
+        let mut other = listed_items(&["worktree.create"], &Keymap::defaults(), &|_| true);
+        shorten(&mut other);
+        assert_eq!(other[0].title, "New worktree…");
     }
 
     #[test]
@@ -348,7 +479,7 @@ mod tests {
                 guid: None,
             }],
             servers: Vec::new(),
-            add_server: false,
+            add: None,
             hidden: Vec::new(),
             order: Vec::new(),
             selected: None,
@@ -408,12 +539,9 @@ mod tests {
         let actions = ACTIONS.len() - 1;
         let zoom = &items[actions..];
         assert_eq!(zoom.len(), 26);
-        let row = zoom.iter().find(|i| i.title == "Zoom: 90 %").expect("Zoom: 90 %");
+        let row = zoom.iter().find(|i| i.title == "Zoom: 90%").expect("Zoom: 90%");
         assert_eq!((row.id.as_ref(), row.chord), ("zoom.terminal.90", None));
-        let row = zoom
-            .iter()
-            .find(|i| i.title == "UI zoom: 125 %")
-            .expect("UI zoom: 125 %");
+        let row = zoom.iter().find(|i| i.title == "UI zoom: 125%").expect("UI zoom: 125%");
         assert_eq!(row.id, "zoom.ui.125");
         // The chorded actions keep their rows and show the first chord.
         let zoom_in = items.iter().find(|i| i.id == "zoom.in").expect("zoom.in");
@@ -425,6 +553,6 @@ mod tests {
         for cut in ["Jump", "urgent", "Clear status", "Send next", "Prune", "Recent"] {
             assert!(ACTIONS.iter().all(|a| !a.title.contains(cut)), "{cut}");
         }
-        assert_eq!(find("skills.open").map(|a| a.title), Some("Manage agents"));
+        assert_eq!(find("skills.open").map(|a| a.title), Some("Open agents page"));
     }
 }

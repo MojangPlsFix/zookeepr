@@ -1,6 +1,7 @@
 # zookeepr removes itself from this server. The app on the other end of the SSH connection sends this text when you tick
 # "Also remove zookeepr", and /bin/sh runs it as you. It stops zookeepr's core, which ends the terminals that run in it,
-# takes its session hooks and skills out of your agents' settings, and deletes zookeepr's own folders. Nothing else goes.
+# takes its session hooks and skills out of your agents' settings, and deletes zookeepr's own folders and its link
+# ~/.local/bin/zookeepr. Nothing else goes.
 #
 # All of this is functions, which do nothing by themselves. The app adds the call as the last line, so a text that did
 # not arrive whole does nothing:
@@ -102,6 +103,13 @@ zookeepr_leaves() {
         rmdir -- "$data/core" "$data" 2>/dev/null || :
     fi
 
+    # The name for every terminal here, while it is the link that the app made.
+    command=$HOME/.local/bin/zookeepr
+    if test "$(readlink "$command")" = "$root/bin/zookeepr" && ! rm -f -- "${command:?}"; then
+        say kept "$command could not be deleted"
+        return
+    fi
+
     # The programs last: a removal that breaks off before can be repeated.
     for folder in "$state" "$run" "$root"; do
         case $folder in /zookeepr) continue ;; esac
@@ -118,9 +126,9 @@ zookeepr_leaves() {
 # Whether $1 is a name that zookeepr gives something in one of its folders.
 ours() {
     case $1 in
-        core.json* | workspace.json* | usage.json* | agent-versions.json* | setup.json* | errors.json* | app-errors.json* | tabs.json* | notes.json*) ;;
+        core.json* | workspace.json* | usage.json* | agent-versions.json* | setup.json* | errors.json* | app-errors.json* | tabs.json* | notes.json* | clones.json* | marks.json*) ;;
         ui.json* | config.toml* | core.log* | app.log* | holder.log* | core.lock | spawn.lock | errors.lock | app.lock) ;;
-        harness-hooks-noticed | terminal-bin | terminal-bin.new-* | zookeepr-toast.png) ;;
+        harness-hooks-noticed | copilot-usage | terminal-bin | terminal-bin.new-* | zookeepr-toast.png) ;;
         update/zookeepr-* | update/.zookeepr-update | update/SHA256SUMS | update/unpack.* | update/install.*) ;;
         update/ready | update/error.txt) ;;
         files/t_* | files/.staging* | hooks/*.json* | hooks/lock | resume/programs | resume/*.json* | envs/*.json*) ;;

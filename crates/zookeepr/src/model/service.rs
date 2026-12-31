@@ -8,19 +8,22 @@ use std::hash::{BuildHasher, Hasher, RandomState};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use zookeepr_proto::closed::ClosedLimits;
+use zookeepr_proto::closed::{ClosedLimits, ClosedRec};
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::model::{
     AgentStatus, EnvId, EnvPath, GitStatus, Group, ProjectEvent, ProjectView, TermId, TermKind, TermState, TerminalRec,
     WaitsFor, Worktree,
 };
+use zookeepr_proto::variables::Place;
 
-use super::groups::Choices;
+use super::beside::Beside;
+use super::groups::{Choices, Look};
 use super::path::{PathStyle, normalize};
-use super::tabs_file::{self, Tabs};
+use super::removed::{Comments, Undone};
 use super::workspace::{AddOutcome, RemoveOutcome, Workspace};
 use super::worktrees::{Admitted, GitRoot, Listed, SyncOutcome};
 use crate::agent::typed;
+use crate::files::here::Here;
 use crate::git::{find, resolve};
 use crate::status::same_turn;
 use crate::store::{DEBOUNCE_MS, Env, LoadError, LoadReport, PublishError, Schema, Source, Writer, load, to_bytes};
@@ -89,8 +92,7 @@ enum Durability {
 pub struct Service<I> {
     ws: Workspace,
     writer: Arc<Writer>,
-    /// `tabs.json`; none for one that did not load, which stays as it is.
-    tabs: Option<Arc<Writer>>,
+    beside: Beside,
     ids: I,
 }
 
@@ -98,21 +100,10 @@ fn internal(e: impl fmt::Display) -> ErrorBody {
     ErrorBody::new(ErrorCode::Internal, format!("cannot persist workspace.json: {e}"))
 }
 
-/// What `tabs.json` beside `file` holds and where to write it; none when it cannot be read.
-fn tabs_beside(env: &Env, file: &Path) -> Option<(Option<Tabs>, Arc<Writer>)> {
-    let path = file.with_file_name(tabs_file::FILE);
-    match load::<Tabs>(env, &path, &tabs_file::SCHEMA) {
-        Ok(loaded) => Some((loaded.value, Writer::new(env.clone(), path))),
-        Err(err) => {
-            tracing::warn!(file = %path.display(), %err, "starting without closed tabs; the file stays as it is");
-            None
-        }
-    }
-}
-
 impl<I: FnMut() -> u32> Service<I> {
     /// Loads `file` (with `.bak` recovery). Nothing usable starts an empty workspace that is published at once,
-    /// so `workspace.json` always exists afterwards; a clean primary or a `.bak` recovery writes nothing.
+    /// so `workspace.json` always exists afterwards; a clean primary or a `.bak` recovery writes nothing, but for pins that go to
+    /// their own file ([`Beside::take_pins`]).
     pub fn open(
         env: Env,
         file: PathBuf,
@@ -121,23 +112,24 @@ impl<I: FnMut() -> u32> Service<I> {
         ids: I,
     ) -> Result<(Self, LoadReport), OpenError> {
         let loaded = load::<Workspace>(&env, &file, &SCHEMA).map_err(OpenError::Load)?;
-        let tabs = tabs_beside(&env, &file);
-        let writer = Writer::new(env, file);
+        let writer = Writer::new(env.clone(), file.clone());
         let mut ws = loaded
             .value
             .unwrap_or_else(|| Workspace::new(env_id.clone(), windows_host));
         ws.adopt(env_id, windows_host);
-        if loaded.report.source == Source::Empty {
+        let beside = Beside::open(&env, &file, &mut ws);
+        let taken = beside.take_pins(&mut ws);
+        ws.put_pinned_first();
+        if taken || loaded.report.source == Source::Empty {
             let bytes = to_bytes(&ws).map_err(OpenError::Serialize)?;
             writer.commit(&bytes).map_err(OpenError::Publish)?;
         }
-        let tabs = tabs.map(|(held, tabs)| {
-            if let Some(held) = held {
-                held.give(&mut ws);
-            }
-            tabs
-        });
-        let service = Self { ws, writer, tabs, ids };
+        let service = Self {
+            ws,
+            writer,
+            beside,
+            ids,
+        };
         Ok((service, loaded.report))
     }
 
@@ -146,16 +138,12 @@ impl<I: FnMut() -> u32> Service<I> {
     pub fn open_idle(env: Env, file: PathBuf, ids: I) -> Result<Option<Self>, LoadError> {
         let ws = load::<Workspace>(&env, &file, &SCHEMA)?.value;
         Ok(ws.map(|mut ws| {
-            let tabs = tabs_beside(&env, &file).map(|(held, tabs)| {
-                if let Some(held) = held {
-                    held.give(&mut ws);
-                }
-                tabs
-            });
+            let beside = Beside::open(&env, &file, &mut ws);
+            ws.put_pinned_first();
             Self {
                 ws,
                 writer: Writer::new(env, file),
-                tabs,
+                beside,
                 ids,
             }
         }))
@@ -193,13 +181,8 @@ impl<I: FnMut() -> u32> Service<I> {
     /// Sees to it that the file follows `next`, which the caller adopts at once: durable ones are in it, with
     /// everything that waited.
     fn write(&self, durability: Durability, next: &Workspace) -> Result<(), ErrorBody> {
-        // First, and at once: it changes seldom, and a closed tab's note is on disk before its record is gone.
-        if let Some(tabs) = &self.tabs
-            && tabs_file::changed(&self.ws, next)
-        {
-            let bytes = to_bytes(&Tabs::of(next)).map_err(internal)?;
-            tabs.commit(&bytes).map_err(internal)?;
-        }
+        // First, so that a closed tab's note is on disk before its record is gone.
+        self.beside.write(&self.ws, next).map_err(internal)?;
         match durability {
             Durability::Sync => {
                 let bytes = to_bytes(next).map_err(internal)?;
@@ -227,6 +210,20 @@ impl<I: FnMut() -> u32> Service<I> {
     pub fn in_a_worktree(&self, dir: &str) -> Option<Admitted> {
         let style = self.ws.style();
         self.ws.in_a_worktree(dir, |p| physical(style, p))
+    }
+
+    /// The folders by which the user's variables know where `dir` is.
+    pub fn place_of(&self, dir: &str) -> Place {
+        let Some(admitted) = self.in_a_worktree(dir) else {
+            return Place::default();
+        };
+        let mut projects = self.ws.projects.iter();
+        let project =
+            projects.find(|p| p.root == admitted.worktree || p.worktrees.iter().any(|w| w.path == admitted.worktree));
+        Place {
+            project: project.map(|p| p.root.as_str().to_owned()),
+            worktree: Some(admitted.worktree.as_str().to_owned()),
+        }
     }
 
     /// `project add`. The path (relative to home or `~/…` as typed, [`Workspace::resolve_path`]) must be an
@@ -309,6 +306,29 @@ impl<I: FnMut() -> u32> Service<I> {
         })
     }
 
+    /// `project.undo_remove`: durable as the removal was; `now_ms` is for the notes of its tabs.
+    pub fn undo_remove(&mut self, id: &str, now_ms: u64) -> Result<Outcome<Undone>, ErrorBody> {
+        self.apply(Durability::Sync, |ws, _| ws.undo_remove(id, now_ms))
+    }
+
+    /// [`Workspace::settle_removal`]: kept while the core runs, as the removal.
+    pub fn settle_removal(&mut self, now_ms: u64, comments: Vec<Comments>) {
+        self.ws.settle_removal(now_ms, comments);
+    }
+
+    /// [`Workspace::settle_undone`].
+    pub fn settle_undone(
+        &mut self,
+        left: Vec<ClosedRec>,
+        now_ms: u64,
+        limits: ClosedLimits,
+    ) -> Result<Outcome<()>, ErrorBody> {
+        self.apply(Durability::Sync, |ws, _| {
+            ws.settle_undone(left, now_ms, limits);
+            Ok(((), Vec::new()))
+        })
+    }
+
     pub fn update_project_order(&mut self, reference: &str, position: u32) -> Result<Outcome<()>, ErrorBody> {
         self.apply(Durability::Sync, |ws, _| {
             Ok(((), ws.update_order(reference, position)?))
@@ -373,7 +393,7 @@ impl<I: FnMut() -> u32> Service<I> {
     /// Drops the note of the closed tab `id` that was opened again.
     pub fn forget_closed(&mut self, id: &TermId) -> Result<Outcome<()>, ErrorBody> {
         self.apply(Durability::Sync, |ws, _| {
-            ws.closed.retain(|note| note.terminal.id != *id);
+            ws.forget_note(id);
             Ok(((), Vec::new()))
         })
     }
@@ -439,21 +459,26 @@ impl<I: FnMut() -> u32> Service<I> {
         Ok(changed)
     }
 
-    /// A resume-relevant change to one record (state, retry, argv, process): durable before it returns; an
-    /// unchanged record writes nothing.
-    pub fn update_terminal(&mut self, id: &TermId, change: impl FnOnce(&mut TerminalRec)) -> Result<(), ErrorBody> {
+    /// A resume-relevant change to one record (state, retry, argv, process), or its pin, with which its place among the tabs
+    /// changes: durable before it returns; an unchanged record writes nothing.
+    pub fn update_terminal(
+        &mut self,
+        id: &TermId,
+        change: impl FnOnce(&mut TerminalRec),
+    ) -> Result<Outcome<()>, ErrorBody> {
         let at = self.terminal_at(id)?;
         let mut next = self.ws.clone();
-        change(&mut next.terminals[at]);
-        if next.terminals[at] == self.ws.terminals[at] {
-            return Ok(());
+        let (before, rec) = (&self.ws.terminals[at], &mut next.terminals[at]);
+        change(rec);
+        let mut events = Vec::new();
+        if rec != before {
+            if rec.pinned != before.pinned {
+                let worktree = rec.worktree.clone();
+                events = next.pin_changed(&worktree);
+            }
+            self.swap_in(Durability::Sync, next)?;
         }
-        self.swap_in(Durability::Sync, next)
-    }
-
-    /// Tab order is cosmetic: debounced.
-    pub fn move_tab(&mut self, id: &TermId, index: usize) -> Result<Outcome<()>, ErrorBody> {
-        self.apply(Durability::Debounced, |ws, _| Ok(((), ws.move_tab(id, index)?)))
+        Ok(Outcome { value: (), events })
     }
 
     /// `project rename` (M2.P8): alias, icon and colour are cosmetic, so debounced like every metadata change
@@ -470,8 +495,20 @@ impl<I: FnMut() -> u32> Service<I> {
     }
 
     /// `worktree rename`.
-    pub fn rename_worktree(&mut self, reference: &str, name: &str) -> Result<Outcome<Worktree>, ErrorBody> {
-        self.apply(Durability::Debounced, |ws, _| ws.rename_worktree(reference, name))
+    pub fn rename_worktree(
+        &mut self,
+        reference: &str,
+        name: Option<&str>,
+        choices: Choices<'_>,
+    ) -> Result<Outcome<Worktree>, ErrorBody> {
+        self.apply(Durability::Debounced, |ws, _| {
+            ws.rename_worktree(reference, name, choices, is_file)
+        })
+    }
+
+    /// The icon and colour `choices` ask for, to be given to a tab.
+    pub fn look(&self, choices: Choices<'_>) -> Result<Look, ErrorBody> {
+        self.ws.look(choices, is_file)
     }
 
     /// `worktree move --group`.
@@ -512,9 +549,9 @@ impl<I: FnMut() -> u32> Service<I> {
     }
 }
 
-/// Whether `path` names an existing file (symlinks followed): an image icon's check.
+/// Whether `path` names an existing file (symlinks followed, to a share alone not): an image icon's check.
 fn is_file(path: &str) -> bool {
-    Path::new(path).is_file()
+    Here::named(Path::new(path)).is_ok_and(|path| path.is_file())
 }
 
 /// Whether `path` is `root` or below it, component-wise in `style`: `\` separates only on Windows, where case
@@ -562,11 +599,16 @@ impl<I: FnMut() -> u32> Service<I> {
             .ok_or_else(|| terminal_not_found(id))
     }
 
-    /// `terminal.new`: records the terminal, durable before it returns. It belongs to the worktree that admits its
+    /// `terminal.new`: records the terminal, durable before it returns. One that comes back to a worktree of the list belongs
+    /// there, whatever folder it is in: it may have been moved there. Any other belongs to the worktree that admits its
     /// start cwd ([`Service::in_a_worktree`], the same physical judgement as admission; appended to that
     /// worktree's tab order, whose project is upserted); outside every project its start cwd stands for the
     /// worktree.
     pub fn record_terminal(&mut self, mut rec: TerminalRec) -> Result<Outcome<()>, ErrorBody> {
+        let mut metas = self.ws.projects.iter().flat_map(|project| &project.worktrees);
+        if metas.any(|meta| !meta.hidden && meta.path == rec.worktree) {
+            return self.add_terminal(rec);
+        }
         if let Some(admitted) = self.in_a_worktree(rec.start_cwd.as_str()) {
             rec.worktree = admitted.worktree;
             return self.add_terminal(rec);
@@ -583,7 +625,7 @@ impl<I: FnMut() -> u32> Service<I> {
         }
         rec.worktree = cwd;
         let mut next = self.ws.clone();
-        next.terminals.push(rec);
+        next.push_terminal(rec);
         self.swap_in(Durability::Sync, next)?;
         Ok(Outcome {
             value: (),
@@ -688,46 +730,21 @@ impl<I: FnMut() -> u32> Service<I> {
         Ok(true)
     }
 
-    /// `terminal.update {order}` (cosmetic, debounced): moves the terminal to `order` (clamped) among the records of
-    /// its worktree, which keep the slots they had in the record list. A project worktree's tab order follows,
-    /// and its project is upserted. `value` says whether anything moved.
+    /// `terminal.update {order}` (cosmetic, debounced): [`Workspace::move_tab`]. `value` says whether anything moved.
     pub fn move_terminal(&mut self, id: &TermId, order: usize) -> Result<Outcome<bool>, ErrorBody> {
-        let at = self.terminal_at(id)?;
-        let worktree = self.ws.terminals[at].worktree.clone();
-        let slots: Vec<usize> = (0..self.ws.terminals.len())
-            .filter(|&i| self.ws.terminals[i].worktree == worktree)
-            .collect();
-        let from = slots.iter().position(|&i| i == at).unwrap_or_default();
-        let to = order.min(slots.len() - 1);
-        if from == to {
-            return Ok(Outcome {
-                value: false,
-                events: Vec::new(),
-            });
-        }
         let mut next = self.ws.clone();
-        let mut group: Vec<TerminalRec> = slots.iter().map(|&i| next.terminals[i].clone()).collect();
-        let moved = group.remove(from);
-        group.insert(to, moved);
-        let ids: Vec<TermId> = group.iter().map(|t| t.id.clone()).collect();
-        for (&slot, rec) in slots.iter().zip(group) {
-            next.terminals[slot] = rec;
+        let events = next.move_tab(id, order)?;
+        let value = !next.same_document(&self.ws);
+        if value {
+            self.swap_in(Durability::Debounced, next)?;
         }
-        let mut events = Vec::new();
-        let env = next.env.clone();
-        for project in &mut next.projects {
-            if let Some(meta) = project.worktrees.iter_mut().find(|w| w.path == worktree) {
-                meta.tab_order.clone_from(&ids);
-                events.push(ProjectEvent::Upsert {
-                    project: Box::new(ProjectView {
-                        env: env.clone(),
-                        project: project.clone(),
-                    }),
-                });
-            }
-        }
-        self.swap_in(Durability::Debounced, next)?;
-        Ok(Outcome { value: true, events })
+        Ok(Outcome { value, events })
+    }
+
+    /// `terminal.update {worktree}`: the terminal goes behind the tabs of the project worktree at `worktree`. Durable: which
+    /// tabs a removed worktree closes hangs on it.
+    pub fn move_to_worktree(&mut self, id: &TermId, worktree: &EnvPath) -> Result<Outcome<()>, ErrorBody> {
+        self.apply(Durability::Sync, |ws, _| Ok(((), ws.move_to_worktree(id, worktree)?)))
     }
 }
 

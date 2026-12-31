@@ -6,7 +6,8 @@ use clap::builder::RangedU64ValueParser;
 use clap::{ArgGroup, Args, Subcommand};
 use zookeepr_proto::app_ask::{APP_ASK, ASK_TIMEOUT_MAX_S, AppAsk, AppOp};
 
-use super::args::{Call, Plan, Style, WAIT_TIMEOUT_S, icon_path, to_value};
+use super::args::{Call, Plan, WAIT_TIMEOUT_S, icon_path, to_value};
+use super::terminal::Style;
 
 /// `--timeout`, for what waits for a server.
 #[derive(Debug, Args)]
@@ -18,9 +19,10 @@ pub struct Limit {
 
 #[derive(Debug, Subcommand)]
 pub enum EnvCmd {
-    /// List the environments of the app: this computer, WSL distros and servers, the hidden ones last.
+    /// List the environments of the app: this computer, WSL distros and servers, the hidden ones last, then the distros that the
+    /// user has not added.
     List,
-    /// Add a server over SSH (Linux, or a Windows PC from the app on Windows) and connect it, without a question: a password or a new fingerprint is the user's.
+    /// Add a server over SSH (Linux, or a Windows PC from the app on Windows) and connect it. Whether zookeepr may be set up there, a password and a new fingerprint are the user's to answer.
     Add {
         /// user@server, with :port if needed, or a name from ~/.ssh/config.
         address: String,
@@ -41,10 +43,10 @@ pub enum EnvCmd {
         #[arg(long)]
         address: Option<String>,
     },
-    /// Take a server out of the app; what runs there goes on unless --uninstall.
+    /// Take a server or a WSL distro out of the app; what runs there goes on unless --uninstall. Only the user adds a distro again.
     Remove {
         env: String,
-        /// Stop everything of zookeepr there and take it off the server first.
+        /// Servers only: stop everything of zookeepr there and take it off the server first.
         #[arg(long)]
         uninstall: bool,
         /// Also while terminals run there.
@@ -81,11 +83,6 @@ pub enum EnvCmd {
         /// The place from the top, 0 first (`order` of env list).
         order: u32,
     },
-}
-
-/// The question about the user's own program `name`.
-pub(super) fn program(name: String) -> Call {
-    ask(AppOp::Program { name }, None)
 }
 
 /// How long `update check` waits, in seconds: longer than the check may take.
@@ -294,9 +291,10 @@ mod tests {
             panic!("a program");
         };
         assert_eq!(ask.params, json!({"op": {"do": "program", "name": "lazygit"}}));
-        let Plan::Wire(plain) = planned("terminal new --title Git") else {
+        let Plan::Wire(mut plain) = planned("terminal new --title Git") else {
             panic!("a terminal");
         };
+        plain.params["program"] = json!("lazygit");
         assert_eq!(new, plain);
     }
 }

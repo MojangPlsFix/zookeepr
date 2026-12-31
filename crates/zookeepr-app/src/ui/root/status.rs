@@ -9,6 +9,7 @@ use zookeepr_proto::msg::TerminalInfo;
 
 use super::RootView;
 use super::batch::Changes;
+use super::front::ByItself as _;
 use crate::conn::env::EnvConn;
 use crate::ui::status::Spinner;
 use crate::vm::projects::tab_worktree;
@@ -42,6 +43,19 @@ pub(super) fn tab_msg(t: &TerminalInfo) -> Option<String> {
     t.status.as_ref().and_then(|s| s.status.msg.clone())
 }
 
+/// The sign of `t`'s tab with its message: the agent's state, else how its shell's command goes; that only where what is
+/// known is not old.
+pub(super) fn tab_sign(conn: &EnvConn, t: &TerminalInfo) -> (Option<TabStatus>, Option<String>) {
+    let status = tab_status(conn, t);
+    if status.is_none()
+        && conn.terminals_live()
+        && let Some((status, msg)) = conn.commands.sign(t.id.as_str())
+    {
+        return (Some(status), msg);
+    }
+    (status, tab_msg(t))
+}
+
 /// The timers that show held statuses (AC-STAT-13): one per environment, armed at its earliest due time.
 #[derive(Default)]
 pub(super) struct Releases(BTreeMap<usize, (u64, gpui::Task<()>)>);
@@ -65,13 +79,13 @@ impl RootView {
             if let Some(handle) = window
                 && cx
                     .update_window(handle, |_, window, cx| {
-                        this.update(cx, |this, cx| this.release_statuses(env, window, cx))
+                        this.by_itself(cx, |this, cx| this.release_statuses(env, window, cx))
                     })
                     .is_ok()
             {
                 return;
             }
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.by_itself(cx, |this, cx| {
                 this.releases.0.remove(&env);
                 this.release_held_statuses(env, cx);
             });
@@ -137,7 +151,7 @@ impl RootView {
         })
     }
 
-    /// The OS window's title follows the selected environment's connection and the blocked count.
+    /// The OS window's title follows the selected environment's connection and the blocked count, and so does its button.
     pub(super) fn refresh_title(&mut self, window: &mut Window, cx: &gpui::App) {
         let title = self.title(cx);
         if title != self.os_title
@@ -146,6 +160,7 @@ impl RootView {
             window.set_window_title(&title);
             self.os_title = Some(title);
         }
+        self.refresh_taskbar(Some(window), cx);
     }
 
     /// The tree's worktree glyphs and collapsed-project counts from the selected environment's tabs.

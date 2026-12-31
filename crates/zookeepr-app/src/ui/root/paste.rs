@@ -8,12 +8,13 @@ use std::time::Duration;
 use gpui::{AppContext as _, Context, Task, Window};
 use zookeepr_proto::terminal::PUT_FILE_MAX;
 
+use super::front::ByItself as _;
 use super::status::tab_harness;
 use super::{RootView, Session};
 use crate::conn::env::EnvConn;
 use crate::ui::terminal_view::{ClipImage, TerminalEvent};
+use crate::vm::notice::{Notice, NoticeKind};
 use crate::vm::paste::{self, PasteTarget, uploads::Uploads};
-use crate::vm::remove::{Notice, NoticeKind};
 use crate::vm::tabs::Harness;
 
 /// The notice an image paste shows while its put takes longer than [`SENDING_AFTER`].
@@ -34,7 +35,9 @@ fn targets(s: &Session) -> HashMap<String, PasteTarget> {
         let takes_files = conn.takes_files();
         for t in &conn.terminals {
             let harness = Some(tab_harness(t)).filter(|h| *h != Harness::Shell);
+            let shell = paste::reader(t.file.as_deref(), shell);
             let mut target = PasteTarget::new(&t.env, shell, conn.on_windows(), root, harness, takes_files);
+            target.marks = t.command.is_some();
             name_server(&mut target, conn);
             out.insert(t.id.as_str().to_owned(), target);
         }
@@ -87,10 +90,15 @@ impl RootView {
         match event {
             TerminalEvent::Zoom(steps) => self.zoom_terminal_by(*steps, cx),
             TerminalEvent::OpenLink(url) => cx.open_url(url),
+            TerminalEvent::OpenFile { path, line } => self.open_file(path, *line, true, window, cx),
+            TerminalEvent::LinkMenu(opens) => self.open_link_menu(opens, window, cx),
+            TerminalEvent::Locate(names) => self.locate(tab, names.clone()),
+            TerminalEvent::Copied(done) => self.tell_copied(*done, cx),
             TerminalEvent::SendFiles(paths) => self.send_files(tab, paths.clone(), cx),
             TerminalEvent::PasteRefused(text) => {
-                self.open_dialog(paste::confirm_dialog(tab, text.clone()), window, cx);
+                self.ask_paste(tab, text, window, cx);
             }
+            TerminalEvent::DropFile(path) => self.file_dropped(tab, path, cx),
             TerminalEvent::Refused(text) => self.paste_notice(NoticeKind::Error, text.clone(), cx),
             TerminalEvent::PasteImage(image) => {
                 let target = self.session.as_ref().and_then(|s| s.mirrors.target(tab));
@@ -103,6 +111,17 @@ impl RootView {
         }
     }
 
+    /// Asks whether the lines `text` go into tab `tab`, which would run each of them; where he is at something else by now, a
+    /// notice says that they did not.
+    fn ask_paste(&mut self, tab: &str, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(s) = self.session.as_ref() else { return };
+        let env = s.mirrors.env_of(tab).unwrap_or(s.selected);
+        let in_front = env == s.selected && s.active.as_deref() == Some(tab);
+        if !(in_front && self.open_dialog(paste::confirm_dialog(tab, text.to_owned()), window, cx)) {
+            self.tell_of(env, Notice::new(NoticeKind::Info, paste::NOT_ASKED.to_owned()), cx);
+        }
+    }
+
     /// Makes the PNG and its base64 off the UI thread, then sends `terminal.put_file` to the tab's core.
     fn put_image(&mut self, tab: &str, image: ClipImage, cx: &mut Context<Self>) {
         let id = self.image_paste.start(tab);
@@ -111,12 +130,12 @@ impl RootView {
         });
         let task = cx.spawn(async move |this, cx| {
             let data = encode.await;
-            let sent = this.update(cx, |root, cx| root.send_image(id, data, cx));
+            let sent = this.by_itself(cx, |root, cx| root.send_image(id, data, cx));
             if !matches!(sent, Ok(true)) {
                 return;
             }
             cx.background_executor().timer(SENDING_AFTER).await;
-            let _ = this.update(cx, |root, cx| {
+            let _ = this.by_itself(cx, |root, cx| {
                 if root.image_paste.waiting(id) {
                     root.paste_notice(NoticeKind::Progress, SENDING.to_owned(), cx);
                 }
@@ -142,7 +161,7 @@ impl RootView {
                     self.image_paste.sent(id);
                     return true;
                 }
-                "Can't paste the image: the terminal's core is not connected.".to_owned()
+                "Cannot paste the image: the terminal's core is not connected.".to_owned()
             }
             Err(err) => err.to_string(),
         };
@@ -155,7 +174,13 @@ impl RootView {
     }
 
     /// The core answered tab `terminal`'s image paste: its path is pasted, or the notice says why not.
-    pub(super) fn file_put(&mut self, terminal: &str, result: Result<String, String>, cx: &mut Context<Self>) {
+    pub(super) fn file_put(
+        &mut self,
+        env: usize,
+        terminal: &str,
+        result: Result<String, String>,
+        cx: &mut Context<Self>,
+    ) {
         self.image_paste.answered(terminal);
         if !self.image_paste.any_waiting()
             && self
@@ -169,9 +194,15 @@ impl RootView {
             Ok(path) => {
                 if let Some(view) = self.session.as_ref().and_then(|s| s.mirrors.view(terminal)) {
                     view.update(cx, |v, cx| v.paste_image_path(&path, cx));
+                } else {
+                    let text = format!("The image was not pasted, because its tab is not shown. It is here: {path}");
+                    self.tell_of(env, Notice::new(NoticeKind::Info, text), cx);
                 }
             }
-            Err(err) => self.paste_notice(NoticeKind::Error, format!("Can't paste the image: {err}"), cx),
+            Err(err) => {
+                let notice = Notice::new(NoticeKind::Error, format!("Cannot paste the image: {err}"));
+                self.tell_of(env, notice, cx);
+            }
         }
         cx.notify();
     }

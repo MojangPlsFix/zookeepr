@@ -9,8 +9,14 @@
 //! (`tracing`), from where an error is also kept and listed (AC-ERR-01). An exception says why with `#[expect]`.
 #![warn(clippy::print_stderr, clippy::print_stdout)]
 
+#[cfg(feature = "gui")]
+pub mod apart;
 pub mod applog;
 pub mod conn;
+#[cfg(feature = "gui")]
+pub mod diagram;
+#[cfg(feature = "gui")]
+pub mod display_sys;
 pub mod dozen;
 #[cfg(feature = "test-hooks")]
 pub mod e2e_control;
@@ -26,13 +32,24 @@ pub mod notify_sys;
 pub mod open_path;
 pub mod open_plan;
 pub mod os_name;
+#[cfg(feature = "gui")]
+pub mod pdf;
+#[cfg(feature = "gui")]
+pub mod pdf_sys;
+pub mod raster;
 pub mod reveal_plan;
 pub mod run_sys;
 pub mod signal;
+#[cfg(feature = "gui")]
+pub mod sound_sys;
 pub mod ssh_deploy;
 mod ssh_errand;
 pub mod ssh_hosts;
 pub mod ssh_remove;
+#[cfg(feature = "gui")]
+pub mod svg;
+#[cfg(feature = "gui")]
+pub mod svg_sys;
 #[cfg(feature = "gui")]
 pub mod tray_sys;
 #[cfg(feature = "gui")]

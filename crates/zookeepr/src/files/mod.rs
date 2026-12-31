@@ -1,20 +1,29 @@
 //! `files.list|read|find`: the files of a worktree, read where the core runs. git ([`View`]) says which of them it
 //! ignores and which there are; without git every folder still opens, and [`find`] walks.
 
+pub mod here;
+pub mod locate;
 pub mod path;
 pub mod rank;
 
 use std::collections::{HashSet, VecDeque};
-use std::fs::{self, File, Metadata};
-use std::io::{self, Read};
-use std::path::{Path, PathBuf};
+use std::fs::{DirEntry, File, Metadata};
+use std::io::{self, Read, Seek, SeekFrom};
+use std::path::Path;
+use std::time::UNIX_EPOCH;
 
 use zookeepr_proto::base64;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
-use zookeepr_proto::files::{EntryKind, FileContent, FileEntries, FileEntry, FoundFiles};
+use zookeepr_proto::files::{
+    EntryKind, FOUND_MAX, FileContent, FileEntries, FileEntry, FilePart, FilesIcon, FilesPart, FoundFiles, ICON_PART,
+};
+use zookeepr_proto::model::{Choice, Icon, parse_icon};
+use zookeepr_proto::picture::PICTURE_PART_MAX;
 
+pub use zookeepr_proto::files::MAX_PICTURE;
+
+use self::here::{Entry, Here};
 use crate::git::view::{View, succeeded};
-use crate::ipc::platform;
 
 /// The most entries of one folder answered.
 pub const MAX_ENTRIES: usize = 5000;
@@ -22,37 +31,14 @@ pub const MAX_ENTRIES: usize = 5000;
 const MAX_SCANNED: usize = 50_000;
 /// The text of one file answered.
 pub const MAX_TEXT: usize = 2 * 1024 * 1024;
-/// The largest picture answered.
-pub const MAX_PICTURE: usize = 6 * 1024 * 1024;
-/// The most paths [`find`] answers.
-pub const MAX_FOUND: usize = 100;
+/// The bytes of one part ([`part`]), as of a terminal's picture: what is typed waits behind it on a slow connection.
+pub const MAX_PART: usize = PICTURE_PART_MAX;
 /// The most entries a walk without git looks at.
 const MAX_WALKED: usize = 20_000;
 /// git's list of names, for [`find`].
 const MAX_NAMES: usize = 32 * 1024 * 1024;
 /// How far into a file a NUL makes it binary, as git looks.
 const SNIFF: usize = 8000;
-
-/// `rel` below `root`, after [`path::below`] and, on Windows, only if no link on the way leads to a share.
-///
-/// # Errors
-/// `bad_request`.
-pub fn inside(root: &str, rel: &str) -> Result<PathBuf, ErrorBody> {
-    path::below(cfg!(windows), rel)?;
-    let mut full = PathBuf::from(root);
-    for part in rel.split('/') {
-        full.push(part);
-        if cfg!(windows)
-            && let Ok(target) = fs::read_link(&full)
-            && path::is_share(&target.to_string_lossy())
-        {
-            return Err(ErrorBody::bad_request(format!(
-                "{rel:?} goes through a link to a network share or a device"
-            )));
-        }
-    }
-    Ok(full)
-}
 
 fn io_error(what: &str, err: &io::Error) -> ErrorBody {
     let code = match err.kind() {
@@ -64,17 +50,15 @@ fn io_error(what: &str, err: &io::Error) -> ErrorBody {
     ErrorBody::new(code, format!("cannot read {what}: {err}"))
 }
 
-/// The kind of what a link, or anything else, leads to.
-fn kind(entry: &fs::DirEntry) -> EntryKind {
+/// The kind of what a link, or anything else, leads to; `at` is where that is.
+fn kind(entry: &DirEntry, at: impl FnOnce() -> Result<Here, ErrorBody>) -> EntryKind {
     let Ok(own) = entry.file_type() else {
         return EntryKind::Other;
     };
     let found = if own.is_symlink() {
-        let away =
-            cfg!(windows) && fs::read_link(entry.path()).is_ok_and(|target| path::is_share(&target.to_string_lossy()));
-        match fs::metadata(entry.path()) {
-            Ok(meta) if !away => meta.file_type(),
-            _ => return EntryKind::Other,
+        match at().ok().and_then(|at| at.meta().ok()) {
+            Some(meta) => meta.file_type(),
+            None => return EntryKind::Other,
         }
     } else {
         own
@@ -122,12 +106,12 @@ pub fn list(root: &str, dir: &str, view: Option<&View<'_>>) -> Result<FileEntrie
     // `src/` is `src`; `/` alone stays, and is refused.
     let dir = dir.strip_suffix('/').filter(|dir| !dir.is_empty()).unwrap_or(dir);
     let full = if dir.is_empty() {
-        PathBuf::from(root)
+        Here::users(root)
     } else {
-        inside(root, dir)?
+        Here::inside(root, dir)?
     };
     let what = if dir.is_empty() { "the worktree" } else { dir };
-    let mut read = fs::read_dir(&full).map_err(|err| io_error(what, &err))?;
+    let mut read = full.entries().map_err(|err| io_error(what, &err))?;
     let mut entries = Vec::new();
     for entry in read.by_ref().take(MAX_SCANNED).filter_map(Result::ok) {
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -135,7 +119,10 @@ pub fn list(root: &str, dir: &str, view: Option<&View<'_>>) -> Result<FileEntrie
             continue;
         }
         entries.push(FileEntry {
-            kind: kind(&entry),
+            kind: kind(&entry, || match dir {
+                "" => Here::inside(root, &name),
+                dir => Here::inside(root, &format!("{dir}/{name}")),
+            }),
             name,
             ignored: false,
         });
@@ -154,27 +141,13 @@ pub fn list(root: &str, dir: &str, view: Option<&View<'_>>) -> Result<FileEntrie
     if let Some(view) = view
         && !entries.is_empty()
     {
-        let dir = full.to_string_lossy();
+        let dir = full.path().to_string_lossy();
         let ignored = ignored(view, &dir, &entries)?;
         for entry in &mut entries {
             entry.ignored = ignored.contains(&entry.name);
         }
     }
     Ok(FileEntries { entries, more })
-}
-
-/// The regular file at `full` (what a link leads to), opened without waiting on anything; `None` for what is none.
-///
-/// # Errors
-/// It is not there or may not be read.
-pub(crate) fn open(full: &Path) -> io::Result<Option<(File, Metadata)>> {
-    // Looked at first: opening a FIFO waits for a writer, a device may do anything.
-    if !fs::metadata(full)?.is_file() {
-        return Ok(None);
-    }
-    let file = platform::sys_open_listed(full)?;
-    let meta = file.metadata()?;
-    Ok(meta.is_file().then_some((file, meta)))
 }
 
 /// Whether `bytes`, the beginning of a file, are of a binary one.
@@ -207,8 +180,20 @@ fn text_of(mut bytes: Vec<u8>, cut: bool) -> String {
 /// # Errors
 /// `bad_request` for a path out of the worktree or what is no file, `path_not_found`.
 pub fn read(root: &str, rel: &str) -> Result<FileContent, ErrorBody> {
-    let full = inside(root, rel)?;
-    let Some((mut file, meta)) = open(&full).map_err(|err| io_error(rel, &err))? else {
+    read_at(&Here::inside(root, rel)?, rel)
+}
+
+/// [`read`], but not through a link that leads out of the worktree ([`Here::never_out`]).
+///
+/// # Errors
+/// As [`read`], and `bad_request` for such a link.
+pub fn read_own(root: &str, rel: &str) -> Result<FileContent, ErrorBody> {
+    read_at(&Here::never_out(Path::new(root), rel)?, rel)
+}
+
+/// The file at `full`, called `rel`.
+fn read_at(full: &Here, rel: &str) -> Result<FileContent, ErrorBody> {
+    let Some((mut file, meta)) = full.open().map_err(|err| io_error(rel, &err))? else {
         return Err(ErrorBody::bad_request(format!("{rel} is no file")));
     };
     let size = meta.len();
@@ -218,37 +203,114 @@ pub fn read(root: &str, rel: &str) -> Result<FileContent, ErrorBody> {
     };
     let mut bytes = Vec::new();
     read(&mut file, &mut bytes, SNIFF)?;
+    let limit = if picture(&bytes) {
+        MAX_PICTURE + 1
+    } else if binary(&bytes) {
+        0
+    } else {
+        MAX_TEXT + 1
+    };
+    read(&mut file, &mut bytes, limit)?;
+    Ok(content(bytes, size))
+}
+
+/// What is shown of a file of `size` bytes whose beginning `bytes` is: all of it, or more than what is shown of its
+/// kind.
+pub(crate) fn content(mut bytes: Vec<u8>, size: u64) -> FileContent {
     if picture(&bytes) {
-        read(&mut file, &mut bytes, MAX_PICTURE + 1)?;
-        return Ok(if bytes.len() > MAX_PICTURE {
+        return if bytes.len() > MAX_PICTURE {
             FileContent::Binary { size }
         } else {
             FileContent::Picture {
                 data: base64::encode(&bytes),
                 size,
             }
-        });
+        };
     }
     if binary(&bytes) {
-        return Ok(FileContent::Binary { size });
+        return FileContent::Binary { size };
     }
-    read(&mut file, &mut bytes, MAX_TEXT + 1)?;
     let more = bytes.len() > MAX_TEXT;
     bytes.truncate(MAX_TEXT);
-    Ok(FileContent::Text {
+    FileContent::Text {
         text: text_of(bytes, more),
         size,
         more,
+    }
+}
+
+/// What tells one state of a file from another: when it was written and how long it is.
+fn stamp(meta: &Metadata) -> String {
+    let written = meta.modified().ok().and_then(|at| at.duration_since(UNIX_EPOCH).ok());
+    format!("{:x}-{:x}", written.unwrap_or_default().as_nanos(), meta.len())
+}
+
+/// The part of a file of the worktree at `root` that `ask` names.
+///
+/// # Errors
+/// As [`read`].
+pub fn part(root: &str, ask: &FilesPart) -> Result<FilePart, ErrorBody> {
+    let rel = ask.path.as_str();
+    part_of(&Here::inside(root, rel)?, ask, MAX_PART)
+}
+
+/// The part of a picture chosen as an icon that `ask` names.
+///
+/// # Errors
+/// `bad_request` for what cannot be an icon ([`Workspace::look`](crate::model::Workspace)) or is larger than
+/// [`MAX_PICTURE`] or behind a link to a share ([`Here::named`]), `path_not_found`.
+pub fn icon(ask: FilesIcon) -> Result<FilePart, ErrorBody> {
+    let icon = matches!(parse_icon(&ask.path), Ok(Choice::Set(Icon::Image(_))));
+    if !icon || !Path::new(&ask.path).is_absolute() {
+        return Err(ErrorBody::bad_request(format!(
+            "{} is no picture for an icon",
+            ask.path
+        )));
+    }
+    let ask = FilesPart {
+        worktree: String::new(),
+        path: ask.path,
+        from: ask.from,
+        stamp: ask.stamp,
+    };
+    let part = part_of(&Here::named(Path::new(&ask.path))?, &ask, ICON_PART)?;
+    if part.size > MAX_PICTURE as u64 {
+        return Err(ErrorBody::bad_request(format!("{} is too large for an icon", ask.path)));
+    }
+    Ok(part)
+}
+
+/// At most `max` bytes of the file at `full`, which `ask` names.
+fn part_of(full: &Here, ask: &FilesPart, max: usize) -> Result<FilePart, ErrorBody> {
+    let rel = ask.path.as_str();
+    let failed = |err: io::Error| io_error(rel, &err);
+    let Some((mut file, meta)) = full.open().map_err(failed)? else {
+        return Err(ErrorBody::bad_request(format!("{rel} is no file")));
+    };
+    let stamp = stamp(&meta);
+    let from = if stamp == ask.stamp {
+        ask.from.min(meta.len())
+    } else {
+        0
+    };
+    file.seek(SeekFrom::Start(from)).map_err(failed)?;
+    let mut data = Vec::with_capacity((meta.len() - from).min(max as u64) as usize);
+    file.take(max as u64).read_to_end(&mut data).map_err(failed)?;
+    Ok(FilePart {
+        stamp,
+        size: meta.len(),
+        from,
+        data: base64::encode(&data),
     })
 }
 
 /// The files below `root` without git, breadth first, and whether some were not looked at.
 fn walk(root: &Path) -> (Vec<String>, bool) {
     let mut files = Vec::new();
-    let mut dirs = VecDeque::from([(root.to_path_buf(), String::new())]);
+    let mut dirs = VecDeque::from([(Here::users(root), String::new())]);
     let mut seen = 0;
     while let Some((dir, below)) = dirs.pop_front() {
-        let Ok(read) = fs::read_dir(&dir) else { continue };
+        let Ok(read) = dir.entries() else { continue };
         for entry in read.filter_map(Result::ok) {
             seen += 1;
             if seen > MAX_WALKED {
@@ -256,9 +318,9 @@ fn walk(root: &Path) -> (Vec<String>, bool) {
             }
             let name = entry.file_name().to_string_lossy().into_owned();
             // A link to a folder is not walked into: it may lead anywhere, or in a circle.
-            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            if let Some(folder) = Here::folder(&entry) {
                 if name != ".git" {
-                    dirs.push_back((entry.path(), format!("{below}{name}/")));
+                    dirs.push_back((folder, format!("{below}{name}/")));
                 }
             } else {
                 files.push(format!("{below}{name}"));
@@ -279,7 +341,6 @@ pub fn find(root: &str, text: &str, view: Option<&View<'_>>) -> Result<FoundFile
     } else {
         text.to_owned()
     };
-    let base = Path::new(root);
     let (names, listed);
     let (paths, partial): (Vec<&str>, bool) = match view {
         Some(view) => {
@@ -303,15 +364,22 @@ pub fn find(root: &str, text: &str, view: Option<&View<'_>>) -> Result<FoundFile
         }
         None => {
             let cut;
-            (listed, cut) = walk(base);
+            (listed, cut) = walk(Path::new(root));
             (listed.iter().map(String::as_str).collect(), cut)
         }
     };
     // git still lists a file that was deleted and a submodule; a new repository inside this one is `name/`.
     let paths = rank::rank(paths.into_iter(), &typed)
         .into_iter()
-        .filter(|path| !path.ends_with('/') && fs::symlink_metadata(base.join(path)).is_ok_and(|meta| !meta.is_dir()))
-        .take(MAX_FOUND)
+        .filter(|path| {
+            // A folder that git knows may be a link by now.
+            let there = |found: Entry| match found.meta {
+                meta if meta.is_symlink() => Here::inside(root, path).is_ok(),
+                meta => !meta.is_dir(),
+            };
+            !path.ends_with('/') && Entry::at(root, path).is_some_and(there)
+        })
+        .take(FOUND_MAX)
         .map(str::to_owned)
         .collect();
     Ok(FoundFiles { paths, partial })

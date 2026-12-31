@@ -16,6 +16,8 @@ included, is published as the latest GitHub release, never as a prerelease, beca
 - [ ] `just deps-check`, and update what it lists as outdated before the release is cut: majors with their changelogs
       read, one commit per group, nothing under "Waiting" (younger than 7 days). What stays gets its reason in
       `ci/deps-held.toml`.
+- [ ] `just ci-failures`: each class it flags is fixed at its cause and gets its enforcer (`zk-rules` skill). Nothing else
+      reports them.
 - [ ] On a branch `release/<version>`: the version in `Cargo.toml` and `Cargo.lock`; then
       `python3 ci/release-changes.py collect <version> <date>` writes the `CHANGELOG.md` section from `changes/`. Write its
       `### In short` (at most six plain bullets, what the user must do first) and show it to the user.

@@ -180,7 +180,7 @@ fn run_action(app: &mut App, id: &str) -> bool {
     app.driver
         .cx
         .update_window(app.driver.window, |_, window, cx| {
-            root.update(cx, |root, cx| root.run_action(id, window, cx))
+            root.update(cx, |root, cx| root.hand(cx).run_action(id, window, cx))
         })
         .expect("window open")
 }
@@ -472,7 +472,7 @@ impl Render for HandleOnly {
             .track_focus(&self.focus)
             .size_full()
             .relative()
-            .child(panel::resize_handle(220, |_, _, _| {}))
+            .child(panel::resize_handle(220.0, |_, _, _| {}))
     }
 }
 

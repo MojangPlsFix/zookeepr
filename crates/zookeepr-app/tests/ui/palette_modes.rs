@@ -42,7 +42,7 @@ use crate::harness::{
     scenario::Fixture,
 };
 
-mod through_core;
+pub(crate) mod through_core;
 mod wt;
 
 const WINDOW: (f32, f32) = (1280.0, 800.0);
@@ -71,6 +71,8 @@ impl Host {
                     let paths = (this.fs)(prefix);
                     view.update(cx, |view, cx| view.complete(prefix, &paths, cx));
                 }
+                // Asked of a real core only (`through_core/clone.rs`).
+                PaletteEvent::Clone(_) => {}
                 PaletteEvent::Clicked(_, outcome) => this.closing(outcome.clone(), window, cx),
             },
         )
@@ -230,6 +232,7 @@ fn project(id: &str, name: &str, env: EnvId) -> ProjectView {
 fn worktree(id: &str, project: &str, name: &str, branch: &str, main: bool) -> Worktree {
     Worktree {
         hidden: false,
+        style: Default::default(),
         id: id.parse().expect("worktree id"),
         project: project.parse().expect("project id"),
         env: EnvId::Wsl("Ubuntu".into()),
@@ -299,8 +302,11 @@ fn ac_pal_08_09_jump_rows_and_headings() {
                     "worktree.rename",
                     "worktree.move",
                     "worktree.remove",
+                    "worktree.copy_path",
+                    "worktree.copy_branch",
                     "worktree.move_up",
                     "worktree.move_down",
+                    "tab.to_worktree",
                     wt.as_str(),
                 ],
                 "AC-PAL-09: the actions, then the jump row"
@@ -355,6 +361,7 @@ fn f3_source() -> Source {
         remote,
         checkout,
         end: end.map(Into::into),
+        behind: None,
     };
     Source {
         project: ZOOKEEPR.into(),
@@ -488,16 +495,19 @@ fn ac_tabs_21_new_tab_chooser_rows() {
                 .into_iter()
                 .map(|harness| ChooserEntry {
                     harness,
-                    on_path: !matches!(harness, Harness::Pi | Harness::OpenCode),
+                    on_path: ["shell", "claude", "codex", "omp"].contains(&harness.id()),
                 })
                 .collect();
-            let mut palette = Palette::open(Mode::NewTab, jump::harness_items(&entries, &Keymap::defaults()));
+            let mut palette = Palette::open(
+                Mode::Pick("New tab"),
+                jump::harness_items(&entries, &Keymap::defaults()),
+            );
             palette.select(&jump::harness_key(Harness::Claude));
             let mut t = open(palette, false, no_paths);
             assert_eq!(
                 t.rows(),
                 ["harness:shell", "harness:claude", "harness:codex", "harness:omp"],
-                "Pi and OpenCode are not on PATH: no row"
+                "the others are not on PATH: no row"
             );
             let shot = t.driver.capture();
             assert!(shot.ids_matching("palette.group:").is_empty(), "AC-PAL-08");
@@ -523,11 +533,12 @@ fn ac_tabs_21_new_tab_chooser_rows() {
     );
 }
 
-/// AC-TABS-31: OpenCode is the last row, with a mark of its own and no shortcut until the user gives it one.
+/// AC-TABS-31, 47: OpenCode and Copilot are the last rows, with marks of their own and no shortcut until the user
+/// gives them one.
 #[test]
-fn ac_tabs_31_opencode_in_the_chooser() {
+fn ac_tabs_31_agents_without_a_shortcut_in_the_chooser() {
     case(
-        "ac_tabs_31_opencode_in_the_chooser",
+        "ac_tabs_31_agents_without_a_shortcut_in_the_chooser",
         Some("AC-TABS-31"),
         "s-new-tab-chooser",
         "layout, interact",
@@ -537,24 +548,28 @@ fn ac_tabs_31_opencode_in_the_chooser() {
                 .map(|harness| ChooserEntry { harness, on_path: true })
                 .collect();
             let keymap = Keymap::defaults();
-            let mut palette = Palette::open(Mode::NewTab, jump::harness_items(&entries, &keymap));
-            palette.select(&jump::harness_key(Harness::OpenCode));
-            let mut t = open(palette, false, no_paths);
-            assert_eq!(t.rows().last().map(String::as_str), Some("harness:opencode"));
-            let shot = t.driver.capture();
-            assert!(shot.has_id("palette.row.chord:harness:pi") && !shot.has_id("palette.row.chord:harness:opencode"));
-            t.driver.keys("enter");
-            assert_eq!(t.outcomes(), [Outcome::Run("harness:opencode".into())]);
+            let rows = ["harness:opencode", "harness:copilot"];
+            for (row, action) in rows.into_iter().zip(["tab.new_opencode", "tab.new_copilot"]) {
+                let chord = format!("palette.row.chord:{row}");
+                let mut palette = Palette::open(Mode::Pick("New tab"), jump::harness_items(&entries, &keymap));
+                palette.select(row);
+                let mut t = open(palette, false, no_paths);
+                assert!(t.rows().ends_with(&rows.map(str::to_owned)));
+                let shot = t.driver.capture();
+                assert!(shot.has_id("palette.row.chord:harness:pi") && !shot.has_id(&chord));
+                t.driver.keys("enter");
+                assert_eq!(t.outcomes(), [Outcome::Run(row.into())]);
 
-            let keys = BTreeMap::from([("tab.new_opencode".to_owned(), "Ctrl+Shift+6".to_owned())]);
-            let (bound, warnings) = Keymap::from_config(&keys, DEFAULT_KEYS.iter().map(|(id, _)| *id));
-            assert!(warnings.is_empty(), "{warnings:?}");
-            let mut t = open(
-                Palette::open(Mode::NewTab, jump::harness_items(&entries, &bound)),
-                false,
-                no_paths,
-            );
-            assert!(t.driver.capture().has_id("palette.row.chord:harness:opencode"));
+                let keys = BTreeMap::from([(action.to_owned(), "Ctrl+Shift+6".to_owned())]);
+                let (bound, warnings) = Keymap::from_config(&keys, DEFAULT_KEYS.iter().map(|(id, _)| *id));
+                assert!(warnings.is_empty(), "{warnings:?}");
+                let mut t = open(
+                    Palette::open(Mode::Pick("New tab"), jump::harness_items(&entries, &bound)),
+                    false,
+                    no_paths,
+                );
+                assert!(t.driver.capture().has_id(&chord));
+            }
         },
     );
 }

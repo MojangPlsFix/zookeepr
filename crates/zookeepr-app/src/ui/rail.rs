@@ -14,10 +14,11 @@ use std::collections::BTreeMap;
 use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, Context, DragMoveEvent, Entity, EventEmitter, FocusHandle,
     HighlightStyle, InteractiveElement as _, IntoElement, KeyDownEvent, Modifiers, MouseButton, MouseDownEvent,
-    ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _,
-    StyledText, Window, div, prelude::FluentBuilder as _, px,
+    ParentElement as _, Render, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _,
+    StyledImage as _, StyledText, Window, div, prelude::FluentBuilder as _, px,
 };
 
+use crate::ui::menu;
 use crate::ui::theme::Hairlines as _;
 use crate::{
     icons::Icon,
@@ -27,15 +28,16 @@ use crate::{
         icons,
         picture::picture,
         root::UiZoom,
+        scrollbar::scrollbar,
         tabs::keep_focus,
         test_ids::{ui_focus_id, ui_id},
         theme::{self, Color, RowState},
     },
     vm::a11y::Name,
     vm::rail::{
-        BADGE_BOTTOM, BADGE_RIGHT, BUTTON, BUTTON_RADIUS, DIVIDER_BOTTOM, DONE_DOT, ENV_ICON, EnvButton, EnvIcon,
-        EnvState, GAP, GROUP_SPACING, Mark, Nav, NavKey, PADDING_BOTTOM, PADDING_TOP, RailModel, SERVER_ICON_WIDTH,
-        SERVER_LETTERS, Stop, Tone, Tooltip, USAGE_BUTTON_HEIGHT, USAGE_BUTTON_WIDTH, USAGE_GAP, USAGE_ICON, WIDTH,
+        BADGE_BOTTOM, BADGE_RIGHT, BUTTON, BUTTON_RADIUS, DIVIDER_BOTTOM, DONE_DOT, ENV_ICON, EnvButton, EnvIcon, GAP,
+        GROUP_SPACING, Mark, Nav, NavKey, PADDING_BOTTOM, PADDING_TOP, RailModel, SERVER_ICON_WIDTH, SERVER_LETTERS,
+        Stop, Tone, Tooltip, USAGE_BUTTON_HEIGHT, USAGE_BUTTON_WIDTH, USAGE_GAP, USAGE_ICON, WIDTH,
     },
     vm::tree::IconDraw,
     vm::usage::{provider_icon, provider_id},
@@ -110,6 +112,12 @@ fn letters(mark: Mark, ink: Color) -> gpui::Div {
 pub struct Rail {
     model: RailModel,
     focus: BTreeMap<Stop, FocusHandle>,
+    /// How much of the search button is in, 0 to 1: it comes as the panel goes, and what is below it moves along.
+    search_part: f32,
+    /// The environments and `+`: they scroll where the window is too low for all.
+    scroll: ScrollHandle,
+    /// The button that had the keyboard in the last frame.
+    focused: Option<Stop>,
     /// The environment being dragged, and the place it would get.
     drag: Option<(String, usize)>,
 }
@@ -133,9 +141,13 @@ impl Rail {
         let mut rail = Rail {
             model,
             focus: BTreeMap::new(),
+            search_part: 1.0,
+            scroll: ScrollHandle::new(),
+            focused: None,
             drag: None,
         };
         rail.sync_focus_handles(cx);
+        rail.reveal(rail.shown_env());
         rail
     }
 
@@ -147,9 +159,30 @@ impl Rail {
     /// that survive are kept, so keyboard focus stays put.
     pub fn set_model(&mut self, model: RailModel, cx: &mut Context<Self>) {
         if self.model != model {
+            let before = self.shown_env();
             self.model = model;
+            if self.shown_env() != before {
+                self.reveal(self.shown_env());
+            }
             self.sync_focus_handles(cx);
             cx.notify();
+        }
+    }
+
+    fn shown_env(&self) -> Option<Stop> {
+        self.model.selected().map(|env| Stop::Env(env.id.clone()))
+    }
+
+    /// Scrolls the button of `stop` into view, if it is one of those that scroll.
+    fn reveal(&self, stop: Option<Stop>) {
+        let envs = &self.model.envs;
+        let at = match stop {
+            Some(Stop::Env(id)) => envs.iter().position(|env| env.id == id),
+            Some(Stop::Add) => Some(envs.len()),
+            _ => None,
+        };
+        if let Some(at) = at {
+            self.scroll.scroll_to_item(at);
         }
     }
 
@@ -158,6 +191,13 @@ impl Rail {
         if self.model.search != tooltip {
             self.model.search = tooltip;
             self.sync_focus_handles(cx);
+            cx.notify();
+        }
+    }
+
+    pub fn set_search_part(&mut self, part: f32, cx: &mut Context<Self>) {
+        if self.search_part != part {
+            self.search_part = part;
             cx.notify();
         }
     }
@@ -249,12 +289,13 @@ impl Rail {
             .get(&stop)
             .cloned()
             .unwrap_or_else(|| cx.focus_handle().tab_stop(true));
+        let id = stop.element_id();
         let state = RowState {
             selected,
-            hovered: false,
+            hovered: menu::held(&id, cx),
             cursor: handle.is_focused(window) && window.last_input_was_keyboard(),
         };
-        let id = stop.element_id();
+        let (owner, key_owner) = (id.clone(), id.clone());
         let tooltip = self.model.tooltip(&stop);
         let name = Name::of(&tooltip.title);
         let focused = handle.is_focused(window);
@@ -289,6 +330,7 @@ impl Rail {
             .when_some(state.fill(), |d, fill| d.bg(fill))
             .when(state.fill().is_none(), |d| d.hover(|s| s.bg(theme::FILL_HOVER)))
             .children(content)
+            .children(menu::stand(&id, cx))
             .when_some(state.outline(), |d, outline| {
                 d.child(
                     div()
@@ -324,6 +366,7 @@ impl Rail {
                     MouseButton::Right,
                     cx.listener(move |_, _: &MouseDownEvent, _, cx| {
                         cx.stop_propagation();
+                        menu::from(&owner, cx);
                         cx.emit(RailAction::Menu(id.clone()));
                     }),
                 )
@@ -333,6 +376,7 @@ impl Rail {
                     && let Some(id) = &key_menu
                 {
                     cx.stop_propagation();
+                    menu::from(&key_owner, cx);
                     cx.emit(RailAction::Menu(id.clone()));
                     return;
                 }
@@ -386,7 +430,7 @@ impl Rail {
                         let own = env_icon_box(env.icon, ink);
                         picture(path, ENV_ICON)
                             .with_fallback(own)
-                            .when(env.state != EnvState::Connected, |d| d.opacity(DIMMED_IMAGE))
+                            .when(env.dimmed(), |d| d.opacity(DIMMED_IMAGE))
                             .into_any_element()
                     }
                 };
@@ -522,11 +566,16 @@ impl Rail {
 
 impl Render for Rail {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let focused = self.focused_stop(window);
+        if focused != self.focused {
+            self.reveal(focused.clone());
+            self.focused = focused;
+        }
         let envs = self.env_buttons(window, cx);
         let add = self
             .model
-            .add_server
-            .then(|| self.simple_button(Stop::Add, Icon::Add, false, window, cx));
+            .add
+            .map(|_| self.simple_button(Stop::Add, Icon::Add, false, window, cx));
         let usage = self.usage_buttons(window, cx);
         let search = self
             .model
@@ -542,14 +591,31 @@ impl Render for Rail {
         // the update
         // (only while there is one), settings.
         let top = group()
-            .children(search.map(|search| group().pb(px(GROUP_SPACING)).child(search)))
+            .min_h_0()
+            .children(search.map(|search| {
+                // It comes down from under the rail's upper end, where it is cut.
+                let whole = group().absolute().bottom_0().pb(px(GROUP_SPACING)).child(search);
+                group()
+                    .relative()
+                    .flex_none()
+                    .w(px(BUTTON))
+                    .h(px((BUTTON + GROUP_SPACING) * self.search_part))
+                    .when(self.search_part < 1.0, |d| d.overflow_hidden())
+                    .child(whole)
+            }))
             .child(ui_id(
                 group()
                     .id("rail.envs")
+                    .w(px(WIDTH))
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
                     .gap(px(GAP))
                     .children(envs)
+                    .children(add)
                     .on_drag_move::<DraggedEnv>(cx.listener(|this, event: &DragMoveEvent<DraggedEnv>, _, cx| {
-                        this.drag_to(f32::from(event.event.position.y - event.bounds.origin.y), cx);
+                        let top = event.bounds.origin.y + this.scroll.offset().y;
+                        this.drag_to(f32::from(event.event.position.y - top), cx);
                     }))
                     .on_drop(cx.listener(|this, _: &DraggedEnv, _, cx| this.finish_drag(true, cx)))
                     .on_mouse_up_out(
@@ -557,8 +623,7 @@ impl Render for Rail {
                         cx.listener(|this, _, _, cx| this.finish_drag(false, cx)),
                     ),
                 "rail.envs",
-            ))
-            .children(add.map(|add| group().pt(px(GAP)).child(add)));
+            ));
         let usage = (!usage.is_empty()).then(|| {
             let line = div()
                 .absolute()
@@ -575,7 +640,12 @@ impl Render for Rail {
         });
         let update = update.map(|update| group().pb(px(GAP)).child(update));
         let errors = errors.map(|errors| group().pb(px(GAP)).child(errors));
-        let bottom = group().children(usage).children(update).children(errors).child(config);
+        let bottom = group()
+            .flex_none()
+            .children(usage)
+            .children(update)
+            .children(errors)
+            .child(config);
 
         keep_focus(div())
             .relative()
@@ -598,7 +668,8 @@ impl Render for Rail {
                     .bg(theme::BG)
                     .child(top)
                     .child(div().flex_1())
-                    .child(bottom),
+                    .child(bottom)
+                    .child(scrollbar("rail.scrollbar", &self.scroll)),
                 "rail",
             ))
             .child(theme::right_hairline(window))

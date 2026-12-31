@@ -120,7 +120,7 @@ Skill items that do **not** apply here (DECISIONS overrides them): replacing `#0
 
 **R8 Tree.**
 - Indent 16 px per level. Chevrons (codicon `chevron-down`/`chevron-right`, `--muted`) appear only on rows that fold. There are no indent guides (the tree is at most 3 levels).
-- Projects and groups show chevron · icon · name. The icon is user-chosen (default: folder, `--muted`), and the user's colour tints only the icon (D31, round 4). Worktrees have no icon, only their status glyph.
+- Projects and groups show chevron · icon · name. The icon is user-chosen (default: folder, `--muted`), and the user's colour tints only the icon (D31, round 4). Worktrees have no icon by themselves, only their status glyph; one the user gives them stands before the name (user, 2026-12-29).
 - A worktree row is **one line, 24 px**: status glyph · name · branch (mono 12 `--muted`, only when the row is aliased; truncates first) · right-aligned counters `* ↑2 ↓1` (mono 12 `--muted`, only when non-zero).
 - A clean worktree shows no "clean" text. A full tooltip shows branch and path (no base: the scope review dropped `branch.<b>.base`).
 - Groups show chevron · icon · name: no trailing `/`, no tag.
@@ -159,7 +159,7 @@ Skill items that do **not** apply here (DECISIONS overrides them): replacing `#0
 
 **R13 Modal vs inline vs palette.**
 - Filtering is **inline**. Rename, new group, and icon and colour changes use the **Edit modal** (R6; user decision, round 4).
-- Every chooser and prompt is a **palette** step, including New worktree (D29, PLAN §Palette).
+- Every prompt is a **palette** step, including New worktree (D29, PLAN §Palette). A short list to pick from is a small menu at the thing (user decision, 2026-12-29).
 - A **dialog** is only for destructive confirmation: closing a working agent, removing a worktree, quitting and stopping all.
 - A dialog is 420 px on `#000` with a `--line-strong` edge. Its title is the question (15/600), followed by one sentence of consequence. Buttons are right-aligned: "Cancel" (focused by default; focus = its 1 px border turns `--fg-strong`) and a verb + object action ("Close tab") in `--error` text.
 - A dialog has no header bar, footer, hint row or icon in the title.

@@ -1,219 +1,24 @@
 //! Linux servers in the window (AC-SSH-39 to 42, AC-SSH-44, AC-RAIL-25 to 27): the dialog, the rail and the settings page
 //! over a scripted `config.toml`, with connections that do nothing until the test speaks for the server.
 
-use std::cell::RefCell;
-use std::path::{Path, PathBuf};
-use std::rc::Rc;
-use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use gpui::{ClipboardItem, Entity};
+use gpui::ClipboardItem;
 use serde_json::json;
-use zookeepr_app::conn::{Item, Launch};
-use zookeepr_app::ui::root::{RootView, set_test_native_os};
-use zookeepr_app::vm::conn_state::Banner;
-use zookeepr_app::vm::rail::{Distro, EnvState, NativeOs};
-use zookeepr_app::vm::server::{End, Server};
-use zookeepr_app::vm::server_dialog::SETUP_TOLD;
-use zookeepr_app::windows_setup::Setup;
-use zookeepr_proto::msg::{DaemonMsg, Settings};
+use zookeepr_app::conn::Item;
+use zookeepr_app::ui::root::set_test_native_os;
+use zookeepr_app::vm::notice::NoticeKind;
+use zookeepr_app::vm::rail::{EnvState, NativeOs};
+use zookeepr_app::vm::server::End;
+use zookeepr_app::vm::settings::{PC, PC_TOLD};
+use zookeepr_proto::msg::DaemonMsg;
 
-use crate::harness::{Backend, case, config::MemConfig, render::Driver};
-use crate::root_wiring::through_root::{config, open_root_on, silent};
+use crate::harness::case;
 
-std::thread_local! {
-    /// How often this computer would have been prepared as a server.
-    static SET_UP: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
-}
+mod app;
 
-/// Names a folder to draw what the tests see into, for looking at it; else nothing is drawn.
-const PICTURES: &str = "ZK_SERVER_PICTURES";
-
-/// One attempt to connect: the address and whether `ssh` may ask.
-type Attempts = Rc<RefCell<Vec<(String, bool)>>>;
-
-pub(crate) struct App {
-    pub(crate) d: Driver,
-    pub(crate) root: Entity<RootView>,
-    pub(crate) file: MemConfig,
-    pub(crate) attempts: Attempts,
-    pub(crate) _home: Home,
-}
-
-pub(crate) struct Home(PathBuf);
-
-impl Drop for Home {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-/// The `zookeepr` of this computer in `dir`: a bridge that never answers, and a `ssh-ask` that says it listens.
-fn zookeepr(dir: &Path) -> Launch {
-    let ready = r#"{"ready":{"socket":"x","token":"y"}}"#;
-    std::fs::create_dir_all(dir).expect("the folder");
-    let (file, text) = if cfg!(windows) {
-        (
-            "zookeepr.cmd",
-            format!("@if \"%1\"==\"ssh-ask\" echo {ready}\r\n@more > nul\r\n"),
-        )
-    } else {
-        let script = format!("#!/bin/sh\n[ \"$1\" = ssh-ask ] && echo '{ready}'\ncat >/dev/null\n:\n");
-        ("zookeepr", script)
-    };
-    let program = dir.join(file);
-    #[cfg(unix)]
-    crate::harness::script(&program, &text);
-    #[cfg(windows)]
-    std::fs::write(&program, text).expect("the stand-in");
-    Launch {
-        program,
-        args: Vec::new(),
-        ..silent("native", None)
-    }
-}
-
-impl App {
-    pub(crate) fn start(text: &str) -> App {
-        App::start_with(text, Vec::new())
-    }
-
-    pub(crate) fn start_with(text: &str, distros: Vec<Distro>) -> App {
-        App::launching(text, distros, |server| silent(server.destination.as_str(), None))
-    }
-
-    /// Servers are connected with what `launch` makes for them.
-    pub(crate) fn launching(text: &str, distros: Vec<Distro>, launch: impl Fn(&Server) -> Launch + 'static) -> App {
-        let file = MemConfig::new(text);
-        let mut app_config = config(&file, distros);
-        let attempts = Attempts::default();
-        let made = attempts.clone();
-        app_config.set_server_launch(Box::new(move |server, asking| {
-            if asking {
-                made.borrow_mut().push((server.destination.as_str().to_owned(), true));
-            }
-            let mut launch = launch(server);
-            if asking {
-                launch.env.push(("ZK_ASKING".into(), "1".into()));
-            }
-            launch
-        }));
-        // Never the real one, which prepares the computer the tests run on.
-        app_config = app_config.with_setup(Setup {
-            text: || ("the setup".to_owned(), true),
-            here: || {
-                SET_UP.with(|times| times.set(times.get() + 1));
-                Ok(())
-            },
-        });
-        app_config.set_ssh_hosts(Arc::new(|| ["build", "web-1", "web-2"].map(str::to_owned).to_vec()));
-        let home = crate::harness::test_home();
-        let native = zookeepr(&home);
-        let envs = app_config.environments(native);
-        let backend = match std::env::var_os(PICTURES) {
-            Some(_) => Backend::selected(),
-            None => Backend::NoGpu,
-        };
-        let (mut d, root) = open_root_on(backend, "s-servers", app_config);
-        d.cx.update_window(d.window, |_, window, cx| {
-            root.update(cx, |r, cx| r.connect(envs, Settings::default(), window, cx));
-        })
-        .expect("connect");
-        d.capture();
-        App {
-            d,
-            root,
-            file,
-            attempts,
-            _home: Home(home),
-        }
-    }
-
-    /// Waits until the connection of the server `id` the user asked for runs.
-    pub(crate) fn asking(&mut self, id: &str) {
-        let start = Instant::now();
-        while !self.read(|root, _| root.bridge_pids().iter().any(|(env, _)| env == id)) {
-            assert!(start.elapsed() < Duration::from_secs(20), "{id} is never connected");
-            std::thread::sleep(Duration::from_millis(5));
-            self.d.cx.run_until_parked();
-        }
-        self.d.capture();
-    }
-
-    pub(crate) fn read<R>(&mut self, f: impl FnOnce(&RootView, &gpui::App) -> R) -> R {
-        let root = self.root.clone();
-        self.d.cx.update(|cx| f(root.read(cx), cx))
-    }
-
-    pub(crate) fn rail(&mut self) -> Vec<(String, EnvState)> {
-        self.read(|root, cx| root.rail_envs(cx).into_iter().map(|e| (e.id, e.state)).collect())
-    }
-
-    pub(crate) fn selected(&mut self) -> String {
-        self.read(|root, _| root.selected_env().map(str::to_owned))
-            .expect("an environment")
-    }
-
-    pub(crate) fn shown_banner(&mut self) -> Option<Banner> {
-        let root = self.root.clone();
-        self.d.cx.update(|cx| root.update(cx, |root, cx| root.banner(cx)))
-    }
-
-    /// What the open dialog says: its error, else its line.
-    pub(crate) fn told(&mut self) -> Option<(bool, String)> {
-        self.read(|root, cx| {
-            let dialog = root.server_dialog()?.read(cx).dialog();
-            Some(match dialog.error() {
-                Some(error) => (true, error.to_owned()),
-                None => (false, dialog.line().to_owned()),
-            })
-        })
-    }
-
-    /// The link of environment `env` brings `item`.
-    pub(crate) fn deliver(&mut self, env: usize, item: Item) {
-        let root = self.root.clone();
-        self.d.cx.update(|cx| root.read(cx).deliver(env, item));
-        self.d.capture();
-    }
-
-    pub(crate) fn fail(&mut self, env: usize, end: End) {
-        self.deliver(env, Item::Why(end));
-        self.deliver(env, Item::Ended("it ended".into()));
-    }
-
-    pub(crate) fn welcome(&mut self, env: usize, uid: u32) {
-        self.welcome_of(env, uid, env);
-    }
-
-    /// Environment `env` is welcomed by the core `core`.
-    fn welcome_of(&mut self, env: usize, uid: u32, core: usize) {
-        let welcome = json!({
-            "proto": 2, "build": "0.1.0+00000000", "pid": 7, "started_ms": core, "ghostty": "x", "safe_mode": false,
-            "live_terminals": 0, "persistence": "durable",
-            "env": {"id": "native", "kind": "native", "home": "/home/dev", "shell": "/bin/sh", "uid": uid},
-        });
-        let welcome = serde_json::from_value(welcome).expect("a welcome");
-        self.deliver(env, Item::Msg(DaemonMsg::Welcome(welcome)));
-    }
-
-    pub(crate) fn run(&mut self, action: &str) -> bool {
-        let root = self.root.clone();
-        let ran = self.d.cx.update_window(self.d.window, |_, window, cx| {
-            root.update(cx, |r, cx| r.run_action(action, window, cx))
-        });
-        self.d.capture();
-        ran.expect("the window")
-    }
-
-    pub(crate) fn picture(&mut self, name: &str) {
-        if let Some(dir) = std::env::var_os(PICTURES) {
-            let dir = std::path::Path::new(&dir).join(name);
-            std::fs::create_dir_all(&dir).expect("the folder");
-            self.d.capture().save(&dir);
-        }
-    }
-}
+pub(crate) use app::App;
+use app::SET_UP;
 
 /// AC-KEY-17: after `+` was clicked and the dialog cancelled, what is typed opens nothing.
 #[test]
@@ -316,9 +121,20 @@ fn a_server_is_added_with_one_field() {
             assert_eq!(app.told(), Some((false, "Checking web-2…".into())));
             assert_eq!(app.selected(), "ssh:web-2", "a question shows over its server");
             app.asking("ssh:web-2");
+            // zookeepr is not there: one question more, and the connection goes on with the answer.
+            app.deliver(1, Item::New);
+            app.picture("question");
+            let question = app.read(|root, cx| root.dialog(cx).cloned()).expect("the question");
+            assert_eq!(question.title, "Set up zookeepr on web-2?");
+            assert_eq!(
+                question.body,
+                "Puts zookeepr's program and command into your folder there."
+            );
+            app.d.keys("enter");
+            assert!(app.read(|root, cx| root.dialog(cx).is_none()));
             app.deliver(1, Item::Installing(40));
-            app.picture("add-installing");
-            assert_eq!(app.told(), Some((false, "Installing zookeepr on web-2, 40 %…".into())));
+            app.picture("setting-up");
+            assert_eq!(app.told(), Some((false, "Setting up web-2, 40%…".into())));
         },
     );
 }
@@ -412,6 +228,48 @@ fn a_server_that_is_there_already_is_refused_and_no_root_leaves_nothing_to_read(
             assert_eq!((app.told(), app.selected()), (None, "ssh:web-1".to_owned()));
             app.d.keys("ctrl-shift-p");
             assert!(crate::pal::palette_focused(&mut app.d), "AC-KEY-17: the keys arrive");
+        },
+    );
+}
+
+/// AC-SSH-104: said no to, a server that is being added goes again. One of the list says that zookeepr is not there, with a
+/// button that asks again; the question starts on the no, since the user may be typing, and goes with its connection.
+#[test]
+fn a_server_is_set_up_only_with_a_yes() {
+    case(
+        "a_server_is_set_up_only_with_a_yes",
+        None,
+        "s-servers",
+        "interact",
+        || {
+            let asks = |app: &mut App| app.read(|root, cx| root.dialog(cx).is_some());
+            let mut app = App::start("# mine\n");
+            app.d.click("rail.add");
+            app.d.type_text("dev@build").keys("enter");
+            app.asking("ssh:build");
+            app.deliver(1, Item::New);
+            assert!(asks(&mut app));
+            assert!(
+                !app.d.layout().has_id("server"),
+                "in the place of its dialog, not over it"
+            );
+            app.d.keys("escape");
+            assert_eq!((app.told(), app.rail().len()), (None, 1));
+            assert_eq!(app.file.text(), "# mine\n");
+
+            let mut app = App::start(TWO);
+            app.d.click("rail.env:ssh:b");
+            app.fail(2, End::NotSetUp);
+            app.picture("not-set-up");
+            assert!(app.d.text_dump().has("zookeepr is not set up on Bee."));
+            assert!(!asks(&mut app), "nobody asked for this connection");
+            assert!(app.run("server.connect"));
+            app.asking("ssh:b");
+            app.deliver(2, Item::New);
+            assert!(asks(&mut app));
+            assert_eq!(app.d.capture().focus(), Some("dialog.btn:cancel"));
+            app.deliver(2, Item::Ended("cut".into()));
+            assert!(!asks(&mut app), "nobody waits for the answer any more");
         },
     );
 }
@@ -663,7 +521,7 @@ fn servers_follow_a_file_edited_by_hand() {
             app.run("config.reload");
             assert_eq!(app.rail(), [starting("native"), starting("ssh:new")]);
             assert_eq!(app.selected(), "native");
-            let problem = app.read(|root, cx| root.config_problem(cx)).expect("a banner");
+            let problem = app.read(|root, _| root.config_problem()).expect("a banner");
             assert!(
                 problem.starts_with("config.toml, line 1: [servers.b] has a wrong destination"),
                 "{problem}"
@@ -673,6 +531,76 @@ fn servers_follow_a_file_edited_by_hand() {
             app.run("config.reload");
             assert_eq!(app.rail(), [starting("native")]);
             assert!(app.attempts.borrow().is_empty(), "a file edited by hand asks nothing");
+        },
+    );
+}
+
+/// The dialog that adds a server is cancelled after the environment shown before left the file: the first one is shown.
+#[test]
+fn a_cancelled_server_never_leads_to_one_that_is_gone() {
+    case(
+        "a_cancelled_server_never_leads_to_one_that_is_gone",
+        Some("AC-SSH-40"),
+        "s-servers",
+        "interact",
+        || {
+            let mut app = App::start(TWO);
+            app.d.click("rail.env:ssh:a");
+            assert_eq!(app.selected(), "ssh:a");
+            assert!(app.run("server.add"));
+            app.d.type_text("dev@build");
+            app.d.keys("enter");
+            assert_eq!(app.selected(), "ssh:build");
+            let entry = &TWO[..TWO.find("[servers.b]").expect("b")];
+            let without = app.file.text().replace(entry, "");
+            app.file.put(&without);
+            app.run("config.reload");
+            app.d.keys("escape");
+            assert_eq!(app.selected(), "native");
+        },
+    );
+}
+
+/// A server whose entry is taken out by hand while zookeepr is taken off it: what became of that is said all the same.
+#[test]
+fn a_removal_ends_though_its_entry_is_gone() {
+    case(
+        "a_removal_ends_though_its_entry_is_gone",
+        Some("AC-SSH-42"),
+        "s-servers",
+        "interact",
+        || {
+            let mut app = App::start(TWO);
+            app.welcome(1, 1000);
+            app.run("settings.open");
+            app.d.click("settings.category:Environments");
+            app.d.click("settings.server.remove:ssh:a");
+            app.d.click("dialog.option");
+            // While the button is down no result is told (`ui::press`).
+            let at = app.d.hold("dialog.title");
+            app.d.keys("tab tab enter");
+            assert_eq!(
+                app.read(|root, _| root.notice().map(|notice| notice.text.clone()))
+                    .as_deref(),
+                Some("Removing zookeepr from a…")
+            );
+            app.file.put(&TWO[TWO.find("[servers.b]").expect("b")..]);
+            app.run("config.reload");
+            assert_eq!(app.rail().len(), 2, "its entry is gone");
+            app.d.release(at);
+            let said =
+                |app: &mut App| app.read(|root, _| root.notice().map(|notice| (notice.kind, notice.text.clone())));
+            let start = std::time::Instant::now();
+            while said(&mut app).is_none_or(|(kind, _)| kind == NoticeKind::Progress) {
+                assert!(start.elapsed().as_secs() < 5, "{:?}", said(&mut app));
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                app.d.cx.run_until_parked();
+            }
+            let (kind, text) = said(&mut app).expect("what became of it");
+            assert!(
+                kind == NoticeKind::Error && text.starts_with("zookeepr is still on a."),
+                "{text}"
+            );
         },
     );
 }
@@ -790,54 +718,61 @@ fn ac_rail_27_environments_are_dragged() {
     );
 }
 
-/// AC-SSH-101: the text for another PC is only copied, and this one is prepared only by the click on it.
+/// AC-SSH-101: on Windows the settings page prepares another PC with a text that is only copied, and this one only by the
+/// click on it. The dialog that adds a server has neither.
 #[test]
-fn a_windows_pc_is_prepared_from_the_dialog() {
+fn a_windows_pc_is_prepared_on_the_settings_page() {
     case(
-        "a_windows_pc_is_prepared_from_the_dialog",
+        "a_windows_pc_is_prepared_on_the_settings_page",
         None,
-        "s-server-dialog",
+        "s-servers",
         "interact",
         || {
             let mut app = App::start("");
-            app.d.cx.update(|cx| set_test_native_os(cx, NativeOs::Linux));
-            assert!(app.run("server.add"));
+            let open = |app: &mut App, os| {
+                app.d.cx.update(|cx| set_test_native_os(cx, os));
+                app.run("settings.open");
+                app.d.click("settings.category:Environments");
+            };
+            open(&mut app, NativeOs::Linux);
             assert!(
-                !app.d.capture().has_id("server.setup:copy"),
+                !app.d.capture().has_id("settings.pc:other"),
                 "Linux connects to no Windows PC yet"
             );
             app.d.keys("escape");
-            app.d.cx.update(|cx| set_test_native_os(cx, NativeOs::Windows));
-            assert!(app.run("server.add"));
-            app.picture("dialog-windows");
-            app.d.click("server.setup:copy");
-            let copied = app
-                .d
-                .cx
-                .update(|cx| cx.read_from_clipboard().and_then(|item| item.text()));
-            assert_eq!(copied.as_deref(), Some("the setup"));
+            open(&mut app, NativeOs::Windows);
+            app.picture("settings-pc");
+            app.d.click("settings.pc:other");
+            let copied = |app: &mut App| {
+                let read = app.d.cx.update(|cx| cx.read_from_clipboard());
+                read.and_then(|item| item.text())
+            };
+            assert_eq!(copied(&mut app).as_deref(), Some("the setup"));
             // What an administrator pastes next is not replaced by a program.
             app.welcome(0, 1000);
             let event = json!({"seq": 1, "ev": "clipboard", "terminal": "t_00000001", "text": "planted"});
             let event = serde_json::from_value(event).expect("an event");
             app.deliver(0, Item::Msg(DaemonMsg::Event(event)));
-            let kept = app
-                .d
-                .cx
-                .update(|cx| cx.read_from_clipboard().and_then(|item| item.text()));
-            assert_eq!(kept.as_deref(), Some("the setup"));
-            let line = |app: &mut App| {
+            assert_eq!(copied(&mut app).as_deref(), Some("the setup"));
+            let told = |app: &mut App| {
                 app.read(|root, cx| {
-                    root.server_dialog()
-                        .map(|view| view.read(cx).dialog().line().to_owned())
+                    let view = root.settings().expect("the page").read(cx);
+                    let rows = view.page().rows();
+                    rows.filter(|row| row.id.starts_with("pc."))
+                        .map(|row| row.about.clone())
+                        .collect::<Vec<_>>()
                 })
             };
-            assert_eq!(line(&mut app).as_deref(), Some(SETUP_TOLD[0]));
+            let words = |text: &str| Some(text.to_owned());
+            assert_eq!(told(&mut app), [words(PC[0][1]), words(PC_TOLD[0])]);
             assert_eq!(SET_UP.with(std::cell::Cell::get), 0);
-            app.picture("dialog-windows-copied");
-            app.d.click("server.setup:here");
+            app.d.click("settings.pc:this");
             assert_eq!(SET_UP.with(std::cell::Cell::get), 1);
-            assert_eq!(line(&mut app).as_deref(), Some(SETUP_TOLD[2]));
+            assert_eq!(told(&mut app), [words(PC_TOLD[2]), words(PC_TOLD[0])]);
+            // Opened again it says what they are for.
+            app.d.keys("escape");
+            open(&mut app, NativeOs::Windows);
+            assert_eq!(told(&mut app), [words(PC[0][1]), words(PC[1][1])]);
         },
     );
 }

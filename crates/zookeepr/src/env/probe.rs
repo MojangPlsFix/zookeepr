@@ -41,22 +41,32 @@ pub const DEFAULT_AUTOMOUNT_ROOT: &str = "/mnt/";
 /// Delimiter around the harness config variables in the login-shell output.
 pub const VARS_MARKER: &str = "__ZOOKEEPR_VARS_7f3a__";
 
-/// The login environment's variables the daemon reads besides PATH: where the harnesses keep their config (their
-/// session hooks go there, D41).
-pub const VARS: [&str; 6] = crate::agent::hooks::CONFIG_VARS;
+/// How a git of the user's reaches a server over SSH: his agent, and the program he chose.
+pub const GIT_VARS: [&str; 3] = ["SSH_AUTH_SOCK", "GIT_SSH_COMMAND", "GIT_SSH"];
 
-/// Shell command line (for `-c`) that prints `MARKER PATH MARKER`, then `VARS_MARKER` and each of [`VARS`] as
+/// Where Copilot keeps its copy of the account's numbers (`usage::copilot`).
+pub const COPILOT_VARS: [&str; 2] = ["COPILOT_CACHE_HOME", "XDG_CACHE_HOME"];
+
+/// The login environment's variables the daemon reads besides PATH: where the harnesses keep their config (their
+/// session hooks go there, D41), [`GIT_VARS`] and [`COPILOT_VARS`].
+pub fn vars() -> impl Iterator<Item = &'static str> {
+    crate::agent::hooks::CONFIG_VARS
+        .into_iter()
+        .chain(GIT_VARS)
+        .chain(COPILOT_VARS)
+}
+
+/// Shell command line (for `-c`) that prints `MARKER PATH MARKER`, then `VARS_MARKER` and each of [`vars`] as
 /// `NAME=value` ended by a unit separator (0x1f), then `VARS_MARKER`. POSIX sh and fish read it alike.
 #[must_use]
 pub fn path_script() -> String {
-    let vars: String = VARS
-        .iter()
+    let vars: String = vars()
         .map(|name| format!("; printf '{name}=%s\\037' \"${name}\""))
         .collect();
     format!("printf '%s%s%s' '{MARKER}' \"$PATH\" '{MARKER}'; printf '{VARS_MARKER}'{vars}; printf '{VARS_MARKER}'")
 }
 
-/// The non-empty [`VARS`] in the probe output `out`.
+/// The non-empty [`vars`] in the probe output `out`.
 #[must_use]
 pub fn parse_vars(out: &str) -> Vec<(String, String)> {
     let Some(start) = out.find(VARS_MARKER).map(|at| at + VARS_MARKER.len()) else {
@@ -67,7 +77,7 @@ pub fn parse_vars(out: &str) -> Vec<(String, String)> {
     block
         .split('\u{1f}')
         .filter_map(|pair| pair.split_once('='))
-        .filter(|(name, value)| VARS.contains(name) && !value.is_empty())
+        .filter(|(name, value)| vars().any(|known| known == *name) && !value.is_empty())
         .map(|(name, value)| (name.to_owned(), value.to_owned()))
         .collect()
 }

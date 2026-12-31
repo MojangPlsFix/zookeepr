@@ -9,7 +9,7 @@
 
 [app]
 # Start a background tray client at login.
-#start_at_login = true
+#start_at_login = false
 # Ask GitHub for a newer zookeepr at the start and every hour. Nothing is installed without a click.
 #check_updates = true
 
@@ -21,9 +21,11 @@
 # Scrollback kept per terminal, enforced in the daemon.
 #scrollback_lines = 10000
 #scrollback_max_bytes = 8388608
-# Programs may put text on the clipboard (OSC 52), at most 1 MiB; they can never read it. A program can so replace
+# Programs may put text on the clipboard (OSC 52), at most 1 MB; they can never read it. A program can so replace
 # what you copied.
 #clipboard_write = true
+# Text is copied as soon as the mouse has selected it.
+#copy_on_select = false
 # Closed tabs that can be opened again: how many (0 for none), and for how many days.
 #closed_tabs = 20
 #closed_tab_days = 7
@@ -57,9 +59,21 @@
 # [[programs]]
 # name = "lazygit"
 # command = "lazygit"
+# icon = "md-git"        # a glyph by its name or as U+F02A2, or the full path of a .png or .svg on this computer
+# color = "teal"         # or "#7fb4ca"
 # [[programs]]
 # name = "Dev server"
 # command = ["npm", "run", "dev"]
+
+# Environment variables that new terminals and agents get: here in every project, below in one project or worktree, where the
+# nearest one wins. The settings page writes them for you. They lie here as plain text, passwords and keys too: keep this
+# file to yourself. What zookeepr sets itself (TERM, PATH, ZOOKEEPR_…) cannot be set.
+# [variables]
+# EDITOR = "nvim"
+# [project_variables."wsl:Ubuntu:/home/you/shop"]
+# NODE_ENV = "development"
+# [worktree_variables."wsl:Ubuntu:/home/you/shop.worktrees/login"]
+# PORT = "3001"
 
 [files]
 # The program files open in, with its options; "" takes VS Code, Cursor, Zed or Sublime Text if installed. It is a name or
@@ -85,8 +99,21 @@
 #update_before_resume = "ask"
 
 [notify]
-# Operating system toasts for agents that need attention.
-#os_toasts = true
+# Who tells you: "zookeepr" shows its own notifications with its own sounds, "system" leaves both to the operating system,
+# "sound" plays the sounds alone, "off" tells nothing.
+#show = "zookeepr"
+# What it tells: an agent waits for you, is done, hit an error; a command you started ran longer than 30 s and ended.
+#asks = true
+#done = true
+#failed = true
+#commands = true
+# zookeepr's sound with each of them: a name from the settings page ("owl", "zookeepers-keys", "turtle", ...), "none",
+# or the whole path of a WAV file.
+#sound_asks = "owl"
+#sound_done = "zookeepers-keys"
+#sound_failed = "turtle"
+# Percent; 0 is silent.
+#sound_volume = 100
 
 [usage]
 # false shows used %, true shows remaining %.

@@ -3,6 +3,7 @@
 
 use zookeepr_app::vm::config::{CodexNoDaemon, Config, Section, TEMPLATE, UpdateFirst, keys};
 use zookeepr_app::vm::metrics::TerminalFont;
+use zookeepr_app::vm::sounds::Moment;
 
 use super::parse;
 
@@ -88,6 +89,12 @@ fn template_has_every_section_header_and_comments_the_settings() {
         // A list has no header without an entry: an example stands for it.
         let header = match s {
             Section::Programs => "# [[programs]]".to_owned(),
+            Section::Variables => "# [variables]".to_owned(),
+            Section::ProjectVariables | Section::WorktreeVariables => {
+                let begin = format!("# [{}.\"", s.name());
+                assert!(TEMPLATE.lines().any(|l| l.starts_with(&begin)), "{begin}");
+                continue;
+            }
             _ => format!("[{}]", s.name()),
         };
         assert!(TEMPLATE.lines().any(|l| l == header), "missing [{}]", s.name());
@@ -102,7 +109,7 @@ fn template_has_every_section_header_and_comments_the_settings() {
 #[test]
 fn defaults_match_plan_sketch() {
     let c = Config::default();
-    assert!(c.app.start_at_login && c.app.check_updates);
+    assert!(!c.app.start_at_login && c.app.check_updates);
     assert_eq!(
         (
             c.terminal.font_size,
@@ -123,7 +130,17 @@ fn defaults_match_plan_sketch() {
     assert_eq!(c.agents.codex_no_daemon, CodexNoDaemon::Auto);
     assert!(c.agents.check_updates);
     assert_eq!(c.agents.update_before_resume, UpdateFirst::Ask);
-    assert!(c.notify.os_toasts);
+    assert!(
+        c.notify.show == zookeepr_app::vm::config::Show::Zookeepr
+            && c.notify.asks
+            && c.notify.done
+            && c.notify.failed
+            && c.notify.commands
+    );
+    // The user chose the three.
+    let sounds = Moment::ALL.map(|moment| c.notify.sound_for(moment));
+    assert_eq!(sounds, ["owl", "zookeepers-keys", "turtle"]);
+    assert_eq!(c.notify.sound_volume, 100);
     assert!(!c.usage.show_remaining);
     assert!(c.usage.claude.enabled && c.usage.claude.poll && c.usage.claude.statusline);
     assert!(c.usage.codex.enabled && c.usage.copilot.enabled);
@@ -144,7 +161,7 @@ fn section_names_are_exactly_the_top_level_keys() {
     names.sort();
     keys.sort();
     assert_eq!(names, keys);
-    assert_eq!(Section::ALL.len(), 15);
+    assert_eq!(Section::ALL.len(), 18);
 }
 
 #[test]

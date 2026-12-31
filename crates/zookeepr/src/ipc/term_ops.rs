@@ -4,13 +4,15 @@
 use serde_json::Value;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::handshake::Caller;
+use zookeepr_proto::model::EnvPath;
 use zookeepr_proto::msg::{TERMINAL_LIST, TerminalInfo, TerminalNew};
-use zookeepr_proto::terminal::{TerminalScope, TerminalSend, TerminalSendKey, TerminalSent};
+use zookeepr_proto::terminal::{TerminalScope, TerminalSend, TerminalSendKey, TerminalSent, TerminalUpdate};
 
 use super::hub::ClientId;
 use super::server::Shared;
 use crate::core::dispatch::result;
 use crate::core::list_order::List;
+use crate::model::Choices;
 use crate::term::control;
 use crate::term::registry::Terminals;
 
@@ -33,6 +35,14 @@ pub fn placed(
     worktree: Option<&str>,
     caller: &Caller,
 ) -> Result<TerminalNew, ErrorBody> {
+    // A picture that is gone keeps no program from its start.
+    params.icon = params.icon.filter(|icon| {
+        let icon = Some(icon.as_str());
+        let guard = shared.projects.lock();
+        guard
+            .as_ref()
+            .is_some_and(|model| model.look(Choices { icon, color: None }).is_ok())
+    });
     if let Some(sel) = worktree {
         shared.git.read_branches(shared, worktree, caller);
         params.cwd = Some(worktree_path(shared, sel, caller)?);
@@ -55,6 +65,27 @@ pub fn placed(
     };
     params.cwd = Some(admitted.dir.0);
     Ok(params)
+}
+
+/// `terminal.update`. A worktree is named as from the caller, as in every other command.
+pub fn update(shared: &Shared, params: &TerminalUpdate, caller: &Caller) -> Result<(), ErrorBody> {
+    let choices = Choices {
+        icon: params.icon.as_deref(),
+        color: params.color.as_deref(),
+    };
+    // Refused before anything else of it is done.
+    let look = if choices == Choices::default() {
+        None
+    } else {
+        let guard = shared.projects.lock();
+        Some(guard.as_ref().ok_or_else(|| shared.no_model())?.look(choices)?)
+    };
+    if let Some(sel) = &params.worktree {
+        shared.git.read_branches(shared, Some(sel), caller);
+        let to = worktree_path(shared, sel, caller)?;
+        shared.terminals.move_to_worktree(&params.id, &EnvPath(to))?;
+    }
+    shared.terminals.update(params, look)
 }
 
 /// The worktree paths `scope` keeps; `None` keeps every terminal.

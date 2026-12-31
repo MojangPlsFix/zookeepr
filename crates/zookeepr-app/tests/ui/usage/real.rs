@@ -46,7 +46,7 @@ fn native_readings() -> Vec<Value> {
     vec![reading("claude", &[(json!("five_hour"), 12), (json!("weekly"), 18)])]
 }
 
-/// FIXTURES base-c3 `wsl:Ubuntu`: Claude 42 %, Codex 82 %, Copilot 93 %.
+/// FIXTURES base-c3 `wsl:Ubuntu`: Claude 42%, Codex 82%, Copilot 93 %.
 fn ubuntu_readings() -> Vec<Value> {
     vec![
         reading("claude", &[(json!("five_hour"), 42), (json!("weekly"), 18)]),

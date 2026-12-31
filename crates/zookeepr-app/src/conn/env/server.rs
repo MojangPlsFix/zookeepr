@@ -9,13 +9,14 @@ use zookeepr_proto::model::EnvId;
 use super::refusal::refused;
 use super::{EnvConn, Pending, Update};
 use crate::conn::Before;
-use crate::vm::conn_state::{Banner, Phase};
+use crate::vm::conn_state::{Banner, Phase, window_title};
 use crate::vm::env_chooser::{self, Notice};
 use crate::vm::network_login;
 use crate::vm::rail::EnvState;
 use crate::vm::server::{Destination, Server};
 use crate::vm::server_state::{self, Linger, Link, ServerBanner};
 use crate::vm::upgrade::Upgrade;
+use crate::vm::wsl_id;
 
 impl EnvConn {
     /// The server this environment is.
@@ -51,6 +52,11 @@ impl EnvConn {
         }
     }
 
+    /// A distro that is not connected: it was found not running, and starts when the user says so.
+    fn distro_stopped(&self) -> bool {
+        !self.linked && self.state.phase() != Phase::Connected && wsl_id::distro_of(&self.spec.id).is_some()
+    }
+
     /// The rail's state.
     pub fn rail_state(&self) -> EnvState {
         if self.state.is_stopped() {
@@ -76,7 +82,20 @@ impl EnvConn {
 
     /// The banner above the terminal at `now`.
     pub fn banner(&self, now: u64) -> Option<Banner> {
-        let banner = self.state.banner(now, &self.spec.name);
+        if self.distro_stopped() {
+            let name = self.spec.name.clone();
+            return Some(Banner::DistroStopped { name });
+        }
+        let mut banner = self.state.banner(now, &self.spec.name);
+        if let Some(Banner::DistroStarting { setting_up, .. }) = &mut banner {
+            *setting_up = self.installing.is_some();
+        }
+        // The core's refusal of the silent restart counted those of that moment.
+        if let Some(Banner::Update { live_terminals, .. }) = &mut banner
+            && self.terminals_live()
+        {
+            *live_terminals = u32::try_from(self.running()).unwrap_or(u32::MAX);
+        }
         let Some(server) = self.server() else {
             return banner.or_else(|| self.network_banner(None));
         };
@@ -105,6 +124,8 @@ impl EnvConn {
                 | Banner::Restarting
                 | Banner::SafeMode
                 | Banner::Taken { .. }
+                | Banner::DistroStopped { .. }
+                | Banner::DistroStarting { .. }
                 | Banner::Server(_),
             )
             | None => banner,
@@ -127,6 +148,15 @@ impl EnvConn {
         self.network_read = true;
     }
 
+    /// The window's title while the environment is selected ([`ConnState::title`]); nothing reconnects a stopped distro.
+    pub fn title(&self, blocked: u32) -> String {
+        if self.distro_stopped() {
+            window_title(blocked)
+        } else {
+            self.state.title(blocked)
+        }
+    }
+
     /// The muted second line of the rail's tooltip at `now`.
     pub fn note(&self, now: u64) -> Option<String> {
         let Some(server) = self.server() else {
@@ -143,8 +173,16 @@ impl EnvConn {
 
     /// The panel's line while the environment is in rail state `state` and cannot be used.
     pub fn panel_notice(&self, state: EnvState, now: u64) -> Option<Notice> {
+        if wsl_id::distro_of(&self.spec.id).is_some() && self.linked && self.state.is_stopped() {
+            // The distro may run: only its core was stopped, which the banner says.
+            return server_state::panel_notice(&self.spec.name, state, None, true);
+        }
         if !self.on_server() {
-            return env_chooser::notice(&self.spec.id, &self.spec.name, state);
+            let mut notice = env_chooser::notice(&self.spec.id, &self.spec.name, state);
+            if let Some(notice) = notice.as_mut().filter(|_| self.installing.is_some()) {
+                notice.text = env_chooser::starting_text(&self.spec.name, true);
+            }
+            return notice;
         }
         let told = matches!(self.banner(now), Some(Banner::Server(_)));
         server_state::panel_notice(&self.spec.name, state, self.installing, told)

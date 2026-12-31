@@ -165,7 +165,11 @@ impl RootView {
 
     /// Shows what `focus` names: its environment (the one that asked), then its worktree (else its project's first)
     /// and its terminal. A bare `app.activate` (a second launch) names nothing and changes nothing.
-    pub(super) fn show_focus(&mut self, focus: Focus, window: &mut Window, cx: &mut Context<Self>) {
+    /// False when it may not come to the front now.
+    pub(super) fn show_focus(&mut self, focus: Focus, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.may_come(window, cx) {
+            return false;
+        }
         let Focus {
             env,
             project,
@@ -173,7 +177,7 @@ impl RootView {
             terminal,
         } = focus;
         if project.is_none() && worktree.is_none() && terminal.is_none() {
-            return;
+            return true;
         }
         let Some(id) = self
             .session
@@ -181,20 +185,25 @@ impl RootView {
             .and_then(|s| s.envs.get(env))
             .map(|c| c.spec.id.clone())
         else {
-            return;
+            return true;
         };
         let worktree = focus_worktree(worktree, terminal.as_deref(), &id, &self.sessions_now(cx));
         self.rail_action(RailAction::SelectEnv(id), window, cx);
         match (worktree, project) {
             // As a tree click: remembered at once, so the worktree the switch restored does not come back when the
             // tree's `Selected` events are delivered.
-            (Some(worktree), _) => self.open_worktree(&worktree, window, cx),
-            (None, Some(project)) => self.projects.update(cx, |p, cx| p.select_project(&project, cx)),
+            (Some(worktree), _) => {
+                self.open_worktree(&worktree, window, cx);
+            }
+            (None, Some(project)) => {
+                self.open_project(&project, window, cx);
+            }
             (None, None) => {}
         }
         if let Some(id) = terminal {
             self.select_tab(Some(id), window, cx);
             self.refresh_tabs(window, cx);
         }
+        true
     }
 }

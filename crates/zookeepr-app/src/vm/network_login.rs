@@ -2,6 +2,7 @@
 //! administrator rights"): Windows gives its programs none of the logins it keeps for a user at the desktop, also after he
 //! has sat down there. Whoever comes later joins the core that runs, and it changes its kind only when the user says so.
 
+use super::remove::DISMISS;
 use super::server::Server;
 use super::server_state::{Act, ServerBanner};
 
@@ -17,7 +18,7 @@ const TEXTS: [&str; 3] = [
      as git's.",
 ];
 /// `copy.network_login_actions`.
-const ACTIONS: [&str; 2] = ["Restart it here", "Got it"];
+const ACTIONS: [&str; 2] = ["Restart it here", DISMISS];
 
 /// Whether a core was started by the other kind of login than this connection's: one of the desktop reached from outside
 /// (`windows_server`), or one that a login over the `network` started found at the desktop.
@@ -38,6 +39,7 @@ pub fn banner(server: Option<&Server>, newer: bool) -> ServerBanner {
     };
     ServerBanner {
         key: "network_login",
+        sign: None,
         text,
         actions,
     }

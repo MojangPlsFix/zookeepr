@@ -11,9 +11,11 @@ use zookeepr_proto::notes::{Author, Note, NoteState, PlacedNote};
 use super::super::look;
 use super::{FilesPage, Measure, TITLE_WEIGHT};
 use crate::icons::Icon;
+use crate::ui::button::{self, Kind, button};
 use crate::ui::files::code;
 use crate::ui::files::rows::plain;
 use crate::ui::fonts::{mono_text_font, ui_font};
+use crate::ui::guard::held;
 use crate::ui::icons::icon;
 use crate::ui::root::UiZoom;
 use crate::ui::scrollbar::Scrolled as _;
@@ -21,8 +23,9 @@ use crate::ui::tabs::tooltip;
 use crate::ui::test_ids::ui_id;
 use crate::ui::text_input;
 use crate::ui::theme::{self, Hairlines as _};
+use crate::vm::drawn::Drawn;
 use crate::vm::files::comments::{Anchor, Apart, Comments, Item, Remark, Writing, lines};
-use crate::vm::files::doc::{Drawn, Side};
+use crate::vm::files::doc::Side;
 use crate::vm::files::state::Files;
 use crate::vm::files::tree;
 use crate::vm::files::view::{CodeView, Hit};
@@ -77,7 +80,7 @@ struct Room {
 impl Room {
     fn new(page: &FilesPage, m: &Measure, cx: &App) -> Room {
         let zoom = UiZoom::get(cx);
-        let whole = f32::from(page.scroll.viewport().size.width);
+        let whole = f32::from(page.scroll.viewport().size.width) + page.hold;
         Room {
             width: (whole - m.code - 2.0 * look::PADDING).max(look::TOOL),
             font: ui_font(400),
@@ -175,7 +178,7 @@ impl FilesPage {
                 .map(|remark| (remark.item.clone(), height(remark)))
                 .collect()
         });
-        self.hub.update(cx, |hub, cx| {
+        held(&self.hub, cx, |hub, cx| {
             hub.lay_out(cx, |view| {
                 view.measure_remarks(|remark| {
                     let height = heights.iter().find(|(item, _)| *item == remark.item);
@@ -288,17 +291,7 @@ impl FilesPage {
         cx: &Context<Self>,
         press: impl Fn(&mut Files) + 'static,
     ) -> AnyElement {
-        let button = div()
-            .id(SharedString::from(id.clone()))
-            .role(Role::Button)
-            .aria_label(tip.split("  ").next().unwrap_or(tip))
-            .size(px(look::COMMENT_LINE))
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .hover(|s| s.bg(theme::FILL_SELECTED))
-            .child(icon(glyph, look::ICON_SMALL, theme::MUTED))
+        let button = button::glyph(id.clone(), tip.split("  ").next().unwrap_or(tip), glyph)
             .tooltip(move |_, cx| tooltip(tip, cx))
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 cx.stop_propagation();
@@ -327,6 +320,12 @@ impl FilesPage {
         let of = &note.id;
         let act = |part: &str| format!("{id}.{part}");
         let (edit, mark, remove) = (Item::Note(of.clone()), of.clone(), Item::Note(of.clone()));
+        // The key removes what is his alone and marks everything else as done.
+        let removes = if users && note.state == NoteState::Draft {
+            "Remove  Delete"
+        } else {
+            "Remove"
+        };
         let actions = div()
             .flex_none()
             .flex()
@@ -343,11 +342,9 @@ impl FilesPage {
                 };
                 d.child(self.small(act("done"), Icon::Check, tip, cx, move |files| files.mark(&mark)))
             })
-            .child(
-                self.small(act("remove"), Icon::Close, "Remove  Delete", cx, move |files| {
-                    files.remove(&remove)
-                }),
-            );
+            .child(self.small(act("remove"), Icon::Close, removes, cx, move |files| {
+                files.remove(&remove)
+            }));
         let head = div()
             .h(px(room.line))
             .flex()
@@ -427,19 +424,11 @@ impl FilesPage {
         let Anchor { first, last, .. } = writing.anchor;
         let can = Comments::savable(writing);
         let save = format!("{id}.save");
-        let button = div()
-            .id(SharedString::from(save.clone()))
-            .role(Role::Button)
-            .aria_label(SAVE)
+        let button = button(save.clone(), SAVE, Kind::Main, false, window)
             .h(px(room.line))
             .px(px(look::CODE_PADDING))
-            .flex_none()
-            .flex()
-            .items_center()
             .text_size(px(room.zoom.scaled(look::SMALL_TEXT)))
-            .text_color(if can { theme::FG_STRONG } else { theme::FAINT })
-            .when(can, |d| d.bg(theme::FILL_SELECTED).hover(|s| s.bg(theme::FILL_HOVER)))
-            .child(SAVE)
+            .when(!can, |d| d.text_color(theme::MUTED))
             .tooltip(|_, cx| tooltip("Save  Enter", cx))
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                 cx.stop_propagation();
@@ -521,7 +510,8 @@ impl FilesPage {
     ) -> Stateful<Div> {
         let (open, discard) = (Item::Writing(writing.id), Item::Writing(writing.id));
         let text = writing.text.trim().lines().next().unwrap_or_default().to_owned();
-        let told = if writing.saving { "Saving…" } else { NOT_SAVED };
+        let saving = self.hub.read(cx).files().comments.is_saving(writing);
+        let told = if saving { "Saving…" } else { NOT_SAVED };
         frame
             .role(Role::Button)
             .aria_label(format!("{told}: {text}"))
@@ -727,7 +717,8 @@ impl FilesPage {
         let m = event.keystroke.modifiers;
         match event.keystroke.key.as_str() {
             // What an input method composes is not done yet.
-            "enter" if !m.modified() && self.field.read(cx).edit().marked().is_none() => {
+            // With Ctrl as in the windows of the settings.
+            "enter" if !(m.shift || m.alt || m.platform) && self.field.read(cx).edit().marked().is_none() => {
                 self.write_with(window, cx, Files::save_writing);
             }
             "escape" if !m.modified() => self.write_with(window, cx, Files::close_writing),

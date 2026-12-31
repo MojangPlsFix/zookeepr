@@ -122,6 +122,7 @@ fn terminals_that_are_not_listed_are_counted() {
     }
     assert_eq!(ids(&c), ["t_own"]);
     c.receive(link, upsert(RecordKind::Terminal, terminal("t_v3")), NOW, UNIX, taken);
+    assert_eq!(c.running(), 2, "both the listed one and this one run");
     c.receive(
         link,
         welcome(zookeepr_proto::handshake::Persistence::Durable),
@@ -139,7 +140,7 @@ fn a_disowned_terminal_loses_its_stream() {
     for id in ["t_a", "t_b"] {
         c.receive(link, upsert(RecordKind::Terminal, terminal(id)), NOW, UNIX, free);
     }
-    c.show(Some("t_a"), (80, 24));
+    c.show(Some("t_a"), (80, 24), |_| false);
     c.receive(link, ok(last_request(&rx).id, json!({"stream": 7})), NOW, UNIX, free);
     assert!(c.mark("t_a") && c.mark("t_b"));
     assert!(!c.disown(free));
@@ -485,7 +486,7 @@ fn a_paint_of_a_server_has_the_size_of_a_screen_at_most() {
         let (mut c, rx, link) = live();
         c.spec.id = env.to_owned();
         c.receive(link, upsert(RecordKind::Terminal, terminal("t_a")), NOW, UNIX, free);
-        c.show(Some("t_a"), (80, 24));
+        c.show(Some("t_a"), (80, 24), |_| false);
         c.receive(link, ok(last_request(&rx).id, json!({"stream": 7})), NOW, UNIX, free);
         let frame = StreamFrame::PaintBegin(zookeepr_proto::frame::PaintBegin {
             paint_seq: 1,

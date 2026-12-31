@@ -143,7 +143,7 @@ fn ac_modal_39_it_comes_once_what_covered_it_closes() {
             fn run(d: &mut Driver, action: &str) {
                 let root = crate::tree::root_of(d);
                 d.cx.update_window(d.window, |_, window, cx| {
-                    root.update(cx, |root, cx| root.run_action(action, window, cx))
+                    root.update(cx, |root, cx| root.hand(cx).run_action(action, window, cx))
                 })
                 .expect("the window");
                 d.cx.run_until_parked();
@@ -298,8 +298,8 @@ fn ac_tray_32_the_tray_leads_to_the_question() {
             let row = |d: &mut Driver| {
                 read_root(d, &root, |root, _| {
                     let view = root.tray_view();
-                    let row = view.rows.iter().find(|row| row.text.contains("for your answer"));
-                    assert_eq!(view.tooltip("").contains("for your answer"), row.is_some());
+                    let row = view.rows.iter().find(|row| row.text.contains("after your answer"));
+                    assert_eq!(view.tooltip("").contains("after your answer"), row.is_some());
                     row.map(|row| (row.id, row.text.clone(), view.attention))
                 })
             };
@@ -329,7 +329,7 @@ fn ac_tray_32_the_tray_leads_to_the_question() {
                 root.run_errand(Errand::Settings, window, cx)
             });
             tell(&mut d, two());
-            assert_eq!(row(&mut d), says("4 agents wait for your answer"));
+            assert_eq!(row(&mut d), says("4 agents come back after your answer"));
             assert_eq!(asked(&mut d), None);
             click(&mut d);
             assert!(asked(&mut d).is_some());
@@ -347,7 +347,7 @@ fn ac_tray_32_the_tray_leads_to_the_question() {
             // Closed to the tray: the core's word is all there is.
             d.cx.update(|cx| root.update(cx, |root, cx| root.detach_window(cx)));
             tell(&mut d, json!([round("claude", "Claude Code", "asking", 1)]));
-            assert_eq!(row(&mut d), says("1 agent waits for your answer"));
+            assert_eq!(row(&mut d), says("1 agent comes back after your answer"));
             let later = errand(&mut d);
             d.cx.update(|cx| root.update(cx, |root, _| root.queue_errand(Some(later))));
             in_window(&mut d, &|root, window, cx| root.attach_window(window, cx));

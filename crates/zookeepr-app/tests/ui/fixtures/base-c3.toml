@@ -17,7 +17,7 @@ focus = "term"                 # the terminal of the active tab has focus
 reduce_motion = false          # config [ui] reduce_motion
 os_reduce_motion = false       # FakePlatformServices
 ui_zoom = 1.0                  # UI zoom factor (1.0 = 100 %)
-os_toasts = true
+show = "zookeepr"
 hidden_envs = []                 # config.toml [environments] hidden (AC-RAIL-22)
 last_harness = "claude"
 taskbar_theme = "dark"

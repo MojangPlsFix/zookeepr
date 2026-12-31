@@ -1,21 +1,22 @@
 //! Pure workspace state and command handlers. Handlers validate, mutate and return the events to broadcast;
 //! persistence and filesystem checks belong to `service`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use zookeepr_proto::closed::{ClosedLimits, ClosedRec};
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::ids::ProjectId;
 use zookeepr_proto::model::{
-    EnvId, EnvPath, Project, ProjectEvent, ProjectKind, ProjectView, TermId, TerminalRec, WaitsFor, WorktreeMeta,
-    worktree_id,
+    EnvId, EnvPath, Project, ProjectEvent, ProjectKind, ProjectView, Style, TermId, TerminalRec, WaitsFor,
+    WorktreeMeta, worktree_id,
 };
 use zookeepr_proto::statefile::StateFile;
 
 use super::closed;
 use super::names::{unique_name, validate_name};
 use super::path::{PathStyle, base_name, dedupe_key, normalize, resolve};
+use super::removed::Removed;
 use super::worktrees::{Facts, GitRoot};
 
 /// The `workspace.json` schema version this build reads and writes. Version 2 (M2.D1) adds git projects and pins
@@ -44,6 +45,9 @@ pub struct Workspace {
     /// Git facts per worktree path from the last listing and status scan; runtime only (D31: always re-read).
     #[serde(skip, default)]
     pub(super) facts: BTreeMap<EnvPath, Facts>,
+    /// What was removed lately, the last one last; runtime only.
+    #[serde(skip, default)]
+    pub(super) removed: Vec<Removed>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -99,6 +103,7 @@ impl Workspace {
             windows_host,
             home: String::new(),
             facts: BTreeMap::new(),
+            removed: Vec::new(),
         }
     }
 
@@ -301,6 +306,7 @@ impl Workspace {
             order,
             worktrees: vec![WorktreeMeta {
                 hidden: false,
+                style: Style::default(),
                 path: root,
                 alias: None,
                 group: None,
@@ -353,16 +359,18 @@ impl Workspace {
     pub fn remove(&mut self, reference: &str, force: bool) -> Result<RemoveOutcome, ErrorBody> {
         let at = self.resolve(reference)?;
         for worktree in &self.projects[at].worktrees {
-            crate::term::control::removal_set(&self.terminals, &worktree.path, force)?;
+            crate::term::control::removal_set(&self.terminals, &worktree.path, |_| false, force)?;
         }
-        let gone = self.projects.remove(at);
-        let owned: Vec<&EnvPath> = gone.worktrees.iter().map(|w| &w.path).collect();
+        let worktrees = &self.projects[at].worktrees;
         let terminals_closed: Vec<TermId> = self
             .terminals
             .iter()
-            .filter(|t| owned.contains(&&t.worktree))
+            .filter(|t| worktrees.iter().any(|w| w.path == t.worktree))
             .map(|t| t.id.clone())
             .collect();
+        self.keep_project(at, &terminals_closed);
+        let gone = self.projects.remove(at);
+        let owned: Vec<&EnvPath> = gone.worktrees.iter().map(|w| &w.path).collect();
         self.terminals.retain(|t| !terminals_closed.contains(&t.id));
         let mut events: Vec<ProjectEvent> = owned
             .iter()
@@ -393,7 +401,7 @@ impl Workspace {
     }
 
     /// Makes `order` the dense index again; one `upsert` per project whose value changed.
-    fn renumber(&mut self) -> Vec<ProjectEvent> {
+    pub(super) fn renumber(&mut self) -> Vec<ProjectEvent> {
         let mut changed = Vec::new();
         for (index, project) in self.projects.iter_mut().enumerate() {
             let order = u32::try_from(index).unwrap_or(u32::MAX);
@@ -411,7 +419,7 @@ impl Workspace {
             .position(|p| p.worktrees.iter().any(|w| w.path == *worktree))
     }
 
-    /// Records a new terminal tab, appended to its worktree's tab order.
+    /// Records a new terminal tab, the last of its worktree's, or of the pinned ones there.
     pub fn add_terminal(&mut self, rec: TerminalRec) -> Result<Vec<ProjectEvent>, ErrorBody> {
         let Some(owner) = self.owner_of(&rec.worktree) else {
             return Err(ErrorBody::new(
@@ -425,15 +433,60 @@ impl Workspace {
                 format!("terminal {} exists", rec.id),
             ));
         }
-        if let Some(meta) = self.projects[owner]
-            .worktrees
-            .iter_mut()
-            .find(|w| w.path == rec.worktree)
-        {
-            meta.tab_order.push(rec.id.clone());
-        }
-        self.terminals.push(rec);
+        self.push_terminal(rec);
         Ok(vec![self.upsert(&self.projects[owner])])
+    }
+
+    /// [`Workspace::add_terminal`] of one that is fit to be added, in a worktree or not.
+    pub(super) fn push_terminal(&mut self, rec: TerminalRec) {
+        let worktree = rec.worktree.clone();
+        self.terminals.push(rec);
+        self.arrange(&worktree, &self.tab_ids(&worktree));
+    }
+
+    /// The tabs of the worktree at `worktree` as the list has them.
+    fn tab_ids(&self, worktree: &EnvPath) -> Vec<TermId> {
+        let tabs = self.terminals.iter().filter(|rec| rec.worktree == *worktree);
+        tabs.map(|rec| rec.id.clone()).collect()
+    }
+
+    /// Puts the tabs of the worktree at `worktree` into the order `tabs`, the pinned ones before all others (AC-TABS-43): in
+    /// the list, where they keep the slots they have together, and in its project. Every way a tab comes, moves, returns or
+    /// is pinned ends here.
+    fn arrange(&mut self, worktree: &EnvPath, tabs: &[TermId]) -> Vec<ProjectEvent> {
+        let slots: Vec<usize> = (0..self.terminals.len())
+            .filter(|&at| self.terminals[at].worktree == *worktree)
+            .collect();
+        let mut recs: Vec<TerminalRec> = slots.iter().map(|&at| self.terminals[at].clone()).collect();
+        recs.sort_by_key(|rec| (!rec.pinned, tabs.iter().position(|id| *id == rec.id)));
+        let order: Vec<TermId> = recs.iter().map(|rec| rec.id.clone()).collect();
+        for (slot, rec) in slots.into_iter().zip(recs) {
+            self.terminals[slot] = rec;
+        }
+        let Some(owner) = self.owner_of(worktree) else {
+            return Vec::new();
+        };
+        let mut metas = self.projects[owner].worktrees.iter_mut();
+        match metas.find(|meta| meta.path == *worktree) {
+            Some(meta) if meta.tab_order != order => meta.tab_order = order,
+            _ => return Vec::new(),
+        }
+        vec![self.upsert(&self.projects[owner])]
+    }
+
+    /// The pin of a tab of the worktree at `worktree` came or went: it is the last of the pinned ones now, or the first of the
+    /// others.
+    pub(super) fn pin_changed(&mut self, worktree: &EnvPath) -> Vec<ProjectEvent> {
+        self.arrange(worktree, &self.tab_ids(worktree))
+    }
+
+    /// The order of a document that a build without pins wrote.
+    pub(super) fn put_pinned_first(&mut self) {
+        let pinned = self.terminals.iter().filter(|rec| rec.pinned);
+        let worktrees: BTreeSet<EnvPath> = pinned.map(|rec| rec.worktree.clone()).collect();
+        for worktree in worktrees {
+            self.arrange(&worktree, &self.tab_ids(&worktree));
+        }
     }
 
     /// [`Workspace::remove_terminal`] of a tab that is closed at `now_ms`: a note of it is kept within `limits`.
@@ -463,26 +516,33 @@ impl Workspace {
         Ok(vec![self.upsert(&self.projects[owner])])
     }
 
-    /// Moves a tab to `index` (clamped) in its worktree's tab order.
+    /// Moves a tab to `index` among the tabs of its worktree, as near to it as its pin or the pins of others let it.
     pub fn move_tab(&mut self, id: &TermId, index: usize) -> Result<Vec<ProjectEvent>, ErrorBody> {
-        let rec = &self.terminals[self.terminal_index(id)?];
-        let Some(owner) = self.owner_of(&rec.worktree) else {
-            return Ok(Vec::new());
-        };
-        let worktree = rec.worktree.clone();
-        let Some(meta) = self.projects[owner].worktrees.iter_mut().find(|w| w.path == worktree) else {
-            return Ok(Vec::new());
-        };
-        let Some(from) = meta.tab_order.iter().position(|t| t == id) else {
-            return Ok(Vec::new());
-        };
-        let to = index.min(meta.tab_order.len() - 1);
-        if from == to {
+        let worktree = self.terminals[self.terminal_index(id)?].worktree.clone();
+        let mut tabs = self.tab_ids(&worktree);
+        tabs.retain(|tab| tab != id);
+        tabs.insert(index.min(tabs.len()), id.clone());
+        Ok(self.arrange(&worktree, &tabs))
+    }
+
+    /// The tab goes behind the tabs of the worktree at `worktree`, a pinned one behind its pinned ones; nothing for the one it is in.
+    pub fn move_to_worktree(&mut self, id: &TermId, worktree: &EnvPath) -> Result<Vec<ProjectEvent>, ErrorBody> {
+        let mut rec = self.terminals[self.terminal_index(id)?].clone();
+        if rec.worktree == *worktree {
             return Ok(Vec::new());
         }
-        let tab = meta.tab_order.remove(from);
-        meta.tab_order.insert(to, tab);
-        Ok(vec![self.upsert(&self.projects[owner])])
+        let meta = self.projects.iter().flat_map(|p| &p.worktrees);
+        // A tab in one that is off the list could not be reached.
+        if !meta.filter(|w| !w.hidden).any(|w| w.path == *worktree) {
+            return Err(ErrorBody::new(
+                ErrorCode::WorktreeNotFound,
+                format!("no worktree at {worktree} in the app's list"),
+            ));
+        }
+        let mut events = self.remove_terminal(id)?;
+        rec.worktree.clone_from(worktree);
+        events.extend(self.add_terminal(rec)?);
+        Ok(events)
     }
 
     fn terminal_index(&self, id: &TermId) -> Result<usize, ErrorBody> {

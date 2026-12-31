@@ -16,6 +16,7 @@ fn exit(code: i32) -> ExitCode {
 }
 
 fn main() -> ExitCode {
+    zookeepr::ipc::sys_keep_exit_codes();
     let args: Vec<OsString> = std::env::args_os().collect();
     // Before all else: started by `ssh` to ask the user, its one argument is a question and never a command.
     if let Some(code) = zookeepr::ssh_ask::sys::asked(&args) {
@@ -55,6 +56,10 @@ fn hidden(args: &[OsString]) -> Option<fn(&[OsString]) -> ExitCode> {
         }
         Some([core, keepalive]) if core == "core" && keepalive == "keepalive" && args.len() == 3 => {
             |_| exit(zookeepr::ipc::keepalive::run())
+        }
+        // What the shell integration asks on `Tab`: hidden, reaches no core.
+        Some([core, complete]) if core == "core" && complete == zookeepr::cli::complete::VERB => {
+            |args| exit(zookeepr::cli::complete::run(&args[3..]))
         }
         // Between a launcher and the daemon on Windows: not part of the public grammar.
         Some([core, detach]) if core == "core" && detach == zookeepr::ipc::launch::detach::win::DETACH => {

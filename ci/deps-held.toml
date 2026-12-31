@@ -33,10 +33,40 @@ why = "install-action 2.91.5, the newest that is old enough, has no checksum for
 
 [[early]]
 name = "zbus"
-version = "6.9.0"
-why = "RUSTSEC-2026-0724: one message with an unknown header field cut our tray and notifications off; 6.8 to 6.9 is that fix and one small addition"
+version = "5.19.2"
+why = "RUSTSEC-2026-0740: one message could cut our tray and notifications off or use up memory (gpui's zbus). Read the added code since 5.19.0: limits on the handshake and on message sizes, invalid and unknown messages are ignored instead of ending the connection, match rules read only as far as they ask; no new dependency, process or file access"
 
 [[early]]
 name = "zbus_macros"
-version = "6.9.0"
-why = "zbus 6.9.0 needs it; the same code as 6.8.0"
+version = "5.19.2"
+why = "zbus 5.19.2 needs it; the one code change keeps the documentation of signals"
+
+[[early]]
+name = "zvariant"
+version = "5.15.2"
+why = "RUSTSEC-2026-0741: data could use up memory or cause a panic. Read the added code since 5.15.1: containers share one signature (a new pointer into an Arc with two unsafe impls), checked lengths and conversions that fail instead of panicking; no new dependency"
+
+[[early]]
+name = "zvariant_utils"
+version = "4.2.1"
+why = "zvariant 5.15.2 goes with it: derived conversions return an error for too few fields"
+
+[[early]]
+name = "zbus"
+version = "6.10.0"
+why = "RUSTSEC-2026-0740: one message could cut our tray and notifications off or use up memory (ours). Read the added code since 6.9.0: the same limits and ignored messages as 5.19.2, the signature sharing of zvariant 5.15.2, its handover feature we do not turn on left out; no new process, network or file access"
+
+[[early]]
+name = "zbus_macros"
+version = "6.10.0"
+why = "zbus 6.10.0 needs it; the same code as 6.9.0"
+
+[[early]]
+name = "zbus_utils"
+version = "6.2.1"
+why = "zbus 6.10.0 needs it; derived conversions return an error for too few fields"
+
+[[early]]
+name = "zruntime"
+version = "0.3.0"
+why = "zbus 6.10.0 needs the 0.3 line. Read the added code since 0.2.5: the thread-safe locks, events and channels moved to `sync`, new single-thread ones beside them, unsafe only in the lock guards and two libc calls; no new dependency, process or file access"

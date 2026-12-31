@@ -6,11 +6,10 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 use zookeepr_proto::files::{FileDiff, LineKind};
-use zookeepr_proto::text::hidden;
 
-/// Lines are read as this many columns at most: one that is longer (a minified file) would stall the window.
-pub const COLUMNS_MAX: usize = 4_000;
-const TAB: usize = 4;
+use crate::vm::drawn::columns;
+use crate::vm::needle::Needle;
+
 /// Removed times added lines of one change up to which each looks for the line it became; above, they pair in order.
 const PAIRING_MAX: usize = 400;
 /// The part of two lines that has to be the same at their ends for one to have become the other.
@@ -37,6 +36,14 @@ pub struct Line {
     pub pair: Option<u32>,
 }
 
+/// Bytes of a line that read as what is looked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Found {
+    pub line: u32,
+    pub from: u32,
+    pub to: u32,
+}
+
 /// Unchanged lines that are left out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Gap {
@@ -58,6 +65,8 @@ pub enum Row {
     Note(u32),
     /// A comment, by its place among the file's.
     Remark(u32),
+    /// The old and the new picture of the file.
+    Pictures,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -173,6 +182,29 @@ impl Doc {
             .map_or("", |line| &self.text[line.start as usize..line.end as usize])
     }
 
+    /// The whole text of a file without a comparison, each line with `\n` behind it.
+    pub fn whole(&self) -> &str {
+        &self.text
+    }
+
+    /// Where it reads as `needle`, line by line.
+    pub fn find(&self, needle: &Needle) -> Vec<Found> {
+        let mut at = 0;
+        let place = |found: Range<usize>| {
+            while self.lines.get(at).is_some_and(|line| line.end as usize <= found.start) {
+                at += 1;
+            }
+            let line = self.lines.get(at)?;
+            let within = found.start >= line.start as usize && found.end <= line.end as usize;
+            within.then(|| Found {
+                line: at as u32,
+                from: found.start as u32 - line.start,
+                to: found.end as u32 - line.start,
+            })
+        };
+        needle.find(&self.text).into_iter().filter_map(place).collect()
+    }
+
     /// The runs of lines that can be read on their own.
     pub(super) fn runs(&self) -> impl Iterator<Item = Range<usize>> + '_ {
         let ends = self.starts.iter().skip(1).copied().chain([self.lines.len() as u32]);
@@ -194,6 +226,11 @@ impl Doc {
             Side::Old => line.old,
             Side::New => line.new,
         };
+        // Of a whole file it is where its number says.
+        let own = (number as usize).checked_sub(1);
+        if let Some(own) = own.filter(|own| self.lines.get(*own).is_some_and(|line| of(line) == number)) {
+            return Some(own as u32);
+        }
         let found = self.lines.iter().rposition(|line| (1..=number).contains(&of(line)));
         found.map(|at| at as u32)
     }
@@ -390,7 +427,7 @@ impl Doc {
         match row {
             Row::Line(line) => of(line),
             Row::Both(old, new) => old.is_some_and(of) || new.is_some_and(of),
-            Row::Gap(_) | Row::Note(_) | Row::Remark(_) => false,
+            Row::Gap(_) | Row::Note(_) | Row::Remark(_) | Row::Pictures => false,
         }
     }
 
@@ -402,7 +439,7 @@ impl Doc {
                 Side::Old => old,
                 Side::New => new,
             },
-            Row::Gap(_) | Row::Note(_) | Row::Remark(_) => None,
+            Row::Gap(_) | Row::Note(_) | Row::Remark(_) | Row::Pictures => None,
         }
     }
 }
@@ -423,101 +460,6 @@ fn likeness(old: &str, new: &str) -> f32 {
         .take_while(|(a, b)| a == b)
         .count();
     (front + back.min(shorter - front)) as f32 / longer as f32
-}
-
-/// How many columns `c` takes: two for the characters of East Asia and emoji.
-fn width(c: char) -> usize {
-    1 + usize::from(
-        matches!(u32::from(c), 0x1100..=0x115f | 0x2e80..=0xa4cf | 0xac00..=0xd7a3 | 0xf900..=0xfaff
-        | 0xfe30..=0xfe6f | 0xff00..=0xff60 | 0xffe0..=0xffe6 | 0x1f300..=0x1faff | 0x20000..=0x3fffd),
-    )
-}
-
-fn columns(text: &str) -> u32 {
-    let mut columns = 0;
-    for c in text.chars() {
-        columns += if c == '\t' { TAB - columns % TAB } else { width(c) };
-        if columns >= COLUMNS_MAX {
-            return COLUMNS_MAX as u32;
-        }
-    }
-    columns as u32
-}
-
-/// A line as it is drawn: tabs as spaces, and every character that would hide or turn the text around in sight.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Drawn {
-    pub text: String,
-    /// Where the two differ from here on: a byte of the line and its place in `text`.
-    at: Vec<(u32, u32)>,
-}
-
-impl Drawn {
-    pub fn of(line: &str) -> Drawn {
-        let mut drawn = Drawn {
-            text: String::with_capacity(line.len()),
-            at: Vec::new(),
-        };
-        let mut column = 0;
-        for (byte, c) in line.char_indices() {
-            if column >= COLUMNS_MAX {
-                drawn.text.push('…');
-                break;
-            }
-            let shown = match c {
-                '\t' => None,
-                c if c.is_ascii_control() => char::from_u32(if c == '\x7f' { 0x2421 } else { 0x2400 + u32::from(c) }),
-                c if c.is_control() || hidden(c) => Some(char::REPLACEMENT_CHARACTER),
-                c => {
-                    drawn.text.push(c);
-                    column += width(c);
-                    continue;
-                }
-            };
-            drawn.at.push((byte as u32, drawn.text.len() as u32));
-            match shown {
-                Some(shown) => {
-                    drawn.text.push(shown);
-                    column += 1;
-                }
-                None => {
-                    let spaces = TAB - column % TAB;
-                    drawn.text.extend(std::iter::repeat_n(' ', spaces));
-                    column += spaces;
-                }
-            }
-            drawn.at.push(((byte + c.len_utf8()) as u32, drawn.text.len() as u32));
-        }
-        drawn
-    }
-
-    /// The place in the drawn text of byte `byte` of the line.
-    pub fn place(&self, byte: usize) -> usize {
-        let next = self.at.partition_point(|(from, _)| *from as usize <= byte);
-        let (from, to) = next.checked_sub(1).map_or((0, 0), |at| self.at[at]);
-        let end = self.at.get(next).map_or(self.text.len(), |(_, to)| *to as usize);
-        (to as usize + byte - from as usize).min(end)
-    }
-
-    /// The byte of the line at place `place` of the drawn text; inside of a tab, its beginning or end, whichever is nearer.
-    pub fn byte(&self, place: usize) -> usize {
-        let next = self.at.partition_point(|(_, to)| *to as usize <= place);
-        let (from, to) = next.checked_sub(1).map_or((0, 0), |at| self.at[at]);
-        let byte = from as usize + place - to as usize;
-        match self.at.get(next) {
-            // An odd entry closes what the one before it opened.
-            Some((after, end)) if next % 2 == 1 => {
-                let half = (*end - to).div_ceil(2) as usize;
-                if place - to as usize >= half {
-                    *after as usize
-                } else {
-                    from as usize
-                }
-            }
-            Some((after, _)) => byte.min(*after as usize),
-            None => byte,
-        }
-    }
 }
 
 #[cfg(test)]

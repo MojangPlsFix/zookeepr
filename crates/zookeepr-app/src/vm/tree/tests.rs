@@ -2,21 +2,21 @@ use serde_json::{Value, json};
 
 use super::*;
 
-const W_ZK_MAIN: &str = "w_00000001";
-const W_UI: &str = "w_00000002";
-const W_FIX: &str = "w_00000003";
-const W_LOGIN: &str = "w_00000004";
-const W_SPIKE: &str = "w_00000005";
-const W_REPLAY: &str = "w_00000006";
+pub(super) const W_ZK_MAIN: &str = "w_00000001";
+pub(super) const W_UI: &str = "w_00000002";
+pub(super) const W_FIX: &str = "w_00000003";
+pub(super) const W_LOGIN: &str = "w_00000004";
+pub(super) const W_SPIKE: &str = "w_00000005";
+pub(super) const W_REPLAY: &str = "w_00000006";
 const W_HERDR_MAIN: &str = "w_00000007";
-const W_SCROLL: &str = "w_00000008";
+pub(super) const W_SCROLL: &str = "w_00000008";
 const W_DOT_MAIN: &str = "w_00000009";
 const W_NEW: &str = "w_0000000a";
 const W_ORPHAN: &str = "w_0000000b";
 const W_NOPE: &str = "w_0000000c";
-const P_ZK: &str = "p_00000001";
-const P_HERDR: &str = "p_00000002";
-const P_DOT: &str = "p_00000003";
+pub(super) const P_ZK: &str = "p_00000001";
+pub(super) const P_HERDR: &str = "p_00000002";
+pub(super) const P_DOT: &str = "p_00000003";
 const P_NOPE: &str = "p_00000004";
 const P_GONE: &str = "p_00000005";
 
@@ -99,7 +99,7 @@ fn c3() -> (Vec<ProjectView>, Vec<Worktree>) {
     (projects, worktrees)
 }
 
-fn c3_tree() -> Tree {
+pub(super) fn c3_tree() -> Tree {
     let (projects, worktrees) = c3();
     let mut tree = Tree::default();
     tree.refresh(&projects, &worktrees);
@@ -110,15 +110,15 @@ fn keys(tree: &Tree) -> Vec<(String, usize)> {
     tree.rows().iter().map(|r| (r.key.ui_key(), r.level)).collect()
 }
 
-fn wt(id: &str) -> RowKey {
+pub(super) fn wt(id: &str) -> RowKey {
     RowKey::Worktree(id.into())
 }
 
-fn proj(id: &str) -> RowKey {
+pub(super) fn proj(id: &str) -> RowKey {
     RowKey::Project(id.into())
 }
 
-fn group() -> RowKey {
+pub(super) fn group() -> RowKey {
     RowKey::Group {
         project: P_ZK.into(),
         name: "Experiments".into(),
@@ -151,6 +151,25 @@ fn counters_show_only_what_is_non_zero() {
     assert_eq!(counters(Some(&status(json!({"ahead": 4})))), "↑4");
 }
 
+/// AC-TREE-28: the changed lines take the place of the `*`, which stays where they were not counted or no line changed.
+#[test]
+fn a_rows_lines_take_the_place_of_the_star() {
+    let row = |v: Value| {
+        let w = worktree(W_UI, P_ZK, 1, json!({ "status": v }));
+        match worktree_row(&w, 1).kind {
+            RowKind::Worktree(row) => (row.lines.map(|l| (l.added, l.removed)), row.beside_lines().to_owned()),
+            RowKind::Folder(_) => panic!("a worktree"),
+        }
+    };
+    let dirty = json!({"unstaged": 1, "ahead": 2, "lines": {"added": 214, "removed": 31}});
+    assert_eq!(row(dirty), (Some((214, 31)), "↑2".to_owned()));
+    let alone = json!({"unstaged": 1, "lines": {"added": 0, "removed": 1}});
+    assert_eq!(row(alone), (Some((0, 1)), String::new()));
+    let mode = json!({"unstaged": 1, "behind": 3, "lines": {"added": 0, "removed": 0}});
+    assert_eq!(row(mode).0, None, "a new mode alone");
+    assert_eq!(row(json!({"unstaged": 1})).0, None, "not counted");
+}
+
 #[test]
 fn icons_resolve_codepoints_and_curated_names() {
     let curated = [("owl", '\u{f03d2}'), ("flask", '\u{f0096}')];
@@ -181,7 +200,16 @@ fn icons_resolve_codepoints_and_curated_names() {
         icon_draw(Some(&nf("flask")), &curated),
         Some(IconDraw::Glyph('\u{f0096}'))
     );
-    assert_eq!(icon_draw(Some(&nf("md-dog")), &curated), None);
+    // Any name of the bundled font, curated or not (AC-PROJ-13).
+    assert_eq!(
+        icon_draw(Some(&nf("md-rocket_launch")), &curated),
+        Some(IconDraw::Glyph('\u{f14de}'))
+    );
+    assert_eq!(
+        icon_draw(Some(&nf("cod-beaker")), &curated),
+        Some(IconDraw::Glyph('\u{ea79}'))
+    );
+    assert_eq!(icon_draw(Some(&nf("md-no_such_glyph")), &curated), None);
 }
 
 #[test]
@@ -232,7 +260,8 @@ fn rows_flatten_projects_groups_and_worktrees() {
             name: "zk".into(),
             icon: Some(Icon::Nf("md-owl".into())),
             color: Some("clay".into()),
-            open: true
+            open: true,
+            tooltip: "/src/zk".into(),
         }
     );
     let RowKind::Folder(herdr) = &tree.rows()[8].kind else {
@@ -328,26 +357,6 @@ fn select_project_takes_its_first_worktree() {
     t.selected = None;
     assert!(t.select_project(P_ZK));
     assert_eq!(t.selected_id(), Some(W_UI));
-}
-
-/// The palette move actions act on the cursor row of their kind, else on the current worktree or its project.
-#[test]
-fn move_target_prefers_the_cursor() {
-    let mut tree = c3_tree();
-    tree.select(W_FIX);
-    assert_eq!(tree.move_target(true), Some(proj(P_ZK)));
-    assert_eq!(tree.move_target(false), Some(wt(W_FIX)));
-    tree.set_cursor(&proj(P_DOT));
-    assert_eq!(tree.move_target(true), Some(proj(P_DOT)));
-    assert_eq!(tree.move_target(false), Some(wt(W_FIX)));
-    tree.set_cursor(&wt(W_SCROLL));
-    assert_eq!(tree.move_target(true), Some(proj(P_ZK)));
-    assert_eq!(tree.move_target(false), Some(wt(W_SCROLL)));
-    tree.set_cursor(&group());
-    assert_eq!(tree.move_target(true), Some(proj(P_ZK)));
-    assert_eq!(tree.move_target(false), Some(wt(W_FIX)));
-    assert_eq!(Tree::default().move_target(true), None);
-    assert_eq!(Tree::default().move_target(false), None);
 }
 
 #[test]
@@ -597,7 +606,7 @@ fn keys_walk_the_tree() {
     assert_eq!(tree.handle(ListKey::EnvNext), Outcome::None);
 }
 
-/// AC-TREE-16: `Delete` asks to remove the worktree or project under the cursor; groups have no remove here.
+/// AC-TREE-16: `Delete` removes the row under the cursor, whatever it is.
 #[test]
 fn delete_targets_the_cursor_row() {
     let mut tree = c3_tree();
@@ -606,7 +615,7 @@ fn delete_targets_the_cursor_row() {
     tree.set_cursor(&proj(P_HERDR));
     assert_eq!(tree.handle(ListKey::Remove), Outcome::Remove(proj(P_HERDR)));
     tree.set_cursor(&group());
-    assert_eq!(tree.handle(ListKey::Remove), Outcome::None);
+    assert_eq!(tree.handle(ListKey::Remove), Outcome::Remove(group()));
 }
 
 /// AC-TREE-17, AC-TREE-24: reorder among siblings; the main checkout never moves and nothing passes it.

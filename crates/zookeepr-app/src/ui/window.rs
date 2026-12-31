@@ -39,7 +39,8 @@ use crate::conn::instance::{self, Instance};
 use crate::conn::{self, Launch, bin_name, locate_zookeepr, wsl_launch};
 use crate::tray_sys;
 use crate::ui::fonts;
-use crate::ui::root::Toasts;
+use crate::ui::notices::{self, Desk};
+use crate::ui::root::{Sounds, Taskbar, Toasts};
 use crate::ui::titlebar::{self, REQUESTED_DECORATIONS, titlebar_options};
 use crate::ui::tray::{self, Mailbox, TrayApp};
 use crate::vm::autostart::{self, Location, Os, Step};
@@ -49,13 +50,15 @@ use crate::vm::config::{
     Stamp, StdFs, Trigger,
 };
 use crate::vm::dev_mark::DevMark;
-use crate::vm::distro_list::{Changes, DistroList, Registered};
+use crate::vm::distro_list::DistroList;
 use crate::vm::keymap::Keymap;
 use crate::vm::programs;
 use crate::vm::rail::{Distro, NATIVE_ID, NativeOs, wsl_env_id};
+use crate::vm::settings::sheet::steps::{Done, Write};
 use crate::vm::ui_state::{FaultPoint, Placement, Rect, Source, UiFs, UiState, UiStore, placement};
 use crate::windows_setup::Setup;
 
+pub use distros::DistroQuery;
 pub use servers::{ServerLaunch, SshHosts};
 pub use state_dir::prepare_state_dir;
 
@@ -307,10 +310,10 @@ pub type OnApplied = Box<dyn FnMut(&Config, &ConfigDiff)>;
 /// - [`AppConfig::problems`]: what is wrong with the file, for the banner; also logged.
 /// - [`AppConfig::keymap`]: the keymap from `[keys]` over the defaults (`Keymap::from_config`), given the
 ///   registry's action ids.
-/// - [`AppConfig::distros`]: every registered WSL distro (`docker-desktop*` already removed,
+/// - [`AppConfig::distros`]: every registered WSL distro the user added (`docker-desktop*` already removed,
 ///   `[environments] hidden` NOT applied), with its state (`Connected` when running, else `Stopped`): the
 ///   `RailInput::distros` input, alongside [`AppConfig::hidden`] for `RailInput::hidden`.
-///   [`AppConfig::visible_distros`] applies `hidden`.
+///   [`AppConfig::visible_distros`] applies `hidden`; [`AppConfig::addable`] are the distros that `+` offers.
 /// - [`AppConfig::environments`]: the environments to connect to: native first, then the visible distros
 ///   (no launch until their core is deployed, M1.W2).
 /// - [`AppConfig::settings_for`]: the `core.settings` for one environment id (its `[shell]` entry by OS); none
@@ -332,7 +335,7 @@ pub struct AppConfig {
     on_applied: Option<OnApplied>,
     /// How a distro's core is launched ([`wsl_launch`]; a test names its stand-in).
     distro_launch: Box<dyn Fn(&str) -> Launch>,
-    /// Whether a distro runs now ([`conn::distro_running`]; a test answers itself).
+    /// Which distros run now ([`conn::running_distros`]; a test answers itself).
     distro_query: DistroQuery,
     /// How a server is connected; true: `ssh` may ask ([`Launch::server`], a test names its stand-in).
     server_launch: ServerLaunch,
@@ -340,9 +343,6 @@ pub struct AppConfig {
     ssh_hosts: SshHosts,
     pub(crate) setup: Setup,
 }
-
-/// Whether the named distro runs now, `None` when that cannot be told. Asked off the UI thread.
-pub type DistroQuery = Arc<dyn Fn(&str) -> Option<bool> + Send + Sync>;
 
 impl Global for AppConfig {}
 
@@ -360,7 +360,7 @@ impl AppConfig {
             generation: 0,
             on_applied: None,
             distro_launch: Box::new(wsl_launch),
-            distro_query: Arc::new(conn::distro_running),
+            distro_query: Arc::new(conn::running_distros),
             server_launch: Box::new(Launch::server),
             ssh_hosts: Arc::new(crate::ssh_hosts::read),
             setup: Setup::default(),
@@ -398,27 +398,6 @@ impl AppConfig {
         self.on_applied = Some(hook);
     }
 
-    /// The launch of distro `name`'s core.
-    pub fn distro_launch(&self, name: &str) -> Launch {
-        (self.distro_launch)(name)
-    }
-
-    /// Replaces the launch a distro shown after a reload gets.
-    #[cfg(feature = "ui-test")]
-    pub fn set_distro_launch(&mut self, launch: Box<dyn Fn(&str) -> Launch>) {
-        self.distro_launch = launch;
-    }
-
-    /// The running-state query for one distro.
-    pub fn distro_query(&self) -> DistroQuery {
-        self.distro_query.clone()
-    }
-
-    /// Replaces the running-state query (tests answer for their stand-in distros).
-    pub fn set_distro_query(&mut self, query: DistroQuery) {
-        self.distro_query = query;
-    }
-
     /// The settings in force.
     pub fn config(&self) -> &Config {
         self.loader.config()
@@ -446,40 +425,9 @@ impl AppConfig {
         Keymap::from_config(&self.config().keys, known.into_iter().chain(own)).0
     }
 
-    /// Every registered distro (`docker-desktop*` removed, hidden ones included) with its state at start, or as a
-    /// later running-state query found it ([`AppConfig::set_distro_state`]).
-    pub fn distros(&self) -> &[Distro] {
-        self.distros.distros()
-    }
-
-    /// Records that distro `name` was found in `state` (its bridge ended and it no longer runs).
-    pub fn set_distro_state(&mut self, name: &str, state: crate::vm::rail::EnvState) {
-        self.distros.set_state(name, state);
-    }
-
-    /// Takes over the registrations as the watcher read them ([`DistroList::register`]).
-    pub fn register_distros(&mut self, now: &[Registered]) -> Changes {
-        self.distros.register(now)
-    }
-
-    /// Whether distro `name` is in its first-run setup, when it is neither asked whether it runs nor connected.
-    pub fn setting_up(&self, name: &str) -> bool {
-        self.distros.setting_up(name)
-    }
-
     /// `[environments] hidden`: environment ids (`wsl:Arch`).
     pub fn hidden(&self) -> &[String] {
         &self.config().environments.hidden
-    }
-
-    /// The distros shown: [`AppConfig::distros`] without the hidden ones (AC-RAIL-22).
-    pub fn visible_distros(&self) -> Vec<Distro> {
-        let environments = &self.config().environments;
-        self.distros()
-            .iter()
-            .filter(|d| !environments.is_hidden(&wsl_env_id(&d.name)))
-            .cloned()
-            .collect()
     }
 
     /// The environments to connect to: `native` (launching its core) first, then the visible distros and servers.
@@ -497,7 +445,10 @@ impl AppConfig {
     /// `None` from a start with an unusable file until it is fixed (AC-CONFIG-03).
     pub fn settings_for(&self, env_id: &str) -> Option<Settings> {
         let os = CoreOs::of(env_id, NativeOs::CURRENT);
-        self.loader.usable().then(|| self.config().core_settings(os))
+        self.loader.usable().then(|| Settings {
+            variables: self.config().variables_of(env_id),
+            ..self.config().core_settings(os)
+        })
     }
 
     /// `config.open`: the file to hand to the opener, recreated from the template when it was deleted.
@@ -525,6 +476,17 @@ impl AppConfig {
         edit: impl Fn(&Config) -> Result<Edit, String>,
     ) -> (bool, Result<(), ChangeError>) {
         Self::changed(cx, |loader| loader.change(path, edit))
+    }
+
+    /// [`AppConfig::change`] for the lists of the settings page; what it did comes back.
+    pub fn change_sheet(cx: &mut App, write: &Write) -> (bool, Result<Done, ChangeError>) {
+        let mut done = Done::default();
+        let (applied, result) = Self::changed(cx, |loader| {
+            let (written, did) = loader.change_sheet(write)?;
+            done = did;
+            Ok(written)
+        });
+        (applied, result.map(|()| done))
     }
 
     fn changed(
@@ -721,23 +683,23 @@ pub fn run(background: bool, discover: fn() -> DistroList) {
     };
     let mut config = AppConfig::load(discover());
     config.follow();
+    let loaded = loaded.map(|(mut ui, store, source)| {
+        let decided = config.take_added(&mut ui, &store, unix_secs());
+        (ui, store, decided || source == Source::Empty)
+    });
     let envs = config.environments(native_launch());
     let mailbox = Mailbox::default();
     let mark = layout_inputs().map_or_else(|_| DevMark::default(), |(_, env, _)| DevMark::of(&env));
-    let icon = match tray_sys::start(mark, mailbox.sink()) {
-        Ok(icon) => icon,
+    let (icon, host) = match tray_sys::start(mark, mailbox.sink()) {
+        Ok((icon, host)) => (Some(icon), host),
         Err(e) => {
             tracing::error!(error = %e, "no tray icon, closing the window quits");
-            None
+            (None, TrayHost::Absent)
         }
     };
     #[cfg(target_os = "linux")]
     crate::wake_sys::watch(mailbox.sink());
-    let host = if icon.is_some() {
-        TrayHost::Present
-    } else {
-        TrayHost::Absent
-    };
+    let clicks = mailbox.sink();
     let toasts = dir.as_ref().ok().and_then(|dir| Toasts::platform(dir, mailbox.sink()));
     // A tray-only start holds no GPU device or display connection until a window opens (AC-BUD-05): GPUI
     // starts headless, and `TrayApp` switches to windowed before its first window. A login launch without a
@@ -755,11 +717,20 @@ pub fn run(background: bool, discover: fn() -> DistroList) {
         if let Err(e) = fonts::register(cx) {
             tracing::error!(error = %format_args!("{e:#}"), "the embedded fonts did not load");
         }
-        if let Some(toasts) = toasts {
-            Toasts::install_platform(cx, toasts);
-        }
+        Toasts::install_platform(cx, toasts);
+        notices::install(
+            cx,
+            Desk {
+                free: Arc::new(crate::sound_sys::free),
+                away: Arc::new(crate::sound_sys::away),
+                desktop: Arc::new(crate::display_sys::desktop),
+                click: clicks,
+            },
+        );
+        Sounds::install(cx, crate::sound_sys::player());
+        Taskbar::install(cx, Taskbar::platform(mark));
         let (ui, store, first_run) = match loaded {
-            Some((ui, store, source)) => (ui, Some(store), source == Source::Empty),
+            Some((ui, store, first_run)) => (ui, Some(store), first_run),
             None => (UiState::default(), None, false),
         };
         let app = TrayApp::start(
@@ -804,6 +775,8 @@ fn second_launch() -> ! {
     }
 }
 
+mod distros;
+mod own_programs;
 mod servers;
 mod state_dir;
 #[cfg(test)]

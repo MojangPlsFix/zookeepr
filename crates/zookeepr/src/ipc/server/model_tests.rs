@@ -64,7 +64,7 @@ fn fixture() -> Fixture {
 pub(super) fn record(n: u32) -> TerminalRec {
     let dir = EnvPath("/r".to_owned());
     TerminalRec {
-        line_unfinished: None,
+        input_left: None,
         id: TermId::from_u32(n),
         worktree: dir.clone(),
         kind: TermKind::Shell,
@@ -82,6 +82,11 @@ pub(super) fn record(n: u32) -> TerminalRec {
         quiet: false,
         unread_hold: false,
         typed_agent: None,
+        pinned: false,
+        pinned_here: false,
+        program: None,
+        folders: Default::default(),
+        style: Default::default(),
     }
 }
 

@@ -4,7 +4,7 @@
 //! testable (and mutation-tested) on Linux. The Windows registry, service-manager and process IO live in
 //! `wsl_sys` behind [`WslHost`]. Discovery never boots a distro: the registry read spawns nothing, the
 //! fallback only runs `wsl.exe -l -q` (after the WSL service is confirmed to exist), and running state is
-//! `wsl.exe -l --running -q`, requested explicitly by the caller (app start, chooser open), never polled (D37).
+//! `wsl.exe -l --running -q`, requested explicitly by the caller ([`running_distros`]), never polled (D37).
 //! While the app runs, [`watch_app`] reports the registrations again after each change of the registry key.
 //!
 //! The path helpers are derived from Herdr's `wsl.rs` (`guest_path`, `host_path_with`, `decode_output`).
@@ -297,10 +297,10 @@ pub fn rail_distros(distros: &[Distro]) -> Vec<rail::Distro> {
         .collect()
 }
 
-/// The app's list of discovered distros: [`rail_distros`], and which of them are in their first-run setup.
+/// The app's list of discovered distros: [`rail_distros`], none of them added yet, and which are in their first-run setup.
 pub fn distro_list(distros: &[Distro]) -> DistroList {
     let setting_up = distros.iter().filter(|d| d.setting_up).map(|d| d.name.clone());
-    DistroList::new(rail_distros(distros), setting_up.collect())
+    DistroList::found(rail_distros(distros), setting_up.collect())
 }
 
 /// App start (M1.W1): the registered distros (`docker-desktop*` removed, `[environments] hidden` NOT applied,
@@ -323,25 +323,23 @@ pub fn discover_app() -> DistroList {
     DistroList::default()
 }
 
-/// Whether distro `name` runs, from one `wsl.exe -l --running -q` (never boots it); `None` when that fails or off
-/// Windows. Asked when a distro's bridge ended (D37: an event, not a poll), so a terminated distro is not booted again
-/// by the reconnect.
-pub fn distro_running(name: &str) -> Option<bool> {
+/// The names of the distros that run, from one `wsl.exe -l --running -q` (never boots one); `None` when that fails or
+/// off Windows. Asked after an event, never by a timer (D37): when a distro's bridge ended, so a terminated distro is not
+/// booted again by the reconnect, and when the user comes back to one that was stopped.
+pub fn running_distros() -> Option<Vec<String>> {
     #[cfg(windows)]
     {
-        distro_running_on(&SystemHost, name)
+        running_distros_on(&SystemHost)
     }
     #[cfg(not(windows))]
     {
-        let _ = name;
         None
     }
 }
 
-/// [`distro_running`] against `host`: one `list_running`, `None` when it fails.
-pub fn distro_running_on(host: &impl WslHost, name: &str) -> Option<bool> {
-    let bytes = host.list_running().ok()?;
-    Some(parse_list_quiet(&bytes).iter().any(|n| wsl_id::same_name(n, name)))
+/// [`running_distros`] against `host`: one `list_running`, `None` when it fails.
+pub fn running_distros_on(host: &impl WslHost) -> Option<Vec<String>> {
+    Some(parse_list_quiet(&host.list_running().ok()?))
 }
 
 /// Queries running state with exactly one `wsl.exe -l --running -q` (none when there is nothing to

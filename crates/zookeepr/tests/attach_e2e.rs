@@ -123,9 +123,64 @@ fn lagging_viewer_gets_recovery_paint() {
     app.until("the mirror to catch up", |c| {
         c.viewer(s).live_now() && Some(visible(c.viewer(s).mirror())) == server.terminals().with_vt(&id, visible)
     });
+    app.until("the history", |c| {
+        c.viewer(s).live_now()
+            && c.viewer(s)
+                .paints
+                .last()
+                .is_some_and(|p| !p.recovery && p.history_lines > 0)
+    });
+    assert_eq!(screen(app.viewer(s).mirror()), daemon(&server, &id));
     let kinds = &app.viewer(s).kinds;
     let begins = kinds.iter().filter(|k| **k == Kind::PaintBegin).count();
     assert_eq!(begins, app.viewer(s).paints.len());
+}
+
+/// AC-VT-35: the user clears a terminal. Its program runs on and is not told, everyone who shows the terminal shows the same,
+/// and who comes later gets no more. On the alternate screen nothing happens, and no command can do it.
+#[test]
+fn a_cleared_terminal_is_clear_for_everyone_and_runs_on() {
+    let home = Home::new();
+    let server = home.serve();
+    let mut app = Client::connect(&home, "app");
+    let id = app.shell(&home, &server, "");
+    let ctrl = app.attach(&id, 80, 24, true);
+    app.until_painted(ctrl);
+    let viewer = app.attach(&id, 80, 24, false);
+    app.until_painted(viewer);
+    let numbers: usize = (1..=200).map(|n: u32| n.to_string().len() + 2).sum();
+    app.run(ctrl, "seq 1 200; printf '> '\n", numbers + 2);
+    assert!(daemon(&server, &id).text.contains("\n7\n"));
+
+    app.ok("terminal.clear", json!({"id": id}));
+    // Its bytes are live ones too.
+    app.until("the cleared screen", |app| {
+        screen(app.viewer(ctrl).mirror()).text == ">"
+    });
+    app.run(ctrl, &printf(b"runs on"), 7);
+    let cleared = daemon(&server, &id);
+    assert_eq!(cleared.text, "> runs on");
+    for stream in [ctrl, viewer] {
+        app.until("the cleared screen", |app| {
+            screen(app.viewer(stream).mirror()) == cleared
+        });
+    }
+    let late = app.attach(&id, 80, 24, false);
+    app.until_painted(late);
+    assert_eq!(screen(app.viewer(late).mirror()), cleared);
+
+    app.run(ctrl, &printf(b"\x1b[?1049hfull"), 12);
+    app.ok("terminal.clear", json!({"id": id}));
+    assert!(screen(app.viewer(ctrl).mirror()).text.ends_with("full"));
+    app.run(ctrl, &printf(b"\x1b[?1049l"), 8);
+    assert_eq!(daemon(&server, &id).text, "> runs on");
+
+    let mut cli = Client::connect(&home, "cli");
+    let refused = cli.call("terminal.clear", json!({"id": id}));
+    assert!(
+        matches!(&refused, zookeepr_proto::msg::Reply::Err(err) if err.message.contains("only the user")),
+        "{refused:?}"
+    );
 }
 
 #[test]

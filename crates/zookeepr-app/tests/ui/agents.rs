@@ -9,9 +9,13 @@ use zookeepr_app::{ui::root::RootView, vm::palette::Mode};
 use crate::harness::{Backend, Scenario, case, fake_core::real_id, render::Driver, scenario::Fixture};
 use crate::tree::root_of;
 
+/// The key of the core scenario `id` is drawn from, for `real_id`.
+pub(crate) fn core_key(id: &str) -> String {
+    Fixture::load(id).core_key().expect("an app-root scenario")
+}
+
 fn open(id: &str) -> (Driver, String) {
-    let key = Fixture::load(id).core_key().expect("an app-root scenario");
-    (Scenario::new(id).backend(Backend::NoGpu).open(), key)
+    (Scenario::new(id).backend(Backend::NoGpu).open(), core_key(id))
 }
 
 fn att(key: &str, tab: &str) -> String {
@@ -68,7 +72,7 @@ fn run(driver: &mut Driver, id: &str) {
     driver
         .cx
         .update_window(driver.window, |_, window, cx| {
-            root.update(cx, |root: &mut RootView, cx| root.run_action(id, window, cx))
+            root.update(cx, |root: &mut RootView, cx| root.hand(cx).run_action(id, window, cx))
         })
         .expect("window open");
     driver.cx.run_until_parked();
@@ -505,43 +509,26 @@ fn ac_tray_23_window_title_counts_blocked_agents() {
     );
 }
 
-/// M3.U7 (c3-main): `agent.next_blocked` shows the oldest blocked agent, `t_update_ui_plan`, from another
-/// worktree's tab, with its terminal focused; it is a palette action (no default chord) that sends nothing.
+/// AC-KEY-18 (c3-main): `Ctrl+Shift+J` goes through who needs the user: the agent that asks, `t_update_ui_plan`, then the
+/// finished one, `t_zk_codex`, from wherever he is.
 #[test]
-fn next_blocked_shows_the_blocked_agent() {
+fn ac_key_18_the_next_agent_that_needs_the_user() {
     case(
-        "next_blocked_shows_the_blocked_agent",
-        Some("AC-PANEL-22"),
+        "ac_key_18_the_next_agent_that_needs_the_user",
+        Some("AC-KEY-18"),
         "c3-main",
         "interact",
         || {
             let (mut driver, key) = open("c3-main");
             crate::harness::fake_core::settle(&mut driver);
-            let root = root_of(&mut driver);
-            let blocked = real_id(&key, "t_update_ui_plan");
-            let active = |d: &mut Driver| d.cx.update(|cx| root.read(cx).active_tab().map(str::to_owned));
-            let run = |d: &mut Driver, id: &str| {
-                d.cx.update_window(d.window, |_, window, cx| {
-                    root.update(cx, |r, cx| r.run_action(id, window, cx))
-                })
-                .expect("window open")
-            };
-            // c3-main opens on the blocked tab: move off it first.
-            assert!(run(&mut driver, "tab.next"));
-            assert_ne!(
-                active(&mut driver).as_deref(),
-                Some(blocked.as_str()),
-                "it starts elsewhere"
-            );
-            assert!(run(&mut driver, "agent.next_blocked"), "the root owns the action");
-            crate::harness::fake_core::settle(&mut driver);
-            assert_eq!(active(&mut driver).as_deref(), Some(blocked.as_str()));
-            assert!(
-                zookeepr_app::vm::keymap::Keymap::defaults()
-                    .chord_for("agent.next_blocked")
-                    .is_none(),
-                "unbound by default"
-            );
+            // c3-main opens on the tab that asks: move off it first.
+            run(&mut driver, "tab.next");
+            assert_ne!(active(&mut driver), Some(real_id(&key, "t_update_ui_plan")));
+            for tab in ["t_update_ui_plan", "t_zk_codex"] {
+                driver.keys("ctrl-shift-j");
+                crate::harness::fake_core::settle(&mut driver);
+                assert_eq!(active(&mut driver), Some(real_id(&key, tab)));
+            }
         },
     );
 }

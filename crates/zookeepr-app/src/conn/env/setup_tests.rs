@@ -269,3 +269,31 @@ fn a_lost_link_ends_what_it_was_asked_and_forgets_what_it_told() {
     assert!(!c.request_setup(SetupCall::Status));
     assert!(sent(&rx).is_empty());
 }
+
+/// AC-TABS-25: a list from before the core knew the `PATH` counts for nothing, also when it comes last.
+#[test]
+fn the_harnesses_are_known_once_the_core_looked_for_their_setup() {
+    let (mut c, rx, link) = live();
+    assert!(c.harnesses_known(), "an older core says nothing of it");
+    let features = &mut c.welcome.as_mut().unwrap().features;
+    features.push(SETUP_STATUS.to_owned());
+    assert!(!c.harnesses_known());
+    assert!(c.core_status());
+    let early = last_request(&rx).id;
+    assert!(c.request_setup(SetupCall::Status));
+    let setup = last_request(&rx).id;
+    c.on_item(link, ok(setup, pi(true)), 5);
+    let asked = last_request(&rx);
+    assert_eq!(asked.m, "core.status");
+    c.on_item(link, ok(early, json!({})), 6);
+    assert!(!c.harnesses_known());
+    c.on_item(link, ok(asked.id, json!({})), 7);
+    assert!(c.harnesses_known());
+    assert!(c.request_setup(SetupCall::Status));
+    let again = last_request(&rx).id;
+    sent(&rx);
+    c.on_item(link, ok(again, pi(true)), 8);
+    assert!(sent(&rx).is_empty(), "asked once a connection");
+    c.on_item(link, Item::Ended("gone".into()), 9);
+    assert!(!c.harnesses_known());
+}

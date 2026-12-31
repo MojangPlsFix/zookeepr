@@ -4,8 +4,8 @@
 //! and starts the agent in the worktree after.
 
 use crate::ipc::hub::{ClientId, Focused};
-use std::fs::File;
 use std::io::{self, Read};
+use std::path::Path;
 use zookeepr_proto::msg::Activate;
 
 use zookeepr_proto::agent::{AgentSpawn, AgentSpawned};
@@ -20,6 +20,7 @@ use crate::agent::harness::Harness;
 use crate::agent::launch::{Kind, Plan};
 use crate::agent::prompt::{self, PromptError, UNIX_ARG_LIMIT};
 use crate::agent::sys::{Request, launch_settings};
+use crate::files::here::Here;
 
 /// The prompt text: `prompt`, or the UTF-8 contents of `prompt_file`.
 fn prompt(params: &AgentSpawn) -> Result<Option<String>, ErrorBody> {
@@ -36,13 +37,8 @@ fn prompt(params: &AgentSpawn) -> Result<Option<String>, ErrorBody> {
 fn prompt_file(file: &str) -> Result<String, ErrorBody> {
     let cannot = |err: io::Error| ErrorBody::bad_request(format!("cannot read {file}: {err}"));
     let not_regular = || ErrorBody::bad_request(format!("{file} is not a regular file"));
-    if !std::fs::metadata(file).map_err(cannot)?.is_file() {
-        return Err(not_regular());
-    }
-    let opened = File::open(file).map_err(cannot)?;
-    if !opened.metadata().map_err(cannot)?.is_file() {
-        return Err(not_regular());
-    }
+    let opened = Here::named(Path::new(file))?.open().map_err(cannot)?;
+    let (opened, _) = opened.ok_or_else(not_regular)?;
     let mut bytes = Vec::new();
     opened
         .take(UNIX_ARG_LIMIT as u64)
@@ -73,10 +69,14 @@ pub fn plan(
     extra: &[String],
     cwd: Option<&str>,
 ) -> Result<(Harness, Plan), ErrorBody> {
-    let harness = Harness::from_key(key).ok_or_else(|| ErrorBody::bad_request(format!("unknown harness {key}")))?;
+    let harness = Harness::named(key)?;
     shared.updates.gate.check(harness)?;
     let settings = shared.prefs_now().0;
-    let injected = launch_settings(harness, &settings.usage.claude, cwd);
+    let at = cwd.unwrap_or_default();
+    let roots = shared
+        .setup
+        .terminal_roots(&shared.terminals.folders(at, &settings), at);
+    let injected = launch_settings(harness, &settings.usage.claude, roots.as_ref(), cwd);
     let plan = shared.agents.plan(&Request {
         harness,
         kind: Kind::New { prompt },
@@ -116,9 +116,7 @@ pub(crate) fn spawn(
     by: Creator,
     caller: &Caller,
 ) -> Result<AgentSpawned, ErrorBody> {
-    if Harness::from_key(&params.harness).is_none() {
-        return Err(ErrorBody::bad_request(format!("unknown harness {}", params.harness)));
-    }
+    Harness::named(&params.harness)?;
     let text = prompt(&params)?;
     let cwd = match &params.project {
         Some(project) => Some(project_root(shared, project)?),

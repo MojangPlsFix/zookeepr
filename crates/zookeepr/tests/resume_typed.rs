@@ -8,7 +8,7 @@
 #![cfg(all(feature = "test-hooks", target_os = "linux"))]
 
 use serde_json::{Value, json};
-use zookeepr_testkit::{Instance, PATIENCE, TestApp, wait_for};
+use zookeepr_testkit::{DaemonHandle, Instance, PATIENCE, TestApp, wait_for};
 
 const U: &str = "0150dfa9-cfda-469c-aca4-03b1d25b2a8f";
 const V: &str = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
@@ -107,8 +107,8 @@ fn hand_typed_agent_resumes_inside_its_shell(harness: &str, app: &str, resumed: 
     }
     .to_string_lossy()
     .into_owned();
-    // OpenCode keeps its sessions in a database.
-    let path = if harness == "opencode" {
+    // OpenCode keeps its sessions in a database, and Copilot's hook names no file.
+    let path = if matches!(harness, "opencode" | "copilot") {
         Value::Null
     } else {
         json!(file)
@@ -117,6 +117,16 @@ fn hand_typed_agent_resumes_inside_its_shell(harness: &str, app: &str, resumed: 
         let typed = record(&inst, &t)["typed_agent"].clone();
         (typed["harness"] == harness && typed["session_id"] == U && typed["path"] == path).then_some(())
     });
+
+    // AC-CLI-27: `agent list` names it too.
+    let named = |session: &str| {
+        wait_for("the session in agent list", PATIENCE, || {
+            let agents = ok(&inst, &["agent", "list"]);
+            let row = agents.as_array()?.iter().find(|row| row["terminal"] == t)?.clone();
+            (row["session_id"] == session).then_some(())
+        });
+    };
+    named(U);
 
     lose(&inst);
     let launch = wait_for("the resume inside the shell", PATIENCE, || {
@@ -136,6 +146,7 @@ fn hand_typed_agent_resumes_inside_its_shell(harness: &str, app: &str, resumed: 
     wait_for("the cleared session on the record", PATIENCE, || {
         (record(&inst, &t)["typed_agent"]["session_id"] == V).then_some(())
     });
+    named(V);
 
     // Quitting the agent returns to the shell (with its integration: the prompt mark ends the record).
     inst.fake().ctl(pid).send("exit 0");
@@ -158,6 +169,48 @@ fn hand_typed_agent_resumes_inside_its_shell(harness: &str, app: &str, resumed: 
     wait_for("the shell back", PATIENCE, || running(&inst, &t).then_some(()));
     assert_eq!(listed(&inst, &t)["harness"], Value::Null);
     assert_eq!(launches(&inst, &t).len(), 2, "an exited agent is not resumed");
+}
+
+/// The tab of a command is a shell once it came back: an agent typed into it is one like any other.
+#[test]
+fn an_agent_typed_into_a_tab_that_came_back_from_a_command_resumes() {
+    let inst = Instance::builder().fake_harnesses(&["claude"]).build();
+    inst.fake().plan("[default]\nscript = \"typed.zkfake\"\n");
+    inst.fake().script(
+        "typed.zkfake",
+        &format!("session hook {U}\nemit 7501 state=working app=claude-code\nwait ctl\n"),
+    );
+    inst.start_daemon_direct();
+    TestApp::connect(&inst).set_up_agents();
+    let dir = inst.path("src/w");
+    inst.add_folder(&dir);
+    let new = ["terminal", "new", "--cwd", dir.to_str().unwrap(), "--", "cat"];
+    let t = ok(&inst, &new)["id"].as_str().unwrap().to_owned();
+    lose(&inst);
+    wait_for("the shell in its place", PATIENCE, || running(&inst, &t).then_some(()));
+    let program = inst.path("fakebin/claude");
+    ok(&inst, &["terminal", "send", &t, program.to_str().unwrap()]);
+    let told = |inst: &Instance| {
+        wait_for("the session in agent list", PATIENCE, || {
+            let agents = ok(inst, &["agent", "list"]);
+            let row = agents.as_array()?.iter().find(|row| row["terminal"] == t)?.clone();
+            (row["session_id"] == U).then_some(())
+        });
+    };
+    told(&inst);
+
+    lose(&inst);
+    let launch = wait_for("the resume inside the shell", PATIENCE, || {
+        launches(&inst, &t).get(1).cloned()
+    });
+    assert_eq!(argv(&launch), ["claude", "--resume", U]);
+    told(&inst);
+
+    // Once it was quit nothing of it is left.
+    inst.fake().ctl(launch["pid"].as_u64().unwrap()).send("exit 0");
+    wait_for("the agent forgotten", PATIENCE, || {
+        record(&inst, &t).get("typed_agent").is_none().then_some(())
+    });
 }
 
 /// What was typed beside the program comes back with the session: the options that are safe to repeat, read from the
@@ -247,7 +300,10 @@ fn hand_typed_claude_checks_explicit_and_derived_transcripts() {
         inst.start_daemon_direct();
         TestApp::connect(&inst).set_up_agents();
         let dir = if case == "unknown" {
-            inst.path(&format!("src/{}", "a".repeat(195)))
+            // Longer than the 200 characters Claude Code keeps whole, and still one name for the disk (255), wherever
+            // the tests run.
+            let src = inst.path("src");
+            src.join("a".repeat(220 - src.as_os_str().len() - 1))
         } else {
             inst.path("src/w")
         };
@@ -313,6 +369,12 @@ fn hand_typed_omp_resumes_inside_its_shell() {
 #[test]
 fn hand_typed_opencode_resumes_inside_its_shell() {
     hand_typed_agent_resumes_inside_its_shell("opencode", "opencode", &["--session", U]);
+}
+
+/// AC-RESUME-48
+#[test]
+fn hand_typed_copilot_resumes_inside_its_shell() {
+    hand_typed_agent_resumes_inside_its_shell("copilot", "copilot", &[&format!("--resume={U}")]);
 }
 
 #[test]
@@ -531,4 +593,100 @@ fn an_agent_whose_restriction_would_shrink_is_not_resumed() {
         text.contains("was not resumed").then_some(())
     });
     assert_eq!(launches(&inst, &t).len(), 1, "no agent was started");
+}
+
+/// Its harness is no longer supported: the shell comes back alone and says why.
+#[test]
+fn an_agent_no_longer_supported_leaves_its_shell_with_a_word() {
+    // AC-RESUME-46
+    let inst = Instance::builder().fake_harnesses(&["claude"]).build();
+    inst.fake().plan("[default]\nscript = \"typed.zkfake\"\n");
+    let script = format!("session hook {U}\nemit 7501 state=working app=claude-code\nwait ctl\n");
+    inst.fake().script("typed.zkfake", &script);
+    inst.start_daemon_direct();
+    TestApp::connect(&inst).set_up_agents();
+    let dir = inst.path("src/w");
+    inst.add_folder(&dir);
+    let new = ok(&inst, &["terminal", "new", "--cwd", dir.to_str().unwrap()]);
+    let t = new["id"].as_str().unwrap().to_owned();
+    let program = inst.path("fakebin/claude");
+    ok(&inst, &["terminal", "send", &t, program.to_str().unwrap()]);
+    wait_for("the agent on the record", PATIENCE, || {
+        (record(&inst, &t)["typed_agent"]["session_id"] == U).then_some(())
+    });
+    let mut daemon = inst.daemon();
+    daemon.kill9_with_holders();
+    daemon.wait_exit(PATIENCE);
+    DaemonHandle::start_direct_with(&inst, &[("ZOOKEEPR_TEST_RETIRED", "claude")]);
+    wait_for("the shell back, saying why", PATIENCE, || {
+        let read = inst.cli().args(["terminal", "read", &t]).run();
+        let text = read.envelope.as_ref()?["result"]["text"].as_str()?.replace('\n', " ");
+        text.contains("zookeepr no longer supports Claude Code: the agent was not resumed")
+            .then_some(())
+    });
+    assert_eq!(launches(&inst, &t).len(), 1, "no agent was started");
+}
+
+/// Whether the terminal says that nobody knows the options of its agent.
+fn says_unknown(inst: &Instance, t: &str) -> bool {
+    // Its program may run before the core has its screen.
+    let text = wait_for("its screen", PATIENCE, || {
+        let read = inst.cli().args(["terminal", "read", t]).run();
+        Some(read.envelope.as_ref()?["result"]["text"].as_str()?.replace('\n', " "))
+    });
+    text.contains("could not read which ones")
+}
+
+/// Options that nobody could read are not taken for none: the agent comes back with its usual ones and its terminal says so.
+/// That is one behind a script, and every one when `tabs.json`, where they are written down, cannot be read.
+#[test]
+fn an_agent_whose_options_nobody_knows_comes_back_and_says_so() {
+    // AC-RESUME-51
+    let inst = Instance::builder().fake_harnesses(&["claude"]).build();
+    inst.fake().plan("[default]\nscript = \"typed.zkfake\"\n");
+    inst.fake().script(
+        "typed.zkfake",
+        &format!("session hook {U}\nemit 7501 state=idle app=claude-code\nwait ctl\n"),
+    );
+    inst.start_daemon_direct();
+    TestApp::connect(&inst).set_up_agents();
+    let dir = inst.path("src/w");
+    inst.add_folder(&dir);
+    let claude = inst.path("fakebin/claude");
+    let wrapper = inst.path("wrapped");
+    std::fs::write(
+        &wrapper,
+        format!("#!/bin/sh\n'{}' --disallowedTools Bash\n:\n", claude.display()),
+    )
+    .unwrap();
+    let t = ok(&inst, &["terminal", "new", "--cwd", dir.to_str().unwrap()]);
+    let t = t["id"].as_str().unwrap();
+    ok(&inst, &["terminal", "send", t, &format!("sh '{}'", wrapper.display())]);
+    let known = || record(&inst, t)["typed_agent"]["session_id"] == U;
+    wait_for("the agent on the record", PATIENCE, || known().then_some(()));
+
+    let back = |n: usize| {
+        let launch = wait_for("the resume", PATIENCE, || launches(&inst, t).get(n).cloned());
+        assert_eq!(argv(&launch), ["claude", "--resume", U]);
+        // Its own hook, which reads its command line again.
+        wait_for("its options read", PATIENCE, || {
+            kept_options(&inst, t).is_null().then_some(())
+        });
+    };
+    lose(&inst);
+    back(1);
+    assert!(says_unknown(&inst, t));
+    // Now they are known: there are none.
+    ok(&inst, &["core", "stop"]);
+    inst.start_daemon_direct();
+    back(2);
+    assert!(!says_unknown(&inst, t));
+
+    ok(&inst, &["core", "stop"]);
+    for name in ["tabs.json", "tabs.json.bak"] {
+        std::fs::write(inst.state().join(name), r#"{"version":99}"#).unwrap();
+    }
+    inst.start_daemon_direct();
+    back(3);
+    assert!(says_unknown(&inst, t));
 }

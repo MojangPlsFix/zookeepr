@@ -111,12 +111,12 @@ fn perf_focused_idle_only_the_minute_tick_repaints() {
         || {
             let mut d = Scenario::new("c3-main").backend(Backend::NoGpu).open();
             crate::stat::focus(&mut d);
-            d.cx.update(|cx| zookeepr_app::ui::motion::set_test_slides(cx, true));
+            d.slides(true);
             let run = |d: &mut crate::harness::render::Driver, action: &str| {
                 let root = root_of(d);
                 let ran =
                     d.cx.update_window(d.window, |_, window, cx| {
-                        root.update(cx, |r, cx| r.run_action(action, window, cx))
+                        root.update(cx, |r, cx| r.hand(cx).run_action(action, window, cx))
                     })
                     .expect("window open");
                 assert!(ran, "{action} runs");
@@ -130,7 +130,7 @@ fn perf_focused_idle_only_the_minute_tick_repaints() {
             run(&mut d, "sidebar.toggle");
             d.advance(Duration::from_millis(50));
             run(&mut d, "sidebar.toggle");
-            d.advance(Duration::from_secs(1));
+            d.deliver_frames();
             d.wheel("panel.tree", -40.0);
             d.hover("panel.tree").hover("panel.agents").hover("tabs").hover("term");
             // Longer than any one-shot of the scene: the slides, the pill, the `ui.json` save debounce.

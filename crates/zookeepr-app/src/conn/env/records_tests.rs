@@ -1,8 +1,11 @@
 use serde_json::{Value, json};
+use zookeepr_proto::files::FILES_ICON;
+use zookeepr_proto::model::Icon;
 use zookeepr_proto::msg::{DaemonMsg, Event, EventBody, RecordKind};
 
 use super::super::tests::{last_request, live, ok};
 use super::super::{EnvConn, Item, Update};
+use crate::vm::far_picture;
 
 fn terminal(id: &str) -> Value {
     json!({"id": id, "title": "x", "env": "native", "cwd": "/mnt/c/w", "kind": "shell", "running": true,
@@ -46,7 +49,7 @@ fn a_record_is_the_connections_whatever_env_it_names() {
             record["env"] = named.into();
             record
         };
-        c.set_terminals(json!([of(terminal("t_00000001")), of(terminal("t_00000002"))]));
+        c.set_terminals(json!([of(terminal("t_00000001")), of(terminal("t_00000002"))]), 0);
         for (kind, value) in [
             (RecordKind::Terminal, terminal("t_00000003")),
             (RecordKind::Project, project("p_0000000a")),
@@ -84,11 +87,13 @@ fn a_record_is_the_connections_whatever_env_it_names() {
     }
 }
 
-/// AC-SSH-33: an icon that is a file is loaded without a click, from this computer's disk or a share that asks for the
-/// user's sign-in. A server's is none; a glyph stays, and so does the image of the other environments.
+/// AC-SSH-33: an icon that is a file elsewhere is never opened here, from this computer's disk or a share that asks for the
+/// user's sign-in: it is marked as its environment's, or none where the core does not give it out. A glyph stays, and so does
+/// the picture of this computer.
 #[test]
-fn a_servers_image_icon_is_never_loaded_here() {
-    let image = json!({"image": r"\\evil\share\x.png"});
+fn a_picture_from_elsewhere_is_no_file_of_this_computer() {
+    let share = r"\\evil\share\x.png";
+    let image = json!({ "image": share });
     let glyph = json!({"nf": "nf-fa-star"});
     let with = |icon: &Value, group: &Value| {
         let mut record = project("p_0000000a");
@@ -96,32 +101,47 @@ fn a_servers_image_icon_is_never_loaded_here() {
         record["groups"] = json!([{"name": "g", "icon": group}, {"name": "h"}]);
         record
     };
-    for (env, kept) in [
+    for (env, gives) in [
         ("ssh:build", false),
-        ("vm:x", false),
-        ("native", true),
+        ("ssh:build", true),
+        ("wsl:Ubuntu", false),
         ("wsl:Ubuntu", true),
+        ("native", true),
     ] {
-        let (mut c, rx, link) = live();
+        let (mut c, _, link) = live();
         c.spec.id = env.to_owned();
-        if env == "vm:x" {
-            // No connection has such an id; its record would not even be read.
-            assert_eq!(super::owned(with(&image, &image), env)["icon"], Value::Null);
-            continue;
+        if gives {
+            c.welcome.as_mut().expect("welcomed").features.push(FILES_ICON.into());
         }
-        let shown = |c: &EnvConn| {
-            let project = &c.projects().last().expect("a project").project;
-            (project.icon.is_some(), project.groups[0].icon.is_some())
+        let shown = match (env, gives) {
+            ("native", _) => Some(share.to_owned()),
+            (_, true) => Some(far_picture::mark(env, share)),
+            (_, false) => None,
+        };
+        let icon = |icon: &Option<Icon>| match icon {
+            Some(Icon::Image(path)) => Some(path.as_str().to_owned()),
+            _ => None,
         };
         c.on_item(link, upsert(RecordKind::Project, with(&image, &image)), 2);
-        assert_eq!(shown(&c), (kept, kept), "{env}: told");
-        c.on_item(link, upsert(RecordKind::Project, with(&glyph, &image)), 2);
-        assert_eq!(shown(&c), (true, kept), "{env}: a glyph");
-        assert!(c.add_project("/srv/app"));
-        c.on_item(link, ok(last_request(&rx).id, with(&image, &glyph)), 3);
-        assert_eq!(shown(&c), (kept, true), "{env}: answered");
-        let listed = super::owned(json!([with(&image, &image)]), env);
-        assert_eq!(listed[0]["icon"].is_null(), !kept, "{env}: listed");
+        let view = &c.projects().last().expect("a project").project;
+        assert_eq!(
+            (icon(&view.icon), icon(&view.groups[0].icon)),
+            (shown.clone(), shown.clone()),
+            "{env}"
+        );
+        let mut tree = worktree("w_00000001");
+        tree["icon"] = image.clone();
+        c.on_item(link, upsert(RecordKind::Worktree, tree), 2);
+        assert_eq!(icon(&c.worktrees()[0].style.icon), shown, "{env}: a worktree");
+        let mut tab = terminal("t_00000001");
+        tab["icon"] = image.clone();
+        c.set_terminals(json!([tab]), 0);
+        assert_eq!(icon(&c.terminals[0].style.icon), shown, "{env}: a tab");
+        c.on_item(link, upsert(RecordKind::Project, with(&glyph, &glyph)), 3);
+        assert!(
+            c.projects().last().expect("a project").project.icon.is_some(),
+            "{env}: a glyph"
+        );
     }
 }
 

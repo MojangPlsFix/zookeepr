@@ -17,19 +17,25 @@ if [[ -o interactive ]]; then
     typeset -g __zk_pwd=
     typeset -g __zk_cwd_url=
 
-    # The cwd (OSC 7), percent-encoded bytewise.
+    # Percent-encodes $1 (bytewise) into REPLY.
+    __zk_urlencode() {
+        local LC_ALL=C c i
+        REPLY=
+        for ((i = 1; i <= ${#1}; i++)); do
+            c=${1[i]}
+            # No `printf`: a subshell for each byte is slow, and `-v` came with zsh 5.3.
+            [[ $c == [a-zA-Z0-9/._~-] ]] || c=%${(l:2::0:)$(([##16] #c & 255))}
+            REPLY+=$c
+        done
+    }
+
+    # The cwd (OSC 7).
     __zk_report_cwd() {
         if [[ $PWD != $__zk_pwd ]]; then
+            local REPLY
             __zk_pwd=$PWD
-            local LC_ALL=C bytes=$PWD out= c i
-            for ((i = 1; i <= ${#bytes}; i++)); do
-                c=${bytes[i]}
-                case $c in
-                    [a-zA-Z0-9/._~-]) out+=$c ;;
-                    *) out+=$(printf '%%%02X' "'$c") ;;
-                esac
-            done
-            __zk_cwd_url=$out
+            __zk_urlencode "$PWD"
+            __zk_cwd_url=$REPLY
         fi
         printf '\e]7;file://%s%s\a' "$HOST" "$__zk_cwd_url"
     }
@@ -58,20 +64,45 @@ if [[ -o interactive ]]; then
         if [[ $PS1 != $'%{\e]133;A\a%}'* ]]; then
             PS1=$'%{\e]133;A\a%}'$PS1$'%{\e]133;B\a%}'
         fi
-        # A right prompt is part of the prompt, not of what is typed at it.
-        if [[ -n $RPROMPT && $RPROMPT != $'%{\e]133;P;k=r\a%}'* ]]; then
-            RPROMPT=$'%{\e]133;P;k=r\a%}'$RPROMPT$'%{\e]133;B\a%}'
+        # A right prompt is not typed text. The end of a command makes it output and leaves the row the mark it has: it may be
+        # the last of several, which only whoever draws the prompt knows. zookeepr knows this code and ends no command.
+        if [[ -n $RPROMPT && $RPROMPT != $'%{\e]133;D;-133\a%}'* ]]; then
+            RPROMPT=$'%{\e]133;D;-133\a%}'$RPROMPT$'%{\e]133;B\a%}'
         fi
         return $code
     }
 
     __zk_preexec() {
         __zk_ran=1
-        printf '\e]133;C\a'
+        # What was typed, as it was: a theme may draw the prompt anew, so the screen does not tell. A notice shows its begin;
+        # a mark of over 2048 bytes would not be heard at all, and a character takes up to 12.
+        local REPLY
+        __zk_urlencode "${1[1,160]}"
+        printf '\e]133;C;cmdline_url=%s\a' "$REPLY"
     }
 
     __zk_chpwd() {
         __zk_report_cwd
+    }
+
+    # Tab behind `zookeepr`: the words come from the program itself, and where it has none zsh offers files. The first is
+    # for the completion system of `compinit`, the second for a zsh without it.
+    __zk_complete() {
+        local -a offers
+        offers=(${(f)"$(command zookeepr core complete "=$PREFIX" "${(@)words[2,CURRENT-1]}" 2>/dev/null)"})
+        if (( $#offers )); then
+            offers=(${${offers//:/\\:}//$'\t'/:})
+            _describe zookeepr offers
+        else
+            _files
+        fi
+    }
+    __zk_compctl() {
+        local -a line
+        local at
+        read -cA line
+        read -cn at
+        reply=(${${(f)"$(command zookeepr core complete "=$1" "${(@)line[2,at-1]}" 2>/dev/null)"}%%$'\t'*})
     }
 
     # Runs once, at the first prompt (after every startup file): the terminal's own CLI first in PATH, and the
@@ -81,6 +112,11 @@ if [[ -o interactive ]]; then
             path=($ZOOKEEPR_BIN_DIR $path)
         fi
         precmd_functions=(__zk_precmd ${precmd_functions:#(__zk_precmd|__zk_prompt_marks|__zk_first_precmd)} __zk_prompt_marks)
+        if (( $+functions[compdef] )); then
+            (( $+_comps[zookeepr] )) || compdef __zk_complete zookeepr
+        else
+            compctl -K __zk_compctl + -f zookeepr
+        fi
         __zk_report_cwd
         __zk_prompt_marks
     }

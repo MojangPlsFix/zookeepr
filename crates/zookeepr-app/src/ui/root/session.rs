@@ -13,13 +13,14 @@ use zookeepr_proto::msg::Settings;
 
 use super::editing;
 use super::envs::setting_up;
+use super::front::ByItself as _;
 use super::layout;
 use super::mirrors::Mirrors;
 use super::tray_life;
 use super::{DEFAULT_GRID, RootView, Session, TabUpdates, UiZoom, bind_text_keys, discovered};
 use crate::conn::Inbox;
 use crate::conn::env::{EnvConn, EnvSpec, TAB_UPDATE_IDS};
-use crate::ui::press::released;
+use crate::ui::press::{self, released};
 use crate::ui::projects::ProjectsView;
 use crate::ui::rail::Rail;
 use crate::ui::tabs::Tabs;
@@ -30,8 +31,9 @@ use crate::vm::metrics::TerminalFont;
 use crate::vm::rail::{Distro, EnvState, NATIVE_ID, RailInput, RailModel, ServerEntry, wsl_env_id};
 use crate::vm::saver::Saver;
 use crate::vm::tabs::{Chrome, PendingTabs, StripInput};
+use crate::vm::trail::Trail;
 use crate::vm::ui_state::{UiState, UiStore};
-use crate::vm::{boot, env_chooser, panel as panel_vm};
+use crate::vm::{boot, distro_add, env_chooser, panel as panel_vm};
 
 impl RootView {
     /// `ui` is the loaded `ui.json`; `store` is `None` where nothing may be persisted (fixtures, tests).
@@ -69,7 +71,7 @@ impl RootView {
         let root = cx.weak_entity();
         let key_layout = cx.on_keyboard_layout_change(move |cx| {
             let layout = actions::platform_key_layout(cx);
-            root.update(cx, |root, cx| root.set_key_layout(layout, cx)).ok();
+            root.by_itself(cx, |root, cx| root.set_key_layout(layout, cx)).ok();
         });
         Self {
             front: super::front::Front::default(),
@@ -89,6 +91,8 @@ impl RootView {
             servers: Default::default(),
             app_asks: Default::default(),
             files,
+            trail: Trail::default(),
+            icon_pictures: Default::default(),
             held: Cell::new(None),
             settings: None,
             settings_category: None,
@@ -96,17 +100,24 @@ impl RootView {
             asking: Default::default(),
             update_first: None,
             chooser: None,
+            menu: None,
             menu_env: None,
-            menu_project: None,
+            menu_entry: None,
+            menu_row: None,
+            tree_row: None,
+            menu_tab: None,
             search: None,
             start_prompt: None,
             notice_focus: cx.focus_handle(),
+            finding_distros: None,
             tool_focus: cx.focus_handle().tab_stop(true),
             menu_focus: cx.focus_handle().tab_stop(true),
+            panel_focus: cx.focus_handle(),
             search_focus: cx.focus_handle().tab_stop(true),
             invoker: None,
             config_generation,
             config_notice: Default::default(),
+            config_told: super::config::told(cx),
             _config: observer,
             _key_layout: key_layout,
             font,
@@ -117,22 +128,28 @@ impl RootView {
             window: None,
             window_subs: Vec::new(),
             editing: editing::Editing::default(),
+            variables: Default::default(),
             notice: None,
+            removed: None,
+            typed_since: false,
+            jumped: None,
             agent_notices: Vec::new(),
             passing: None,
-            panel_slide: None,
+            full_screen: false,
+            panes: Default::default(),
             leaving: Vec::new(),
             panel_room: Some(crate::vm::panel::MAX_WIDTH),
             releases: Default::default(),
             lists,
             usage: None,
             updates: None,
-            zoom_pill: None,
+            pill: None,
             image_paste: Default::default(),
             sends: super::send::Sends::new(cx),
             drawn: Default::default(),
             was_covered: false,
             os_title: None,
+            taskbar_count: 0,
             tray: Default::default(),
         }
     }
@@ -171,10 +188,24 @@ impl RootView {
         }
     }
 
+    /// Whether a command runs in the selected environment whose arc does not show yet, for the UI harness.
+    #[cfg(feature = "ui-test")]
+    pub fn arc_waits(&self) -> bool {
+        self.session
+            .as_ref()
+            .is_some_and(|s| s.env().commands.next_due().is_some())
+    }
+
     /// The stream that feeds `terminal`'s mirror, while the shown environment has it attached.
     #[cfg(feature = "ui-test")]
     pub fn stream_of(&self, terminal: &str) -> Option<u32> {
         self.session.as_ref()?.env().stream_of(terminal)
+    }
+
+    /// The bytes of output of environment `env` that no mirror has parsed yet.
+    #[cfg(feature = "ui-test")]
+    pub fn output_waiting(&self, env: usize) -> usize {
+        self.session.as_ref().map_or(0, |s| s.mirrors.waiting(env))
     }
 
     /// Whether items wait in the inbox for the event pump.
@@ -189,6 +220,13 @@ impl RootView {
         self.session
             .as_ref()
             .is_some_and(|s| s.envs.iter().any(EnvConn::requests_pending))
+    }
+
+    /// From here on no core gets anything; what they would have been asked since the last call ([`crate::conn::Wire::keep`]).
+    #[cfg(feature = "ui-test")]
+    pub fn keep_requests(&self) -> Vec<String> {
+        let envs = self.session.iter().flat_map(|s| &s.envs);
+        envs.filter_map(|env| Some(env.wire()?.keep())).flatten().collect()
     }
 
     /// A read on the link of the environment shown ([`EnvConn::sync`]): once [`Self::requests_pending`] is false
@@ -252,6 +290,7 @@ impl RootView {
             snapshots: None,
             snapshot_task: None,
             strip_worktree: None,
+            strip_place: None,
             _pump: pump,
         });
         self.add_distro_envs(cx);
@@ -278,7 +317,7 @@ impl RootView {
         }
     }
 
-    /// Every discovered distro gets a connection, hidden ones included, so a reload that shows one again can
+    /// Every distro the user added gets a connection, hidden ones included, so a reload that shows one again can
     /// select it; one without a deployed core (M1.W2) never connects.
     pub(super) fn add_distro_envs(&mut self, cx: &mut Context<Self>) {
         let Some(config) = cx.try_global::<AppConfig>() else {
@@ -312,11 +351,20 @@ impl RootView {
     /// A reload put new settings in force: the keymap follows `[keys]` (AC-PAL-07, AC-STATE-26) and the rail
     /// `[environments] hidden`. Reload checks that changed nothing leave both alone.
     fn config_changed(&mut self, cx: &mut Context<Self>) {
+        // Its banner moves all below it.
+        if !press::postponed(cx, Self::take_config) {
+            self.take_config(cx);
+        }
+    }
+
+    /// The window follows the file as it was read last.
+    pub(super) fn take_config(&mut self, cx: &mut Context<Self>) {
         let Some(config) = cx.try_global::<AppConfig>() else {
             return;
         };
         let generation = config.generation();
         self.config_notice.read_again(config.problems());
+        self.config_told = super::config::told(cx);
         if self.config_generation == Some(generation) {
             // The file may have gone wrong, or right again without a new setting.
             self.sync_settings(cx);
@@ -362,15 +410,18 @@ impl RootView {
         self.refresh_title(window, cx);
         let Some(s) = self.session.as_mut() else { return };
         let conn = &s.envs[s.selected];
-        s.mirrors.set_open(conn.state.accepts_input(), cx);
+        let frozen = conn.state.frozen();
+        self.projects.update(cx, |view, cx| view.set_frozen(frozen, cx));
+        s.mirrors.set_open(s.selected, conn.state.accepts_input(), cx);
         s.fallback = conn.state.banner_changes_at(now).map(|at| {
             let wait = Duration::from_millis(at - now);
             cx.spawn_in(window, async move |this, cx| {
                 cx.background_executor().timer(wait).await;
                 released(cx).await;
-                let _ = this.update_in(cx, |this, window, cx| this.refresh_phase(window, cx));
+                let _ = this.by_itself_in(cx, |this, window, cx| this.refresh_phase(window, cx));
             })
         });
+        self.tell_command(cx);
         cx.notify();
     }
 
@@ -410,7 +461,7 @@ impl RootView {
                     })
                     .collect()
             }),
-            add_server: config.is_some(),
+            add: config.map(|config| distro_add::tooltip(config.addable().next().is_some())),
             hidden: config.map_or_else(Vec::new, |c| c.hidden().to_vec()),
             looks: config.map_or_else(BTreeMap::new, |c| {
                 let ids = s.envs.iter().map(|e| &e.spec.id);

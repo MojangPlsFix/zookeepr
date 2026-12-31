@@ -35,7 +35,7 @@ pub const ACTION_CLOSE_TAB: &str = "Close tab";
 /// `copy.confirm_title_running`: a shell with a foreground child.
 pub const TITLE_RUNNING: &str = "Close a running program?";
 /// `copy.confirm_title_blocked`: an agent waiting for the user.
-pub const TITLE_BLOCKED: &str = "Close a blocked agent?";
+pub const TITLE_BLOCKED: &str = "Close an agent that waits for you?";
 /// `Cancel`, left of the action in every dialog.
 pub const CANCEL: &str = "Cancel";
 /// The restart action of an exited tab.
@@ -47,6 +47,10 @@ pub enum Action {
     /// `terminal.close {id, force}`: the daemon kills the process tree and removes the tab. `force` (past its
     /// busy-agent guard) once the user confirmed, or when the program already ended.
     CloseTab { id: String, force: bool },
+    /// The tabs beside one close ([`crate::vm::close_others`]).
+    CloseOthers(crate::vm::close_others::Others),
+    /// `agent.restart {id, force: true}`: the agent ends and comes back in its conversation.
+    RestartAgent { id: String },
     /// `core.stop` to every connected core of this computer, then exit ([`QuitStop`]).
     Quit,
     /// The core that a login over the network started stops, and starts again from this desktop.
@@ -58,8 +62,8 @@ pub enum Action {
     StayOpen,
     /// `worktree.remove` (M2.U3, `vm/remove.rs`).
     RemoveWorktree(crate::vm::remove::RemoveWorktree),
-    /// `project.remove {id}`: the project leaves the list; nothing on disk changes.
-    RemoveProject { id: String, name: String },
+    /// `project.remove`: the project leaves the list; nothing on disk changes.
+    RemoveProject(crate::vm::remove::RemoveProject),
     /// `worktree.hide`: "Remove from list" (user 2026-12-15).
     HideWorktree(crate::vm::remove::HideWorktree),
     /// A multi-line paste into a program without bracketed paste, sent once confirmed (`vm/paste.rs`).
@@ -68,6 +72,14 @@ pub enum Action {
     RemoveServer {
         key: zookeepr_proto::model::ServerKey,
         uninstall: bool,
+    },
+    /// The WSL distro leaves the list; nothing in it changes (`vm/distro_add.rs`).
+    RemoveDistro { id: String },
+    /// The answer to whether zookeepr may be put into the environment `id` (`vm/set_up.rs`).
+    SetUp {
+        id: String,
+        yes: bool,
+        from: crate::vm::set_up::From,
     },
     /// The answer to `Set up your agents?`, for every connected environment (`vm/setup.rs`).
     Agents(crate::vm::setup::Reply),
@@ -99,7 +111,7 @@ pub struct Dialog {
     pub alternate: Option<Box<Alternate>>,
     /// A question rather than a destructive confirmation: its left button says this in place of `Cancel` and runs it, as
     /// Escape and the scrim do, its confirm button is not red, and the focus starts on the alternate action, or without one
-    /// on this; where it asks whether to quit, on that.
+    /// on this; where it asks whether to quit, or to set up what the user chose, on that.
     pub decline: Option<Box<Alternate>>,
     /// A checkbox under the sentence, off on open, that applies to the red button only (`Also delete branch x`).
     pub option: Option<Choice>,
@@ -122,6 +134,11 @@ impl Dialog {
             .filter(|_| checked)
             .and_then(|choice| choice.body.as_deref());
         ticked.unwrap_or(&self.body)
+    }
+
+    /// Why it asks, without what its buttons do: the first sentence.
+    pub fn why(&self) -> &str {
+        self.body.split(". ").next().unwrap_or_default()
     }
 
     /// What `resolution` runs, with the checkbox `checked` (it adds `--delete-branch` to a worktree delete, and takes
@@ -148,17 +165,22 @@ impl Dialog {
     /// Cancel.
     pub fn subject(&self) -> Subject<'_> {
         match &self.action {
-            Action::CloseTab { id, .. } | Action::Paste { terminal: id, .. } => Subject::Tab(id),
+            Action::CloseTab { id, .. } | Action::RestartAgent { id } | Action::Paste { terminal: id, .. } => {
+                Subject::Tab(id)
+            }
+            Action::CloseOthers(all) => Subject::Tab(&all.kept),
             Action::RemoveWorktree(r) => Subject::Worktree(&r.id),
             Action::HideWorktree(h) => Subject::Worktree(&h.id),
-            Action::RemoveProject { id, .. } => Subject::Project(id),
+            Action::RemoveProject(p) => Subject::Project(&p.id),
             Action::Quit
             | Action::RestartHere
             | Action::Leave
             | Action::StayOpen
             | Action::Agents(_)
             | Action::UpdateFirst { .. }
-            | Action::RemoveServer { .. } => Subject::App,
+            | Action::RemoveServer { .. }
+            | Action::RemoveDistro { .. }
+            | Action::SetUp { .. } => Subject::App,
         }
     }
 }
@@ -205,11 +227,11 @@ pub struct TabFacts<'a> {
     pub worktree: &'a str,
 }
 
-/// The program that ends with terminal `t`, which shows `harness`: the one in front of a shell, else one in its background,
-/// also behind an agent.
+/// The program that ends with terminal `t`, which shows `harness`: the one in front of a shell or that the tab was opened for,
+/// else one in its background, also behind an agent. One that has ended ends nothing more.
 pub fn running_program(t: &TerminalInfo, harness: Harness) -> Option<&str> {
-    let front = t.lost_in_front().filter(|_| harness == Harness::Shell);
-    let mut programs = front.into_iter().chain(t.jobs.iter().map(String::as_str));
+    let own = t.lost_program().filter(|_| harness == Harness::Shell && t.running);
+    let mut programs = own.into_iter().chain(t.jobs.iter().map(String::as_str));
     programs.find(|name| !name.is_empty())
 }
 
@@ -253,7 +275,7 @@ fn ask_working(tab: &TabFacts<'_>) -> Dialog {
 
 fn ask_blocked(tab: &TabFacts<'_>) -> Dialog {
     let body = format!(
-        "{} is waiting for input in {}. Closing the tab stops it.",
+        "{} waits for you in {}. Closing the tab stops it.",
         tab.harness.name(),
         tab.worktree
     );
@@ -291,6 +313,33 @@ pub fn close_refused(tab: &TabFacts<'_>) -> Dialog {
         ask_blocked(tab)
     } else {
         ask_working(tab)
+    }
+}
+
+/// The question after the core refused to restart the agent of `tab` (AC-RESUME-47): it works, it waits, or `why`, that
+/// something runs beside it in its shell.
+pub fn restart_refused(tab: &TabFacts<'_>, why: &str) -> Dialog {
+    let name = tab.harness.name();
+    let back = format!("Restarting stops it. {name} then comes back in the same conversation.");
+    let (title, body) = match tab.status {
+        Some(TabStatus::Working) => (
+            "Restart a working agent?",
+            format!("{name} is still working in {}. {back}", tab.worktree),
+        ),
+        Some(status) if counts_blocked(status) => (
+            "Restart an agent that waits for you?",
+            format!("{name} waits for you in {}. {back}", tab.worktree),
+        ),
+        _ => ("Restart the agent?", format!("{why}. {back}")),
+    };
+    Dialog {
+        title: title.to_owned(),
+        body,
+        confirm: "Restart agent".to_owned(),
+        action: Action::RestartAgent { id: tab.id.to_owned() },
+        alternate: None,
+        decline: None,
+        option: None,
     }
 }
 
@@ -382,6 +431,7 @@ impl DialogState {
             focus: match &dialog.decline {
                 Some(_) if dialog.alternate.is_some() => Button::Alternate,
                 Some(_) if dialog.action == Action::Leave => Button::Confirm,
+                Some(_) if matches!(&dialog.action, Action::SetUp { from, .. } if from.expected()) => Button::Confirm,
                 _ => Button::Cancel,
             },
             alternate: dialog.alternate.is_some(),
@@ -480,7 +530,7 @@ pub fn on_exit(code: Option<i32>) -> ExitOutcome {
         return ExitOutcome::CloseTab;
     }
     ExitOutcome::Keep(ExitedBanner {
-        text: code.map_or_else(|| "Exited".to_string(), |c| format!("Exited with code {c}")),
+        text: code.map_or_else(|| "Exited.".to_string(), |c| format!("Exited with code {c}.")),
         actions: [ACTION_RESTART, ACTION_CLOSE_TAB],
     })
 }

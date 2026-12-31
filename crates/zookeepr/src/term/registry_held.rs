@@ -10,8 +10,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use zookeepr_proto::ids::TerminalId;
-use zookeepr_proto::model::{AgentStatus, TermKind, TermState};
+use zookeepr_proto::model::{AgentStatus, TermKind, TermState, Word};
 use zookeepr_proto::msg::{Display, Settings, TerminalKind};
+use zookeepr_proto::terminal::CommandState;
 use zookeepr_vt::Hooks;
 
 use super::report::{self, Report};
@@ -27,7 +28,6 @@ use crate::ipc::holder::link::Held;
 use crate::pty::{self, Foreground, Processes};
 use crate::status::attention::Marks;
 use crate::term::own_marks::OwnMarks;
-use crate::term::signals::Sender;
 
 /// How long a handover waits for the sessions' queued input to reach the holder.
 const INPUT_DRAIN: Duration = Duration::from_secs(2);
@@ -41,6 +41,15 @@ pub(super) fn still_in_front(status: &AgentStatus, front: impl FnOnce() -> Optio
     let front = front()?;
     let runs = harness.is_program(&front.comm) || options::arguments(harness, &front.cmdline).is_some();
     runs.then(|| harness.key().to_owned())
+}
+
+/// Whether the agent of `status` took a turn, by what a core that crashed left.
+fn took_a_turn(status: &AgentStatus) -> bool {
+    match status.word {
+        Some(Word::Working) => true,
+        Some(Word::Blocked) => !status.asked_first,
+        _ => status.result().is_some(),
+    }
 }
 
 impl Terminals {
@@ -80,6 +89,12 @@ impl Terminals {
         {
             tracing::warn!(terminal = %id, error = %err.message, "cannot update an adopted terminal's record");
         }
+        // A command's tab that came back holds a shell: it is one, whatever its record keeps to say the command again.
+        let shell = match &rec.kind {
+            TermKind::Shell => true,
+            TermKind::Command { argv } => !launches(argv, &rec.argv),
+            TermKind::Agent { .. } | TermKind::Unknown => false,
+        };
         let (program, harness) = match &rec.kind {
             TermKind::Agent { harness, .. } => (harness.clone(), Some(harness.clone())),
             _ => {
@@ -88,7 +103,7 @@ impl Terminals {
                     program_name(&argv),
                     match &rec.typed_agent {
                         Some(typed) => Some(typed.harness.clone()),
-                        None if rec.kind == TermKind::Shell => still_in_front(&rec.status, || {
+                        None if shell => still_in_front(&rec.status, || {
                             pty::foreground_of(held.pid, Path::new(PROC), &Processes::default()).ok()
                         }),
                         None => None,
@@ -98,7 +113,7 @@ impl Terminals {
         };
         // A shell adopted without its hand-typed agent runs no harness its status may still name (a
         // record from before the prompt's return cleared it): that status goes (Agent decisions 2026-12-20).
-        if rec.kind == TermKind::Shell
+        if shell
             && report::settle(&mut rec.status, false, harness.as_deref(), self.host.wall_ms())
             && let Err(err) = self
                 .records
@@ -108,14 +123,21 @@ impl Terminals {
         }
         let info = Arc::new(Mutex::new(Info {
             user_title: rec.title_user.clone(),
+            label: rec.program.clone(),
+            pinned: rec.pinned,
+            style: rec.style.clone(),
             vt_title: String::new(),
+            console: rec
+                .argv
+                .first()
+                .and_then(|program| pty::console_title(program.as_ref())),
             program,
             cwd: rec.last_cwd.as_ref().unwrap_or(&rec.start_cwd).0.clone(),
             worktree: rec.worktree.0.clone(),
             kind: match rec.kind {
-                TermKind::Shell => TerminalKind::Shell,
-                TermKind::Agent { .. } | TermKind::Command { .. } => TerminalKind::Command,
                 TermKind::Unknown => TerminalKind::Unknown,
+                _ if shell => TerminalKind::Shell,
+                _ => TerminalKind::Command,
             },
             harness,
             exit: None,
@@ -130,6 +152,7 @@ impl Terminals {
                 attention_ms: None,
             },
             last_active_ms: self.host.wall_ms(),
+            command: None,
             typed: rec.typed_agent.clone(),
             sessions: u32::from(rec.typed_agent.is_some() || super::records::holds_session(&rec.kind)),
             prompt_back: false,
@@ -203,9 +226,18 @@ impl Terminals {
         let shell_waits =
             rec.kind == TermKind::Shell && session.foreground(Path::new(PROC), &Processes::default()).is_none();
         let reads = super::send::reads(&lock(&info));
-        session
-            .signals()
-            .restore(&session.vt(), reads, rec.line_unfinished, shell_waits);
+        let worked = took_a_turn(&rec.status);
+        session.signals().restore(
+            &session.vt(),
+            reads,
+            rec.input_left,
+            worked,
+            shell_waits,
+            self.host.wall_ms(),
+        );
+        // How an earlier one ended is not known any more.
+        let running = session.signals().lock().commands.running();
+        lock(&info).command = running.then_some(CommandState::Running);
         self.host.set_live(&self.running);
         if let Some(display) = display
             && let Err(err) = session.vt().set_colors(&colors(display))
@@ -248,7 +280,7 @@ impl Terminals {
     /// live terminal needs. An adopted shell whose rc file had not run its `__resume` yet keeps its own. What the core
     /// before said of the user's lines goes too: a crash of this one leaves no word of them.
     pub fn sweep_launches(&self) {
-        let spent = self.records.update_all(&mut |rec| rec.line_unfinished.take().is_some());
+        let spent = self.records.update_all(&mut |rec| rec.input_left.take().is_some());
         if let Err(err) = spent {
             tracing::warn!(error = %err.message, "cannot forget the lines of the core before");
         }
@@ -273,18 +305,17 @@ impl Terminals {
                 tracing::warn!(terminal = %entry.id, "input still queued at the handover");
             }
             let reads = super::send::reads(&lock(&entry.info));
-            let unfinished = {
+            let left = {
                 let vt = entry.session.vt();
                 let mut state = entry.session.signals().lock();
                 state.reads(reads);
-                // He types no more: what the screen shows now is all the next core gets.
-                state.line_in_the_way(&vt, Sender::User, self.host.wall_ms())
+                state.left(&vt, self.host.wall_ms())
             };
-            lines.push((entry.id.clone(), unfinished));
+            lines.push((entry.id.clone(), left));
         }
         let kept = self.records.update_all(&mut |rec| {
             let line = lines.iter().find(|(id, _)| *id == rec.id);
-            rec.line_unfinished = line.map(|(_, unfinished)| *unfinished);
+            rec.input_left = line.map(|(_, left)| *left);
             line.is_some()
         });
         if let Err(err) = kept {
@@ -298,4 +329,15 @@ impl Terminals {
         let entry = self.find(&id).ok()?;
         entry.session.handover_screen()
     }
+}
+
+/// Whether `launched` is `command` as it was started: its program, found on `PATH`, with its arguments.
+fn launches(command: &[String], launched: &[String]) -> bool {
+    let stem = |argv: &[String]| {
+        let file = argv.first().and_then(|program| Path::new(program).file_stem());
+        file.map(|stem| stem.to_string_lossy().to_lowercase())
+    };
+    command.len() == launched.len()
+        && command.iter().skip(1).eq(launched.iter().skip(1))
+        && stem(command) == stem(launched)
 }

@@ -24,9 +24,11 @@ use zookeepr_app::conn::Launch;
 use zookeepr_app::conn::instance;
 use zookeepr_app::tray_sys::TrayEvent;
 use zookeepr_app::ui::file_manager;
-use zookeepr_app::ui::root::RootView;
-use zookeepr_app::ui::tray::{self, TrayApp};
+use zookeepr_app::ui::notices::{self, Desk};
+use zookeepr_app::ui::root::{RootView, Toasts};
+use zookeepr_app::ui::tray::{self, Mailbox, TrayApp};
 use zookeepr_app::ui::window::AppConfig;
+use zookeepr_app::vm::attention::Route;
 use zookeepr_app::vm::close::{QuitProgress, TrayCommand, TrayHost};
 use zookeepr_app::vm::config::{ConfigFs, ConfigPaths, Stamp, StdFs};
 use zookeepr_app::vm::conn_state::Phase;
@@ -146,7 +148,18 @@ impl Tray {
         let exited = Arc::new(AtomicBool::new(false));
         let icon = Icon(exited.clone());
         let spec = home.spec();
+        let mailbox = Mailbox::default();
+        let click = mailbox.sink();
         let app = cx.update(|cx| {
+            Toasts::install(cx, Route::FdoAppIcon, Box::new(|_| {}));
+            let (free, away, desktop) = (Arc::new(|| true), Arc::new(|| false), Arc::new(|| None));
+            let desk = Desk {
+                free,
+                away,
+                desktop,
+                click,
+            };
+            notices::install(cx, desk);
             TrayApp::start(
                 cx,
                 tray::Launch {
@@ -166,6 +179,7 @@ impl Tray {
                 },
             )
         });
+        cx.update(|cx| TrayApp::listen(&app, mailbox, cx));
         Tray { cx, app, exited }
     }
 
@@ -242,6 +256,18 @@ impl Tray {
             .update_window(window, |_, window, _| window.remove_window())
             .expect("close");
         self.cx.run_until_parked();
+        // The test platform keeps the window that was active last, with what writes in it, until another one is.
+        let other = self
+            .cx
+            .open_window(size(px(1.0), px(1.0)), |_, cx| {
+                gpui::AppContext::new(cx, |_| gpui::Empty)
+            })
+            .expect("another window");
+        let _ = other.update(&mut self.cx, |_, window, _| {
+            window.activate_window();
+            window.remove_window();
+        });
+        self.cx.run_until_parked();
     }
 
     fn keys(&mut self, keys: &[&'static str]) {
@@ -260,7 +286,7 @@ impl Tray {
         let root = self.root();
         self.cx
             .update_window(window, |_, window, cx| {
-                root.update(cx, |r, cx| r.run_action(id, window, cx))
+                root.update(cx, |r, cx| r.hand(cx).run_action(id, window, cx))
             })
             .expect("action");
     }
@@ -423,6 +449,37 @@ fn ac_tray_03_quit_asks_in_the_window_when_a_program_runs() {
     core_ends(&home);
 }
 
+/// The window that opens for the user has the keyboard, also the first one of a process that Windows never had in front. One
+/// that a program asks for takes it from nobody.
+#[test]
+fn only_a_window_the_user_asked_for_takes_the_keyboard() {
+    let mut home = Home::new();
+    let mut t = Tray::start(&home, true, TrayHost::Present);
+    t.connected(&mut home);
+    let work = crate::conn::add_work_project(&home.env());
+    let has_keys = |t: &mut Tray| {
+        let window = t.window().map(|window| window.window_id());
+        t.cx.update(|cx| cx.active_window().map(|window| window.window_id()) == window)
+    };
+    let args = ["terminal", "new", "--focus", "--cwd", &work];
+    std::thread::scope(|scope| {
+        let asked = scope.spawn(|| home.cli(&args, &[]));
+        t.wait("the window of the program", |t| {
+            t.window().is_some() && asked.is_finished()
+        });
+    });
+    assert!(!has_keys(&mut t));
+    t.close_window();
+    t.tray(TrayCommand::Open);
+    t.wait("the window of the icon", |t| t.window().is_some());
+    assert!(has_keys(&mut t));
+    t.close_window();
+    let started = instance::activate(&home.launch(), instance::ACTIVATE_TIMEOUT);
+    assert!(started.expect("app.activate"), "the core had an app to activate");
+    t.wait("the window of the second start", |t| t.window().is_some());
+    assert!(has_keys(&mut t));
+}
+
 /// AC-PROTO-46 (app form), AC-PROTO-41: the core gets `core.settings` from `config.toml` on connect; a focus gain
 /// with the file unchanged reads nothing; after the file changed (new mtime) one focus gain reads it once and the
 /// core gets the new settings; the next focus gain reads nothing again.
@@ -482,3 +539,5 @@ fn ac_tray_04_no_tray_host_close_quits() {
 
 #[path = "tray/config.rs"]
 mod config;
+#[path = "tray/notices.rs"]
+mod notice;

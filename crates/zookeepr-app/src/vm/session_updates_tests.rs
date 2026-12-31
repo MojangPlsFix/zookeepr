@@ -336,6 +336,17 @@ fn copy_matches_the_ui_spec() {
     let empty = at("b", json!({"returns": false, "empty": true}));
     assert_eq!(ends(&[empty, busy.clone()]), whole.join(" "));
     assert_eq!(waits_for(&[busy]), filled("skills_waits_for", &agents));
+    let without = at("b", json!({"returns": false}));
+    let limited = at("a", json!({"returns": false, "limited": true}));
+    let whole = [
+        filled("skills_sessions_stuck", &[("agents", "“b”")]),
+        filled("skills_sessions_limited", &agents),
+    ];
+    assert_eq!(stands_in_the_way(&[limited.clone(), without]), whole.join(" "));
+    assert_eq!(
+        stands_in_the_way(&[limited.clone(), limited]),
+        "“a” and “a” keep running as they are: the limits they were started with cannot be set again. Close them, then update."
+    );
     assert_eq!(
         spec["motion"]["update_first_wait_ms"].as_integer(),
         i64::try_from(WAIT_MS).ok()

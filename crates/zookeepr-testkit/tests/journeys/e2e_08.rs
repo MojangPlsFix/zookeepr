@@ -65,7 +65,7 @@ zk_journey! {
             assert_eq!(end("branch:feat/y"), open, "a branch checked out outside zookeepr: {state:#}");
             let age = end("branch:feat/y2");
             let age = age.as_str().must("an age end text");
-            assert!(age != open && age.trim_end_matches(char::is_alphabetic).ends_with(|c: char| c.is_ascii_digit()), "{age}");
+            assert!(age != open && (age == "now" || age.trim_end_matches(char::is_alphabetic).ends_with(|c: char| c.is_ascii_digit())), "{age}");
             app.keys("enter");
             let y = listed(&inst, "app", "feat/y");
             assert_eq!(Path::new(y["path"].as_str().must("path")), elsewhere);

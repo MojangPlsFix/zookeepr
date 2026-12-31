@@ -71,6 +71,7 @@ fn core_event(persistence: Persistence, warnings: &[&str]) -> Item {
             persistence,
             warnings: warnings.iter().map(|w| (*w).to_owned()).collect(),
             updates: Vec::new(),
+            clones: Vec::new(),
         }),
     }))
 }
@@ -98,16 +99,16 @@ fn ac_state_09_reconnect_banner_falls_back_to_core_not_running() {
     assert_eq!(c.state.banner_changes_at(1_000), Some(1_000 + fallback_ms));
     let after = banner(&c, 1_000 + fallback_ms).expect("fallback banner");
     assert_eq!(after.key(), "reconnect_failed");
-    assert_eq!(after.text(), "Core not running");
+    assert_eq!(after.text(), "Core not running.");
     assert_eq!(after.actions(), ["Restart core", "Open logs folder"]);
     assert_eq!(c.state.banner_changes_at(1_000 + fallback_ms), None);
 }
 
-/// AC-STATE-11: a `persistence:"degraded"` distro says `Terminals in Ubuntu won't survive closing WSL windows`
+/// AC-STATE-11: a `persistence:"degraded"` distro says `Terminals in Ubuntu end when its WSL windows close.`
 /// in its banner and its environment tooltip; a `core` event back to durable clears both.
 #[test]
 fn ac_state_11_degraded_distro_banner_and_tooltip_text() {
-    let want = "Terminals in Ubuntu won't survive closing WSL windows";
+    let want = "Terminals in Ubuntu end when its WSL windows close.";
     let (mut c, link, _sent) = conn("wsl:Ubuntu", "Ubuntu");
     c.on_item(
         link,

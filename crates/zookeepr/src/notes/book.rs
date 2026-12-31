@@ -46,11 +46,11 @@ pub fn text(text: &str) -> Result<String, ErrorBody> {
     let text = clean(text);
     let text = text.trim();
     if text.is_empty() {
-        return Err(ErrorBody::bad_request("the note is empty"));
+        return Err(ErrorBody::bad_request("the comment is empty"));
     }
     if text.len() > MAX_NOTE_TEXT {
         return Err(ErrorBody::bad_request(format!(
-            "a note has at most {MAX_NOTE_TEXT} bytes"
+            "a comment has at most {MAX_NOTE_TEXT} bytes"
         )));
     }
     Ok(text.to_owned())
@@ -84,7 +84,7 @@ impl Book {
         if notes.len() >= MAX_NOTES {
             let Some(done) = notes.iter().position(|note| note.state == NoteState::Done) else {
                 return Err(ErrorBody::bad_request(format!(
-                    "this worktree has {MAX_NOTES} notes: remove some first"
+                    "this worktree has {MAX_NOTES} comments: remove some first"
                 )));
             };
             notes.remove(done);
@@ -95,11 +95,19 @@ impl Book {
         Ok(note)
     }
 
+    /// The notes of a worktree that is in the list again, with their ids.
+    pub fn put_back(&mut self, worktree: &str, notes: Vec<Note>) {
+        self.worktrees
+            .entry(worktree.to_owned())
+            .or_default()
+            .splice(..0, notes);
+    }
+
     fn at(&mut self, worktree: &str, id: &str) -> Result<(&mut Vec<Note>, usize), ErrorBody> {
         let notes = self.worktrees.get_mut(worktree);
         notes
             .and_then(|notes| notes.iter().position(|note| note.id == id).map(|at| (notes, at)))
-            .ok_or_else(|| ErrorBody::bad_request(format!("this worktree has no note {id}")))
+            .ok_or_else(|| ErrorBody::bad_request(format!("this worktree has no comment {id}")))
     }
 
     /// # Errors
@@ -107,7 +115,7 @@ impl Book {
     pub fn edit(&mut self, worktree: &str, id: &str, new: String, by: &Author) -> Result<(), ErrorBody> {
         let (notes, at) = self.at(worktree, id)?;
         if *by != Author::User && !wrote(by, &notes[at]) {
-            return Err(not_yours("edits its own notes only"));
+            return Err(not_yours("edits its own comments only"));
         }
         notes[at].text = new;
         Ok(())
@@ -118,7 +126,7 @@ impl Book {
     pub fn remove(&mut self, worktree: &str, id: &str, by: &Author) -> Result<(), ErrorBody> {
         let (notes, at) = self.at(worktree, id)?;
         if *by != Author::User && !wrote(by, &notes[at]) {
-            return Err(not_yours("removes its own notes only; it can mark the user's done"));
+            return Err(not_yours("removes its own comments only; it can mark the user's done"));
         }
         notes.remove(at);
         Ok(())
@@ -132,7 +140,7 @@ impl Book {
         let note = &mut notes[at];
         let users = note.author == Author::User && state == NoteState::Done;
         if *by != Author::User && !wrote(by, note) && !users {
-            return Err(not_yours("only marks the user's notes done"));
+            return Err(not_yours("only marks the user's comments done"));
         }
         note.state = state;
         Ok(())
@@ -192,6 +200,19 @@ mod tests {
             created_ms: 0,
             state: NoteState::Draft,
         }
+    }
+
+    /// AC-PROJ-42
+    #[test]
+    fn notes_that_come_back_are_the_ones_that_went() {
+        let mut book = Book::default();
+        let gone: Vec<Note> = ["a", "b"]
+            .map(|words| book.add("w", note(Author::User, words)).unwrap())
+            .into();
+        book.forget("w");
+        let new = book.add("w", note(Author::User, "c")).unwrap();
+        book.put_back("w", gone.clone());
+        assert_eq!(book.of("w"), [&gone[..], &[new]].concat());
     }
 
     #[test]

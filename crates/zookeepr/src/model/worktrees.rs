@@ -8,7 +8,8 @@
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::handshake::Caller;
 use zookeepr_proto::model::{
-    EnvPath, GitStatus, Project, ProjectEvent, ProjectKind, TermId, WaitsFor, Worktree, WorktreeMeta, worktree_id,
+    EnvPath, GitStatus, Project, ProjectEvent, ProjectKind, Style, TermId, WaitsFor, Worktree, WorktreeMeta,
+    worktree_id,
 };
 
 use super::path::{base_name, dedupe_key, normalize};
@@ -94,6 +95,7 @@ impl Workspace {
         let head = facts.and_then(|f| f.head.as_ref());
         Worktree {
             hidden: meta.hidden,
+            style: meta.style.clone(),
             id: worktree_id(&self.env, &meta.path),
             project: project.id.clone(),
             env: self.env.clone(),
@@ -299,6 +301,7 @@ impl Workspace {
             if !seen {
                 metas.push(WorktreeMeta {
                     hidden: false,
+                    style: Style::default(),
                     path: path.clone(),
                     alias: None,
                     group: None,
@@ -372,6 +375,9 @@ impl Workspace {
         } else {
             Vec::new()
         };
+        if hidden {
+            self.keep_worktree(&path, &terminals_closed);
+        }
         self.terminals.retain(|t| !terminals_closed.contains(&t.id));
         let project = &self.projects[p];
         Ok(SyncOutcome {

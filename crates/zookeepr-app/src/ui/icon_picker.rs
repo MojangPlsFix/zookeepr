@@ -19,17 +19,16 @@ use gpui::{
 };
 
 use crate::icons::Icon;
-use crate::ui::rail::env_icon;
 use crate::ui::theme::Hairlines as _;
 use crate::ui::{
-    edit_modal::{Drag, EditModal, FIELD_HEIGHT, ICON_BOX, SMALL_SIZE},
+    edit_modal::{Drag, EditModal, FIELD_HEIGHT, ICON_BOX, SMALL_SIZE, own_icon},
     fonts::{mono_font, ui_font},
     icons::{glyph, icon},
     tabs::tooltip,
     test_ids::{ui_focus_id, ui_id},
     theme::{self, Color},
 };
-use crate::vm::edit::{Hsv, Outcome, Stop, no_icon};
+use crate::vm::edit::{Hsv, Outcome, Own, Stop, no_icon};
 
 /// `metrics.modal.*` of the rows.
 const LABEL_HEIGHT: f32 = 24.0;
@@ -70,8 +69,10 @@ const MATCH_WEIGHT: f32 = 600.0;
 pub const ICON_LABEL: &str = "Icon";
 pub const COLOUR_LABEL: &str = "Colour";
 pub const CUSTOM_ICON: &str = "Custom…";
-/// The own icon of an environment.
+/// The own icon of an environment or a tab.
 pub const DEFAULT_ICON: &str = "Default";
+/// No icon, no colour.
+const NONE: &str = "None";
 pub const CUSTOM_ICON_LABEL: &str = "Custom icon";
 pub const CHOOSE_IMAGE: &str = "Choose image…";
 pub const CUSTOM_COLOUR: &str = "Custom";
@@ -169,9 +170,13 @@ fn icon_grid(
     for (at, (name, c)) in edit.curated().iter().enumerate() {
         let id = format!("modal.icon:{name}");
         let ink = if at == current { theme::FG_STRONG } else { theme::MUTED };
-        // The environment's own icon, as it is without a choice of the user.
+        // How it looks without a choice of the user.
         let own = edit.own_icon().filter(|_| no_icon(name));
-        let label = if own.is_some() { DEFAULT_ICON } else { name };
+        let label = match own {
+            Some(Own::Nothing) => NONE,
+            Some(_) => DEFAULT_ICON,
+            None => name,
+        };
         let cell = div()
             .id(SharedString::from(id.clone()))
             .role(Role::Button)
@@ -183,7 +188,7 @@ fn icon_grid(
             .justify_center()
             .hover(|s| s.bg(theme::FILL_HOVER))
             .child(match own {
-                Some(own) => env_icon(own, ink, window),
+                Some(own) => own_icon(own, CELL_GLYPH, ink, window),
                 None => glyph(*c, CELL_GLYPH, ink).into_any_element(),
             })
             .tooltip(move |_, cx| tooltip(label, cx))
@@ -240,6 +245,8 @@ fn glyph_view(modal: &EditModal, window: &Window, cx: &mut Context<EditModal>) -
     let (hits, selected) = edit.glyphs().unwrap_or_default();
     let back = div()
         .id("modal.glyph.back")
+        .role(Role::Button)
+        .aria_label(BACK_TOOLTIP)
         .flex()
         .items_center()
         .gap(px(LABEL_GAP))
@@ -273,9 +280,12 @@ fn glyph_view(modal: &EditModal, window: &Window, cx: &mut Context<EditModal>) -
                 this.after(Outcome::Stay, window, cx);
             }),
         );
-    let row = |id: String, at: usize, cx: &mut Context<EditModal>| {
+    let row = |id: String, name: SharedString, at: usize, cx: &mut Context<EditModal>| {
         div()
             .id(SharedString::from(id))
+            .role(Role::Button)
+            .aria_label(name)
+            .aria_selected(at == selected)
             .h(px(GLYPH_ROW_HEIGHT))
             .mx(px(-GLYPH_ROW_PADDING_X))
             .px(px(GLYPH_ROW_PADDING_X))
@@ -293,7 +303,7 @@ fn glyph_view(modal: &EditModal, window: &Window, cx: &mut Context<EditModal>) -
         let Some(hit) = hits.get(at) else { continue };
         let current = at == selected;
         let id = format!("modal.glyph:{}", hit.name);
-        let el = row(id.clone(), at, cx)
+        let el = row(id.clone(), hit.name.to_string().into(), at, cx)
             .text_color(if current { theme::FG_STRONG } else { theme::FG })
             .map(|d| {
                 if current {
@@ -326,7 +336,7 @@ fn glyph_view(modal: &EditModal, window: &Window, cx: &mut Context<EditModal>) -
         list = list.child(ui_id(el, id));
     }
     let image = || {
-        let image = row("modal.glyph.image".into(), hits.len(), cx)
+        let image = row("modal.glyph.image".into(), CHOOSE_IMAGE.into(), hits.len(), cx)
             .mt(px(ROWS_MARGIN_TOP))
             .map(|d| {
                 if selected == hits.len() {
@@ -373,10 +383,10 @@ fn colour_row(
             }))
     };
     let mut row = div().mt(px(ROWS_MARGIN_TOP)).flex().flex_wrap().gap(px(SWATCH_GAP));
-    let none = cell("modal.color:none".into(), "None".into(), 0, cx)
+    let none = cell("modal.color:none".into(), NONE.into(), 0, cx)
         .w(px(SWATCH_CELL))
         .child(icon(Icon::NoneColor, ICON_BOX, theme::MUTED))
-        .tooltip(|_, cx| tooltip("None", cx));
+        .tooltip(|_, cx| tooltip(NONE, cx));
     row = row.child(ui_focus_id(
         outlined(none, current == 0, focused && cursor == 0, window),
         "modal.color:none",

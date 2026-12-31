@@ -1,5 +1,5 @@
-//! One place on the main screen that the terminal remembers: it stays with its row while output scrolls that away and
-//! while a resize wraps the rows anew.
+//! Places that stay with their row while output scrolls that away, while the history drops its oldest rows and while a resize
+//! wraps them anew ([`Place`]); and the one on the main screen that the terminal remembers for what is typed there.
 
 use std::cell::Cell;
 use std::ptr;
@@ -9,20 +9,52 @@ use ghostty_vt_sys::*;
 use crate::terminal::{Error, Terminal, check};
 use crate::text::{Pos, optional};
 
-/// The handle libghostty tracks the place with; null until one was set. It may outlive its terminal.
+/// A cell that stays with its text: a row's number changes whenever the history drops its oldest rows. It may outlive its
+/// terminal, and is nowhere then.
 #[derive(Debug)]
-pub(crate) struct Anchor(Cell<GhosttyTrackedGridRef>);
+pub struct Place {
+    /// The handle libghostty tracks the place with; null until one was set.
+    handle: Cell<GhosttyTrackedGridRef>,
+    /// It is on the alternate screen.
+    alternate: Cell<bool>,
+}
 
-impl Default for Anchor {
-    fn default() -> Anchor {
-        Anchor(Cell::new(ptr::null_mut()))
+impl Default for Place {
+    fn default() -> Place {
+        Place {
+            handle: Cell::new(ptr::null_mut()),
+            alternate: Cell::new(false),
+        }
     }
 }
 
-impl Drop for Anchor {
+impl Drop for Place {
     fn drop(&mut self) {
         // SAFETY: the handle is null (allowed) or live, and freed exactly once, here.
-        unsafe { ghostty_tracked_grid_ref_free(self.0.get()) };
+        unsafe { ghostty_tracked_grid_ref_free(self.handle.get()) };
+    }
+}
+
+impl Place {
+    /// Whether one was set and what stood there is gone: the history dropped it, or it was erased with it.
+    pub(crate) fn lost(&self) -> bool {
+        let handle = self.handle.get();
+        // SAFETY: the handle is live.
+        !handle.is_null() && !unsafe { ghostty_tracked_grid_ref_has_value(handle) }
+    }
+
+    /// The cell as [`Pos::screen`] of its own screen counts it.
+    fn at(&self) -> Result<Option<(u16, u32)>, Error> {
+        let handle = self.handle.get();
+        if handle.is_null() {
+            return Ok(None);
+        }
+        let mut at = GhosttyPointCoordinate { x: 0, y: 0 };
+        // SAFETY: the handle is live and `at` a valid out pointer.
+        let known = optional("ghostty_tracked_grid_ref_point", unsafe {
+            ghostty_tracked_grid_ref_point(handle, GhosttyPointTag_GHOSTTY_POINT_TAG_SCREEN, &mut at)
+        })?;
+        Ok(known.then_some((at.x, at.y)))
     }
 }
 
@@ -37,7 +69,7 @@ impl Terminal {
             Some(row) => row,
             None => self.cursor_row()?,
         };
-        self.set_anchor(Pos::screen(0, row))?;
+        self.put(&self.anchor, Pos::screen(0, row))?;
         Ok(true)
     }
 
@@ -48,7 +80,7 @@ impl Terminal {
             return Ok(());
         }
         if clears(bytes) {
-            return self.set_anchor(Pos::active(0, 0));
+            return self.put(&self.anchor, Pos::active(0, 0));
         }
         if self
             .anchor()?
@@ -62,16 +94,7 @@ impl Terminal {
     /// The remembered place's row, counted from the start of the main screen's history. `None`: none was remembered, or
     /// the history no longer reaches back to it.
     pub fn anchor(&self) -> Result<Option<u32>, Error> {
-        let handle = self.anchor.0.get();
-        if handle.is_null() {
-            return Ok(None);
-        }
-        let mut at = GhosttyPointCoordinate { x: 0, y: 0 };
-        // SAFETY: the handle is live and `at` a valid out pointer.
-        let known = optional("ghostty_tracked_grid_ref_point", unsafe {
-            ghostty_tracked_grid_ref_point(handle, GhosttyPointTag_GHOSTTY_POINT_TAG_SCREEN, &mut at)
-        })?;
-        Ok(known.then_some(at.y))
+        Ok(self.anchor.at()?.map(|(_, row)| row))
     }
 
     fn cursor_row(&self) -> Result<u32, Error> {
@@ -79,21 +102,40 @@ impl Terminal {
         Ok(history.saturating_add(u32::from(self.cursor()?.1)))
     }
 
-    fn set_anchor(&self, at: Pos) -> Result<(), Error> {
-        let handle = self.anchor.0.get();
+    /// The cell `at`, to be found again with [`Terminal::whereabouts`].
+    pub fn track(&self, at: Pos) -> Result<Place, Error> {
+        let place = Place::default();
+        self.put(&place, at)?;
+        Ok(place)
+    }
+
+    /// Where `place` of this terminal is now, as [`Pos::screen`] counts it. `None`: what stood there is gone, or the other
+    /// screen shows.
+    pub fn whereabouts(&self, place: &Place) -> Result<Option<(u16, u32)>, Error> {
+        if self.is_alt_screen()? != place.alternate.get() {
+            return Ok(None);
+        }
+        place.at()
+    }
+
+    /// Moves `place` to `at`.
+    pub(crate) fn put(&self, place: &Place, at: Pos) -> Result<(), Error> {
+        let handle = place.handle.get();
         if handle.is_null() {
             let mut new = ptr::null_mut();
-            // SAFETY: the terminal is live and `new` a valid out pointer; `Anchor` frees the handle.
+            // SAFETY: the terminal is live and `new` a valid out pointer; `Place` frees the handle.
             check("ghostty_terminal_grid_ref_track", unsafe {
                 ghostty_terminal_grid_ref_track(self.raw_terminal(), at.point(), &mut new)
             })?;
-            self.anchor.0.set(new);
-            return Ok(());
+            place.handle.set(new);
+        } else {
+            // SAFETY: both are live, and the handle was made by this terminal, whose own places alone are moved.
+            check("ghostty_tracked_grid_ref_set", unsafe {
+                ghostty_tracked_grid_ref_set(handle, self.raw_terminal(), at.point())
+            })?;
         }
-        // SAFETY: both are live, and the handle was made by this terminal.
-        check("ghostty_tracked_grid_ref_set", unsafe {
-            ghostty_tracked_grid_ref_set(handle, self.raw_terminal(), at.point())
-        })
+        place.alternate.set(self.is_alt_screen()?);
+        Ok(())
     }
 }
 

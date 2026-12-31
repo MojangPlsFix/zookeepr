@@ -145,19 +145,7 @@ impl App {
     /// with it (the cores are killed by `Home` and `Lost`).
     pub(crate) fn kill_bridges(&mut self) {
         for (_, pid) in self.read(|r, _| r.bridge_pids()) {
-            let mut kill = if cfg!(windows) {
-                let mut c = Command::new("taskkill");
-                c.args(["/F", "/PID", &pid.to_string()]);
-                c
-            } else {
-                let mut c = Command::new("kill");
-                c.args(["-9", &pid.to_string()]);
-                c
-            };
-            let _ = kill
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status();
+            kill_bridge(pid);
         }
     }
 
@@ -167,6 +155,23 @@ impl App {
             kill_pid(pid);
         }
     }
+}
+
+/// Kills the bridge `pid` and not its tree.
+pub(crate) fn kill_bridge(pid: u32) {
+    let mut kill = if cfg!(windows) {
+        let mut c = Command::new("taskkill");
+        c.args(["/F", "/PID", &pid.to_string()]);
+        c
+    } else {
+        let mut c = Command::new("kill");
+        c.args(["-9", &pid.to_string()]);
+        c
+    };
+    let _ = kill
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
 }
 
 /// A hard link (else a copy) of `zookeepr` beside it, so its DLLs resolve; renaming it away makes every bridge
@@ -212,7 +217,7 @@ impl Drop for Bridge {
     }
 }
 
-fn spec_through(home: &Home, bridge: &Bridge) -> EnvSpec {
+pub(crate) fn spec_through(home: &Home, bridge: &Bridge) -> EnvSpec {
     let mut env = home.spec();
     if let Some(launch) = env.launch.as_mut() {
         launch.program = bridge.path.clone();
@@ -384,7 +389,7 @@ fn ac_state_05_worktree_without_tabs_offers_new_tab() {
             app.driver
                 .cx
                 .update_window(app.driver.window, |_, window, cx| {
-                    root.update(cx, |r, cx| r.open_worktree(&worktree, window, cx))
+                    root.update(cx, |r, cx| r.hand(cx).open_worktree(&worktree, window, cx))
                 })
                 .expect("window open");
             app.wait("the worktree is current", |a| {
@@ -444,7 +449,7 @@ fn ac_state_05_worktree_without_tabs_offers_new_tab() {
     );
 }
 
-/// AC-STATE-08: disconnected, the terminal and the panel read base × (1 − `colors.disconnected_dim_opacity`),
+/// AC-STATE-08: disconnected, the terminal and the tree read base × (1 − `colors.disconnected_dim_opacity`),
 /// keystrokes are not sent, `term.banner:disconnected` shows `icons.disconnected` in `status.error.color` with
 /// `Core disconnected, reconnecting`, and the window title is `copy.window_title_reconnecting`.
 #[test]
@@ -461,7 +466,7 @@ fn ac_state_08_disconnected_dims_gates_and_titles() {
             assert!(t.lost.has_id(banner), "the reconnect banner");
             assert_eq!(t.app.read(|r, cx| r.title(cx)), Some(copy("window_title_reconnecting")));
             let dump = t.app.driver.text_dump();
-            assert!(dump.has("Core disconnected, reconnecting"), "{:?}", dump.strings());
+            assert!(dump.has("Core disconnected, reconnecting…"), "{:?}", dump.strings());
             assert_eq!(
                 t.lost
                     .icons_in(Icon::Disconnected.path(), t.lost.bounds_of(banner))
@@ -475,9 +480,13 @@ fn ac_state_08_disconnected_dims_gates_and_titles() {
                     has_ink(&t.lost, t.lost.bounds_of(banner), error),
                     "the glyph in status.error.color"
                 );
-                let panel = t.live.bounds_of("panel");
-                let (before, after) = (peak(&t.live, panel), peak(&t.lost, panel));
-                assert!(dimmed(before, after), "panel content dimmed: {before} → {after}");
+                let tree = t.live.bounds_of("panel.tree.list");
+                let (before, after) = (peak(&t.live, tree), peak(&t.lost, tree));
+                assert!(dimmed(before, after), "the tree dimmed: {before} → {after}");
+                for id in ["rail", "panel.head", "panel.search"] {
+                    let at = t.live.bounds_of(id);
+                    assert_eq!(peak(&t.lost, at), peak(&t.live, at), "{id} can be used");
+                }
                 let (before, after) = (
                     peak(&t.live, term_body(&t.live, None)),
                     peak(&t.lost, term_body(&t.lost, Some(banner))),

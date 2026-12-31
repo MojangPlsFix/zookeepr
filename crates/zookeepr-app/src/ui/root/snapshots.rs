@@ -15,6 +15,7 @@ use zookeepr_proto::model::EnvId;
 
 use super::RootView;
 use super::batch::ListChange;
+use super::front::ByItself as _;
 use crate::ui::window::AppConfig;
 use crate::vm::env_snapshot::{self, EnvKey, Snapshots, Writes};
 use crate::vm::rail::wsl_env_id;
@@ -80,6 +81,7 @@ impl RootView {
             self.refresh_lists(cx);
             self.sync_rail_search(cx);
         }
+        self.load_icon_pictures(env, cx);
         let now = self.now_ms(cx);
         let Some(s) = self.session.as_mut() else { return };
         let (Some(snapshots), conn) = (s.snapshots.as_mut(), &s.envs[env]) else {
@@ -105,7 +107,7 @@ impl RootView {
                 let wait = Duration::from_millis(due.saturating_sub(now));
                 cx.background_executor().timer(wait).await;
                 // The root may be gone; it saved everything when the app quit.
-                let _ = this.update(cx, |this, cx| this.save_due(due, cx));
+                let _ = this.by_itself(cx, |this, cx| this.save_due(due, cx));
             })
         });
     }
@@ -123,6 +125,14 @@ impl RootView {
     /// Writes `ui.json` and every environment snapshot that changed since its last write, off the UI thread.
     pub(crate) fn save(&mut self, cx: &mut Context<Self>) {
         write_behind(self.give_ui(), self.give_snapshots(), cx);
+    }
+
+    /// [`RootView::save`] of a state that `ui.json` does not hold yet, though nothing changed since the start.
+    pub(crate) fn save_first(&mut self, cx: &mut Context<Self>) {
+        if let Some(store) = &self.store {
+            store.put(self.ui.clone(), self.clock.unix_ms() / 1000);
+        }
+        write_behind(self.store.clone(), self.give_snapshots(), cx);
     }
 
     /// [`RootView::save`] on this thread, before the process ends: also what is being written is then on disk.

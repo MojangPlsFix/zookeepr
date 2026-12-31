@@ -17,11 +17,14 @@ use std::time::Instant;
 
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::ids::TerminalId;
-use zookeepr_proto::model::{AgentStatus, Creator, EnvPath, StatusView, TermKind, TermState, TerminalRec, TypedAgent};
+use zookeepr_proto::model::{
+    AgentStatus, Creator, EnvPath, StatusView, Style, TermKind, TermState, TerminalRec, TypedAgent,
+};
 use zookeepr_proto::msg::{
     Display, EventBody, RecordKind, Settings, TerminalInfo, TerminalKind, TerminalNew, TerminalRead, TerminalText,
 };
-use zookeepr_proto::terminal::TerminalUpdate;
+use zookeepr_proto::terminal::CommandState;
+use zookeepr_proto::variables::Named;
 use zookeepr_vt::{Colors, Hooks, ProgramStatus, Rgb};
 
 use self::told::Told;
@@ -35,7 +38,7 @@ use crate::core::settings;
 use crate::env::shell_integration;
 use crate::ipc::holder::link::Holders;
 use crate::model::random_ids;
-use crate::pty::{Exit, Processes, Size, Spawn};
+use crate::pty::{Exit, Processes, Size, Spawn, win_plan};
 use crate::status::attention::Marks;
 use crate::status::{self, Event};
 
@@ -92,6 +95,8 @@ pub struct Resumed {
     pub inside: Option<(Option<Harness>, Vec<String>)>,
     /// The start resumes an OSC 7577 record: a loss before its early window ends resumes no 7577 record.
     pub reported: bool,
+    /// The harness folders its agent finds its conversation by ([`TerminalRec::folders`]); `None`: those of now.
+    pub folders: Option<Named>,
 }
 
 #[derive(Default)]
@@ -119,8 +124,16 @@ struct Entry {
 struct Info {
     /// `terminal.new --title`: shown instead of the program's title.
     user_title: Option<String>,
+    /// What the user calls [`Self::program`], where the tab was opened for one of his own.
+    label: Option<String>,
+    pinned: bool,
+    style: Style,
+    /// The command its shell ran last, for the app's strip.
+    command: Option<CommandState>,
     /// The title the program set (OSC 0/2); empty when none or after a reset.
     vt_title: String,
+    /// [`crate::pty::console_title`] of it.
+    console: Option<String>,
     /// The program's file name, shown when there is no other title.
     program: String,
     cwd: String,
@@ -305,7 +318,7 @@ impl Terminals {
 
     fn start(
         &self,
-        mut params: TerminalNew,
+        params: TerminalNew,
         origin: Origin,
         settings: &Settings,
         display: Option<&Display>,
@@ -313,10 +326,7 @@ impl Terminals {
         let spawn_failed = |message: String| ErrorBody::new(ErrorCode::SpawnFailed, message);
         let id = match &origin {
             Origin::New { .. } => self.fresh_id(),
-            Origin::Resume { rec, .. } => {
-                params.title = rec.title_user.clone();
-                rec.id.clone()
-            }
+            Origin::Resume { rec, .. } => rec.id.clone(),
         };
         let agent = match &origin {
             Origin::New { agent, .. } => agent.clone(),
@@ -336,7 +346,16 @@ impl Terminals {
             )));
         }
         let inside = matches!(&origin, Origin::Resume { run, .. } if run.inside.is_some());
-        let mut launched = self.launch(program, &id, settings)?;
+        // One that comes back is where it is listed: its tab may have moved.
+        let folder = match &origin {
+            Origin::New { .. } => cwd.to_string_lossy().into_owned(),
+            Origin::Resume { rec, .. } => rec.worktree.as_str().to_owned(),
+        };
+        let kept = match &origin {
+            Origin::New { .. } => None,
+            Origin::Resume { run, .. } => run.folders.as_ref(),
+        };
+        let mut launched = self.launch(program, &id, &folder, settings, kept)?;
         if !inside {
             launched.plain_env = None;
         }
@@ -345,6 +364,7 @@ impl Terminals {
             plain_env,
             mut env,
             integrated,
+            folders,
         } = launched;
         let shell = typed::Shell {
             launch: &mut launch,
@@ -389,6 +409,11 @@ impl Terminals {
         let mut status = AgentStatus::default();
         let now = self.host.wall_ms();
         let mut marks = Marks::default();
+        // The record's as it is now, not as it was when the resume was decided on.
+        let mut pinned = false;
+        let mut style = records::chosen(params.icon, params.color);
+        let mut title = params.title;
+        let mut label = params.program;
         let (worktree, note) = match origin {
             Origin::New { by, quiet, .. } => {
                 marks.quiet = quiet;
@@ -398,15 +423,13 @@ impl Terminals {
                     kind: match (agent, kind) {
                         (Some(agent), _) => agent,
                         (None, TerminalKind::Shell) => TermKind::Shell,
-                        (None, TerminalKind::Command) => TermKind::Command {
-                            argv: params.argv.clone(),
-                        },
+                        (None, TerminalKind::Command) => TermKind::Command { argv: params.argv },
                         (None, TerminalKind::Unknown) => TermKind::Unknown,
                     },
                     argv: launched,
                     start_cwd,
                     last_cwd: None,
-                    title_user: params.title.clone(),
+                    title_user: title.clone(),
                     size: (cols, rows),
                     state: TermState::Running,
                     status: Default::default(),
@@ -416,8 +439,13 @@ impl Terminals {
                     session_ambiguous: false,
                     quiet,
                     unread_hold: false,
+                    pinned: false,
+                    pinned_here: false,
+                    program: label.clone(),
+                    folders: Some(folders),
+                    style: style.clone(),
                     typed_agent: None,
-                    line_unfinished: None,
+                    input_left: None,
                 })?;
                 (worktree, None)
             }
@@ -431,7 +459,7 @@ impl Terminals {
                     None => Runs::Shell,
                 };
                 self.records.update(&id, &mut |stored| {
-                    taken = Taken::take(stored, &rec, &launched, (cols, rows), runs, now);
+                    taken = Taken::take(stored, &rec, (&launched, &folders), (cols, rows), runs, now);
                 })?;
                 let Some(taken) = &taken else {
                     return Err(ErrorBody::new(
@@ -442,7 +470,11 @@ impl Terminals {
                 status.clone_from(&taken.after.status);
                 marks.quiet = taken.after.quiet;
                 marks.unread_hold = taken.after.unread_hold;
-                (rec.worktree, note)
+                pinned = taken.after.pinned;
+                title.clone_from(&taken.after.title_user);
+                label.clone_from(&taken.after.program);
+                style = taken.after.style.clone();
+                (taken.after.worktree.clone(), note)
             }
         };
         let spec = Spawn {
@@ -452,8 +484,12 @@ impl Terminals {
             size: Size::new(cols, rows).with_cell(settings::cell_px(display)),
         };
         let info = Arc::new(Mutex::new(Info {
-            user_title: params.title,
+            user_title: title,
+            label,
+            pinned,
+            style,
             vt_title: String::new(),
+            console: spec.argv.first().and_then(|it| crate::pty::console_title(it)),
             program,
             cwd: cwd.to_string_lossy().into_owned(),
             worktree: worktree.0,
@@ -471,6 +507,7 @@ impl Terminals {
             sessions,
             prompt_back: false,
             held: Vec::new(),
+            command: None,
         }));
         let key = {
             let mut inner = self.lock();
@@ -549,13 +586,13 @@ impl Terminals {
             program: resume_watch,
             seen: compress::Seen::default(),
         });
-        let replaced = self.insert(Arc::clone(&entry));
+        // Before the new one is told: a change of the old one is told before that or not at all.
+        if let Some(old) = self.insert(Arc::clone(&entry)) {
+            lock(&old.info).removed = true;
+        }
         let record = report::publish(&*self.host, &entry.id, &lock(&entry.info), &self.facts);
         // A title whose window ended before the listing was left pending by the timer: it follows the record.
         flush_due(&entry, Some(Instant::now()));
-        if let Some(old) = replaced {
-            lock(&old.info).removed = true;
-        }
         Ok(record)
     }
 
@@ -647,7 +684,7 @@ impl Terminals {
 
     /// `terminal.read`: the last lines of the daemon VT, its size, screen and cursor. Never resizes.
     pub fn read(&self, params: &TerminalRead) -> Result<TerminalText, ErrorBody> {
-        let entry = self.find(&params.id)?;
+        let entry = self.shown_entry(&params.id)?;
         let vt = entry.session.vt();
         let internal = |err: zookeepr_vt::Error| ErrorBody::new(ErrorCode::Internal, err.to_string());
         let (cols, rows) = vt.size().map_err(internal)?;
@@ -660,39 +697,6 @@ impl Terminals {
             cursor: [x, y],
             text: vt.read_text(params.line_count()).map_err(internal)?,
         })
-    }
-
-    /// `terminal.update`: the user's title (an empty one clears it) shows at once and is upserted; the title and
-    /// the new order persist (debounced).
-    pub fn update(&self, params: &TerminalUpdate) -> Result<(), ErrorBody> {
-        let entry = self.find(&params.id).ok();
-        if entry.is_none() && self.persisted(&params.id).is_none() {
-            return Err(not_found(&params.id));
-        }
-        if let Some(order) = params.order {
-            self.records.move_to(&params.id, order as usize)?;
-        }
-        if params.seen == Some(true) {
-            self.release_hold(&params.id);
-            self.seen(&params.id);
-        }
-        let Some(title) = &params.title else {
-            return Ok(());
-        };
-        let title = Some(title.as_str()).filter(|title| !title.is_empty());
-        self.records.set_title(&params.id, title)?;
-        let record = match &entry {
-            Some(entry) => {
-                let mut info = lock(&entry.info);
-                info.user_title = title.map(str::to_owned);
-                (!info.removed).then(|| record(&entry.id, &info, &self.facts))
-            }
-            None => self.persisted(&params.id).map(|rec| dormant(&rec, &self.facts)),
-        };
-        if let Some(record) = record {
-            self.host.publish(&upsert(&record));
-        }
-        Ok(())
     }
 
     /// The timer reached the coalescing deadline terminal `key` asked for: its reports due then go out.
@@ -739,7 +743,7 @@ mod marks;
 
 #[path = "registry_records.rs"]
 mod records;
-use records::{dormant, record, upsert, with_programs};
+use records::{colors, dormant, record, upsert, with_programs};
 
 /// A program-status report that outlives the VT's parse buffer.
 fn owned(status: ProgramStatus<'_>) -> ProgramStatus<'static> {
@@ -755,32 +759,12 @@ fn owned(status: ProgramStatus<'_>) -> ProgramStatus<'static> {
     }
 }
 
-/// The file name of the program `argv` runs.
+/// The name of the program `argv` runs, as every place in the app shows it: without its folder and `.exe`.
 fn program_name(argv: &[OsString]) -> String {
-    argv.first()
-        .map(Path::new)
-        .and_then(Path::file_name)
-        .map(|name| name.to_string_lossy().into_owned())
+    let image = argv.first().map(|program| program.to_string_lossy());
+    image
+        .map(|image| win_plan::program_name(&image).to_owned())
         .unwrap_or_default()
-}
-
-/// The display facts as VT colours; palette entries the app did not send keep their defaults.
-fn colors(display: &Display) -> Colors {
-    let rgb = |c: &zookeepr_proto::msg::Rgb| Rgb {
-        r: c.0[0],
-        g: c.0[1],
-        b: c.0[2],
-    };
-    let mut colors = Colors {
-        foreground: rgb(&display.fg),
-        background: rgb(&display.bg),
-        cursor: rgb(&display.cursor),
-        ..Colors::ZOOKEEPR_OLED
-    };
-    for (slot, color) in colors.ansi.iter_mut().zip(&display.palette) {
-        *slot = rgb(color);
-    }
-    colors
 }
 
 /// The login shell in the user's passwd entry.

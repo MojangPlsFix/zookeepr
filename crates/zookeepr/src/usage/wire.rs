@@ -9,9 +9,12 @@ use std::sync::Arc;
 use zookeepr_proto::layout::{Layout, ProviderRoots};
 use zookeepr_proto::usage::{Failure, Provider, Reading, Source};
 
+use crate::agent::sys::Agents;
+use crate::agent::update::gate::Gate;
+
 use super::claude::Claude;
 use super::codex::Codex;
-use super::copilot_sys::provider as copilot_provider;
+use super::copilot_sys::{Place, provider as copilot_provider};
 use super::cred_fs_sys::StdFs;
 use super::http::{Transport, network_allowed};
 use super::provider::{FetchCtx, FetchError, Providers, UsageProvider};
@@ -30,6 +33,11 @@ pub struct Plan {
     pub codex_home: PathBuf,
     pub codex_system: Vec<PathBuf>,
     pub copilot_root: PathBuf,
+    /// The instance's home, whose programs alone are run for its usage; `None`: the user's own, also of an isolated instance
+    /// that may use the real home.
+    pub only: Option<PathBuf>,
+    /// A folder in the state dir that a read of Copilot's usage has for itself.
+    pub scratch: PathBuf,
     pub isolated: bool,
     pub network: bool,
 }
@@ -49,12 +57,16 @@ impl Plan {
     /// the value of `ZOOKEEPR_ALLOW_NETWORK`.
     #[must_use]
     pub fn of(layout: &Layout, claude_config_dir: bool, allow_network: Option<&str>) -> Self {
-        Self::from_roots(
-            &layout.providers,
-            layout.home.as_deref(),
-            claude_config_dir,
-            allow_network,
-        )
+        Self {
+            only: layout.home.clone().filter(|_| !layout.real_home),
+            scratch: layout.state.join("copilot-usage"),
+            ..Self::from_roots(
+                &layout.providers,
+                layout.home.as_deref(),
+                claude_config_dir,
+                allow_network,
+            )
+        }
     }
 
     /// The plan for provider `roots` under the isolated home `home` (`None`: the user's own).
@@ -77,6 +89,8 @@ impl Plan {
                 SYSTEM_CODEX.iter().map(PathBuf::from).collect()
             },
             copilot_root: roots.copilot.clone(),
+            only: home.map(Path::to_path_buf),
+            scratch: PathBuf::new(),
             isolated,
             network: network_allowed(isolated, allow_network),
         }
@@ -114,7 +128,7 @@ impl UsageProvider for Offline {
 
 /// The providers this daemon runs: [`Offline`] ones while outbound calls are off.
 #[must_use]
-pub fn providers(plan: &Plan, transport: &Arc<dyn Transport>) -> Providers {
+pub fn providers(plan: &Plan, transport: &Arc<dyn Transport>, agents: &Arc<Agents>, gate: &Arc<Gate>) -> Providers {
     if !plan.network {
         return Provider::ALL
             .iter()
@@ -135,7 +149,13 @@ pub fn providers(plan: &Plan, transport: &Arc<dyn Transport>) -> Providers {
             fs,
             Arc::clone(transport),
         )),
-        Box::new(copilot_provider(&plan.copilot_root, plan.isolated)),
+        Box::new(copilot_provider(Place {
+            root: plan.copilot_root.clone(),
+            only: plan.only.clone(),
+            scratch: plan.scratch.clone(),
+            agents: Arc::clone(agents),
+            gate: Arc::clone(gate),
+        })),
     ]
 }
 
@@ -151,6 +171,8 @@ mod tests {
             codex_home: "/h/providers/codex".into(),
             codex_system: Vec::new(),
             copilot_root: "/h/providers/copilot".into(),
+            only: Some("/h".into()),
+            scratch: "/h/state/copilot-usage".into(),
             isolated: true,
             network,
         }
@@ -167,6 +189,10 @@ mod tests {
             Path::new("/home/u/.claude/.claude.json")
         );
         assert_eq!(claude_json(Path::new("/"), false), Path::new("/.claude.json"));
+    }
+
+    fn agents() -> Arc<Agents> {
+        Arc::new(Agents::new(None, false))
     }
 
     fn roots(claude: &str) -> ProviderRoots {
@@ -202,7 +228,7 @@ mod tests {
     fn while_calls_are_off_every_provider_reports_unavailable_and_touches_nothing() {
         let fixture = Arc::new(super::super::http::Fixture::new());
         let transport: Arc<dyn Transport> = fixture.clone();
-        let offline = providers(&plan(false), &transport);
+        let offline = providers(&plan(false), &transport, &agents(), &Arc::default());
         let kinds: Vec<Provider> = offline.iter().map(|p| p.provider()).collect();
         assert_eq!(kinds, [Provider::Claude, Provider::Codex, Provider::Copilot]);
         let switches = zookeepr_proto::msg::UsageSwitches::default();
@@ -232,18 +258,42 @@ mod tests {
     #[test]
     fn all_three_run_while_calls_are_on() {
         let transport: Arc<dyn Transport> = Arc::new(super::super::http::Fixture::new());
-        let kinds: Vec<Provider> = providers(&plan(true), &transport)
+        let kinds: Vec<Provider> = providers(&plan(true), &transport, &agents(), &Arc::default())
             .iter()
             .map(|p| p.provider())
             .collect();
         assert_eq!(kinds, [Provider::Claude, Provider::Codex, Provider::Copilot]);
-        assert!(!providers(&plan(true), &transport)[0].credential_files().is_empty());
+        assert!(
+            !providers(&plan(true), &transport, &agents(), &Arc::default())[0]
+                .credential_files()
+                .is_empty()
+        );
+    }
+
+    /// While its files are replaced Copilot is not run, and the reading says why there are no numbers.
+    #[test]
+    fn a_copilot_that_is_being_updated_is_not_asked() {
+        let transport: Arc<dyn Transport> = Arc::new(super::super::http::Fixture::new());
+        let gate = Arc::new(Gate::default());
+        let all = providers(&plan(true), &transport, &agents(), &gate);
+        let ctx = FetchCtx {
+            env: &zookeepr_proto::model::EnvId::Native,
+            now_ms: 7,
+            switches: &zookeepr_proto::msg::UsageSwitches::default(),
+            manual: true,
+        };
+        let told = || all[2].fetch(&ctx).unwrap_err().message;
+        let copilot = crate::agent::harness::Harness::from_key("copilot").unwrap();
+        let updating = gate.update(copilot).unwrap();
+        assert_eq!(told().as_deref(), Some("Copilot CLI is being updated"));
+        drop(updating);
+        assert_eq!(told(), None, "none is installed under /h");
     }
 
     #[test]
     fn credential_files_follow_the_plan() {
         let transport: Arc<dyn Transport> = Arc::new(super::super::http::Fixture::new());
-        let all = providers(&plan(true), &transport);
+        let all = providers(&plan(true), &transport, &agents(), &Arc::default());
         assert!(
             all[0]
                 .credential_files()

@@ -59,7 +59,7 @@ fn shown(doc: &Doc, split: bool) -> Vec<String> {
         }
         Row::Both(old, new) => format!("{} | {}", old.map_or("~".into(), line), new.map_or("~".into(), line)),
         Row::Gap(gap) => format!("... {:?}", doc.gaps[gap as usize].lines),
-        Row::Note(_) | Row::Remark(_) => panic!("no line of the file: {row:?}"),
+        Row::Note(_) | Row::Remark(_) | Row::Pictures => panic!("no line of the file: {row:?}"),
     });
     rows.collect()
 }
@@ -149,30 +149,6 @@ fn a_file_is_all_lines() {
         (Some(1), Some(2), None)
     );
     assert!(Doc::plain("", false).lines.is_empty());
-}
-
-/// What would hide or turn code around is seen, and a place on the screen leads to the byte it shows.
-#[test]
-fn a_drawn_line_hides_nothing_and_keeps_its_places() {
-    let line = "\ta\u{202e}b\x07é\t.";
-    let drawn = Drawn::of(line);
-    assert_eq!(drawn.text, "    a\u{fffd}b␇é   .");
-    for (byte, _) in line.char_indices().chain([(line.len(), ' ')]) {
-        assert_eq!(drawn.byte(drawn.place(byte)), byte, "{byte}");
-    }
-    assert_eq!(
-        (drawn.byte(1), drawn.byte(3)),
-        (0, 1),
-        "a tab is left or right of the pointer"
-    );
-    assert_eq!(Drawn::of("\x07\t.").text, "␇   .");
-    let plain = Drawn::of("let x = 1;");
-    assert_eq!(
-        (plain.place(4), plain.byte(4), plain.text.as_str()),
-        (4, 4, "let x = 1;")
-    );
-    let long = Drawn::of(&"x".repeat(1 << 20));
-    assert_eq!(long.text.chars().count(), COLUMNS_MAX + 1);
 }
 
 /// A comment, a selection and the place he reads go along with their line, also among lines that read the same.

@@ -100,7 +100,7 @@ fn a_comment_is_written_with_the_pointer_and_the_keys() {
     assert_eq!(kept(&repo), [users("draft", "why\ntwo lines?")]);
 
     // The keyboard is back on the page, and on the comment: Enter changes it, Delete takes it away.
-    repo.app.driver.keys("enter").type_text(" Yes.").keys("enter");
+    repo.app.driver.keys("enter").type_text(" Yes.").keys("ctrl-enter");
     let text = |a: &mut App| {
         a.read(|r, cx| {
             let files = r.files_hub().read(cx).files();
@@ -112,6 +112,48 @@ fn a_comment_is_written_with_the_pointer_and_the_keys() {
     });
     repo.app.driver.keys("delete");
     repo.wait("no comment", |a| comments(a) == 0);
+}
+
+/// AC-FILES-20: what is not saved is there however many worktrees he looked at meanwhile, and one that is not listed for a
+/// while: the open box, and the text he left.
+#[test]
+fn unsaved_words_outlast_every_other_worktree() {
+    use zookeepr_app::ui::files::hub::Place;
+    use zookeepr_app::vm::files::state::{Status, kept::Kept};
+    let mut repo = repo(Home::new());
+    repo.app.driver.keys("n c").type_text("my words");
+    let hub = repo.app.read(|r, _| r.files_hub().clone());
+    let words = |repo: &mut Repo| {
+        repo.app.driver.cx.update(|cx| {
+            let comments = &hub.read(cx).files().comments;
+            (comments.has_unsaved(), comments.open().map(|open| open.text.clone()))
+        })
+    };
+    let away_and_back = |repo: &mut Repo| {
+        repo.app.driver.cx.update(|cx| {
+            hub.update(cx, |hub, cx| {
+                let home = hub.place().cloned().expect("a worktree");
+                let mut go = |place| hub.go(Some(place), |_| Kept::default(), Status::default(), false, cx);
+                for n in 0..20 {
+                    let worktree = format!("w_other{n}");
+                    go(Place {
+                        worktree,
+                        ..home.clone()
+                    });
+                }
+                hub.forget(&home.env, |_| false);
+                hub.go(Some(home), |_| Kept::default(), Status::default(), false, cx);
+            });
+        });
+    };
+    away_and_back(&mut repo);
+    assert_eq!(words(&mut repo), (true, Some("my words".to_owned())));
+    repo.app
+        .driver
+        .cx
+        .update(|cx| hub.update(cx, |hub, cx| hub.act(cx, |files, _| files.close_writing())));
+    away_and_back(&mut repo);
+    assert_eq!(words(&mut repo), (true, None));
 }
 
 /// AC-FILES-20: Shift goes on from the lines of the box, `Alt` and the arrows change them, and `c` takes what is selected or
@@ -166,7 +208,7 @@ fn comments_go_to_an_agent_and_come_from_it() {
     home.fake_claude_launch(
         "print up\nemit raw \\x1b[?2004h\nemit 7501 state=blocked app=claude msg=Allow\nwait input go\nemit 7501 state=working app=claude\nemit 7501 state=done app=claude\n\
          wait input half\\r\nemit 7501 state=working app=claude\nemit 7501 state=done app=claude\nprint sent\n\
-         wait input my words\nprint taken\nwait input zookeepr changes note\nprint asked\nwait ctl\n",
+         wait input my words\nprint taken\nwait input zookeepr changes comment\nprint asked\nwait ctl\n",
     );
     let mut repo = Repo::start_in(home, true);
     let dir = repo.dir.to_str().expect("UTF-8").to_owned();
@@ -241,7 +283,7 @@ fn comments_go_to_an_agent_and_come_from_it() {
 
     // It is asked to say what it changed.
     repo.app.driver.click("page.menu");
-    repo.app.driver.type_text("explain").keys("enter").keys("enter");
+    repo.app.driver.click("menu.row:changes.explain").keys("enter");
     repo.app.wait("the question", |a| {
         a.screen().is_some_and(|screen| screen.contains("asked"))
     });

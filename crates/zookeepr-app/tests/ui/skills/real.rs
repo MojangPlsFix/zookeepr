@@ -60,7 +60,7 @@ fn ac_panel_34_36_real_root_palette_and_status() {
         "s4-skills",
         "interact",
         || {
-            // The scenario's own steps opened the page: `palette.open`, `manage agents`, Enter.
+            // The scenario's own steps opened the page: `palette.open`, `open agents page`, Enter.
             let mut d = Scenario::new("s4-skills").open();
             let page = settled_page(&mut d);
             // A section per environment of the rail (FIXTURES §7.12), native first; its rows come from its real core.
@@ -70,10 +70,7 @@ fn ac_panel_34_36_real_root_palette_and_status() {
             use SetupState::{Installed, Modified, NotInstalled, UpdateAvailable};
             assert_eq!(states(&page, "native"), of(Installed, NotInstalled));
             assert_eq!(states(&page, "wsl:Ubuntu"), of(UpdateAvailable, Modified));
-            assert_eq!(
-                page.focused().map(|s| s.id()).as_deref(),
-                Some("skills.row.action:native:claude")
-            );
+            assert_eq!(page.focused().map(|s| s.id()).as_deref(), Some("skills.close"));
             assert!(
                 crate::pal::palette(&mut d).is_none(),
                 "the palette closed when the page opened"
@@ -101,8 +98,10 @@ fn ac_panel_36_real_root_installs_and_removes() {
             // Install over the wire to the core: the row shows the reply, its action is now Remove.
             d.click("skills.row.action:native:codex");
             assert_eq!(states(&settled_page(&mut d), "native"), of(Installed, Installed));
-            // Remove restores it, by the keyboard: focus is on the clicked action.
+            // Another Enter does not take it away again; the keyboard is on the row, and comes to its button from beside it.
             d.keys("enter");
+            assert_eq!(states(&settled_page(&mut d), "native"), of(Installed, Installed));
+            d.keys("up down enter");
             assert_eq!(states(&settled_page(&mut d), "native"), of(Installed, NotInstalled));
         },
     );

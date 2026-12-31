@@ -5,29 +5,26 @@ use gpui::{Context, Window};
 use zookeepr_proto::model::EnvId;
 
 use super::RootView;
-use super::servers::{
-    ENV_EDIT, ENV_HIDE, ENV_MOVE_DOWN, ENV_MOVE_UP, SERVER_CONNECT, SERVER_DISCONNECT, SERVER_REMOVE, why,
-};
+use super::distro_add::DISTRO_REMOVE;
+use super::servers::{ENV_EDIT, ENV_HIDE, SERVER_CONNECT, SERVER_DISCONNECT, SERVER_REMOVE, why};
+use crate::ui::theme;
 use crate::ui::window::AppConfig;
-use crate::ui::{actions, theme};
 use crate::vm::config::ChangeError;
 use crate::vm::edit::Edit;
 use crate::vm::env_look::EnvEdit;
-use crate::vm::palette::{Mode, Palette};
-use crate::vm::rail::{EnvIcon, NATIVE_ID};
-use crate::vm::remove::{Notice, NoticeKind};
+use crate::vm::notice::{Notice, NoticeKind};
+use crate::vm::rail::{EnvIcon, NATIVE_ID, WSL_LABEL};
 use crate::vm::settings::HIDDEN;
 use crate::vm::wsl_id;
 
 /// What the menu of an environment lists, as far as it applies.
-const MENU: [&str; 7] = [
+const MENU: [&str; 6] = [
     ENV_EDIT,
     SERVER_CONNECT,
     SERVER_DISCONNECT,
     ENV_HIDE,
-    ENV_MOVE_UP,
-    ENV_MOVE_DOWN,
     SERVER_REMOVE,
+    DISTRO_REMOVE,
 ];
 
 impl RootView {
@@ -36,13 +33,13 @@ impl RootView {
         self.menu_env.as_deref().or_else(|| self.selected_env())
     }
 
-    /// The menu of environment `id`: the palette of the actions that run on it now, as a project's `⋯`.
+    /// The menu of environment `id`: what can be done with it now.
     pub(super) fn open_env_menu(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let before = self.menu_env.replace(id.to_owned());
-        let items = actions::listed_items(&MENU, &self.keymap, &|action| self.handles(action, cx));
+        let items = self.menu_items(&MENU, cx);
         self.menu_env = before;
-        if !items.is_empty() {
-            self.open_palette(Palette::open(Mode::Commands, items), window, cx);
+        let name = AppConfig::get(cx).config().name_of(id, &Self::own_name(id, cx));
+        if self.open_menu(&name, items, 0, window, cx) {
             self.menu_env = Some(id.to_owned());
         }
     }
@@ -81,7 +78,7 @@ impl RootView {
                     None,
                 )
             }
-            (None, Some(distro)) => (EnvIcon::of_distro(distro), Some(format!("{distro} in WSL"))),
+            (None, Some(distro)) => (EnvIcon::of_distro(distro), Some(format!("{WSL_LABEL}{distro}"))),
             (None, None) => (super::native_host(cx).icon(), Some("This computer".to_owned())),
         };
         let edit = Edit::environment(
@@ -92,7 +89,7 @@ impl RootView {
             &look,
             server.as_ref().map(|server| server.destination.as_str()),
             info,
-            &theme::ENV_ICONS,
+            &theme::ICONS_WITH_DEFAULT,
             &theme::SWATCHES,
         );
         self.show_edit(edit, window, cx);

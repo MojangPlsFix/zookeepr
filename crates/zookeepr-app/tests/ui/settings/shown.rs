@@ -1,9 +1,11 @@
 //! What of the page is in view: its categories and its search (AC-CONFIG-13, AC-CONFIG-15, AC-CONFIG-16).
 
 use zookeepr_app::ui::palette::NO_MATCHES;
+use zookeepr_app::ui::settings::Part;
+use zookeepr_app::vm::settings::sheet::Kind;
 
 use super::*;
-use crate::harness::render::Shot;
+use crate::harness::{ids::Rect, render::Shot};
 
 const SEARCH: &str = "settings.search";
 const PALETTE: &str = "settings.control:keys.palette.open";
@@ -11,7 +13,24 @@ const PALETTE: &str = "settings.control:keys.palette.open";
 /// The focus stops in view, in Tab order.
 pub(super) fn stops(d: &mut Driver) -> Vec<String> {
     read(d, |root, cx| {
-        root.settings().expect("the page").read(cx).shown().stops()
+        let page = root.settings().expect("the page").read(cx);
+        let mut stops = page.shown().stops();
+        // The list of the variables has stops of its own, behind the category's rows.
+        for kind in Kind::ALL {
+            if page.shown().sheet_place(kind).is_none() {
+                continue;
+            }
+            let parts = [Part::Find, Part::Paste, Part::Add, Part::List].into_iter();
+            // Only variables come from a file.
+            let parts = parts.filter(|part| *part != Part::Paste || kind == Kind::Variables);
+            let sheet = parts.map(|part| part.id(kind));
+            let end = stops
+                .iter()
+                .position(|stop| stop == "settings.about")
+                .expect("the version");
+            stops.splice(end..end, sheet);
+        }
+        stops
     })
 }
 
@@ -49,7 +68,10 @@ fn ac_config_15_one_category_is_in_view() {
                 titles,
                 [
                     "General",
+                    "Notifications",
                     "Terminal",
+                    "Environment variables",
+                    "Programs",
                     "Environments",
                     "Files and changes",
                     "Agents",
@@ -71,12 +93,12 @@ fn ac_config_15_one_category_is_in_view() {
             assert!(shot.has_id(FONT) && shot.id(LOGIN).is_none(), "no other row is built");
             // The keys go through the list, and only there.
             for (keys, title) in [
-                ("down", "Environments"),
+                ("down", "Environment variables"),
                 ("end", "Keyboard shortcuts"),
                 ("down", "Keyboard shortcuts"),
                 ("up", "Log"),
                 ("home", "General"),
-                ("right", "Terminal"),
+                ("right", "Notifications"),
                 ("left", "General"),
                 ("enter", "General"),
             ] {
@@ -117,12 +139,12 @@ fn ac_config_15_a_refused_value_brings_its_category_back() {
             let mut d = scene("s-settings-small");
             let config = file(&mut d);
             edit(&mut d, TEMPLATE);
-            // Choosing a category leaves the field: a wrong text is dropped, a right one saved.
+            // Choosing a category leaves the field: a wrong text waits there, a right one is saved.
             show(&mut d, "Usage");
             assert_eq!(chosen(&mut d), Some("Usage"));
             assert_eq!(config.text(), TEMPLATE);
             show(&mut d, "Terminal");
-            d.click(FONT);
+            d.click(FONT).keys("ctrl-a");
             d.type_text("20");
             show(&mut d, "Usage");
             assert_eq!(label(&mut d, FONT), "20 px");
@@ -244,11 +266,10 @@ fn assert_apart(shot: &Shot, what: &str) {
         .filter(|b| above.contains(&b.id.as_str()) || b.id.starts_with("settings.category:"));
     let mut parts: Vec<_> = ids.collect();
     parts.push(shot.id("settings.body").expect("the rows"));
-    // Beside the rows or behind them, the version is in one of the two alone.
-    parts.extend(
-        shot.id("settings.about")
-            .filter(|b| b.visible && !parts[parts.len() - 1].bounds.contains(&b.bounds)),
-    );
+    // Beside the rows or behind them, the version is in one of the two alone; behind them it scrolls with them.
+    let rows = parts[parts.len() - 1].bounds;
+    let behind = |about: &Rect| rows.contains(&Rect { h: 0.0, ..*about });
+    parts.extend(shot.id("settings.about").filter(|b| b.visible && !behind(&b.bounds)));
     let page = shot.bounds_of("settings.page");
     // A bar above the page can make it too low for the list and the version, whose column scrolls then.
     let scrolls = shot.has_id("settings.side.scrollbar.thumb");
@@ -315,6 +336,7 @@ fn fits(scenario: &str, sizes: &[(f32, f32)], beside: bool) {
             .open();
         for title in [
             "General",
+            "Notifications",
             "Terminal",
             "Environments",
             "Files and changes",
@@ -346,7 +368,8 @@ fn ac_config_13_every_control_is_whole_in_the_narrowest_page() {
             for (page, categories) in [
                 (124.0, &["General", "Terminal", "Environments", "Agents"][..]),
                 (124.0, &["Files and changes", "Usage", "Log", "Keyboard shortcuts"]),
-                (271.0, &["General", "Terminal"]),
+                (124.0, &["Notifications"]),
+                (271.0, &["General", "Notifications", "Terminal"]),
             ] {
                 let mut d = Scenario::new("s-rail-settings")
                     .size(45.0 + page, 2000.0)
@@ -379,50 +402,64 @@ fn ac_config_13_every_control_is_whole_in_the_narrowest_page() {
 }
 
 /// AC-CONFIG-13: the files take their part of the work column away from the page too. Every control stays whole beside them.
+/// A case for each `size` of the window, which starts with cores of its own.
+fn whole_beside_the_files(name: &str, size: (f32, f32)) {
+    case(name, Some("AC-CONFIG-13"), "s-files", "layout", || {
+        let mut d = Scenario::new("s-files")
+            .size(size.0, size.1)
+            .backend(Backend::NoGpu)
+            .open();
+        d.click("rail.config");
+        for title in [
+            "General",
+            "Terminal",
+            "Files and changes",
+            "Agents",
+            "Keyboard shortcuts",
+        ] {
+            show(&mut d, title);
+            let shot = d.capture();
+            let edge = shot.bounds_of("files").x;
+            let ids = ["settings.control:", "settings.choice.", "settings.close"];
+            let cells: Vec<_> = ids.iter().flat_map(|prefix| shot.ids_matching(prefix)).collect();
+            assert!(cells.len() > 1, "{title} {size:?}");
+            for cell in cells {
+                assert!(
+                    cell.bounds.right() <= edge,
+                    "{title} {size:?}: {} at {:?}",
+                    cell.id,
+                    cell.bounds
+                );
+            }
+        }
+    });
+}
+
 #[test]
 fn ac_config_13_every_control_is_whole_beside_the_files() {
-    case(
-        "ac_config_13_every_control_is_whole_beside_the_files",
-        Some("AC-CONFIG-13"),
-        "s-files",
-        "layout",
-        || {
-            for size in [(1280.0, 800.0), (1440.0, 900.0), (870.0, 600.0)] {
-                let mut d = Scenario::new("s-files")
-                    .size(size.0, size.1)
-                    .backend(Backend::NoGpu)
-                    .open();
-                d.click("rail.config");
-                for title in [
-                    "General",
-                    "Terminal",
-                    "Files and changes",
-                    "Agents",
-                    "Keyboard shortcuts",
-                ] {
-                    show(&mut d, title);
-                    let shot = d.capture();
-                    let edge = shot.bounds_of("files").x;
-                    let ids = ["settings.control:", "settings.choice.", "settings.close"];
-                    let cells: Vec<_> = ids.iter().flat_map(|prefix| shot.ids_matching(prefix)).collect();
-                    assert!(cells.len() > 1, "{title} {size:?}");
-                    for cell in cells {
-                        assert!(
-                            cell.bounds.right() <= edge,
-                            "{title} {size:?}: {} at {:?}",
-                            cell.id,
-                            cell.bounds
-                        );
-                    }
-                }
-            }
-        },
+    whole_beside_the_files("ac_config_13_every_control_is_whole_beside_the_files", (1280.0, 800.0));
+}
+
+#[test]
+fn ac_config_13_every_control_is_whole_beside_the_files_in_a_large_window() {
+    whole_beside_the_files(
+        "ac_config_13_every_control_is_whole_beside_the_files_in_a_large_window",
+        (1440.0, 900.0),
     );
 }
 
-/// The categories stand beside the rows while a row's controls fit beside its name.
+#[test]
+fn ac_config_13_every_control_is_whole_beside_the_files_in_a_small_window() {
+    whole_beside_the_files(
+        "ac_config_13_every_control_is_whole_beside_the_files_in_a_small_window",
+        (870.0, 600.0),
+    );
+}
+
+/// The categories stand beside the rows while a row's controls fit beside its name. Lower than 432 the column scrolls
+/// (`ac_config_13_a_bar_above_the_page_puts_nothing_out_of_reach`).
 fn fits_wide_windows(scenario: &str) {
-    fits(scenario, &[(1280.0, 800.0), (1029.0, 500.0), (1029.0, 360.0)], true);
+    fits(scenario, &[(1280.0, 800.0), (1029.0, 500.0), (1029.0, 432.0)], true);
 }
 
 /// Above the rows in a narrower window, down to the smallest.
@@ -501,36 +538,57 @@ fn ac_config_13_the_page_fits_the_smallest_window_over_a_broken_file() {
     );
 }
 
-/// AC-CONFIG-20: the keys are one column, below the close button, whether a shortcut has a cross and `Reset` or not; the
-/// cross shows with the pointer or the focus on its row, takes the shortcut away, and leaves the focus there.
+/// AC-CONFIG-20: the keys are one column, below the close button, whether a shortcut has a cross and `Reset` or not.
+fn one_column(name: &str, windows: &[((f32, f32), f32)]) {
+    case(name, Some("AC-CONFIG-20"), "s-settings", "layout", || {
+        for &(size, scale) in windows {
+            let mut d = Scenario::new("s-settings")
+                .size(size.0, size.1)
+                .scale(scale)
+                .backend(Backend::NoGpu)
+                .open();
+            show(&mut d, "Keyboard shortcuts");
+            let shot = d.capture();
+            assert!(shot.has_id("settings.reset:keys.tab.new"));
+            let what = format!("{size:?} at {scale}");
+            let end = shot.bounds_of("settings.control:keys.tab.new").right();
+            for b in shot.ids_matching("settings.control:keys.") {
+                assert!((b.bounds.right() - end).abs() <= 1.0, "{what}: {b:?} {end}");
+            }
+            // The glyph of the close button is 12 px wide in the middle of 24.
+            let close = shot.bounds_of("settings.close").right() - 6.0;
+            assert!((close - end).abs() <= 1.0, "{what}: {close} {end}");
+            let groups = drawn(&shot, "settings.group:");
+            assert_eq!(groups.first().map(String::as_str), Some("Tabs"), "{what}");
+        }
+    });
+}
+
 #[test]
 fn ac_config_20_the_keys_are_one_column() {
-    case(
+    one_column(
         "ac_config_20_the_keys_are_one_column",
+        &[((1568.0, 853.0), 1.0), ((1029.0, 700.0), 1.0)],
+    );
+}
+
+#[test]
+fn ac_config_20_the_keys_are_one_column_at_twice_the_scale() {
+    one_column(
+        "ac_config_20_the_keys_are_one_column_at_twice_the_scale",
+        &[((1280.0, 700.0), 2.0)],
+    );
+}
+
+/// The cross shows with the pointer or the focus on its row, takes the shortcut away, and leaves the focus there.
+#[test]
+fn ac_config_20_the_cross_takes_the_shortcut_away() {
+    case(
+        "ac_config_20_the_cross_takes_the_shortcut_away",
         Some("AC-CONFIG-20"),
-        "s-settings",
-        "layout, interact",
+        "s-rail-settings",
+        "interact",
         || {
-            for (size, scale) in [((1568.0, 853.0), 1.0), ((1029.0, 700.0), 1.0), ((1280.0, 700.0), 2.0)] {
-                let mut d = Scenario::new("s-settings")
-                    .size(size.0, size.1)
-                    .scale(scale)
-                    .backend(Backend::NoGpu)
-                    .open();
-                show(&mut d, "Keyboard shortcuts");
-                let shot = d.capture();
-                assert!(shot.has_id("settings.reset:keys.tab.new"));
-                let what = format!("{size:?} at {scale}");
-                let end = shot.bounds_of("settings.control:keys.tab.new").right();
-                for b in shot.ids_matching("settings.control:keys.") {
-                    assert!((b.bounds.right() - end).abs() <= 1.0, "{what}: {b:?} {end}");
-                }
-                // The glyph of the close button is 12 px wide in the middle of 24.
-                let close = shot.bounds_of("settings.close").right() - 6.0;
-                assert!((close - end).abs() <= 1.0, "{what}: {close} {end}");
-                let groups = drawn(&shot, "settings.group:");
-                assert_eq!(groups.first().map(String::as_str), Some("Tabs"), "{what}");
-            }
             let mut d = over_template();
             let config = file(&mut d);
             show(&mut d, "Keyboard shortcuts");

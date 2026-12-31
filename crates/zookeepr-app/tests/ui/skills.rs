@@ -56,7 +56,7 @@ fn ac_panel_34_opens_from_the_palette_and_escape_restores_focus() {
             assert!(t.page().is_none());
             assert!(t.terminal_focused());
             t.open_page();
-            assert!(t.page().is_some(), "Enter on `Manage agents` opens the page");
+            assert!(t.page().is_some(), "Enter on `Open agents page` opens the page");
             assert!(t.page_focused());
             // The modal of skills-page.html: 736 px wide, 160 px from the top, centred.
             let shot = t.driver.capture();
@@ -158,8 +158,8 @@ fn ac_panel_36_status_once_per_environment_and_one_request_per_action() {
             t.open_page();
             // One read of each connected environment, none of the stopped one.
             assert_eq!(t.log(), [read("native"), read("wsl:Ubuntu")]);
-            // `s4-skills-installed`: down, Enter (Set up on native/codex), down, Enter (Update setup on Ubuntu/claude).
-            t.driver.keys("down enter");
+            // `s4-skills-installed`: down twice, Enter (Set up on native/codex), down, Enter (Update setup on Ubuntu/claude).
+            t.driver.keys("down down enter");
             assert_eq!(t.state("native", "codex"), SetupState::Installed);
             t.driver.keys("down enter");
             assert_eq!(t.state("wsl:Ubuntu", "claude"), SetupState::Installed);
@@ -214,23 +214,11 @@ fn ac_panel_38_a_stopped_environment_shows_only_its_start_line() {
             assert!(shot.has_id("skills.notice:wsl:Arch"));
             assert!(shot.ids_matching("skills.row:wsl:Arch").is_empty());
             assert!(shot.ids_matching("skills.row.action:wsl:Arch").is_empty());
-            // Activating it opens the start confirmation; nothing reached Arch and nothing started.
+            // Nothing reached Arch and nothing started before the user presses the line, which starts it.
             let silent = [read("native"), read("wsl:Ubuntu")];
-            t.driver.click("skills.notice:wsl:Arch");
-            let confirm = t.read(|h, cx| h.palette.as_ref().map(|p| p.read(cx).palette().clone()));
-            assert!(confirm.is_some(), "the palette confirmation opens");
             assert_eq!(t.log(), silent);
             assert!(t.read(|h, _| h.started.is_empty()));
-            assert!(t.driver.text_dump().has("Start Arch"));
-            // Cancel: still nothing, and focus is back on the page.
-            t.driver.keys("escape");
-            assert!(t.read(|h, _| h.palette.is_none()));
-            assert!(t.page().is_some() && t.page_focused());
-            assert!(t.read(|h, _| h.started.is_empty()));
-            // Keyboard: the clicked line is the focused stop; Enter asks again, the accept row starts the distro.
-            t.driver.keys("enter");
-            assert!(t.read(|h, _| h.palette.is_some()));
-            t.driver.keys("enter");
+            t.driver.click("skills.notice:wsl:Arch");
             assert_eq!(t.read(|h, _| h.started.clone()), ["wsl:Arch"]);
             assert!(t.page_focused());
             // `Starting Arch` stands in for the line; no request was sent to it before it is connected.
@@ -267,14 +255,14 @@ fn ac_panel_39_keyboard_walk() {
         "interact",
         || {
             let walk = skills_walk();
-            assert_eq!(walk.len(), 6);
+            assert_eq!(walk.len(), 7);
             let spec = Spec::get();
             let mut t = open(fixture_states());
             t.open_page();
             assert_eq!(
                 t.focused_id().as_deref(),
                 Some(walk[0].as_str()),
-                "focus starts on the first row action"
+                "focus starts on the close button"
             );
             // Down visits every stop in section order, then `Set up all`, then wraps; Tab does the same.
             for key in ["down", "tab"] {
@@ -287,9 +275,9 @@ fn ac_panel_39_keyboard_walk() {
                 assert_eq!(t.focused_id().as_deref(), Some(walk[0].as_str()), "{key} wraps");
             }
             t.driver.keys("shift-tab");
-            assert_eq!(t.focused_id().as_deref(), Some(walk[5].as_str()));
+            assert_eq!(t.focused_id().as_deref(), Some(walk[6].as_str()));
             t.driver.keys("up");
-            assert_eq!(t.focused_id().as_deref(), Some(walk[4].as_str()));
+            assert_eq!(t.focused_id().as_deref(), Some(walk[5].as_str()));
             // Every stop shows its ring: a button's border is `fg_strong`, the line's inset outline is `muted`, and
             // each is an element on the page.
             for (at, id) in walk.iter().enumerate() {
@@ -299,15 +287,15 @@ fn ac_panel_39_keyboard_walk() {
                 let shot = t.driver.capture();
                 assert!(shot.has_id(id), "{id} is not on the page");
                 if shot.backend.has_pixels() {
-                    let (edge, token) = if id.starts_with("skills.notice:") {
+                    let (edge, token) = if id.starts_with("skills.notice:") || id == "skills.close" {
                         (Edge::Top, "muted")
                     } else {
                         (Edge::Left, "fg_strong")
                     };
                     shot.probe_hairline(id, edge, spec.color(token));
                     // The ring is on this stop only: the first action's border is back to `line_strong`.
-                    if at != 0 {
-                        shot.probe_hairline(&walk[0], Edge::Left, spec.color("line_strong"));
+                    if at != 1 {
+                        shot.probe_hairline(&walk[1], Edge::Left, spec.color("line_strong"));
                     }
                 }
             }

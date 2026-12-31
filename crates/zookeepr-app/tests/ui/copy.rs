@@ -20,6 +20,7 @@ mod placeholders;
 mod realism;
 #[path = "copy/times.rs"]
 mod times;
+pub(crate) use times::fixture_sessions;
 #[path = "copy/verbs.rs"]
 mod verbs;
 
@@ -51,6 +52,7 @@ fn chord(word: &str) -> bool {
     ["Ctrl+", "Shift+", "Alt+", "Super+"]
         .iter()
         .any(|m| word.starts_with(m))
+        || word == "F11"
 }
 
 /// A data token rather than copy: one lowercase word built like a name (`md-language_rust`, `e7a8`,
@@ -272,7 +274,7 @@ fn bound(scenario: &str) -> Vec<String> {
             v
         }
         "c3-edit-project" => modal(copy("modal_edit_project"), "modal_save"),
-        "c3-edit-worktree" => vec![copy("modal_rename_worktree"), copy("modal_cancel"), copy("modal_save")],
+        "c3-edit-worktree" => modal(copy("modal_edit_worktree"), "modal_save"),
         "c3-edit-custom-icon" => vec![
             copy("modal_choose_image"),
             copy("modal_colour_label"),

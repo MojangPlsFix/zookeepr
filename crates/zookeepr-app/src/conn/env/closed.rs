@@ -28,7 +28,11 @@ impl EnvConn {
 
     pub(super) fn closed_listed(&mut self, value: Value) -> Vec<Update> {
         match self.read::<Vec<ClosedTab>>(value) {
-            Ok(tabs) => vec![Update::ClosedTabs(tabs)],
+            Ok(mut tabs) => {
+                // What the user took off the list comes back with its `Undo`.
+                tabs.retain(|tab| !tab.off_list);
+                vec![Update::ClosedTabs(tabs)]
+            }
             Err(_) => Vec::new(),
         }
     }

@@ -2,6 +2,7 @@
 //! the filter glyph and the `+` (Add project). Split from `projects.rs` (file size).
 
 use super::*;
+use crate::ui::button;
 
 impl ProjectsView {
     /// The header. Its glyphs are drawn only while it is hovered, the filter's also while a filter is on. They are for the
@@ -36,6 +37,7 @@ impl ProjectsView {
             |_, _, cx| cx.emit(ProjectsEvent::AddRequested),
             cx,
         );
+        let add = add.tooltip(|_, cx| tooltip(HEADER_ADD_NAME, cx));
         let add = ui_id(add, "panel.tree.header.add");
         ui_id(
             div()
@@ -46,14 +48,15 @@ impl ProjectsView {
                 .flex()
                 .items_center()
                 .gap(px(HEADER_GAP))
+                // The signs stand under each other with those of the rows, their click areas around them.
+                .pr(px(SIDE_PADDING - (button::GLYPH_SIZE - LEAD) / 2.0))
                 .font(ui_font(HEADER_WEIGHT))
                 .text_size(px(zoom.scaled(HEADER_SIZE)))
                 .text_color(theme::MUTED)
                 .child(HEADER_TITLE)
                 .children(count)
                 .child(div().flex_1())
-                .children(filter)
-                .child(add)
+                .child(div().flex().children(filter).child(add))
                 .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                     if this.header_hovered != *hovered {
                         this.header_hovered = *hovered;
@@ -64,7 +67,7 @@ impl ProjectsView {
         )
     }
 
-    /// One `muted` glyph of the header in a `lead` square; a click runs `press`.
+    /// One glyph of the header; a click runs `press`.
     fn glyph(
         &self,
         id: &'static str,
@@ -73,19 +76,8 @@ impl ProjectsView {
         press: fn(&mut Self, &mut Window, &mut Context<Self>),
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        div()
-            .id(id)
-            .role(Role::Button)
-            .aria_label(name)
-            .relative()
-            .w(px(LEAD))
-            .h(px(LEAD))
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
+        button::glyph(id, name, icon)
             .opacity(if on || self.header_hovered { 1.0 } else { 0.0 })
-            .child(icons::icon(icon, ICON_SMALL, theme::MUTED))
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| press(this, window, cx)))
     }
 

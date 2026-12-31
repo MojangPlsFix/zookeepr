@@ -83,6 +83,9 @@ pub const FG: Color = Color::hex(0xd0d0d0);
 pub const MUTED: Color = Color::hex(0x8a8a8a);
 /// Icons and stopped states only, never text.
 pub const FAINT: Color = Color::hex(0x6b6b6b);
+/// The sign of a button that cannot do anything now ([`crate::ui::button::off`]), as dark as a control's edge: it is
+/// exempt from the contrast minimum, which is for what can be used.
+pub const DISABLED: Color = LINE_STRONG;
 /// Terminal scroll indicator.
 pub const SCROLL_THUMB: Color = Color::hex(0x2a2a2a);
 /// The 1 px input caret (R5): `fg_strong`.
@@ -252,6 +255,12 @@ pub fn right_hairline(window: &Window) -> Div {
         .bg(LINE)
 }
 
+/// Dims what is under it, its (`relative`) parent, to base × (1 − `colors.disconnected_dim_opacity`). Only for what is of the
+/// past, never over something that can be used (AC-STATE-36).
+pub fn dim() -> Div {
+    div().absolute().inset_0().bg(BG.alpha(DISCONNECTED_DIM_OPACITY))
+}
+
 /// The R3 keyboard ring of a focused icon button, tab or row: a [`FOCUS_OUTLINE`] px inset `muted` outline over
 /// its (`relative`) parent, the one focus treatment (AC-A11Y-04, AC-A11Y-05).
 pub fn focus_ring(window: &Window) -> Div {
@@ -348,11 +357,11 @@ pub const SWATCHES: [(&str, u32); 8] = [
 /// Material Design glyphs by their name without the `md-` prefix.
 pub const CURATED_ICONS: [(&str, char); 48] = CURATED;
 
-/// The glyph an environment has no use for.
+/// The glyph that says "no icon" for a project or group.
 const FOLDER: char = '\u{f0256}';
 
-/// The same for an environment: its own icon (`default`) first, and no folder.
-pub const ENV_ICONS: [(&str, char); 48] = {
+/// The same for an environment, a tab or a worktree: how it looks by itself (`default`) first, and no folder.
+pub const ICONS_WITH_DEFAULT: [(&str, char); 48] = {
     let mut icons = [("default", '\0'); 48];
     let (mut from, mut to) = (0, 1);
     while from < CURATED.len() {
@@ -529,6 +538,7 @@ mod tests {
                 ("fg", FG),
                 ("muted", MUTED),
                 ("faint", FAINT),
+                ("disabled", DISABLED),
                 ("scroll_thumb", SCROLL_THUMB),
                 ("caret", CARET),
                 ("picker_handle", PICKER_HANDLE),
@@ -695,11 +705,15 @@ mod tests {
             .unwrap_or_default();
         assert_eq!(
             animations,
-            ["working_spinner", "panel_slide", "open_slide", "close_slide"]
+            [
+                "working_spinner",
+                "panel_slide",
+                "open_slide",
+                "close_slide",
+                "wheel_glide"
+            ]
         );
-        use crate::vm::motion::{CLOSE_SLIDE_MS, FRAME_MS, OPEN_SLIDE_MS, OPEN_SLIDE_PX, PANEL_SLIDE_MS};
-        let max_fps = motion["max_fps"].as_integer().map(|fps| 1000 / fps as u64);
-        assert_eq!(max_fps, Some(FRAME_MS), "a slide frame at motion.max_fps");
+        use crate::vm::motion::{CLOSE_SLIDE_MS, OPEN_SLIDE_MS, OPEN_SLIDE_PX, PANEL_SLIDE_MS};
         assert_eq!(motion["panel_slide_ms"].as_integer(), Some(PANEL_SLIDE_MS as i64));
         assert_eq!(motion["open_slide_ms"].as_integer(), Some(OPEN_SLIDE_MS as i64));
         assert_eq!(motion["close_slide_ms"].as_integer(), Some(CLOSE_SLIDE_MS as i64));

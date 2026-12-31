@@ -8,7 +8,7 @@ use super::server::{End, Server};
 
 /// `copy.server_*`.
 pub const CHECKING: &str = "Checking {name}…";
-pub const INSTALLING: &str = "Installing zookeepr on {name}, {percent} %…";
+pub const INSTALLING: &str = "Setting up {name}, {percent}%…";
 pub const STARTING: &str = "Starting zookeepr on {name}…";
 pub const ROOT: &str = "Connected. You sign in as root: agents there can change everything on this server.";
 /// To a server that runs Windows ([`super::ssh_deploy::Answer::Administrator`]).
@@ -89,6 +89,10 @@ pub fn failure(server: &Server, end: &End) -> String {
             format!("{name} does not answer. Check the address, your network and that the server is on.")
         }
         End::Ssh(words) => format!("ssh on this computer reports: {}.", part(words)),
+        End::CannotAsk(words) => format!(
+            "zookeepr on this computer cannot ask what ssh needs: {}. Install zookeepr again.",
+            part(words)
+        ),
         End::Bundle(words) => format!(
             "zookeepr on this computer has no program for a server: {}.",
             part(words)
@@ -113,7 +117,8 @@ pub fn failure(server: &Server, end: &End) -> String {
         }
         End::NewerCore => format!("{name} runs a newer zookeepr. Update zookeepr on this computer."),
         End::Same { id, name: other } => same(name, id, other),
-        End::Gone => format!("zookeepr was removed from {name}. Connecting installs it there again."),
+        End::NotSetUp => format!("zookeepr is not set up on {name}."),
+        End::Gone => format!("zookeepr was removed from {name}."),
         End::Lost => format!("The connection to {name} ended. Try again."),
     }
 }
@@ -128,11 +133,11 @@ mod tests {
     #[test]
     fn progress_names_the_step() {
         assert_eq!(progress("box", None), "Checking box…");
-        assert_eq!(progress("box", Some(0)), "Installing zookeepr on box, 0 %…");
-        assert_eq!(progress("box", Some(99)), "Installing zookeepr on box, 99 %…");
+        assert_eq!(progress("box", Some(0)), "Setting up box, 0%…");
+        assert_eq!(progress("box", Some(99)), "Setting up box, 99%…");
         assert_eq!(progress("box", Some(100)), "Starting zookeepr on box…");
         // A name is text, not a template.
-        assert_eq!(progress("{percent}", Some(7)), "Installing zookeepr on {percent}, 7 %…");
+        assert_eq!(progress("{percent}", Some(7)), "Setting up {percent}, 7%…");
     }
 
     #[test]
@@ -180,6 +185,10 @@ mod tests {
                 End::Ssh("This computer has no ssh. Install the OpenSSH client.".into()),
                 ["has no ssh.", "Install the OpenSSH client."],
             ),
+            (
+                End::CannotAsk("No such file or directory (os error 2)".into()),
+                ["cannot ask what ssh needs: No such file", "Install zookeepr again"],
+            ),
             (End::StrictHost, ["allow only known servers", "Add its key"]),
             (
                 End::Bundle("/app/linux/zookeepr is missing. Install zookeepr again.".into()),
@@ -206,7 +215,8 @@ mod tests {
                 ],
             ),
             (End::NewerCore, ["newer zookeepr", "Update zookeepr"]),
-            (End::Gone, ["was removed from", "installs it there again"]),
+            (End::Gone, ["zookeepr was", "removed from"]),
+            (End::NotSetUp, ["zookeepr is", "not set up"]),
             (End::Lost, ["ended", "Try again"]),
         ] {
             let text = failure(&server, &end);

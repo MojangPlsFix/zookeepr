@@ -4,6 +4,9 @@ use zookeepr_proto::msg::TerminalInfo;
 
 use super::*;
 
+#[path = "agents_rest_tests.rs"]
+mod rest;
+
 const MIN: u64 = 60_000;
 /// 2026-12-13T14:32:00Z, the fixtures' clock.
 pub(crate) const NOW: u64 = 1_797_172_320_000;
@@ -244,7 +247,6 @@ fn harness_and_status_of_a_session() {
     // An empty message is none.
     assert_eq!(sessions(&[arch().lists()])[0].msg, None);
     assert_eq!(by("t_plan").agent_tooltip(), "Claude Code · ui-mockups");
-    assert_eq!(by("t_plan").attention_tooltip(), "Open ui-mockups · Claude Code");
 }
 
 /// AC-AGENT-48 (panel): a shell tab whose agent is gone keeps a status record the daemon emptied (no word, `app`
@@ -525,10 +527,51 @@ fn last_part_of_paths() {
     assert_eq!(last_part(""), "");
 }
 
-/// M3.U7: `agent.next_blocked` cycles the blocked agents (an unseen error counts) oldest first across the
-/// environments, wrapping, whatever the list's order; it skips every other state and stale environments.
+/// AC-KEY-18: a result he looked at leaves the list, and the next press goes on behind it, not back to who waits first.
 #[test]
-fn next_blocked_cycles_oldest_first() {
+fn next_waiting_goes_round_while_results_are_seen() {
+    let mut ub = ubuntu();
+    ub.terminals.clear();
+    let at = |id: &str, ago, state| tab(UB, id, "/src/zookeepr", id, Some("claude"), Some((state, ago, "")));
+    ub.terminals.extend([
+        at("t_waits", 9, "blocked"),
+        at("t_1", 8, "done"),
+        at("t_2", 7, "done"),
+        at("t_3", 6, "done"),
+    ]);
+    let (mut current, mut last, mut went) = (None::<String>, None, Vec::new());
+    for _ in 0..5 {
+        let all = sessions(&[ub.lists()]);
+        let (to, jumped) = next_waiting(&all, current.as_deref().map(|t| (UB, t)), last.as_ref()).expect("one waits");
+        let to = to.tab.clone();
+        went.push(to.clone());
+        // He looks at it.
+        if to != "t_waits" {
+            ub.terminals.retain(|t| t.id.as_str() != to);
+            ub.terminals.push(at(&to, 0, "idle"));
+        }
+        (current, last) = (Some(to), Some(jumped));
+    }
+    assert_eq!(went, ["t_waits", "t_1", "t_2", "t_3", "t_waits"]);
+    // One that finished in the same moment is not passed over.
+    ub.terminals.push(at("t_both", 5, "done"));
+    ub.terminals.push(at("t_4", 5, "done"));
+    let all = sessions(&[ub.lists()]);
+    let (_, both) = next_waiting(&all, Some((UB, "t_waits")), last.as_ref()).expect("two are done");
+    ub.terminals.retain(|t| t.id.as_str() != "t_both");
+    let all = sessions(&[ub.lists()]);
+    let then = next_waiting(&all, Some((UB, "t_both")), Some(&both)).map(|(s, _)| s.tab.as_str());
+    assert_eq!(then, Some("t_4"));
+    // From elsewhere it begins with who waits first again.
+    let all = sessions(&[ub.lists()]);
+    let from = next_waiting(&all, Some((UB, "t_1")), last.as_ref()).map(|(s, _)| s.tab.as_str());
+    assert_eq!(from, Some("t_waits"));
+}
+
+/// AC-KEY-18: `agent.next_blocked` cycles who asks (an unseen error counts), oldest first across the environments, then
+/// what finished, wrapping, whatever the list's order; it skips every other state and stale environments.
+#[test]
+fn next_waiting_cycles_as_attention_lists() {
     let mut ub = ubuntu();
     let blocked_at = |id: &str, ago, state| tab(UB, id, "/src/zookeepr", id, Some("claude"), Some((state, ago, "")));
     ub.terminals.extend([
@@ -537,16 +580,16 @@ fn next_blocked_cycles_oldest_first() {
         blocked_at("t_done", 40, "done"),
     ]);
     let all = sessions(&[ub.lists()]);
-    let tab_of = |current: Option<(&str, &str)>| next_blocked(&all, current).map(|s| s.tab.as_str());
-    // Oldest first: t_old (30 min), t_err (20), t_plan (2).
+    let tab_of = |current: Option<(&str, &str)>| next_waiting(&all, current, None).map(|(s, _)| s.tab.as_str());
+    // Who asks, oldest first: t_old (30 min), t_err (20), t_plan (2); then what finished: t_done (40).
     assert_eq!(tab_of(None), Some("t_old"));
     assert_eq!(tab_of(Some((UB, "t_old"))), Some("t_err"));
     assert_eq!(tab_of(Some((UB, "t_err"))), Some("t_plan"));
-    assert_eq!(tab_of(Some((UB, "t_plan"))), Some("t_old"), "wrapping");
+    assert_eq!(tab_of(Some((UB, "t_plan"))), Some("t_done"), "finished ones too");
     assert_eq!(
         tab_of(Some((UB, "t_zsh"))),
         Some("t_old"),
-        "from a tab that is not blocked"
+        "from a tab that waits for nothing"
     );
     assert_eq!(
         tab_of(Some(("wsl:Other", "t_old"))),
@@ -557,12 +600,30 @@ fn next_blocked_cycles_oldest_first() {
     let two = [ub.lists(), arch.lists()];
     let both = sessions(&two);
     assert!(
-        next_blocked(&both, None).is_some_and(|s| s.env == UB),
+        next_waiting(&both, None, None).is_some_and(|(s, _)| s.env == UB),
         "the stale environment's agents never count"
     );
     ub.stale = true;
-    assert_eq!(next_blocked(&sessions(&[ub.lists()]), None), None);
-    assert_eq!(next_blocked(&[], None), None);
+    assert_eq!(next_waiting(&sessions(&[ub.lists()]), None, None), None);
+    assert_eq!(next_waiting(&[], None, None), None);
+}
+
+/// AC-PANEL-61: what is marked as read is every result nobody looked at, a failed one too, and no question.
+#[test]
+fn unread_is_every_result_and_no_question() {
+    let mut ub = ubuntu();
+    let at = |id: &str, state| tab(UB, id, "/src/zookeepr", id, Some("claude"), Some((state, 5, "")));
+    ub.terminals = vec![
+        at("t_done", "done"),
+        at("t_asks", "blocked"),
+        at("t_err", "error"),
+        at("t_idle", "idle"),
+        at("t_works", "working"),
+    ];
+    let tabs = |all: &[Session]| unread(all).iter().map(|s| s.tab.clone()).collect::<Vec<_>>();
+    assert_eq!(tabs(&sessions(&[ub.lists()])), ["t_done", "t_err"]);
+    ub.stale = true;
+    assert_eq!(tabs(&sessions(&[ub.lists()])), [""; 0], "old news");
 }
 
 /// AC-STAT-14: for one terminal, after every status event the tab glyph, the tree glyph (and the collapsed project's
@@ -599,8 +660,8 @@ fn ac_stat_14_every_surface_agrees_after_each_status_event() {
         let tree = TreeStatus::new(&env.worktrees, [(WT, on_tab, Some("msg"))]);
         assert_eq!(tree.glyph("w_login"), on_tab, "event {n} ({state}): the tree glyph");
         assert_eq!(
-            tree.project_count("p_zk"),
-            (blocked > 0).then(|| blocked.to_string()),
+            tree.inside("p_zk").blocked,
+            blocked,
             "event {n} ({state}): the collapsed project's count"
         );
         let all = sessions(&[env.lists()]);
@@ -722,6 +783,17 @@ fn the_lists_are_drawn_again_only_for_what_they_draw() {
     ));
     assert!(!same(&|env| status(env, plan, &|v| v.status.since_ms -= MIN)), "an age");
     assert!(!same(&|env| env.terminals[plan].harness = Some("codex".into())));
+    let tinted = |env: &mut Env| env.terminals[plan].style.color = Some("clay".into());
+    assert!(same(&tinted), "its row has the agent's own logo");
+    let mut env = ubuntu();
+    env.terminals[plan].pinned = true;
+    let pinned = sessions(&[env.lists()]);
+    tinted(&mut env);
+    let changed = sessions(&[env.lists()]);
+    assert!(
+        !drawn_alike((&pinned, NOW), (&changed, NOW)),
+        "a pinned row has the user's"
+    );
     assert!(!same(&|env| env.worktrees[1].name = "Mockups".into()), "a label");
     assert!(!same(&|env| env.stale = true));
     assert!(!same(&|env| env.label = "Ubuntu"));
@@ -766,6 +838,9 @@ fn a_server_is_not_first_by_claiming_an_old_time() {
     let all = sessions(&[lists(BUILD, NOW - 10 * MIN, &server), lists(UB, 0, &own)]);
     let order: Vec<&str> = attention(&all).iter().map(|s| s.tab.as_str()).collect();
     assert_eq!(order, ["t_before", "t_forever", "t_later", "t_after", "t_since"]);
-    assert_eq!(next_blocked(&all, None).map(|s| s.tab.as_str()), Some("t_before"));
+    assert_eq!(
+        next_waiting(&all, None, None).map(|(s, _)| s.tab.as_str()),
+        Some("t_before")
+    );
     assert_eq!(all[0].age(NOW).as_deref(), Some("3h"));
 }

@@ -8,6 +8,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use zookeepr_proto::agent::{Agent, AgentList, AgentSpawned, AgentWait};
 use zookeepr_proto::app_ask::{AppAsk, EnvRow, UpdateChecked};
+use zookeepr_proto::clone::CloneState;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::files::{Changes, ChangesList, FileContent, FileDiff, FileEntries};
 use zookeepr_proto::frame::CloseReason;
@@ -20,6 +21,7 @@ use zookeepr_proto::notes::{PlacedNote, SendNotes};
 use zookeepr_proto::picture::PicturePart;
 use zookeepr_proto::setup::{SetupAnswer, SetupStatus};
 use zookeepr_proto::skill::{SkillParams, SkillStatus};
+use zookeepr_proto::terminal::CommandState;
 use zookeepr_proto::terminal::TerminalWaited;
 use zookeepr_proto::update::{AgentUpdated, AgentVersions, SessionUpdate, SessionUpdateParams};
 use zookeepr_proto::usage::{Reading, RefreshResult, UsageRefresh};
@@ -74,7 +76,8 @@ fn table() -> Vec<Message> {
         "safe_mode":false,"live_terminals":0,"persistence":"durable","app_attached":true});
     let status = json!({"word":"blocked","kind":"auth","completion":"done","last_reason":"done","state":"idle"});
     let terminal = json!({"id":"t_1","title":"sh","env":"native","cwd":"/","kind":"shell","running":true,
-        "persistence":"durable","status":status,"state":{"type":"exited","code":1}});
+        "persistence":"durable","status":status,"state":{"type":"exited","code":1},
+        "command":{"state":"ended","code":1}});
     let record = json!({"id":"t_1","worktree":"/w","kind":{"type":"shell"},"start_cwd":"/w","size":[80,24],
         "state":{"type":"lost"},"status":status,"created_by":{"type":"app"}});
     let terminal_positions = [
@@ -86,6 +89,7 @@ fn table() -> Vec<Message> {
         ("Reason", "/status/last_reason"),
         ("Shown", "/status/state"),
         ("TermState", "/state/type"),
+        ("CommandState", "/command/state"),
     ];
     let event = |sample: Value, positions: &[(&'static str, &'static str)]| {
         let mut all = vec![("EventBody", "/ev")];
@@ -132,6 +136,10 @@ fn table() -> Vec<Message> {
         event(
             json!({"ev":"remove","seq":1,"kind":"project","id":"p_1"}),
             &[("RecordKind", "/kind")],
+        ),
+        event(
+            json!({"ev":"taken_off","seq":1,"id":"p_1","what":"project","name":"shop"}),
+            &[("Taken", "/what")],
         ),
         event(
             json!({"ev":"input_rejected","seq":1,"terminal":"t_1","stream":1,"bytes":1,"reason":"overflow"}),
@@ -235,6 +243,7 @@ fn table() -> Vec<Message> {
         ),
         message::<UsageRefresh>(json!({"provider":"claude"}), &[("Provider", "/provider")]),
         message::<CloseReason>(json!({"reason":"lost"}), &[("CloseReason", "/reason")]),
+        message::<CommandState>(json!({"state":"paused"}), &[("CommandState", "/state")]),
         message::<AgentVersions>(
             json!({"harnesses":[{"harness":"x","name":"X","state":"newer"}],"check":true}),
             &[("VersionState", "/harnesses/0/state")],
@@ -249,6 +258,11 @@ fn table() -> Vec<Message> {
         message::<SessionUpdate>(
             json!({"harness":"x","name":"X","phase":"failed","error":{"code":"timeout","message":"m"}}),
             &[("SessionPhase", "/phase"), ("ErrorCode", "/error/code")],
+        ),
+        message::<CloneState>(
+            json!({"op":"op_1","name":"zoo","address":"https://h/zoo","path":"/zoo","step":"receiving",
+                "error":{"code":"needs_user","message":"m"}}),
+            &[("CloneStep", "/step"), ("ErrorCode", "/error/code")],
         ),
         message::<SessionUpdateParams>(
             json!({"op":"start","harnesses":[{"harness":"x","round":1}]}),

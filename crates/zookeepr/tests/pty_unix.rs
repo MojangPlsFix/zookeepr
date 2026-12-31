@@ -680,3 +680,106 @@ fn reader_panic_isolated() {
     assert!(running(healthy.pty().pid()));
     healthy.close();
 }
+
+/// `SigBlk` and `SigIgn` in the text of a `/proc/<pid>/status`, as far as AC-PTY-40 names the signals. Another may be ignored
+/// by whoever started the test (the C library has some of its own).
+fn blocked_and_ignored(status: &str) -> [u64; 2] {
+    const NAMED: [Signal; 9] = [
+        Signal::HUP,
+        Signal::INT,
+        Signal::QUIT,
+        Signal::PIPE,
+        Signal::TERM,
+        Signal::CHILD,
+        Signal::TSTP,
+        Signal::TTIN,
+        Signal::TTOU,
+    ];
+    let named: u64 = NAMED.map(|signal| 1 << (signal.as_raw() - 1)).iter().sum();
+    ["SigBlk:", "SigIgn:"].map(|name| {
+        let mask = status.lines().find_map(|line| line.trim().strip_prefix(name));
+        u64::from_str_radix(mask.unwrap_or_else(|| panic!("no {name} in {status}")).trim(), 16).unwrap() & named
+    })
+}
+
+/// AC-PTY-41: what a shell runs in the background ends with its closed tab. Its holder kills the program and lets go of the
+/// terminal within a millisecond; bash, hung up a second time by that, ended before it had hung up its jobs.
+#[test]
+fn a_background_program_ends_with_the_closed_tab() {
+    let temp = Temp::new();
+    for (shell, option) in [("bash", "--norc"), ("zsh", "-f")] {
+        for round in 0..40 {
+            let mut term = Term::start(&temp.spec(&[shell, option, "-i"]));
+            term.send(b"sleep 3203 & echo job=$! .\r");
+            let text = term.output.wait_until(PATIENCE, |text| job(text).is_some());
+            let sleep = job(&text).unwrap();
+            let _reap = Reap(sleep);
+            at_rest(term.pty().pid());
+            term.kill = Some(term.pty().kill(Instant::now()));
+            // Spun, as a sleep takes longer: bash fell for a second hangup 0.2 to 0.3 ms after the first.
+            let gap = Instant::now();
+            while gap.elapsed() < Duration::from_micros(150 + 10 * (round % 20)) {
+                std::hint::spin_loop();
+            }
+            term.pty = None;
+            term.wait_exit(PATIENCE);
+            assert!(
+                gone_within(sleep, SECOND),
+                "{shell}, round {round}: the job outlived the tab\n{text}"
+            );
+        }
+    }
+}
+
+/// Waits until process `pid` waits for its input: a shell that is hung up while it draws its prompt forgets its jobs.
+fn at_rest(pid: u32) {
+    let switches = || {
+        let status = fs::read_to_string(format!("/proc/{pid}/status")).unwrap();
+        let lines = status.lines().filter(|line| line.contains("ctxt_switches"));
+        lines.map(str::to_owned).collect::<Vec<_>>()
+    };
+    let deadline = Instant::now() + PATIENCE;
+    let mut last = switches();
+    loop {
+        thread::sleep(Duration::from_millis(50));
+        let now = switches();
+        if now == last {
+            return;
+        }
+        assert!(Instant::now() < deadline, "process {pid} never rests");
+        last = now;
+    }
+}
+
+/// The pid in the `job=<pid> .` a shell printed; its echo of the command has none.
+fn job(text: &str) -> Option<u32> {
+    let printed = text.split("job=").skip(1);
+    printed.filter_map(|rest| rest.split_once(' ')?.0.parse().ok()).next()
+}
+
+/// AC-PTY-40: a program gets every signal, whatever the process that starts it ignores.
+#[test]
+fn a_program_ignores_no_signal_that_we_do() {
+    const AGAIN: &str = "ZK_TEST_IGNORES_SIGNALS";
+    if std::env::var_os(AGAIN).is_none() {
+        // Again in a process that was started with them ignored, as by `nohup`, and with two blocked.
+        let ignore = "trap '' HUP INT QUIT TERM TSTP TTIN TTOU; exec env --block-signal=INT,CHLD \"$0\" --exact a_program_ignores_no_signal_that_we_do";
+        let out = std::process::Command::new("sh")
+            .args(["-c", ignore])
+            .arg(std::env::current_exe().unwrap())
+            .env(AGAIN, "1")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+        // not-a-skip: the re-executed child ran the rest
+        return;
+    }
+    let ours = fs::read_to_string("/proc/self/status").unwrap();
+    let interrupt = 1 << (Signal::INT.as_raw() - 1);
+    let given = blocked_and_ignored(&ours);
+    assert!(given.iter().all(|mask| mask & interrupt != 0), "{ours}");
+    let temp = Temp::new();
+    let term = Term::start(&temp.spec(&["cat", "/proc/self/status"]));
+    assert_eq!(term.wait_exit(PATIENCE).code, Some(0));
+    assert_eq!(blocked_and_ignored(&term.output.text()), [0, 0]);
+}

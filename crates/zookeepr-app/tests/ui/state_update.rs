@@ -3,7 +3,7 @@
 //! {if_idle:true}`, with `busy` or `ok`. The client's frames are collected in a file (Unix), so what the app sends
 //! is read back; on Windows the banner is checked alone.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use zookeepr_app::vm::upgrade::Upgrade;
 use zookeepr_proto::error::{Busy, ErrorBody, ErrorCode};
@@ -12,6 +12,7 @@ use zookeepr_proto::handshake::{Handshake, PTY_HOLDER, Persistence};
 use zookeepr_proto::msg::{Reply, Response};
 
 use crate::harness::case;
+use crate::resume::{Frames, frames};
 use crate::state::{App, copy};
 use crate::state_banner::{assert_banner_layout, banner_app_on, scripted_bridge, welcome};
 
@@ -42,13 +43,6 @@ fn busy(live_terminals: u32, pending: u32) -> Reply {
     Reply::Err(err)
 }
 
-/// The frames log of test `name` (one per test: two tests of a scenario may run at once).
-fn log_path(name: &str) -> PathBuf {
-    let path = std::env::temp_dir().join(format!("zk-update-{name}-{}.frames", std::process::id()));
-    let _ = std::fs::remove_file(&path);
-    path
-}
-
 /// How many `core.restart` requests with `if_idle` went out so far (Unix; Windows has no log: 0).
 fn restarts(log: &Path, if_idle: bool) -> usize {
     let sent = std::fs::read(log).unwrap_or_default();
@@ -58,10 +52,11 @@ fn restarts(log: &Path, if_idle: bool) -> usize {
 }
 
 /// The root over the scripted core of `scenario` for test `name`, once its update banner shows.
-fn pending_app(name: &str, scenario: &str, live_terminals: u32, pending: u32) -> (App, PathBuf) {
-    let log = log_path(name);
+fn pending_app(name: &str, scenario: &str, live_terminals: u32, pending: u32) -> (Frames, App) {
+    let log = frames(&format!("update-{name}"));
     let launch = scripted_bridge(&script(live_terminals, busy(live_terminals, pending)), Some(&log));
-    (banner_app_on(scenario, launch, "update"), log)
+    let app = banner_app_on(scenario, launch, "update");
+    (log, app)
 }
 
 /// AC-STATE-12 (s-update-pending): exactly one guarded restart first; on `busy {7, 0}` the update banner with
@@ -74,7 +69,7 @@ fn ac_state_12_update_pending_restarts_only_on_consent() {
         "s-update-pending",
         "unit, interact",
         || {
-            let (mut app, log) = pending_app("consent", "s-update-pending", 7, 0);
+            let (log, mut app) = pending_app("consent", "s-update-pending", 7, 0);
             let banner = app.banner().expect("the banner");
             let action = copy("restart_core_action").replace("{n}", "7");
             assert_eq!(banner.text(), copy("update_pending_title"));
@@ -94,7 +89,6 @@ fn ac_state_12_update_pending_restarts_only_on_consent() {
             assert!(banner.actions().is_empty(), "nothing to click meanwhile");
             assert_eq!(restarts(&log, false), usize::from(cfg!(unix)), "sent once");
             app.kill_bridge_trees();
-            let _ = std::fs::remove_file(&log);
         },
     );
 }
@@ -109,7 +103,7 @@ fn ac_state_12_update_pending_with_work_never_restarts_silently() {
         "s-update-pending-work",
         "unit",
         || {
-            let (mut app, log) = pending_app("work", "s-update-pending-work", 0, 1);
+            let (log, mut app) = pending_app("work", "s-update-pending-work", 0, 1);
             let banner = app.banner().expect("the banner");
             assert_eq!(banner.text(), copy("update_pending_title"));
             assert_eq!(banner.actions(), [copy("restart_core_action").replace("{n}", "0")]);
@@ -118,7 +112,6 @@ fn ac_state_12_update_pending_with_work_never_restarts_silently() {
                 assert_eq!(restarts(&log, false), 0, "no unguarded restart before the action");
             }
             app.kill_bridge_trees();
-            let _ = std::fs::remove_file(&log);
         },
     );
 }
@@ -133,7 +126,7 @@ fn ac_state_12_update_pending_idle_restarts_silently() {
         "s-update-pending-idle",
         "unit",
         || {
-            let log = log_path("idle");
+            let log = frames("update-idle");
             let ok = Reply::Ok(serde_json::json!({"restarted": true, "terminals": 0}));
             let launch = scripted_bridge(&script(0, ok), Some(&log));
             let mut app = crate::state_banner::open_on("s-update-pending-idle", launch);
@@ -146,7 +139,6 @@ fn ac_state_12_update_pending_idle_restarts_silently() {
                 assert_eq!(restarts(&log, false), 0, "no further restart");
             }
             app.kill_bridge_trees();
-            let _ = std::fs::remove_file(&log);
         },
     );
 }
@@ -160,10 +152,9 @@ fn ac_state_23_update_pending_banner_follows_the_banner_layout() {
         "s-update-pending",
         "probe",
         || {
-            let (mut app, log) = pending_app("layout", "s-update-pending", 7, 0);
+            let (_log, mut app) = pending_app("layout", "s-update-pending", 7, 0);
             let (dump, shot) = (app.driver.text_dump(), app.driver.capture());
             app.kill_bridge_trees();
-            let _ = std::fs::remove_file(&log);
             let action = copy("restart_core_action").replace("{n}", "7");
             assert_banner_layout(&shot, &dump, "update", &copy("update_pending_title"), &[action]);
         },

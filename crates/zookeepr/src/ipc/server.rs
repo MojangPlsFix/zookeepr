@@ -195,6 +195,7 @@ impl Shared {
         let probe = terminals.as_ref().map(|(_, probe)| Arc::clone(probe));
         let wsl = config.info.env.kind == zookeepr_proto::handshake::EnvKind::Wsl;
         let agents = Arc::new(Agents::new(probe.clone(), wsl));
+        agents.warm();
         let setup = setup::Setup::new(PathBuf::from(&config.info.env.home), probe.clone(), &agents);
         let facts = facts::term_facts(&config.info, &config.socket, terminals, &hub);
         let usage = Arc::new(usage::service(&facts.env, &hub, &clock));
@@ -495,14 +496,15 @@ impl Server {
         Ok(())
     }
 
-    /// Auto-resume at the daemon start, once bound and before [`Server::open`] serves (PLAN §Autostart 3.v), so no
-    /// request interleaves with the plan: nothing in `safe_mode`. Until it has planned, the lost terminals count as
-    /// pending work (`Lifecycle::pending`). First the pasted files of terminals no record names any more go.
-    /// `ended` are the runs a boot since the core before ended.
+    /// Auto-resume at daemon start, once bound and before [`Server::open`] serves (PLAN §Autostart 3.v), so no
+    /// request interleaves with the plan: nothing in `safe_mode`. Until then the lost terminals count as
+    /// pending work (`Lifecycle::pending`). First pasted files that no record names go.
+    /// `ended`: the runs a boot since the last core ended.
     pub fn resume_start(&self, safe_mode: bool, ended: Vec<Run>) {
         self.shared.terminals.sweep_files();
         self.shared.resumer.start(&self.shared, safe_mode, ended);
         self.shared.setup.sync(self.shared.prefs_now().0.resume.harness_hooks);
+        super::command::look(&self.shared);
     }
 
     /// A handle that requests a stop from another thread.
@@ -616,17 +618,13 @@ impl Server {
         &self.shared.updates
     }
 
-    /// Registers the usage providers this daemon runs (the credential roots of its layout).
-    pub fn register_usage(&self, providers: crate::usage::provider::Providers) {
-        self.shared.usage.register(providers);
-    }
-
     fn drain(&mut self) {
         self.shared.hub.close_admission();
         self.shared.git.stop();
         self.shared.usage.stop();
         self.shared.usage.flush();
         self.shared.updates.close();
+        self.shared.projects.clones.close();
         self.shared.terminals.close_starts();
         self.shared.resumer.close();
         // A server dropped without a daemon drain (tests) still leaves no program running.

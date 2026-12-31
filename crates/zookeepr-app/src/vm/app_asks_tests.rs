@@ -32,6 +32,7 @@ fn every_end() -> Vec<(End, ErrorCode)> {
         ),
         (End::NewerCore, NeedsUser),
         (End::Gone, NeedsUser),
+        (End::NotSetUp, NeedsUser),
         (End::Unreachable(forged()), NotConnected),
         (End::Ssh("This computer has no ssh.".into()), NotConnected),
         (End::Bundle("it is missing".into()), NotConnected),
@@ -173,6 +174,17 @@ fn the_user_reads_which_terminal_did_it() {
     assert_eq!(who(Some(&long[..40])), format!("The terminal “{}”", &long[..40]));
 }
 
+/// AC-CLI-70: a command stays on its line, and what does not fit is counted.
+#[test]
+fn the_user_reads_the_command_of_a_program() {
+    let said = program_added("W", "a”. “b", "sh -c \"x”.\n\u{202e}y\"");
+    assert_eq!(said, "W added the program “a. b”. It runs “sh -c \"x\". y\"”.");
+    let long = "x".repeat(230);
+    let said = program_removed("W", "a", &long);
+    let shown = format!("{}… (30 more characters)", &long[..199]);
+    assert_eq!(said, format!("W removed the program “a”. It ran “{shown}”."));
+}
+
 #[test]
 fn copy_matches_the_spec() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/ui/ui-spec.toml");
@@ -182,7 +194,36 @@ fn copy_matches_the_spec() {
         removed("{who}", "{name}"),
         moved("{who}", "{name}", "{address}"),
     ];
+    let programs = [
+        program_added("{who}", "{name}", "{command}"),
+        program_removed("{who}", "{name}", "{command}"),
+        program_renamed("{who}", "{old}", "{new}"),
+        program_changed("{who}", "{name}", ("{old}", "{new}")),
+        program_looks("{who}", "{name}"),
+    ];
+    assert_eq!(spec["copy"]["agent_programs"], toml::Value::from(programs.to_vec()));
     assert_eq!(spec["copy"]["agent_servers"], toml::Value::from(ours.to_vec()));
+    let taken = |what, tabs| {
+        let (id, name) = ("p_1".into(), "{name}".into());
+        let by = None;
+        taken_off(
+            "{who}",
+            &TakenOff {
+                id,
+                what,
+                name,
+                tabs,
+                by,
+            },
+        )
+    };
+    let ours = [Taken::Project, Taken::Worktree, Taken::Group].map(|what| taken(what, 0));
+    assert_eq!(spec["copy"]["agent_taken_off"], toml::Value::from(ours.to_vec()));
+    let tabs = [1, 7].map(|tabs| taken(Taken::Group, tabs).replacen(&ours[2], "", 1).replace('7', "{n}"));
+    assert_eq!(spec["copy"]["agent_tabs_closed"], toml::Value::from(tabs.to_vec()));
+    assert_eq!(taken(Taken::Unknown, 0), "{who} removed “{name}” from the list.");
+    let ours = distro_removed("{who}", "{name}");
+    assert_eq!(spec["copy"]["agent_distro_removed"], toml::Value::from(ours));
     let ours = [who(Some("{title}")), who(None)];
     assert_eq!(spec["copy"]["agent_who"], toml::Value::from(ours.to_vec()));
 }

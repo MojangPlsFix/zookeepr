@@ -278,7 +278,7 @@ fn belongs_by_guid_else_by_id() {
 
 #[test]
 fn native_env_snapshot_created() {
-    // AC-PERSIST-24: a first start writes `envs/native.json` at once, version 1 and `env:"native"`.
+    // AC-PERSIST-24: a first start writes `envs/native.json` at once, version 2 and `env:"native"`.
     let fs = Fs::default();
     let mut s = Snapshots::default();
     let opened = s.open(&ui(&fs), native(), NOW);
@@ -289,7 +289,7 @@ fn native_env_snapshot_created() {
     );
     assert!(s.flush(NOW * 1000).is_empty());
     let doc = saved(&fs, "envs/native.json");
-    assert_eq!((doc.version, doc.content.env.as_str()), (1, "native"));
+    assert_eq!((doc.version, doc.content.env.as_str()), (2, "native"));
     assert_eq!(doc.saved_ms, NOW * 1000);
     fs.take_ops();
     assert!(s.flush(NOW * 1000 + 5).is_empty());
@@ -399,13 +399,13 @@ fn open_uses_the_primary_backup_or_nothing() {
     assert_eq!(saved(&fs, "envs/native.json").content, before);
 
     // A newer build's file: nothing cached, nothing written, no repeated problem.
-    fs.put("envs/native.json", br#"{"version":2}"#);
+    fs.put("envs/native.json", br#"{"version":3}"#);
     let mut s = Snapshots::default();
     let opened = s.open(&ui(&fs), native(), NOW);
     assert_eq!((opened.cached, opened.problems.len()), (None, 1));
     s.update("native", &p, &w, &[], 0);
     assert!(s.flush(40).is_empty());
-    assert_eq!(fs.get("envs/native.json").as_deref(), Some(&br#"{"version":2}"#[..]));
+    assert_eq!(fs.get("envs/native.json").as_deref(), Some(&br#"{"version":3}"#[..]));
 }
 
 #[test]

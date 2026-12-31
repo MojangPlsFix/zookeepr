@@ -126,9 +126,9 @@ pub fn compose(notes: &mut [PlacedNote]) -> (String, Vec<(String, String)>) {
 pub fn explain(base: Option<&str>) -> String {
     let against = base.map(|base| format!(" --against {base}")).unwrap_or_default();
     format!(
-        "Explain your changes in this worktree to me in short notes, for whatever is not obvious from the code: why \
+        "Explain your changes in this worktree to me in short comments, for whatever is not obvious from the code: why \
          it is done this way, what could surprise, what you are not sure of. `zookeepr changes show{against}` lists \
-         the changed lines. Leave each note with `zookeepr changes note <path>:<line>[-<last>] \"<text>\"{against}`, \
+         the changed lines. Leave each comment with `zookeepr changes comment <path>:<line>[-<last>] \"<text>\"{against}`, \
          with the line numbers of the file as it is now. One or two sentences each, only where one is needed. Change \
          no file for this."
     )

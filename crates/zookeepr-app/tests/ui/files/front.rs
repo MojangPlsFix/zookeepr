@@ -9,10 +9,14 @@ use zookeepr_app::ui::root::{Errand, RootView};
 use zookeepr_app::vm::tray::menu::Action;
 use zookeepr_proto::msg::DaemonMsg;
 
+mod pointer;
+mod walk;
+
 use super::live::Repo;
 use crate::conn::{App, Home};
 use crate::harness::config::MemConfig;
 use crate::key_focus::foreground;
+use crate::menus;
 use crate::root_wiring::through_root::config;
 
 fn active(a: &mut App) -> Option<String> {
@@ -38,6 +42,15 @@ fn runs(repo: &mut Repo, says: &str) {
         a.screen()
             .is_some_and(|screen| screen.lines().any(|line| line.trim() == says))
     });
+}
+
+/// Empties the shell's line of what the rows of a table typed there, with the key that every shell takes for that: Escape is
+/// a question for completions in bash. Nor is it run: in a new home Windows PowerShell reads all its modules for the first
+/// command it does not know, on a hosted runner for longer than a test waits.
+fn empty_line(repo: &mut Repo) {
+    for _ in 0..160 {
+        repo.app.driver.keys("backspace");
+    }
 }
 
 /// The keys of a page do things: a comment, a stage, the end of a draft.
@@ -136,13 +149,10 @@ fn a_path_stands_apart_from_a_half_typed_word() {
     repo.app.driver.click("files.tree.row:a.txt");
     repo.wait("the file", |a| a.driver.layout().has_id("page.more"));
     repo.app.driver.click("page.more");
-    let title = repo.app.read(|r, cx| {
-        let palette = r.palette().expect("the menu").read(cx).palette();
-        let row = palette.items().iter().find(|item| item.id == "file.give");
-        row.expect("a row").title.to_string()
-    });
-    assert!(title.starts_with("Give file to ") && !title.contains('…'), "{title}");
-    repo.app.driver.type_text("give file").keys("enter");
+    let (rows, _) = menus::open(&mut repo.app.driver).expect("the menu");
+    let title = rows.into_iter().find(|(id, _)| id == "file.give").expect("a row").1;
+    assert!(title.starts_with("Give to ") && !title.contains('…'), "{title}");
+    menus::choose(&mut repo.app.driver, "file.give");
     // It says so once it read the words with the path behind them.
     repo.app.wait("the path after a space", |a| {
         a.screen().is_some_and(|s| s.contains("given"))
@@ -227,10 +237,7 @@ const TABLE: [Way; 14] = [
         repo.app.driver.keys("ctrl-shift-o").type_text("beside").keys("enter");
     }),
     ("the end of his own shell", true, |repo, tabs| {
-        // The line is emptied as both shells know it: what the rows before typed too.
-        for _ in 0..120 {
-            repo.app.driver.keys("backspace");
-        }
+        empty_line(repo);
         repo.app.driver.type_text("exit").keys("enter");
         gone(repo, tabs);
     }),
@@ -363,7 +370,10 @@ fn keys_are_dropped_only_when_the_terminal_came_without_him() {
 type Over = (&'static str, fn(&mut Repo), fn(&RootView, &gpui::App) -> Option<String>);
 
 fn run(repo: &mut Repo, action: &str) {
-    assert!(root(repo, |r, window, cx| r.run_action(action, window, cx)), "{action}");
+    assert!(
+        root(repo, |r, window, cx| r.hand(cx).run_action(action, window, cx)),
+        "{action}"
+    );
 }
 
 fn query(r: &RootView, cx: &gpui::App) -> Option<String> {
@@ -378,7 +388,11 @@ const OVERLAYS: [Over; 15] = [
     ("the palette", |repo| run(repo, "palette.open"), query),
     ("Search everything", |repo| run(repo, "session.goto"), query),
     ("New worktree", |repo| run(repo, "worktree.create"), query),
-    ("Rename tab", |repo| run(repo, "tab.rename"), query),
+    (
+        "Edit tab",
+        |repo| run(repo, "tab.rename"),
+        |r, _| is_open(r.edit_modal().is_some()),
+    ),
     ("Add project", |repo| run(repo, "project.add"), query),
     (
         "Add server",
@@ -446,7 +460,8 @@ const OVERLAYS: [Over; 15] = [
                 true => ("ping", "ping -n 600 127.0.0.1"),
                 false => ("sleep", "sleep 600"),
             };
-            repo.app.driver.keys("enter").type_text(busy).keys("enter");
+            empty_line(repo);
+            repo.app.driver.type_text(busy).keys("enter");
             let tab = active(&mut repo.app).expect("a tab");
             let home = &repo.home;
             repo.app.wait("the program", |_| {
@@ -550,7 +565,7 @@ fn a_click_on_a_notification_shows_its_tab_over_what_is_open() {
 #[test]
 fn what_he_wrote_over_a_tab_that_goes_reaches_no_terminal() {
     let (mut repo, tabs) = tabs();
-    run(&mut repo, "tab.rename");
+    run(&mut repo, "project.add");
     repo.app.driver.type_text("abc");
     repo.home.cli(&["terminal", "close", &tabs.here, "--force"], &[]);
     gone(&mut repo, &tabs);

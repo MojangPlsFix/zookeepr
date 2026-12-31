@@ -94,8 +94,19 @@ impl WindowsWindowInner {
             // whichever window was active before the click. If that handler consumes the
             // press, `DefWindowProc` never sees it, so the window is never activated at all.
             // So, let's eagerly activate the window.
+            // zookeepr patch: a click in a pop-up that was opened without the focus leaves it where it is.
+            WM_MOUSEACTIVATE if self.passive => Some(MA_NOACTIVATE as isize),
             WM_MOUSEACTIVATE => Some(MA_ACTIVATE as isize),
             WM_ACTIVATE => self.handle_activate_msg(wparam),
+            // zookeepr patch: the system caret comes with the next frame and goes with the focus.
+            WM_SETFOCUS => {
+                self.state.frame_request.request();
+                None
+            }
+            WM_KILLFOCUS => {
+                self.place_caret(handle, None);
+                None
+            }
             WM_CREATE => self.handle_create_msg(handle),
             WM_MOVE => self.handle_move_msg(handle, lparam),
             WM_SIZE => self.handle_size_msg(wparam, lparam),
@@ -133,6 +144,17 @@ impl WindowsWindowInner {
             }
             WM_NCMBUTTONUP => {
                 self.handle_nc_mouse_up_msg(handle, MouseButton::Middle, wparam, lparam)
+            }
+            // zookeepr patch: the side buttons over the caption, which upstream leaves out.
+            WM_NCXBUTTONDOWN | WM_NCXBUTTONDBLCLK => {
+                self.handle_xbutton_msg(handle, wparam, lparam, |this, handle, button, lparam| {
+                    this.handle_nc_mouse_down_msg(handle, button, wparam, lparam)
+                })
+            }
+            WM_NCXBUTTONUP => {
+                self.handle_xbutton_msg(handle, wparam, lparam, |this, handle, button, lparam| {
+                    this.handle_nc_mouse_up_msg(handle, button, wparam, lparam)
+                })
             }
             WM_LBUTTONDOWN => self.handle_mouse_down_msg(handle, MouseButton::Left, lparam),
             WM_RBUTTONDOWN => self.handle_mouse_down_msg(handle, MouseButton::Right, lparam),
@@ -697,6 +719,61 @@ impl WindowsWindowInner {
             )
             .ok()
             .log_err();
+        }
+    }
+
+    /// zookeepr patch: the system caret stands where the text cursor was drawn, so that Windows opens
+    /// the clipboard history, the emoji panel and voice typing there. It is never shown.
+    fn update_caret(&self, handle: HWND) {
+        let takes_text = self.state.ime_enabled.get() && unsafe { GetFocus() } == handle;
+        let caret = takes_text
+            .then(|| {
+                self.with_input_handler_and_scale_factor(|input_handler, scale_factor| {
+                    let selection = input_handler.selected_text_range(false)?;
+                    let at = if selection.reversed {
+                        selection.range.start
+                    } else {
+                        selection.range.end
+                    };
+                    let bounds = input_handler.bounds_for_range(at..at)?;
+                    Some(caret_rect(bounds, scale_factor))
+                })
+            })
+            .flatten();
+        self.place_caret(handle, caret);
+    }
+
+    fn place_caret(&self, handle: HWND, caret: Option<RECT>) {
+        let old = self.state.caret.get();
+        if caret == old {
+            return;
+        }
+        self.state.caret.set(caret);
+        let Some(caret) = caret else {
+            unsafe { DestroyCaret() }.log_err();
+            return;
+        };
+        let size = |rect: RECT| (rect.right - rect.left, rect.bottom - rect.top);
+        let (width, height) = size(caret);
+        if old.map(size) != Some((width, height))
+            && let Err(error) = unsafe { CreateCaret(handle, None, width, height) }
+        {
+            log::error!("no system caret: {error}");
+            self.state.caret.set(None);
+            return;
+        }
+        unsafe { SetCaretPos(caret.left, caret.top) }.log_err();
+        // While a text is composed the IME's windows stay where it began.
+        let composing = ImeContext::get(handle)
+            .is_some_and(|ctx| unsafe { ImmGetCompositionStringW(*ctx, GCS_COMPSTR, None, 0) } > 0);
+        if !composing {
+            self.update_ime_position(
+                handle,
+                POINT {
+                    x: caret.left,
+                    y: caret.top + height / 2,
+                },
+            );
         }
     }
 
@@ -1435,6 +1512,7 @@ impl WindowsWindowInner {
 
         self.state.callbacks.request_frame.set(Some(request_frame));
         self.update_ime_enabled(handle);
+        self.update_caret(handle);
         unsafe { ValidateRect(Some(handle), None).ok().log_err() };
 
         Some(0)
@@ -1523,6 +1601,18 @@ impl WindowsWindowInner {
         let result = f(&mut input_handler, scale_factor);
         self.state.input_handler.set(Some(input_handler));
         result
+    }
+}
+
+/// zookeepr patch: `bounds` in the client area's pixels, at least one wide and high.
+fn caret_rect(bounds: Bounds<Pixels>, scale_factor: f32) -> RECT {
+    let device = |logical: Pixels| (logical.as_f32() * scale_factor).round() as i32;
+    let (left, top) = (device(bounds.left()), device(bounds.top()));
+    RECT {
+        left,
+        top,
+        right: device(bounds.right()).max(left + 1),
+        bottom: device(bounds.bottom()).max(top + 1),
     }
 }
 
@@ -1869,5 +1959,28 @@ fn notify_frame_changed(handle: HWND) {
                 | SWP_NOZORDER,
         )
         .log_err();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Bounds, RECT, caret_rect, point, px, size};
+
+    /// zookeepr patch: the system caret is in the pixels of the display's scale, and never empty.
+    #[test]
+    fn a_caret_is_in_the_pixels_of_its_display() {
+        let at = |width: f32, scale: f32| {
+            let cell = Bounds::new(point(px(273.), px(71.)), size(px(width), px(17.)));
+            let RECT {
+                left,
+                top,
+                right,
+                bottom,
+            } = caret_rect(cell, scale);
+            [left, top, right, bottom]
+        };
+        assert_eq!(at(8., 1.), [273, 71, 281, 88]);
+        assert_eq!(at(8., 1.5), [410, 107, 422, 132]);
+        assert_eq!(at(0., 1.5), [410, 107, 411, 132]);
     }
 }

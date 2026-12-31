@@ -14,7 +14,7 @@ use zookeepr_proto::terminal::{SEND_HOLD_S, TerminalWait, TerminalWaited, Waited
 use super::hub::{ClientId, Waiter};
 use super::server::Shared;
 use crate::term::control;
-use crate::term::signals::Message;
+use crate::term::signals::{AGAIN_MS, SEEN_MS, TAKEN_MS};
 use crate::term::waiting::Over;
 
 /// Logged (debug) once a message waits for the user's line: tests wait for it before they type on.
@@ -24,9 +24,6 @@ const WATCHING: &str = "terminal wait watching";
 
 /// The default `terminal.wait` timeout, as the CLI's `agent wait`'s.
 const WAIT_DEFAULT_S: u64 = 110;
-
-/// How long, in seconds, an agent has to take a message that was typed into its input.
-const TAKEN_S: u64 = 3;
 
 /// Asks `check` after every change until it answers, at the latest when `timeout_s` passed on the daemon clock
 /// (`check(true)` must answer). Without an answer it may name the wall time at which to ask again though nothing
@@ -67,8 +64,9 @@ fn until<T>(
     waited
 }
 
-/// `attempt`, again each time the user sends or clears the line that held it back ([`control::held_refusal`]),
-/// for [`SEND_HOLD_S`]; then that refusal.
+/// `attempt`, again each time the user sends or clears the line that held it back ([`control::held_refusal`]), and while
+/// the agent still starts ([`control::starting_refusal`]) or has not taken the message before
+/// ([`control::pending_refusal`]), for [`SEND_HOLD_S`]; then that refusal.
 pub fn deliver<T>(
     shared: &Shared,
     client: ClientId,
@@ -77,23 +75,28 @@ pub fn deliver<T>(
     mut attempt: impl FnMut() -> Result<T, ErrorBody>,
 ) -> Result<T, ErrorBody> {
     let held = control::held_refusal();
+    let others = [control::starting_refusal(), control::pending_refusal()];
     let is_held = |result: &Result<T, ErrorBody>| matches!(result, Err(err) if *err == held);
+    let waits = |result: &Result<T, ErrorBody>| is_held(result) || matches!(result, Err(err) if others.contains(err));
     let first = attempt();
-    if !is_held(&first) {
+    if !waits(&first) {
         return first;
     }
     let signals = shared.terminals.signals(id)?;
     let _watching = signals.watch_line();
-    // Shown in the app while it waits.
-    let _named = shared.terminals.holding(id, from)?;
+    // Shown in the app while it waits for his line.
+    let name = || shared.terminals.holding(id, from);
+    let mut named = is_held(&first).then(name).transpose()?;
     tracing::debug!(terminal = %id, "{HELD}");
     until(shared, client, id, SEND_HOLD_S, |timed_out| {
-        if !shared.terminals.begun_line(id) {
-            // Let the program take the Enter that just freed the line before the text follows it.
-            thread::sleep(control::ENTER_DELAY);
-        }
+        // The program takes the Enter that just freed the line before the text follows it, and one that writes without end
+        // wakes this no more often.
+        thread::sleep(control::ENTER_DELAY);
         let result = attempt();
-        if timed_out || !is_held(&result) {
+        if is_held(&result) && named.is_none() {
+            named = name().ok();
+        }
+        if timed_out || !waits(&result) {
             Ok(result)
         } else {
             Err(shared.terminals.line_due(id))
@@ -102,29 +105,38 @@ pub fn deliver<T>(
 }
 
 /// What is known of the message `sent` says was typed into terminal `id`: an agent that took it adds `taken`. One whose
-/// text still stands in the agent's input after [`TAKEN_S`] was not sent.
+/// text still stands in the agent's input after [`TAKEN_MS`], of which nothing was seen after [`SEEN_MS`], or that the agent's
+/// first question overtook, was not sent off.
 pub fn taken(shared: &Shared, client: ClientId, id: &TerminalId, mut sent: Value) -> Result<Value, ErrorBody> {
-    if shared.terminals.message(id).is_none() {
+    if shared.terminals.fate(id).is_none() {
         return Ok(sent);
     }
     let signals = shared.terminals.signals(id)?;
     let _watching = signals.watch();
-    let message = until(shared, client, id, TAKEN_S, |timed_out| {
-        match shared.terminals.message(id) {
-            Some(message @ (Message::Typed | Message::Shown)) if timed_out => Ok(Some(message)),
-            Some(Message::Typed | Message::Shown) => Err(None),
-            over => Ok(over),
+    let clock = &shared.clock;
+    let since = clock.mono_ms();
+    let mut again = false;
+    let told = until(shared, client, id, SEEN_MS / 1000, |timed_out| {
+        let waited = if timed_out {
+            SEEN_MS
+        } else {
+            clock.mono_ms().saturating_sub(since)
+        };
+        let Some((fate, first)) = shared.terminals.fate(id) else {
+            return Ok(Ok(false));
+        };
+        if waited >= AGAIN_MS && !std::mem::replace(&mut again, waited >= AGAIN_MS) {
+            shared.terminals.enter_again(id);
         }
+        let next = [AGAIN_MS, TAKEN_MS].into_iter().find(|at| *at > waited);
+        fate.verdict(first, waited)
+            .ok_or(next.map(|at| clock.wall_ms().saturating_add(at - waited)))
     })?;
-    match message {
-        Some(Message::Shown) if shared.terminals.message_stands(id) => Err(control::not_taken()),
-        Some(Message::Taken) => {
-            sent["taken"] = true.into();
-            Ok(sent)
-        }
-        // Never seen in the input, or gone from the screen with it: nobody can say.
-        Some(Message::Typed | Message::Shown) | None => Ok(sent),
+    shared.terminals.followed(id);
+    if told? {
+        sent["taken"] = true.into();
     }
+    Ok(sent)
 }
 
 /// `terminal.wait`.

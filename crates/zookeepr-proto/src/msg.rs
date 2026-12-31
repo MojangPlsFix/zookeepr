@@ -11,17 +11,19 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::app_ask::AppAsked;
+use crate::clone::CloneState;
 use crate::error::ErrorBody;
 use crate::errors::ErrorsChanged;
 use crate::handshake::{Hello, Persistence, Refused, Welcome};
 use crate::ids::{OpId, ProjectId, TerminalId, WorktreeId};
 use crate::mgmt::CoreStatus;
-use crate::model::{StatusView, TermState};
-use crate::notify::{Attention, ClipboardWrite, Notify};
+use crate::model::{StatusView, Style, TermState};
+use crate::notify::{Attention, ClipboardWrite, CommandEnded, Notify};
 pub use crate::settings::{
     AgentSettings, DEFAULT_MAX_PARALLEL_AGENTS, DEFAULT_SCROLLBACK_LINES, DEFAULT_SCROLLBACK_MAX_BYTES, ResumeSettings,
     Scrollback, Settings, UpdateBeforeResume,
 };
+use crate::terminal::CommandState;
 use crate::update::SessionUpdate;
 
 /// The wire `status` request: `{}` → [`StatusResult`]. Distinct from `core.status` and outside the management
@@ -128,6 +130,9 @@ pub enum EventBody {
     /// An agent asks for the user (M3.A11); app-only, like `focus_requested`.
     #[serde(rename = "attention")]
     Attention(Attention),
+    /// A long command ended; app-only.
+    #[serde(rename = "command_ended")]
+    CommandEnded(CommandEnded),
     /// A program wrote the clipboard (OSC 52); app-only, to the current app.
     #[serde(rename = "clipboard")]
     Clipboard(ClipboardWrite),
@@ -160,6 +165,9 @@ pub enum EventBody {
     /// The kept errors changed; app-only. The app reads them with `errors.list`.
     #[serde(rename = "errors")]
     Errors(ErrorsChanged),
+    /// A command took something off the list; app-only.
+    #[serde(rename = "taken_off")]
+    TakenOff(crate::workspace::TakenOff),
     #[serde(rename = "notes")]
     Notes { worktree: WorktreeId },
     /// An event this build does not know (additive within a `proto`); receivers ignore it. Never sent.
@@ -465,6 +473,9 @@ pub struct CoreEvent {
     /// The harnesses that are updated with their sessions, or wait for the word.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub updates: Vec<SessionUpdate>,
+    /// The clones a window asked for: those that run, and in a snapshot those that failed while none was there.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub clones: Vec<CloneState>,
 }
 
 /// The caller resolved from the handshake.
@@ -513,6 +524,16 @@ pub struct TerminalNew {
     pub argv: Vec<String>,
     #[serde(default)]
     pub focus: bool,
+    /// The tab's icon and colour, as `terminal.update` takes them. One that cannot be is left out, and so are both by an older
+    /// core: the program starts all the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    /// What the user calls the program in `argv`, one of his own: the tab has this name until the program gives it a title. An
+    /// older core leaves it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program: Option<String>,
     /// The grid the program starts at, in cells: the app's terminal area now, so a shell or TUI never starts at a
     /// default size and is resized at once. Absent (the CLI): the app's last grid, else 80×24.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -562,6 +583,13 @@ pub struct TerminalInfo {
     /// `terminal.list` asks; absent while the shell itself is in front and in events.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub foreground: Option<String>,
+    /// What runs in a terminal that is no shell: the name the user gave the tab or the program, else its file's. Empty for
+    /// tmux and screen; absent for shells, agents and from an older daemon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program: Option<String>,
+    /// Its file's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
     /// What a shell runs beside the program in front: the name of each job in its background, read with
     /// [`TerminalInfo::foreground`]. Only a daemon that names [`TERMINAL_JOBS`] tells.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -591,17 +619,30 @@ pub struct TerminalInfo {
     /// they go in once he sends or clears it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub held: Vec<String>,
+    /// The command its shell ran last in this run of the daemon; absent before the first one, and where nothing marks them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<CommandState>,
+    /// The user pinned it ([`crate::terminal::TERMINAL_PIN`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
+    /// `agent spawn --quiet`: a finished turn of its agent is not told of. A daemon that predates the field never says it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub quiet: bool,
+    #[serde(flatten)]
+    pub style: Style,
 }
 
 /// The process names of clients of tmux and screen. Their server and what runs in it live outside the terminal.
 pub const MULTIPLEXER_CLIENTS: [&str; 2] = ["tmux: client", "screen"];
+/// The programs that start as such a client.
+pub const MULTIPLEXERS: [&str; 2] = ["tmux", "screen"];
 
 /// What ends for good when a terminal's core stops ([`TerminalInfo::lost`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lost<'a> {
     /// An agent, by its harness.
     Agent(&'a str),
-    /// A program, by its name; a command tab's by the tab's title.
+    /// A program, by its name.
     Program(&'a str),
 }
 
@@ -622,12 +663,24 @@ impl TerminalInfo {
         if !self.running || (resumes && (self.sessions > 0 || self.resumable)) {
             return None;
         }
-        let front = self.lost_in_front();
         match self.agent() {
             Some(harness) => Some(Lost::Agent(harness)),
-            None if self.kind == TerminalKind::Shell => front.map(Lost::Program),
-            None => Some(Lost::Program(front.unwrap_or(&self.title))),
+            None => self.lost_program().map(Lost::Program),
         }
+    }
+
+    /// The program that ends with a running terminal of no agent: the one in front of a shell, or what the terminal was
+    /// started for. Whatever ends a terminal asks by this.
+    pub fn lost_program(&self) -> Option<&str> {
+        let front = self.lost_in_front();
+        if self.kind == TerminalKind::Shell {
+            return front;
+        }
+        front.or(match self.program.as_deref() {
+            Some("") => None,
+            Some(name) => Some(name),
+            None => Some(&self.title),
+        })
     }
 
     /// The program in front that is lost with the terminal: not a client of tmux or screen, whose sessions go on or are told

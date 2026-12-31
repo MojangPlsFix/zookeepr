@@ -11,9 +11,12 @@ use gpui::{
     KeyDownEvent, ParentElement as _, Render, Styled as _, Window, div, px,
 };
 
+use crate::icons::Icon;
 use crate::ui::theme::Hairlines as _;
 use crate::ui::{
     fonts::ui_font,
+    icons::icon,
+    panel_search::{GAP, ICON_BOX},
     root::UiZoom,
     test_ids::{ui_focus_id, ui_id},
     text_input::{TextInput, TextInputEvent, TextInputStyle},
@@ -51,6 +54,12 @@ pub struct PanelFilter {
 impl EventEmitter<FilterEvent> for PanelFilter {}
 
 impl PanelFilter {
+    /// Its field.
+    #[cfg(feature = "ui-test")]
+    pub fn input(&self) -> &Entity<TextInput> {
+        &self.input
+    }
+
     pub fn new(cx: &mut Context<Self>) -> Self {
         let input = cx.new(|cx| TextInput::new(PLACEHOLDER, TextInputStyle::field(), cx).tab_stop());
         cx.subscribe(&input, |_, input, _: &TextInputEvent, cx| {
@@ -96,6 +105,8 @@ impl Render for PanelFilter {
             .font(ui_font(400))
             .text_size(px(zoom.scaled(TEXT_SIZE)))
             .on_key_down(cx.listener(Self::key_down))
+            .gap(px(GAP))
+            .child(icon(Icon::Search, ICON_BOX, theme::MUTED))
             .child(ui_focus_id(
                 div().flex_1().min_w_0().child(self.input.clone()),
                 "panel.filter.input",

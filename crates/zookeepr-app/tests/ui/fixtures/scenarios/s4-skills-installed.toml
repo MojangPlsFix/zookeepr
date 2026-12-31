@@ -1,4 +1,4 @@
-# docs/ui/FIXTURES.md §7.12 `s4-skills-installed`: `s4-skills` + `keys "down"`, `keys "enter"` (Install on
+# docs/ui/FIXTURES.md §7.12 `s4-skills-installed`: `s4-skills` + `keys "down"` ×2, `keys "enter"` (Install on
 # `native`/`codex`), `keys "down"`, `keys "enter"` (Update on `wsl:Ubuntu`/`claude`).
 id = "s4-skills-installed"
 available = "M3"
@@ -11,10 +11,13 @@ scales = [1.0]
 action = "palette.open"
 
 [[step]]
-type = "manage agents"
+type = "open agents page"
 
 [[step]]
 keys = "enter"
+
+[[step]]
+keys = "down"
 
 [[step]]
 keys = "down"

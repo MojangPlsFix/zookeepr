@@ -1,0 +1,291 @@
+// Disposable cache for Copilot user responses, safe to delete. Managed automatically.
+// User settings belong in settings.json.
+{
+  "copilotUserCache": {
+    "v1:1111111111111111111111111111111111111111111111111111111111111111": {
+      "schemaVersion": 1,
+      "generation": "00000000-0000-4000-8000-000000158854",
+      "retrievedAt": "2026-12-10T13:24:18.358Z",
+      "response": {
+        "login": "octo-made-up",
+        "access_type_sku": "copilot_enterprise_seat_quota",
+        "chat_enabled": true,
+        "copilot_plan": "enterprise",
+        "endpoints": {
+          "api": "https://api.enterprise.githubcopilot.com"
+        },
+        "organization_login_list": [
+          "made-up-org"
+        ],
+        "organization_list": [
+          {
+            "login": "made-up-org",
+            "name": "Made up"
+          }
+        ],
+        "quota_reset_date": "2027-01-01",
+        "quota_snapshots": {
+          "chat": {
+            "entitlement": 0,
+            "has_quota": true,
+            "overage_count": 0,
+            "overage_entitlement": 0,
+            "overage_permitted": false,
+            "percent_remaining": 100,
+            "quota_id": "chat",
+            "quota_remaining": 0,
+            "quota_reset_at": 0,
+            "remaining": 0,
+            "timestamp_utc": "2026-12-10T13:24:18.358+00:00",
+            "token_based_billing": true,
+            "unlimited": true
+          },
+          "completions": {
+            "entitlement": 0,
+            "has_quota": true,
+            "overage_count": 0,
+            "overage_entitlement": 0,
+            "overage_permitted": false,
+            "percent_remaining": 100,
+            "quota_id": "completions",
+            "quota_remaining": 0,
+            "quota_reset_at": 0,
+            "remaining": 0,
+            "timestamp_utc": "2026-12-10T13:24:18.358+00:00",
+            "token_based_billing": true,
+            "unlimited": true
+          },
+          "premium_interactions": {
+            "entitlement": 200000,
+            "has_quota": true,
+            "overage_count": 0,
+            "overage_entitlement": 0,
+            "overage_permitted": true,
+            "percent_remaining": 79.4,
+            "quota_id": "premium_interactions",
+            "quota_remaining": 158854.5,
+            "quota_reset_at": 0,
+            "remaining": 158854,
+            "timestamp_utc": "2026-12-10T13:24:18.358+00:00",
+            "token_based_billing": true,
+            "unlimited": false
+          }
+        },
+        "token_based_billing": true,
+        "quota_reset_date_utc": "2027-01-01T00:00:00.000Z"
+      }
+    },
+    "v1:2222222222222222222222222222222222222222222222222222222222222222": {
+      "schemaVersion": 1,
+      "generation": "00000000-0000-4000-8000-000000138406",
+      "retrievedAt": "2026-12-16T13:15:11.103Z",
+      "response": {
+        "login": "octo-made-up",
+        "access_type_sku": "copilot_enterprise_seat_quota",
+        "chat_enabled": true,
+        "copilot_plan": "enterprise",
+        "endpoints": {
+          "api": "https://api.enterprise.githubcopilot.com"
+        },
+        "organization_login_list": [
+          "made-up-org"
+        ],
+        "organization_list": [
+          {
+            "login": "made-up-org",
+            "name": "Made up"
+          }
+        ],
+        "quota_reset_date": "2027-01-01",
+        "quota_snapshots": {
+          "chat": {
+            "entitlement": 0,
+            "has_quota": true,
+            "overage_count": 0,
+            "overage_entitlement": 0,
+            "overage_permitted": false,
+            "percent_remaining": 100,
+            "quota_id": "chat",
+            "quota_remaining": 0,
+            "quota_reset_at": 0,
+            "remaining": 0,
+            "timestamp_utc": "2026-12-16T13:15:11.103+00:00",
+            "token_based_billing": true,
+            "unlimited": true
+          },
+          "completions": {
+            "entitlement": 0,
+            "has_quota": true,
+            "overage_count": 0,
+            "overage_entitlement": 0,
+            "overage_permitted": false,
+            "percent_remaining": 100,
+            "quota_id": "completions",
+            "quota_remaining": 0,
+            "quota_reset_at": 0,
+            "remaining": 0,
+            "timestamp_utc": "2026-12-16T13:15:11.103+00:00",
+            "token_based_billing": true,
+            "unlimited": true
+          },
+          "premium_interactions": {
+            "entitlement": 200000,
+            "has_quota": true,
+            "overage_count": 0,
+            "overage_entitlement": 0,
+            "overage_permitted": true,
+            "percent_remaining": 69.2,
+            "quota_id": "premium_interactions",
+            "quota_remaining": 138406.0,
+            "quota_reset_at": 0,
+            "remaining": 138406,
+            "timestamp_utc": "2026-12-16T13:15:11.103+00:00",
+            "token_based_billing": true,
+            "unlimited": false
+          }
+        },
+        "token_based_billing": true,
+        "quota_reset_date_utc": "2027-01-01T00:00:00.000Z"
+      }
+    },
+    "v1:3333333333333333333333333333333333333333333333333333333333333333": {
+      "schemaVersion": 1,
+      "generation": "00000000-0000-4000-8000-000000127929",
+      "retrievedAt": "2026-12-30T14:26:48.333Z",
+      "response": {
+        "login": "octo-made-up",
+        "access_type_sku": "copilot_enterprise_seat_quota",
+        "chat_enabled": true,
+        "copilot_plan": "enterprise",
+        "endpoints": {
+          "api": "https://api.enterprise.githubcopilot.com"
+        },
+        "organization_login_list": [
+          "made-up-org"
+        ],
+        "organization_list": [
+          {
+            "login": "made-up-org",
+            "name": "Made up"
+          }
+        ],
+        "quota_reset_date": "2027-01-01",
+        "quota_snapshots": {
+          "chat": {
+            "entitlement": 0,
+            "has_quota": true,
+            "overage_count": 0,
+            "overage_entitlement": 0,
+            "overage_permitted": false,
+            "percent_remaining": 100,
+            "quota_id": "chat",
+            "quota_remaining": 0,
+            "quota_reset_at": 0,
+            "remaining": 0,
+            "timestamp_utc": "2026-12-30T14:26:48.333+00:00",
+            "token_based_billing": true,
+            "unlimited": true
+          },
+          "completions": {
+            "entitlement": 0,
+            "has_quota": true,
+            "overage_count": 0,
+            "overage_entitlement": 0,
+            "overage_permitted": false,
+            "percent_remaining": 100,
+            "quota_id": "completions",
+            "quota_remaining": 0,
+            "quota_reset_at": 0,
+            "remaining": 0,
+            "timestamp_utc": "2026-12-30T14:26:48.333+00:00",
+            "token_based_billing": true,
+            "unlimited": true
+          },
+          "premium_interactions": {
+            "entitlement": 200000,
+            "has_quota": true,
+            "overage_count": 0,
+            "overage_entitlement": 0,
+            "overage_permitted": true,
+            "percent_remaining": 63.9,
+            "quota_id": "premium_interactions",
+            "quota_remaining": 127929.0,
+            "quota_reset_at": 0,
+            "remaining": 127929,
+            "timestamp_utc": "2026-12-30T14:26:48.333+00:00",
+            "token_based_billing": true,
+            "unlimited": false
+          }
+        },
+        "token_based_billing": true,
+        "quota_reset_date_utc": "2027-01-01T00:00:00.000Z"
+      }
+    },
+    "v1:4444444444444444444444444444444444444444444444444444444444444444": {
+      "schemaVersion": 1,
+      "generation": "00000000-0000-4000-8000-000000000004",
+      "retrievedAt": "2026-12-30T14:27:51.287Z",
+      "response": {
+        "login": "mona-made-up",
+        "access_type_sku": "free_limited_copilot",
+        "chat_enabled": true,
+        "copilot_plan": "individual",
+        "endpoints": {
+          "api": "https://api.individual.githubcopilot.com"
+        },
+        "organization_login_list": [],
+        "organization_list": [],
+        "quota_reset_date": "2027-01-01",
+        "quota_snapshots": {
+          "chat": {
+            "entitlement": 200,
+            "has_quota": true,
+            "overage_count": 0,
+            "overage_entitlement": 0,
+            "overage_permitted": false,
+            "percent_remaining": 100,
+            "quota_id": "chat",
+            "quota_remaining": 200,
+            "quota_reset_at": 0,
+            "remaining": 200,
+            "timestamp_utc": "2026-12-30T14:27:51.287Z",
+            "token_based_billing": true,
+            "unlimited": false
+          },
+          "completions": {
+            "entitlement": 2000,
+            "has_quota": true,
+            "overage_count": 0,
+            "overage_entitlement": 0,
+            "overage_permitted": false,
+            "percent_remaining": 100,
+            "quota_id": "completions",
+            "quota_remaining": 2000,
+            "quota_reset_at": 0,
+            "remaining": 2000,
+            "timestamp_utc": "2026-12-30T14:27:51.287Z",
+            "token_based_billing": true,
+            "unlimited": false
+          },
+          "premium_interactions": {
+            "entitlement": 0,
+            "has_quota": false,
+            "overage_count": 0,
+            "overage_entitlement": 0,
+            "overage_permitted": false,
+            "percent_remaining": 0,
+            "quota_id": "premium_interactions",
+            "quota_remaining": 0,
+            "quota_reset_at": 0,
+            "remaining": 0,
+            "timestamp_utc": "2026-12-30T14:27:51.287Z",
+            "token_based_billing": true,
+            "unlimited": false
+          }
+        },
+        "token_based_billing": true,
+        "quota_reset_date_utc": "2027-01-01T00:00:00.000Z"
+      }
+    }
+  }
+}

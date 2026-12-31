@@ -5,11 +5,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use serde_json::Value;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::files::{
-    Against, Bases, CHANGES_BASES, CHANGES_DIFF, CHANGES_LIST, CHANGES_STAGE, ChangeId, Changes, ChangesBases,
-    ChangesDiff, ChangesList, ChangesStage, FILES_FIND, FILES_LIST, FILES_READ, FileContent, FileDiff, FileEntries,
-    FilesFind, FilesList, FilesRead, FoundFiles, Part,
+    Against, Bases, CHANGES_BASES, CHANGES_DIFF, CHANGES_FILE, CHANGES_LIST, CHANGES_STAGE, ChangeId, Changes,
+    ChangesBases, ChangesDiff, ChangesFile, ChangesList, ChangesStage, FILES_FIND, FILES_ICON, FILES_LIST, FILES_PART,
+    FILES_READ, FileContent, FileDiff, FileEntries, FilePart, FilesFind, FilesIcon, FilesList, FilesPart, FilesRead,
+    FoundFiles, Part,
 };
 use zookeepr_proto::ids::TerminalId;
+use zookeepr_proto::json::Json;
 use zookeepr_proto::notes::{
     CHANGES_EXPLAIN, CHANGES_NOTE_ADD, CHANGES_NOTE_EDIT, CHANGES_NOTE_MARK, CHANGES_NOTE_REMOVE, CHANGES_NOTES,
     CHANGES_SEND_NOTES, Explain, NoteAdd, NoteEdit, NoteMark, NoteRemove, NoteState, Notes, NotesList, PlacedNote,
@@ -19,6 +21,7 @@ use zookeepr_proto::quote::Quote;
 
 use super::comments::{Anchor, Message};
 use super::doc;
+use crate::vm::notice::NoticeKind;
 
 /// A number nothing else in the app has: boxes and questions of every worktree and environment go through one page and one
 /// field, and an answer may come after its place was left, forgotten and opened again.
@@ -40,6 +43,23 @@ pub enum Call {
     /// The folder, empty for the worktree's root.
     List(String),
     Read(String),
+    /// The bytes of the file `path` from `from` on, of its state `stamp`.
+    Part {
+        path: String,
+        from: u64,
+        stamp: String,
+    },
+    /// Of a picture that is an icon ([`crate::vm::far_picture`]); of no worktree.
+    Icon(FilesIcon),
+    /// The picture `path`, which a text in the worktree names.
+    Picture(String),
+    /// What the changed file `id` was (`old`) or is, as `against` compares it; `of` counts the comparisons.
+    Version {
+        against: Against,
+        id: ChangeId,
+        old: bool,
+        of: u32,
+    },
     /// The file `path`, to know whether the code of box `of` stands in it once.
     Stands {
         of: u32,
@@ -53,7 +73,8 @@ pub enum Call {
         /// Unchanged lines around a change.
         context: u32,
     },
-    Bases,
+    /// What can be compared with, and how old this branch of them is here.
+    Bases(Option<String>),
     Stage {
         paths: Vec<String>,
         stage: bool,
@@ -99,6 +120,7 @@ pub struct Ask {
 pub enum Answer {
     List(FileEntries),
     Read(FileContent),
+    Part(FilePart),
     Find(FoundFiles),
     Changes(Changes),
     Diff(Vec<FileDiff>),
@@ -113,19 +135,22 @@ fn json(params: impl serde::Serialize) -> Value {
     serde_json::to_value(params).unwrap_or(Value::Null)
 }
 
-fn read<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, String> {
-    serde_json::from_value(value).map_err(|err| format!("the core's answer: {err}"))
+fn read<T: Json>(value: Value) -> Result<T, String> {
+    T::from_json(value).map_err(|err| format!("the core's answer: {err}"))
 }
 
 impl Ask {
     pub fn method(&self) -> &'static str {
         match self.call {
             Call::List(_) => FILES_LIST,
-            Call::Read(_) | Call::Stands { .. } => FILES_READ,
+            Call::Read(_) | Call::Picture(_) | Call::Stands { .. } => FILES_READ,
+            Call::Part { .. } => FILES_PART,
+            Call::Icon(_) => FILES_ICON,
             Call::Find(_) => FILES_FIND,
-            Call::Changes(_) => CHANGES_LIST,
+            Call::Changes(..) => CHANGES_LIST,
             Call::Diff { .. } => CHANGES_DIFF,
-            Call::Bases => CHANGES_BASES,
+            Call::Version { .. } => CHANGES_FILE,
+            Call::Bases(_) => CHANGES_BASES,
             Call::Stage { .. } => CHANGES_STAGE,
             Call::Comments => CHANGES_NOTES,
             Call::AddComment { .. } => CHANGES_NOTE_ADD,
@@ -147,7 +172,23 @@ impl Ask {
         let worktree = self.worktree.clone();
         match self.call.clone() {
             Call::List(dir) => json(FilesList { worktree, dir }),
-            Call::Read(path) | Call::Stands { path, .. } => json(FilesRead { worktree, path }),
+            Call::Read(path) | Call::Stands { path, .. } => json(FilesRead {
+                worktree,
+                path,
+                own: false,
+            }),
+            Call::Picture(path) => json(FilesRead {
+                worktree,
+                path,
+                own: true,
+            }),
+            Call::Part { path, from, stamp } => json(FilesPart {
+                worktree,
+                path,
+                from,
+                stamp,
+            }),
+            Call::Icon(part) => json(part),
             Call::Find(text) => json(FilesFind { worktree, text }),
             Call::Changes(of) => json(ChangesList {
                 worktree,
@@ -161,7 +202,13 @@ impl Ask {
                 files,
                 context: Some(context),
             }),
-            Call::Bases => json(ChangesBases { worktree }),
+            Call::Version { against, id, old, .. } => json(ChangesFile {
+                worktree,
+                against,
+                file: id,
+                old,
+            }),
+            Call::Bases(against) => json(ChangesBases { worktree, against }),
             Call::Stage { paths, stage, part } => json(ChangesStage {
                 worktree,
                 paths,
@@ -220,11 +267,12 @@ impl Ask {
     pub fn answer(&self, value: Value) -> Result<Answer, String> {
         Ok(match self.call {
             Call::List(_) => Answer::List(read(value)?),
-            Call::Read(_) | Call::Stands { .. } => Answer::Read(read(value)?),
+            Call::Read(_) | Call::Picture(_) | Call::Stands { .. } | Call::Version { .. } => Answer::Read(read(value)?),
+            Call::Part { .. } | Call::Icon(_) => Answer::Part(read(value)?),
             Call::Find(_) => Answer::Find(read(value)?),
-            Call::Changes(_) => Answer::Changes(read(value)?),
+            Call::Changes(..) => Answer::Changes(read(value)?),
             Call::Diff { .. } => Answer::Diff(read(value)?),
-            Call::Bases => Answer::Bases(read(value)?),
+            Call::Bases(_) => Answer::Bases(read(value)?),
             Call::Comments => Answer::Comments(read::<Notes>(value)?.notes),
             Call::AddComment { .. } => Answer::Comment(Box::new(read(value)?)),
             Call::Stage { .. }
@@ -236,14 +284,51 @@ impl Ask {
     }
 }
 
-/// An agent that asks something takes no message.
-pub const WAITS: &str = "This agent waits for your answer first";
+/// What helps where the core is from before the question; `restart`: a newer one is on offer.
+pub fn older_core(restart: bool) -> &'static str {
+    match restart {
+        true => "The core that runs is older than this window. Restart core brings the one that can show this file.",
+        false => "The zookeepr there is older than this window. Update it to see this file.",
+    }
+}
+
+/// An agent that waits for the user takes no message.
+pub const WAITS: &str = "This agent waits for you first.";
+pub const NO_AGENT: &str = "No agent runs in this worktree.";
+
+/// What kind of notice a refusal of the files is.
+pub fn kind(why: &str) -> NoticeKind {
+    if why == WAITS {
+        NoticeKind::Waits
+    } else {
+        NoticeKind::Error
+    }
+}
+
+/// What he asked for himself with `call`, as the words of a notice that says why it could not be done; `None` for what the app
+/// reads by itself, and for a message, whose reasons are whole sentences.
+pub fn wanted(call: &Call) -> Option<String> {
+    Some(match call {
+        Call::Stage { paths, stage, .. } => {
+            let verb = if *stage { "stage" } else { "unstage" };
+            match paths.as_slice() {
+                [path] => format!("{verb} {path}"),
+                paths => format!("{verb} {} files", paths.len()),
+            }
+        }
+        Call::AddComment { anchor, .. } => format!("save the comment on {}", anchor.path),
+        Call::EditComment { .. } => "save the comment".to_owned(),
+        Call::RemoveComment(_) => "remove the comment".to_owned(),
+        Call::MarkComment(..) => "mark the comment".to_owned(),
+        _ => return None,
+    })
+}
 
 /// What the user is told of the core's `err`: in the app's words where the core speaks of how a terminal takes text.
 pub fn refusal(ask: &Ask, err: ErrorBody) -> String {
     match (&ask.call, err.code) {
         (Call::Send { .. }, ErrorCode::PromptUnencodable) => {
-            "Not sent: this agent is not at its prompt. Try again once it is".to_owned()
+            "Not sent: this agent is not at its prompt. Try again once it is.".to_owned()
         }
         (Call::Send { .. }, ErrorCode::TargetBlocked) => WAITS.to_owned(),
         _ => err.message,

@@ -19,20 +19,94 @@ failed with 0.00 wakeups/s. The timed wait in the timer rows is the software ren
 Over budget for real: the binaries (`zookeepr` 11.61 MB of 10, `zookeepr-app` 41.19 MB of 40) and the warm first frame (p95
 303 ms of 300). Windows was not measured again: its numbers are those of alpha 1 below.
 
-## Binary sizes (alpha 7, 2026-12-27)
+## Counting the lines of every worktree (2026-12-29)
+
+20 dirty worktrees of one repository (2,000 files, 30 of them changed in each), a list refresh every 5 s as with agents at work, 40 s, debug build on
+Linux, processor time of the core and of the git processes it starts:
+
+| | Core | git |
+|---|---|---|
+| No window focused: nothing is counted | 0.1 s | 3.0 s |
+| A window focused (AC-GIT-34) | 0.5 s | 6.2 s |
+
+So the counts take 9 % of one core at most in this case, within the tenth they are held to; all 20 rows had their number after 12 s. One count is three git comparisons, about 0.1 s of processor
+time in the zookeepr repository. Without a focused window there are none.
+
+## Binary sizes (alpha 7, 2026-12-28)
 
 MB are 10^6 bytes. Alpha 6 as released; the same code with the size profile of `Cargo.toml` and without GPUI's keyring and
 `notify-rust` (`PATCHES.md`); and that with the files and changes of alpha 7 in the core and in the app's sidebar, and with the second D-Bus library of the Linux app. `just size-check` measures and judges.
 
-| Program | Alpha 6 | Built for size | With all of alpha 7 so far | Budget |
+| Program | Alpha 6 | Built for size | Alpha 7 as released | Budget |
 |---|---|---|---|---|
-| `zookeepr`, static musl | 12.07 | 9.39 (reckoned) | 10.01 | 11 |
-| `zookeepr-app`, Linux | 41.40 | 36.90 | 40.16 | 42 |
-| `zookeepr-app.exe` | 27.84 | 26.83 | 29.98 | 32 |
-| `zookeepr.exe` | 11.00 | 7.69 | 8.50 | none |
-| Linux package, compressed | 23.93 | 21.27 | | none |
+| `zookeepr`, static musl | 12.07 | 9.39 (reckoned) | 10.10 | 11 |
+| `zookeepr-app`, Linux | 41.40 | 36.90 | 40.48 | 42 |
+| `zookeepr-app.exe` | 27.84 | 26.83 | 30.44 | 32 |
+| `zookeepr.exe` | 11.00 | 7.69 | 8.64 | none |
+| Linux package, compressed | 23.93 | 21.27 | 22.94 | none |
 
-The budgets are those of 2026-12-27 (before: 10, 40 and 25).
+The budgets are those of 2026-12-27 (before: 10, 40 and 25). Since 2026-12-28 they are 11, 62 and 54, for PDF and for diagrams in the file page.
+Markdown and SVG in the file page are 1.02 MB of the Linux app: 41.26 against 40.23, both built here on 2026-12-28.
+Diagrams are 12.29 MB of it: 59.12 against 46.84, both built here on 2026-12-29, their engine built for size.
+With PDF it was 46.57 before the pictures, tables and logs of the same day were merged; 47.42 with its engine built for speed.
+
+zookeepr's own notifications are 0.19 MB of the Windows app: 54.09 against 53.90, over its budget. With what only dates, Markdown pages, PDF,
+diagrams, SVG and screen readers use at `"s"` too, it is 53.91 (2026-12-30); neither terminal output nor drawing goes through those.
+
+**One copy of what is generic** (2026-12-30, the same commit before and after, built here):
+
+| Program | Before | After | Budget |
+|---|---|---|---|
+| `zookeepr-app.exe` | 53.94 | 52.27 | 54 |
+| `zookeepr-app`, Linux | 61.21 | 60.42 | 62 |
+| `zookeepr`, static musl | 10.48 | 10.51 | 11 |
+
+What the bytes of the Windows app are, by the linker's map (`cargo rustc … -- -C link-arg=/MAP:FILE`), code, data and unwind data together:
+
+| | Before | After |
+|---|---|---|
+| Diagrams: merman, its HTML and YAML readers | 12.57 | 12.57 |
+| Our own code and the protocol | 12.08 | 11.17 |
+| GPUI, its Windows platform, layout, accessibility | 6.56 | 6.55 |
+| The fonts | 4.44 | 4.44 |
+| PDF, with its fonts, Asian tables and colour profiles | 3.96 | 3.95 |
+| Picture decoders | 3.61 | 2.63 |
+| JSON, settings, log, dates, Markdown | 2.06 | 2.39 |
+| Colours of code, search patterns with their Unicode tables | 1.95 | 1.95 |
+| Reading and shaping fonts | 1.73 | 1.73 |
+| SVG | 1.22 | 1.21 |
+| Rust's `core`, `alloc` and `std` | 1.14 | 1.13 |
+| The rest: C runtime, jump tables, function table, relocations | 2.62 | 2.56 |
+
+- **Pictures, 0.98 MB.** What `image` reads with is generic, so GPUI, its Windows platform and the app each had every decoder and encoder, compiled for
+  speed whatever `Cargo.toml` says of `image`. The app now decodes in `raster.rs` alone, without OpenEXR, and the platform's copy is gone (`PATCHES.md`).
+- **Messages of a core, 0.51 MB.** They are read and written in `zookeepr-proto` (`json.rs`), which is built for size, once instead of
+  once for each way they come. The core shares that code and grows by 0.02.
+- **0.18 MB**: the records of the crate `log`, which nobody reads (feature `quiet`), and `image`, `simplecss`, `zune-inflate`, `alloc-stdlib` and
+  `color` at `"s"`.
+
+Speed, before and after in turns on a busy PC (load 20 to 35, so times spread by half; the least and the middle one count). The first five
+rows compare the seven crates that got `"s"` on the same day without a measurement, and `image`, at 3 and at `"s"`; Linux where not said otherwise:
+
+| | At 3, or before | At `"s"`, or after |
+|---|---|---|
+| A page of text of a PDF of 500, 893 px wide (`kurbo`, `pxfm`), median of 60, three runs | 13.2, 15.8, 14.0 ms | 15.7, 13.9, 9.4 ms |
+| An SVG of 4,000 curves (`kurbo`), least of 15, three runs | 280, 252, 250 ms | 230, 233, 354 ms |
+| An SVG with 20 embedded pictures (`data-url`, `imagesize`), least of 15, three runs | 88, 82, 87 ms | 84, 77, 98 ms |
+| `docs/DECISIONS.md`, 452 KB, read (`pulldown-cmark`), least of 200, three runs | 5.7, 5.5, 5.9 ms | 5.7, 6.0, 6.0 ms |
+| The time zone, first asked (`jiff-core`), least of three | 0.84 ms | 0.85 ms |
+| A JPEG, a PNG and a WebP of 12 megapixels (`image`), least of 7 | 45, 109, 70 ms | 68, 138, 107 ms |
+| Largest diagram, `docs/ROADMAP.md`, least of 9, three runs | 102, 89, 112 ms | 109, 95, 132 ms |
+| A terminal's new screen, update + draw, median, three runs | 3.0, 3.0, 3.2 ms | 3.5, 3.1, 3.4 ms |
+| The 200 × 60 grid, update + draw, median, three runs | 1.8, 1.7, 1.8 ms | 1.8, 1.8, 1.7 ms |
+| Start to the first frame, Xvfb with a software renderer, median of 40 | 189 ms | 183 ms |
+| Private memory 12 s after that, median of 8 | 43.5 MB | 43.6 MB |
+| Windows: start to first frame and end (`--smoke`), processor time, median of 50 | 359 ms | 359 ms |
+
+`accesskit_windows` runs only while a screen reader or the like asks, and was not measured. A large photo opens 25 to 40 ms later, off the UI thread.
+
+Not done, for whoever looks for more: OpenEXR in GPUI's own copy (0.5 MB, needs a vendored `image` or GPUI), the paths of the builder's
+crates in panic messages (0.09, needs a flag that differs by machine), and no unwinding (5.8, a panic would end the app).
 
 The price of building for size, measured in the review before alpha 7 on Linux, against alpha 6 as released: a flood of 24 MB of output
 costs 3 % more CPU time in the core, at the same throughput, and 300 full redraws cost 3.5 % more in the app (llvmpipe, no GPU).
@@ -237,6 +311,55 @@ terminal's row of the same run:
 | Terminal: a new 124 × 44 screen of 256-colour text, parsed and painted | 5.7 / 6.5 / 8.5 | 2.3 | 5,457 |
 | Changes: 79,000 lines of 100 files in one scroll, moved by the wheel (1280 × 800) | 4.5 / 6.0 / 9.5 | 1.2 | 2,303 |
 | Changes: the same, a whole view further every frame, the diffs and colours arriving meanwhile | 6.0 / 22.8 / 56.6 | 7.9 | — |
+
+**The find line** (2026-12-29, the same box, release build, three other builds beside it) over those 79,000 lines, all read, with a letter more or less of a
+word that every line has, so 79,000 matches: 11.0 ms update + draw at the median of 120 keys, with the raster 38.0; the wheel over the changes took 1.5 and 5.8 in the
+same run. Reading the 100 files for it took 7.3 s there; matches count and can be gone to while they come. With no find line open nothing is looked for.
+
+**Markdown** (2026-12-28, the same box and renderer, release build): `docs/DECISIONS.md`, 364 KB in 1,122 blocks, is read in 3.2 ms on a
+background thread. A view in which every block is new, as at the first look, takes 1.5 ms to lay out and draw. The app holds 25 MB more
+with it open than with a file of one line, 3 of them only after scrolling through all of it, and draws nothing while it rests.
+
+| Frame | total p50 / p95 / max (ms) | update + draw p95 (ms) | glyph sprites |
+|---|---|---|---|
+| Terminal: a new 124 × 44 screen of 256-colour text, parsed and painted | 4.2 / 4.7 / 5.1 | 1.4 | 5,457 |
+| Markdown: `docs/DECISIONS.md`, scrolled by the wheel (1280 × 800) | 3.0 / 3.8 / 6.5 | 1.4 | 2,043 |
+| Markdown: the same, a whole view further every frame | 3.8 / 5.1 / 7.3 | 2.8 | 1,971 |
+
+With the smaller text of 2026-12-29 more of it is in sight: 3.6 / 5.3 / 7.3 by the wheel and 5.0 / 6.8 / 7.8 a view further, beside 5.4 / 6.6 / 7.8 of the
+terminal in the same run.
+
+**Diagrams** (2026-12-29, the same box, release build with the engine built for size), from the start of their process to the last pixel, at their own size, the
+median of 9. They are drawn one at a time off the UI thread, those in sight alone.
+
+| Diagram | Size | Time |
+|---|---|---|
+| The smallest of our own ten: a flowchart of `docs/PLAN.md` | 1,154 × 274 | 18 ms |
+| The middle one: a state diagram of `docs/research/core-daemon.md` | 898 × 1,141 | 47 ms |
+| The largest: the flowchart of `docs/ROADMAP.md` | 4,689 × 914 | 98 ms |
+
+**PDF** (2026-12-28, the same box, release build with the engine built for size), drawn in its own process, 893 px wide.
+
+| File | Opened in | A page, median / max |
+|---|---|---|
+| 500 pages of text, 0.7 MB | 7 ms | 18 / 30 ms (the first 60) |
+| 5 pages scanned at 600 dpi, 56 MB | 108 ms | 178 / 182 ms |
+
+Private memory of the app: 83 MB with a file of one line, 151 with the 500 pages, 181 after going through 240 of them; the process 5 MB. With the scan
+243 and 58 MB. When the page is left the process is gone.
+
+Frames of the 500 pages (2026-12-29, `just ui-frames`): 7.1 / 13.1 / 15.3 ms (p50 / p95 / max) scrolled by the wheel, 12.6 / 16.3 / 18.1 a whole view further
+every frame, of which 7.5 (p95) are update and draw.
+
+**Scrolling a terminal by pixels** (2026-12-29, the same box and renderer, release build, load average 22, other builds beside it): a
+terminal of 124 × 44 scrolled back through 2,000 lines of 256-colour text. Whole rows are what it did before and does with reduced motion.
+
+| Frame | total p50 / p95 / max (ms) | update + draw p50 / p95 (ms) | glyph sprites |
+|---|---|---|---|
+| By whole rows, three every frame | 5.2 / 6.6 / 9.8 | 1.2 / 1.6 | 5,463 |
+| By 7 px every frame, between two rows | 5.7 / 8.0 / 11.2 | 1.1 / 1.8 | 5,583 |
+
+A turn of the wheel was one such frame and is now one per refresh of the display for 120 ms; at rest there is none.
 
 On llvmpipe every row stays far inside 33 ms (30 fps): the raster is 75–90 % of a frame and grows little with 13 × the
 glyph sprites (gate grid against the chrome).

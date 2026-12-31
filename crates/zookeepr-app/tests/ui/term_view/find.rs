@@ -5,6 +5,7 @@ use std::time::Duration;
 use zookeepr_app::{icons::Icon, ui::theme};
 use zookeepr_vt::text::Scrollbar;
 
+use super::scrolling::{finger, frame, smooth};
 use super::{Term, cells, is, open, rgb};
 use crate::harness::{Backend, Spec, case, render::Shot};
 
@@ -141,7 +142,7 @@ fn ac_term_17_the_buttons_step_by_pointer_and_keyboard() {
             t.driver.type_text("nothing");
             assert_eq!(count(&mut t).as_deref(), Some("No matches"));
             for id in [OLDER, NEWER] {
-                looks(&mut t, id, "faint");
+                looks(&mut t, id, "disabled");
                 t.driver.click(id);
                 assert_eq!(count(&mut t).as_deref(), Some("No matches"));
                 assert_eq!(focus(&mut t).as_deref(), Some("term.find.input"));
@@ -354,4 +355,41 @@ fn ac_term_08_a_key_release_alone_does_not_scroll() {
             assert_eq!(offset(&mut t), 0);
         },
     );
+}
+
+/// AC-TERM-18: the marks are right in every frame of a view that moves by pixels, also in the row its bottom edge cuts.
+#[test]
+fn ac_term_18_marks_follow_a_scroll_by_pixels() {
+    let mut t = smooth();
+    open_find(&mut t);
+    t.driver.type_text("line 4");
+    t.driver.capture();
+    let rows = usize::from(t.update(|v, _| v.grid().1));
+    // `line 4`, `line 40` to `line 49`; a line stands in the row of its number.
+    let matches = |row: u64| row == 4 || (40..50).contains(&row);
+    let right = |t: &mut Term, last: usize| {
+        for row in 2..last {
+            let line = offset(t) + row as u64;
+            marked(t, 1, row, matches(line));
+        }
+    };
+    let (_, (_, cell)) = t.geometry();
+    finger(&mut t, cell * 17.0 - 12.0);
+    // The edge leaves 12 px of the last one, line 45.
+    for by in [0.0, 2.0, -1.0, -5.0 * cell] {
+        finger(&mut t, by);
+        let edge = usize::from(t.update(|v, _| v.cut()) > 4.0);
+        right(&mut t, rows);
+        let shot = t.driver.capture();
+        if edge == 1 && Backend::selected().has_pixels() {
+            let (x, y, _, _) = cells(&mut t, &shot, (1, 2), rows);
+            let fill = is(&shot, x + 1, y + 1, rgb(theme::INPUT_SELECTION));
+            assert_eq!(fill, matches(offset(&mut t) + rows as u64), "the cut row");
+        }
+    }
+    t.wheel(6.0);
+    for _ in 0..4 {
+        frame(&mut t, 20);
+        right(&mut t, rows);
+    }
 }

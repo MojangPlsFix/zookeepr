@@ -111,6 +111,9 @@ pub struct RunningIn {
     /// The user typed it into a shell, which ends and starts again with it.
     #[serde(default, skip_serializing_if = "is_false")]
     pub in_shell: bool,
+    /// It would come back with more access than it has, since what limits it cannot be set again: nothing ends it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub limited: bool,
 }
 
 impl RunningIn {
@@ -288,6 +291,7 @@ mod tests {
             (json!({}), false),
             (json!({"returns": true}), true),
             (json!({"empty": true}), true),
+            (json!({"limited": true}), false),
         ] {
             let mut at = json!({"terminal": "t_00000001", "title": "api"});
             at.as_object_mut().unwrap().extend(told.as_object().unwrap().clone());

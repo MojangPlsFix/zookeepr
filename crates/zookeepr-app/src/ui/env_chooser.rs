@@ -1,18 +1,19 @@
 //! The notice row of a stopped or starting environment (M1.U17; AC-STATE-06, AC-STATE-07, R16).
 //!
 //! [`notice_row`] paints a [`Notice`] as the panel body of an environment that is not usable: one muted line
-//! (`Arch is stopped`, `Starting Arch`) and, for a stopped distro, the one text action (`Start Arch`) in the
-//! geometry of the empty-projects state. The action is a focus stop that Enter and a click activate; the root view
-//! answers with the palette confirmation from `vm::env_chooser::start_confirmation`. Nothing here starts a distro.
+//! (`Arch is stopped`, `Starting Arch`) and, for a server whose banner has no button, the one text action (`Connect`) in
+//! the geometry of the empty-projects state. The action is a focus stop that Enter and a click activate. Nothing here
+//! connects anything.
 
 use std::rc::Rc;
 
 use gpui::{
-    App, ClickEvent, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
+    App, ClickEvent, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Role,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 
 use crate::ui::{test_ids::ui_id, theme};
+use crate::vm::a11y::activates;
 use crate::vm::env_chooser::Notice;
 
 /// `metrics.row_height` and `metrics.panel_side_padding`.
@@ -44,6 +45,8 @@ where
         ui_id(
             div()
                 .id(format!("panel.notice.action:{kind}"))
+                .role(Role::Button)
+                .aria_label(label.clone())
                 .track_focus(focus)
                 .h(px(ROW_HEIGHT))
                 .px(px(SIDE_PADDING))
@@ -54,21 +57,16 @@ where
                 .text_color(theme::FG)
                 .hover(|s| s.bg(theme::FILL_HOVER))
                 .child(label)
-                .when(cursor, |d| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .left_0()
-                            .size_full()
-                            .border(theme::hairline(window))
-                            .border_color(theme::MUTED),
-                    )
+                .when(cursor, |d| d.child(theme::focus_ring(window)))
+                // Enter and Space act on key down; GPUI's key-up click for them is ignored.
+                .on_click(move |event: &ClickEvent, window, cx| {
+                    if !event.is_keyboard() {
+                        click(window, cx);
+                    }
                 })
-                .on_click(move |_: &ClickEvent, window, cx| click(window, cx))
                 .on_key_down(move |event: &KeyDownEvent, window, cx| {
                     let stroke = &event.keystroke;
-                    if stroke.key == "enter" && !stroke.modifiers.modified() {
+                    if activates(&stroke.key, !stroke.modifiers.modified()) {
                         cx.stop_propagation();
                         activate(window, cx);
                     }

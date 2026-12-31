@@ -6,11 +6,12 @@ use zookeepr_proto::notes::{Author, NoteState, SendWhen};
 
 use super::RootView;
 use super::status::{tab_harness, tab_status};
-use crate::icons::Icon;
 use crate::ui::files::page;
+use crate::vm::files::ask;
 use crate::vm::files::comments::{Comments, Item, Message, Stands, takers};
 use crate::vm::files::state::Files;
-use crate::vm::palette::{Group, Lead, Mode, Palette, PaletteItem};
+use crate::vm::notice::NoticeKind;
+use crate::vm::palette::{Group, Lead, PaletteItem};
 use crate::vm::projects::tab_worktree;
 use crate::vm::tabs::{Harness, TabStatus};
 
@@ -25,14 +26,14 @@ const EXPLAIN: &str = "changes.explain";
 
 /// The menu of the bar over the changes.
 const MENU: &[&str] = &[
-    SEND,
-    EXPLAIN,
+    "changes.base",
+    page::SPLIT,
+    page::SPACING,
     ADD,
     NEXT,
     PREV,
-    "changes.base",
-    page::SPACING,
-    page::SPLIT,
+    SEND,
+    EXPLAIN,
 ];
 
 const PICK_SEND: &str = "Send comments to";
@@ -118,11 +119,11 @@ impl RootView {
 
     pub(super) fn open_changes_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let items = self.menu_items(MENU, cx);
-        self.open_palette(Palette::open(Mode::Commands, items), window, cx);
+        self.open_menu("Changes", items, 0, window, cx);
     }
 
     /// The agents of the current worktree and how each of them stands.
-    fn agents_here(&self, cx: &gpui::App) -> Vec<(TerminalId, Icon, String, Stands)> {
+    fn agents_here(&self, cx: &gpui::App) -> Vec<(TerminalId, Lead, String, Stands)> {
         let tree = self.projects.read(cx).tree();
         let (Some(s), Some(worktree)) = (self.session.as_ref(), tree.selected()) else {
             return Vec::new();
@@ -138,7 +139,10 @@ impl RootView {
                 Some(TabStatus::Working | TabStatus::Resuming) => Stands::Works,
                 _ => Stands::Free,
             };
-            (t.id.clone(), tab_harness(t).icon(), t.title.clone(), stands)
+            {
+                let lead = Lead::Own(tab_harness(t).icon(), t.style.clone());
+                (t.id.clone(), lead, t.title.clone(), stands)
+            }
         });
         agents.collect()
     }
@@ -146,7 +150,7 @@ impl RootView {
     /// Which agent, and whether now or once it is done.
     fn pick_taker(&mut self, message: Message, window: &mut Window, cx: &mut Context<Self>) {
         let agents = self.agents_here(cx);
-        let icons: Vec<(TerminalId, Icon)> = agents.iter().map(|(id, icon, ..)| (id.clone(), *icon)).collect();
+        let leads: Vec<(TerminalId, Lead)> = agents.iter().map(|(id, lead, ..)| (id.clone(), lead.clone())).collect();
         let rows = takers(
             agents
                 .into_iter()
@@ -154,7 +158,7 @@ impl RootView {
                 .collect(),
         );
         if rows.is_empty() {
-            self.files_notice("No agent runs in this worktree".to_owned(), cx);
+            self.files_notice(NoticeKind::Info, ask::NO_AGENT, cx);
             return;
         }
         let (what, prompt) = match message {
@@ -171,15 +175,15 @@ impl RootView {
             let whole = 0..title.len();
             let mut item = PaletteItem::new(format!("{what}{when}{}", row.terminal), title).group(Group::Choices);
             item.end = Some(row.told.into());
-            let icon = icons.iter().find(|(id, _)| *id == row.terminal);
-            item.lead = icon.map_or(Lead::Blank, |(_, icon)| Lead::Icon(*icon));
+            let lead = leads.iter().find(|(id, _)| *id == row.terminal);
+            item.lead = lead.map_or(Lead::Blank, |(_, lead)| lead.clone());
             if row.when.is_none() {
                 item.muted = vec![whole];
             }
             item
         });
         let items = items.collect();
-        self.open_palette(Palette::open(Mode::Pick(prompt), items), window, cx);
+        self.open_choice(prompt, items, window, cx);
     }
 
     /// A row of [`RootView::pick_taker`]; false for any other.
@@ -195,7 +199,7 @@ impl RootView {
             _ => None,
         };
         let Some((terminal, when)) = when.and_then(|(id, when)| Some((id.parse().ok()?, when))) else {
-            self.files_notice(crate::vm::files::ask::WAITS.to_owned(), cx);
+            self.files_notice(NoticeKind::Waits, ask::WAITS, cx);
             return true;
         };
         self.files.hub.update(cx, |hub, cx| {

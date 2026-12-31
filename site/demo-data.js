@@ -3,6 +3,8 @@
 "use strict";
 window.Demo = {};
 Demo.world = () => {
+  // The user's own programs, below the others behind +.
+  const PROGRAMS = [{ name: "Dev server", icon: "rocket", color: "sage", lines: ["$ npm run dev", "", "  VITE ready in 212 ms", "  Local: http://localhost:5173/"] }];
   const lines = (text) => text.replace(/^\n|\n$/g, "").split("\n");
   const CLIENT = `
  import { sleep } from './time';
@@ -137,24 +139,25 @@ Demo.world = () => {
   };
 
   const claude = (dir) => ["✻ Claude Code", `  ~/src/${dir}`, ""];
-  // id: name, project, git marks, tabs: [id, kind, title, status, time, message, lines]
+  // id: branch, project, git marks, tabs: [id, kind, title, status, time, message, lines]
   const WORKTREES = {
     main: ["main", "zookeepr", "", [["zk-sh", "shell", "zsh", "", "", "", [
       "~/src/zookeepr main", "$ git log --oneline -4", "9f3c2ab Tray icon follows the theme", "51e07d4 Faster start",
       "c80aa16 Fix the resize of a split line", "7d11e90 Release 0.1.0-alpha.6", "",
       "~/src/zookeepr main", "$ cargo test --quiet", "running 48 tests", "................................................",
-      "test result: ok. 48 passed; 0 failed", "", "~/src/zookeepr main", "$ █"]]]],
+      "test result: ok. 48 passed; 0 failed", "", "~/src/zookeepr main", "$ █"]],
+      ["zk-lint", "shell", "clippy", "error", "", "", ["~/src/zookeepr main", "$ cargo clippy", "error: this expression creates a reference which is immediately dereferenced", "  --> src/auth/redirect.rs:2:18", "", "~/src/zookeepr main", "$ █"]]]],
     landing: ["landing-page", "zookeepr", "↑2", [
       ["landing-ai", "claude", "Landing page", "working", "11m", "", [...claude("zookeepr.worktrees/landing-page"), "> Build the landing page in site/", "", "● Read(README.md)", "  └ Read 212 lines", "", "● Write(site/style.css)", "  └ Wrote 34 lines", "", "● Update(site/index.html)", "  └ Updated with 2 additions"]],
-      ["landing-sh", "shell", "zsh", "", "", "", ["~/src/zookeepr.worktrees/landing-page landing-page", "$ python3 -m http.server -d site", "Serving HTTP on 0.0.0.0 port 8000"]]]],
+      ["landing-sh", "shell", "http.server", "working", "", "", ["~/src/zookeepr.worktrees/landing-page landing-page", "$ python3 -m http.server -d site", "Serving HTTP on 0.0.0.0 port 8000"]]]],
     resize: ["fix-resize", "zookeepr", "↓1", [["resize-sh", "shell", "zsh", "", "", "", ["~/src/zookeepr.worktrees/fix-resize fix-resize", "$ git status --short --branch", "## fix-resize...origin/fix-resize [behind 1]", "", "~/src/zookeepr.worktrees/fix-resize fix-resize", "$ █"]]]],
-    shop: ["main", "storefront", "", [["shop-sh", "shell", "zsh", "", "", "", ["~/src/storefront main", "$ npm run dev", "", "  VITE ready in 212 ms", "  Local: http://localhost:5173/"]]]],
+    shop: ["main", "storefront", "", [["shop-sh", "shell", "vite", "working", "", "", ["~/src/storefront main", "$ npm run dev", "", "  VITE ready in 212 ms", "  Local: http://localhost:5173/"]]]],
     promo: ["promo-codes", "storefront", "", [
       ["promo-ai", "claude", "Promo codes", "idle", "4m", "", [...claude("storefront.worktrees/promo-codes"), "> Add promo codes, and try a failed request again", "", "● Write(src/cart/promo.ts)", "  └ Wrote 5 lines", "", "● Update(src/api/client.ts)", "  └ Updated with 6 additions and 1 removal", "", "● Update(src/cart/CartSummary.tsx)", "  └ Updated with 2 additions and 1 removal", "", "● Codes work in the cart, and a failed request is tried two more times."]]]],
     ledger: ["main", "ledgerline", "", [["ledger-sh", "shell", "bash", "", "", "", ["dev@build:~/src/ledgerline$ systemctl status ledgerline", "● ledgerline.service - Invoices", "  Active: active (running) since Mon; 3 days ago", "", "dev@build:~/src/ledgerline$ █"]]]],
     invoice: ["invoice-export", "ledgerline", "↑2", [
       ["invoice-ai", "claude", "Invoice export", "working", "3m", "", [...claude("ledgerline.worktrees/invoice-export"), "> Add a CSV export to the invoice list", "", "● Read(src/invoices/list.rs)", "  └ Read 184 lines", "", "● Write(src/invoices/export.rs)", "  └ Wrote 10 lines", "", "● Bash(cargo test invoices)", "  └ Running…"]],
-      ["invoice-sh", "shell", "bash", "", "", "", ["dev@build:~/src/ledgerline.worktrees/invoice-export$ █"]]]],
+      ["invoice-sh", "shell", "cargo test", "done", "", "", ["dev@build:~/src/ledgerline.worktrees/invoice-export$ cargo test", "test result: ok. 28 passed; 0 failed", "", "dev@build:~/src/ledgerline.worktrees/invoice-export$ █"]]]],
     tax: ["tax-rules", "ledgerline", "↑1 ↓3", [["tax-ai", "opencode", "Tax rules", "idle", "26m", "", ["█▀▀ opencode", "  ~/src/ledgerline.worktrees/tax-rules", "", "> Which rounding do we use for VAT?", "", "Per invoice, in src/tax.rs, line 2. Two old invoices were rounded per line."]]]],
     page: ["main", "status-page", "↓1", [["page-sh", "shell", "bash", "", "", "", ["dev@build:~/src/status-page$ tail -n 2 deploy.log", "14:02 build ok", "14:03 deployed", "dev@build:~/src/status-page$ █"]]]],
     dark: ["dark-mode", "status-page", "", [["dark-ai", "codex", "Dark mode", "done", "14m", "Dark mode done, 12 tests pass", [">_ OpenAI Codex · ~/src/status-page.worktrees/dark-mode", "", "› Add a dark mode that follows the system", "", "• Edited src/theme.css +6 -0", "• Ran npm test", "  └ 12 passed", "", "Dark mode done, 12 tests pass."]]]],
@@ -170,5 +173,6 @@ Demo.world = () => {
     codex: ["Codex", "you@example.com", [["5-hour", 82, "resets in 38m"], ["Weekly", 47, "resets Mon 14:20"]]],
     copilot: ["Copilot", "mojangplsfix", [["Premium requests", 61, "resets Fri 01:00"]]],
   };
-  return { lines, CHANGES, FILES, WORKTREES, ENVS, LIMITS, REDIRECT, claude };
+  const PINNED = ["shop-sh"];
+  return { PINNED, PROGRAMS, lines, CHANGES, FILES, WORKTREES, ENVS, LIMITS, REDIRECT, claude };
 };

@@ -115,6 +115,40 @@ pub const TERMINAL_SEND_KEY: &str = "terminal.send_key";
 /// the messages that wait for his line go in.
 pub const TERMINAL_LINE_EMPTY: &str = "terminal.line_empty";
 
+/// `terminal.clear` `{id}` → `{}`, from an app alone: the history of the terminal and what stands above its prompt go; the
+/// program runs on. Nothing changes under a full-screen program, and one that draws its own screen on the main one (an
+/// agent) keeps that.
+pub const TERMINAL_CLEAR: &str = "terminal.clear";
+
+/// `terminal.locate` [`TerminalLocate`] → [`Located`]: which file of the terminal's worktree a text it shows names, seen from
+/// the folder its program is in, then from the root of the worktree.
+pub const TERMINAL_LOCATE: &str = "terminal.locate";
+
+/// `terminal.locate` params: the texts that come into question, the most likely first; what is over the first
+/// [`LOCATE_MAX`] is not looked at.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TerminalLocate {
+    pub id: TerminalId,
+    pub names: Vec<String>,
+}
+
+pub const LOCATE_MAX: usize = 16;
+
+/// The first of the names that a file has; empty when none has one, or none in the worktree.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Located {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<LocatedFile>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocatedFile {
+    /// Its place among the names.
+    pub name: usize,
+    /// From the root of the worktree, as `files.*` takes it.
+    pub path: String,
+}
+
 /// `terminal.wait` [`TerminalWait`] → [`TerminalWaited`]: answered when the command running there ends, or a
 /// text appears.
 pub const TERMINAL_WAIT: &str = "terminal.wait";
@@ -210,14 +244,37 @@ pub fn restriction_note(harness: &str) -> String {
     )
 }
 
-/// `terminal.update` [`TerminalUpdate`] → `{}`: moves and/or renames a tab; both persist (debounced).
-pub const TERMINAL_UPDATE: &str = "terminal.update";
+/// The line above an agent that comes back although nobody could read which options it was started with, a restriction maybe
+/// among them: in the colours of [`command_note`].
+pub fn options_unknown_note(harness: &str) -> String {
+    format!(
+        "\x1b[38;2;138;138;138m{harness} is back with its usual options: zookeepr could not read which ones you had started it with\x1b[39m\r\n"
+    )
+}
 
-/// `terminal.update` params: `order` is the tab's new index among its worktree's tabs (clamped); `title` is the
-/// user's name for the tab, and an empty one clears it.
+/// The line of a shell whose agent does not come back because its harness is no longer supported (`why`, which may name
+/// a key only another release knows): in the colours of [`command_note`], and as harmless.
+pub fn unsupported_note(why: &str) -> String {
+    let why = why.replace(char::is_control, "?");
+    format!("\x1b[38;2;138;138;138m{why}: the agent was not resumed\x1b[39m\r\n")
+}
+
+/// `terminal.update` [`TerminalUpdate`] → `{}`: moves, renames, pins and/or styles a tab; all persist.
+pub const TERMINAL_UPDATE: &str = "terminal.update";
+/// The `welcome.features` entry of a daemon that takes [`TerminalUpdate::pinned`]; an older one would leave it out in silence.
+pub const TERMINAL_PIN: &str = "terminal.pin";
+/// The `welcome.features` entry of a daemon that takes [`TerminalUpdate::worktree`].
+pub const TERMINAL_TO_WORKTREE: &str = "terminal.to_worktree";
+
+/// `terminal.update` params: `order` is the tab's new index among its worktree's tabs (clamped), in the new one when
+/// `worktree` moves it too; `title` is the user's name for the tab, and an empty one clears it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TerminalUpdate {
     pub id: TerminalId,
+    /// The worktree the tab moves to, after its tabs: a selector, from where the caller is. Its program and
+    /// the folder it is in stay as they are.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub order: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -225,6 +282,28 @@ pub struct TerminalUpdate {
     /// `true`: the agent's latest result was seen (D39).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seen: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned: Option<bool>,
+    /// The tab's own icon and colour, as [`crate::workspace::WorktreeRename`] has them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+}
+
+/// The command a shell ran last, by the marks of the shell integration (OSC 133).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum CommandState {
+    Running,
+    /// It ended; `code` where the shell said it.
+    Ended {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        code: Option<i32>,
+    },
+    /// A state a newer daemon sends.
+    #[serde(other)]
+    Unknown,
 }
 
 /// `terminal.detached` result: the names of what the user left running outside every terminal, or past its terminal's end
@@ -307,6 +386,10 @@ mod tests {
         assert_eq!(
             command_note("a\x1b]0;x\x07b\nc\u{9b}d"),
             "\x1b[38;2;138;138;138mPrevious command a?]0;x?b?c?d ended; not re-run\x1b[39m\r\n"
+        );
+        assert_eq!(
+            unsupported_note("zookeepr no longer supports a\x1b]0;x\x07"),
+            "\x1b[38;2;138;138;138mzookeepr no longer supports a?]0;x?: the agent was not resumed\x1b[39m\r\n"
         );
     }
 }

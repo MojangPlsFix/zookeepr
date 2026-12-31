@@ -11,11 +11,13 @@ use zookeepr_proto::closed::ClosedLimits;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::model::{AgentStatus, EnvPath, ProjectEvent, TermId, TermState, TerminalRec, Word};
 use zookeepr_proto::msg::{EventBody, RecordKind, Reply, Response};
+use zookeepr_proto::variables::Place;
 
 use super::Shared;
 use super::git::Git;
 use crate::core::dispatch::{StopKind, shutting_down};
 use crate::core::lifecycle::final_state;
+use crate::ipc::clones::Clones;
 use crate::ipc::hub::{ClientId, Hub};
 use crate::model::{Outcome, Service};
 use crate::notes::Shelf;
@@ -33,6 +35,7 @@ impl Shared {
     /// started when this returns, so the hang-up ends it).
     pub(super) fn close_admission(&self) {
         self.hub.close_admission();
+        self.projects.clones.stop();
         self.git.stop();
         self.terminals.close_starts();
         self.resumer.close();
@@ -89,6 +92,8 @@ pub(crate) struct Model {
     closed: Mutex<ClosedLimits>,
     /// The notes on the worktrees' changes, which go with their worktree.
     pub(crate) notes: Shelf,
+    /// The clones that become projects.
+    pub(crate) clones: Clones,
 }
 
 #[derive(Default)]
@@ -108,6 +113,7 @@ impl Model {
             git,
             closed: Mutex::default(),
             notes: Shelf::default(),
+            clones: Clones::default(),
         }
     }
 
@@ -181,7 +187,9 @@ impl Model {
     /// choice. Returns the forgotten ids, for the caller to stop; empty without a model.
     pub(crate) fn take_for_removal(&self, path: &EnvPath, stop_busy: bool) -> Result<Vec<TermId>, ErrorBody> {
         self.change(|model| {
-            let ids = control::removal_set(&model.workspace().terminals, path, stop_busy)?;
+            let style = model.workspace().style();
+            let gone = |folder: &EnvPath| crate::model::contains(style, path.as_str(), folder.as_str());
+            let ids = control::removal_set(&model.workspace().terminals, path, gone, stop_busy)?;
             let mut events = Vec::new();
             for id in &ids {
                 match model.forget_terminal(id) {
@@ -232,6 +240,11 @@ impl super::Server {
     /// Takes the notes of `notes.json` in the state directory `state`, and keeps them there.
     pub fn attach_notes(&self, env: &Env, state: &Path) {
         self.shared.projects.notes.open(env, &state.join(crate::notes::FILE));
+    }
+
+    /// Takes `clones.json` there, and what the core before this one left of its clones goes.
+    pub fn attach_clones(&self, env: &Env, state: &Path) {
+        Clones::open(&self.shared, env, state);
     }
 }
 
@@ -315,6 +328,11 @@ impl Records for Model {
         .unwrap_or(Ok(start))
     }
 
+    fn place(&self, folder: &str) -> Place {
+        let guard = self.lock();
+        guard.as_ref().map(|model| model.place_of(folder)).unwrap_or_default()
+    }
+
     fn remove(&self, id: &TermId) -> Result<(), ErrorBody> {
         self.change(|model| model.forget_terminal(id)).unwrap_or(Ok(()))
     }
@@ -335,8 +353,7 @@ impl Records for Model {
     }
 
     fn update(&self, id: &TermId, change: &mut dyn FnMut(&mut TerminalRec)) -> Result<(), ErrorBody> {
-        self.change(|model| model.update_terminal(id, change).map(unchanged))
-            .unwrap_or(Ok(()))
+        self.change(|model| model.update_terminal(id, change)).unwrap_or(Ok(()))
     }
 
     fn update_all(&self, change: &mut dyn FnMut(&mut TerminalRec) -> bool) -> Result<(), ErrorBody> {
@@ -360,6 +377,11 @@ impl Records for Model {
 
     fn move_to(&self, id: &TermId, order: usize) -> Result<(), ErrorBody> {
         self.change(|model| model.move_terminal(id, order))
+            .map_or(Ok(()), |done| done.map(drop))
+    }
+
+    fn move_to_worktree(&self, id: &TermId, worktree: &EnvPath) -> Result<(), ErrorBody> {
+        self.change(|model| model.move_to_worktree(id, worktree))
             .map_or(Ok(()), |done| done.map(drop))
     }
 

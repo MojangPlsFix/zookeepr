@@ -204,10 +204,14 @@ fn image_icons_are_absolute_existing_files_stored_normalised() {
     assert_eq!(win.projects[0].icon, Some(Icon::Image(EnvPath(r"C:\i\Z.PNG".into()))));
 }
 
+fn renamed(ws: &mut Workspace, id: &str, name: &str) -> Result<(Worktree, Vec<ProjectEvent>), ErrorBody> {
+    ws.rename_worktree(id, Some(name), Choices::default(), no_file)
+}
+
 #[test]
 fn worktree_alias_shows_as_its_name_and_keeps_the_branch() {
     let mut ws = ws();
-    let (wt, events) = ws.rename_worktree(&wid(A), " Login rework ").unwrap();
+    let (wt, events) = renamed(&mut ws, &wid(A), " Login rework ").unwrap();
     assert_eq!(
         (
             wt.name.as_str(),
@@ -219,18 +223,42 @@ fn worktree_alias_shows_as_its_name_and_keeps_the_branch() {
     );
     assert_eq!(kinds(&events), ["project app", &format!("worktree {A}")]);
     assert_eq!(ws.projects[0].worktrees[1].alias.as_deref(), Some("Login rework"));
-    assert!(ws.rename_worktree(&wid(A), "Login rework").unwrap().1.is_empty());
-    let (wt, events) = ws.rename_worktree(&wid(A), "").unwrap();
+    assert!(renamed(&mut ws, &wid(A), "Login rework").unwrap().1.is_empty());
+    let (wt, events) = renamed(&mut ws, &wid(A), "").unwrap();
     assert_eq!((wt.name.as_str(), wt.alias), ("a", None));
     assert_eq!(events.len(), 2);
     assert_eq!(
-        ws.rename_worktree("w_00000000", "x").unwrap_err().code,
+        renamed(&mut ws, "w_00000000", "x").unwrap_err().code,
         ErrorCode::WorktreeNotFound
     );
-    assert_eq!(
-        ws.rename_worktree(&wid(A), " ").unwrap_err().code,
-        ErrorCode::InvalidName
-    );
+    assert_eq!(renamed(&mut ws, &wid(A), " ").unwrap_err().code, ErrorCode::InvalidName);
+}
+
+/// AC-PROJ-43: a worktree's icon and colour change as a project's do; what is left out stays, `none` clears, and what is
+/// wrong changes nothing.
+#[test]
+fn a_worktree_takes_an_icon_and_a_colour() {
+    let mut ws = ws();
+    renamed(&mut ws, &wid(A), "Login").unwrap();
+    let mut set = |icon, color| ws.rename_worktree(&wid(A), None, choices(icon, color), no_file);
+    let (wt, events) = set(Some("md-owl"), Some("teal")).unwrap();
+    assert_eq!(wt.name, "Login");
+    let owl = Some(Icon::Nf("md-owl".into()));
+    assert_eq!((&wt.style.icon, wt.style.color.as_deref()), (&owl, Some("teal")));
+    assert_eq!(kinds(&events), ["project app", &format!("worktree {A}")]);
+    assert!(set(Some("md-owl"), None).unwrap().1.is_empty(), "nothing changed");
+    for (icon, color) in [
+        (Some("MD-OWL"), Some("rose")),
+        (Some("/gone.png"), None),
+        (None, Some("pink")),
+    ] {
+        assert_eq!(set(icon, color).unwrap_err().code, ErrorCode::InvalidName);
+    }
+    assert_eq!(set(None, None).unwrap_err().code, ErrorCode::BadRequest);
+    let (wt, _) = set(None, Some("none")).unwrap();
+    assert_eq!((wt.style.icon, wt.style.color), (owl, None));
+    let (wt, _) = set(Some("none"), None).unwrap();
+    assert_eq!(wt.style, Style::default());
 }
 
 #[test]
@@ -406,6 +434,37 @@ fn group_remove_unassigns_only_its_members() {
         ws.remove_group("nope", "Fixes").unwrap_err().code,
         ErrorCode::ProjectNotFound
     );
+}
+
+/// AC-PROJ-42: a removed group comes back where it stood, with its look and those of its worktrees that went nowhere else.
+#[test]
+fn a_removed_group_is_put_back() {
+    let mut ws = ws();
+    ws.create_group("app", "Features", choices(Some("cod-squirrel"), Some("sage")), no_file)
+        .unwrap();
+    ws.create_group("app", "Fixes", Choices::default(), no_file).unwrap();
+    ws.move_worktree(&wid(A), "Features").unwrap();
+    ws.move_worktree(&wid(B), "Features").unwrap();
+    let before = ws.projects.clone();
+    let id = format!("{}/Features", before[0].id.as_str());
+    ws.remove_group("app", "Features").unwrap();
+    let (_, events) = ws.undo_remove(&id, 1).unwrap();
+    assert_eq!(ws.projects, before);
+    assert_eq!(
+        kinds(&events),
+        ["project app", &format!("worktree {A}"), &format!("worktree {B}")]
+    );
+
+    ws.remove_group("app", "Features").unwrap();
+    ws.move_worktree(&wid(B), "Fixes").unwrap();
+    ws.undo_remove(&id, 1).unwrap();
+    assert_eq!(group_of(&ws, A).as_deref(), Some("Features"));
+    assert_eq!(group_of(&ws, B).as_deref(), Some("Fixes"), "he put it elsewhere since");
+
+    // One of that name was made since: both cannot be.
+    ws.remove_group("app", "Features").unwrap();
+    ws.create_group("app", "Features", Choices::default(), no_file).unwrap();
+    assert_eq!(ws.undo_remove(&id, 1).unwrap_err().code, ErrorCode::InvalidName);
 }
 
 #[test]

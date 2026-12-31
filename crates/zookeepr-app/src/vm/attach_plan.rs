@@ -54,8 +54,8 @@ impl AttachPlan {
     }
 
     /// Tab `id` becomes visible: attached when it is not already, the previous visible tab joins the LRU, and the
-    /// LRU's overflow is detached.
-    pub fn show(&mut self, id: &str) -> Step {
+    /// LRU's overflow is detached but for those that `stay`.
+    pub fn show(&mut self, id: &str, stay: impl Fn(&str) -> bool) -> Step {
         if self.visible.as_deref() == Some(id) {
             return Step::default();
         }
@@ -71,19 +71,39 @@ impl AttachPlan {
         }
         Step {
             attach,
-            detach: self.trim(),
+            detach: self.trim(stay),
         }
     }
 
-    /// No tab is visible (a project without tabs): the visible tab joins the LRU.
-    pub fn hide(&mut self) -> Step {
+    /// No tab is visible (a project without tabs): the visible tab joins the LRU, whose overflow goes as in
+    /// [`Self::show`].
+    pub fn hide(&mut self, stay: impl Fn(&str) -> bool) -> Step {
         if let Some(previous) = self.visible.take() {
             self.hidden.insert(0, previous);
         }
         Step {
             attach: None,
-            detach: self.trim(),
+            detach: self.trim(stay),
         }
+    }
+
+    /// Tab `id` is attached behind the visible one, for the keys that wait to go into it; whether it has to be. No other one
+    /// goes for it until a tab is shown, and it does not go before it has them.
+    pub fn behind(&mut self, id: &str) -> bool {
+        let new = !self.is_attached(id);
+        if new {
+            self.hidden.insert(0, id.to_owned());
+        }
+        new
+    }
+
+    /// The environment does not show any more: every tab is let go but those that `stay`, none of them visible. Returns
+    /// those that go.
+    pub fn leave(&mut self, stay: impl Fn(&str) -> bool) -> Vec<String> {
+        let all = self.visible.take().into_iter().chain(self.lost());
+        let (kept, gone) = all.partition(|id| stay(id));
+        self.hidden = kept;
+        gone
     }
 
     /// The terminal is gone (closed, removed, or its stream ended): forgotten without a `CLOSE`. Returns whether
@@ -112,8 +132,10 @@ impl AttachPlan {
         }
     }
 
-    fn trim(&mut self) -> Vec<String> {
-        let mut detach = self.hidden.split_off(self.hidden.len().min(LRU_ATTACHED));
+    fn trim(&mut self, stay: impl Fn(&str) -> bool) -> Vec<String> {
+        let over = self.hidden.split_off(self.hidden.len().min(LRU_ATTACHED));
+        let (kept, mut detach): (Vec<String>, Vec<String>) = over.into_iter().partition(|id| stay(id));
+        self.hidden.extend(kept);
         detach.reverse();
         detach
     }
@@ -134,59 +156,90 @@ mod tests {
         plan.attached().collect()
     }
 
+    /// AC-PROTO-25: a tab that keys wait for is attached though another one shows, or another environment.
+    #[test]
+    fn a_tab_that_keys_wait_for_is_attached_behind() {
+        let mut plan = AttachPlan::default();
+        for id in ["A", "B", "C"] {
+            plan.show(id, |_| false);
+        }
+        assert!(plan.behind("D") && !plan.behind("D") && !plan.behind("C"));
+        assert_eq!((plan.visible(), set(&plan)), (Some("C"), vec!["C", "D", "B", "A"]));
+        assert_eq!(plan.leave(|id| id == "D"), ["C", "B", "A"]);
+        assert_eq!((plan.visible(), set(&plan)), (None, vec!["D"]));
+        assert_eq!(plan.show("D", |_| false), step(None, &[]), "it is attached");
+        assert_eq!(plan.leave(|_| false), ["D"]);
+    }
+
+    /// AC-TABS-48: however many begin at once, none goes before it has the keys that wait for it.
+    #[test]
+    fn no_tab_goes_that_keys_wait_for() {
+        let mut plan = AttachPlan::default();
+        let waits = |id: &str| id != "C";
+        for id in ["A", "B", "C", "D", "E"] {
+            assert_eq!(plan.show(id, waits), step(Some(id), &[]));
+        }
+        assert_eq!(plan.show("F", waits), step(Some("F"), &["C"]));
+        assert_eq!(set(&plan), ["F", "E", "D", "B", "A"]);
+        assert_eq!(plan.hide(waits), step(None, &[]));
+        assert_eq!(plan.show("F", |id| id == "A"), step(None, &["B"]));
+        assert_eq!(plan.show("F", |_| false), Step::default(), "already visible");
+        assert_eq!(plan.hide(|_| false), step(None, &["A", "D"]));
+    }
+
     /// AC-PROTO-25: A→B→C→D leaves {D (owner), C, B}; A is detached. Re-selecting B makes it the owner without
     /// an attach.
     #[test]
     fn visible_plus_lru_two() {
         let mut plan = AttachPlan::default();
-        assert_eq!(plan.show("A"), step(Some("A"), &[]));
-        assert_eq!(plan.show("B"), step(Some("B"), &[]));
-        assert_eq!(plan.show("C"), step(Some("C"), &[]));
-        assert_eq!(plan.show("D"), step(Some("D"), &["A"]));
+        assert_eq!(plan.show("A", |_| false), step(Some("A"), &[]));
+        assert_eq!(plan.show("B", |_| false), step(Some("B"), &[]));
+        assert_eq!(plan.show("C", |_| false), step(Some("C"), &[]));
+        assert_eq!(plan.show("D", |_| false), step(Some("D"), &["A"]));
         assert_eq!(set(&plan), ["D", "C", "B"]);
         assert!(plan.may_resize("D"));
         assert!(!plan.may_resize("C") && !plan.may_resize("B") && !plan.may_resize("A"));
         assert!(!plan.is_attached("A"));
         assert!(plan.is_attached("D") && plan.is_attached("C") && plan.is_attached("B"));
 
-        assert_eq!(plan.show("B"), step(None, &[]));
+        assert_eq!(plan.show("B", |_| false), step(None, &[]));
         assert_eq!(set(&plan), ["B", "D", "C"]);
         assert_eq!(plan.visible(), Some("B"));
         assert!(plan.may_resize("B") && !plan.may_resize("D"));
-        assert_eq!(plan.show("B"), Step::default(), "already visible");
+        assert_eq!(plan.show("B", |_| false), Step::default(), "already visible");
     }
 
     #[test]
     fn hide_keeps_the_tab_in_the_lru() {
         let mut plan = AttachPlan::default();
-        plan.show("A");
-        plan.show("B");
-        plan.show("C");
-        assert_eq!(plan.hide(), step(None, &["A"]));
+        plan.show("A", |_| false);
+        plan.show("B", |_| false);
+        plan.show("C", |_| false);
+        assert_eq!(plan.hide(|_| false), step(None, &["A"]));
         assert_eq!(plan.visible(), None);
         assert_eq!(set(&plan), ["C", "B"]);
-        assert_eq!(plan.hide(), Step::default());
-        assert_eq!(plan.show("B"), step(None, &[]));
+        assert_eq!(plan.hide(|_| false), Step::default());
+        assert_eq!(plan.show("B", |_| false), step(None, &[]));
     }
 
     #[test]
     fn overflow_detaches_oldest_first() {
         let mut plan = AttachPlan::default();
-        plan.show("A");
-        plan.show("B");
-        plan.show("C");
+        plan.show("A", |_| false);
+        plan.show("B", |_| false);
+        plan.show("C", |_| false);
         plan.forget("C");
-        plan.show("D");
+        plan.show("D", |_| false);
         assert_eq!(set(&plan), ["D", "B", "A"]);
         plan.hidden.push("X".into());
-        assert_eq!(plan.show("E"), step(Some("E"), &["X", "A"]));
+        assert_eq!(plan.show("E", |_| false), step(Some("E"), &["X", "A"]));
     }
 
     #[test]
     fn forget_drops_without_close() {
         let mut plan = AttachPlan::default();
-        plan.show("A");
-        plan.show("B");
+        plan.show("A", |_| false);
+        plan.show("B", |_| false);
         assert!(plan.forget("A"));
         assert!(!plan.forget("A"));
         assert!(plan.forget("B"));
@@ -199,12 +252,12 @@ mod tests {
     #[test]
     fn reconnect_reattaches_only_the_visible_tab() {
         let mut plan = AttachPlan::default();
-        plan.show("A");
-        plan.show("B");
-        plan.show("C");
+        plan.show("A", |_| false);
+        plan.show("B", |_| false);
+        plan.show("C", |_| false);
         assert_eq!(plan.resync(), step(Some("C"), &["B", "A"]));
         assert_eq!(set(&plan), ["C"]);
-        assert_eq!(plan.show("A"), step(Some("A"), &[]));
+        assert_eq!(plan.show("A", |_| false), step(Some("A"), &[]));
         assert_eq!(plan.lost(), vec!["C".to_owned()]);
         assert_eq!(AttachPlan::default().resync(), Step::default());
     }

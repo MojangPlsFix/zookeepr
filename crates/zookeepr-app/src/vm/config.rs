@@ -3,15 +3,17 @@
 //! problems ([`Notice`]).
 //!
 //! The file is the user's. It is written from [`TEMPLATE`] when it does not exist, and after that one key at a time, for
-//! the settings page ([`ConfigLoader::change`], [`change()`]).
+//! the settings page ([`ConfigLoader::change`], [`change()`], [`change_program()`]).
 
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::vm::attention::Kind;
 use crate::vm::env_look::Look;
 use crate::vm::metrics::TerminalFont;
 use crate::vm::rail::NativeOs;
+use crate::vm::sounds::Moment;
 use crate::vm::wsl_id;
 use zookeepr_proto::closed::ClosedLimits;
 use zookeepr_proto::model::EnvId;
@@ -19,6 +21,7 @@ use zookeepr_proto::msg::{
     AgentSettings, AutoBool, ClaudeUsage, ProviderUsage, ResumeSettings, Scrollback, Settings, UpdateBeforeResume,
     UsageSwitches,
 };
+use zookeepr_proto::variables::{Named, Variables};
 
 mod check;
 mod edit;
@@ -27,9 +30,11 @@ mod load;
 mod notice;
 pub(crate) mod programs;
 pub mod servers;
+pub mod sheets;
+pub mod variables;
 
 pub use check::{Checked, Problem, Unparsable, check, keys_path};
-pub use edit::{Edit, EditError, Key, change};
+pub use edit::{Edit, EditError, Key, ProgramEdit, change, change_program};
 pub use load::{
     ChangeError, ConfigFs, ConfigLoader, ConfigPaths, FileStamp, Reload, Stamp, StdFs, Trigger, should_reload,
     watched_dirs,
@@ -87,7 +92,7 @@ impl From<CodexNoDaemon> for CodexNoDaemonRaw {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct App {
-    /// D12: background tray client at login.
+    /// Background tray client at login, for who turns it on (DECISIONS 2026-12-29).
     pub start_at_login: bool,
     /// D55: ask GitHub for a newer zookeepr at the app's start and every hour.
     pub check_updates: bool,
@@ -96,7 +101,7 @@ pub struct App {
 impl Default for App {
     fn default() -> Self {
         Self {
-            start_at_login: true,
+            start_at_login: false,
             check_updates: true,
         }
     }
@@ -157,6 +162,8 @@ pub struct Terminal {
     pub scrollback_max_bytes: u64,
     /// Whether programs in terminals may put text on the clipboard (OSC 52); they never read it.
     pub clipboard_write: bool,
+    /// Whether text goes to the clipboard as soon as the mouse has selected it.
+    pub copy_on_select: bool,
     /// How many closed tabs can be opened again, enforced in the daemon.
     pub closed_tabs: u32,
     /// For how many days.
@@ -179,6 +186,7 @@ impl Default for Terminal {
             scrollback_lines: 10_000,
             scrollback_max_bytes: 8 * 1024 * 1024,
             clipboard_write: true,
+            copy_on_select: false,
             closed_tabs: ClosedLimits::default().tabs,
             closed_tab_days: ClosedLimits::default().days,
         }
@@ -312,16 +320,82 @@ impl Default for Agents {
     }
 }
 
+/// Value of `[notify] show`: who tells the user, and with whose sound.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Show {
+    /// zookeepr's own window and sounds.
+    #[default]
+    Zookeepr,
+    /// The operating system, which makes its own sound.
+    System,
+    /// zookeepr's sounds alone.
+    Sound,
+    Off,
+}
+
+impl Show {
+    /// Whether zookeepr's sounds are heard.
+    pub const fn sounds(self) -> bool {
+        matches!(self, Show::Zookeepr | Show::Sound)
+    }
+}
+
 /// `[notify]` (D30).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Notify {
-    pub os_toasts: bool,
+    pub show: Show,
+    /// Which notices there are: an agent asks, is done, hit an error, a long command ended.
+    pub asks: bool,
+    pub done: bool,
+    pub failed: bool,
+    pub commands: bool,
+    /// What they are heard with ([`crate::vm::sounds::choice`]).
+    pub sound_asks: String,
+    pub sound_done: String,
+    pub sound_failed: String,
+    /// Percent.
+    pub sound_volume: u8,
 }
 
 impl Default for Notify {
     fn default() -> Self {
-        Self { os_toasts: true }
+        Self {
+            show: Show::Zookeepr,
+            asks: true,
+            done: true,
+            failed: true,
+            commands: true,
+            sound_asks: "owl".to_owned(),
+            sound_done: "zookeepers-keys".to_owned(),
+            sound_failed: "turtle".to_owned(),
+            sound_volume: 100,
+        }
+    }
+}
+
+impl Notify {
+    /// Whether a notice of `kind` is raised.
+    pub fn wants(&self, kind: Kind) -> bool {
+        self.show != Show::Off
+            && match kind {
+                Kind::Blocked => self.asks,
+                Kind::Done => self.done,
+                Kind::Error => self.failed,
+                Kind::Command { .. } => self.commands,
+                // A program or an agent says it on purpose.
+                Kind::Notify => true,
+            }
+    }
+
+    /// The value of the sound for `moment`.
+    pub fn sound_for(&self, moment: Moment) -> &str {
+        match moment {
+            Moment::Asks => &self.sound_asks,
+            Moment::Done => &self.sound_done,
+            Moment::Failed => &self.sound_failed,
+        }
     }
 }
 
@@ -415,6 +489,10 @@ pub struct Config {
     pub servers: BTreeMap<String, servers::Entry>,
     /// The user's own programs, in file order.
     pub programs: Vec<Program>,
+    /// The user's variables for new terminals; none is ever printed.
+    pub variables: Named,
+    pub project_variables: BTreeMap<String, Named>,
+    pub worktree_variables: BTreeMap<String, Named>,
     pub files: Files,
     pub resume: Resume,
     pub agents: Agents,
@@ -436,6 +514,9 @@ pub enum Section {
     Environments,
     Servers,
     Programs,
+    Variables,
+    ProjectVariables,
+    WorktreeVariables,
     Files,
     Resume,
     Agents,
@@ -448,7 +529,7 @@ pub enum Section {
 
 impl Section {
     /// Every section in file order.
-    pub const ALL: [Section; 15] = [
+    pub const ALL: [Section; 18] = [
         Section::App,
         Section::Terminal,
         Section::Shell,
@@ -456,6 +537,9 @@ impl Section {
         Section::Environments,
         Section::Servers,
         Section::Programs,
+        Section::Variables,
+        Section::ProjectVariables,
+        Section::WorktreeVariables,
         Section::Files,
         Section::Resume,
         Section::Agents,
@@ -476,6 +560,9 @@ impl Section {
             Section::Environments => "environments",
             Section::Servers => "servers",
             Section::Programs => "programs",
+            Section::Variables => "variables",
+            Section::ProjectVariables => "project_variables",
+            Section::WorktreeVariables => "worktree_variables",
             Section::Files => "files",
             Section::Resume => "resume",
             Section::Agents => "agents",
@@ -551,6 +638,8 @@ impl Config {
         };
         let usage = &self.usage;
         Settings {
+            // Those of one environment: `AppConfig::settings_for`.
+            variables: Variables::default(),
             shell,
             shell_integration: self.shell_integration.enabled,
             scrollback: Scrollback {
@@ -607,6 +696,9 @@ impl Config {
                 Section::Environments => self.environments != new.environments,
                 Section::Servers => self.servers != new.servers,
                 Section::Programs => self.programs != new.programs,
+                Section::Variables => self.variables != new.variables,
+                Section::ProjectVariables => self.project_variables != new.project_variables,
+                Section::WorktreeVariables => self.worktree_variables != new.worktree_variables,
                 Section::Files => self.files != new.files,
                 Section::Resume => self.resume != new.resume,
                 Section::Agents => self.agents != new.agents,

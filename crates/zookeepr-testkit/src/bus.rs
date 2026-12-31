@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 use std::io::{BufRead as _, BufReader};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -34,6 +34,7 @@ pub struct FakeSessionBus {
     /// The notification server's connection: it owns the name and sends the server's signals.
     notifications: Connection,
     notified: Arc<Mutex<Vec<NotifyCall>>>,
+    closed: Arc<Mutex<Vec<u32>>>,
     server: Arc<ServerKnobs>,
 }
 
@@ -46,6 +47,8 @@ struct ServerKnobs {
     capability_calls: AtomicUsize,
     /// Whether `Notify` signals the click (`ActionInvoked(id, "default")`) before it replies.
     click_before_reply: Mutex<bool>,
+    /// Whether do not disturb is on.
+    inhibited: AtomicBool,
 }
 
 /// One `org.freedesktop.Notifications.Notify` call.
@@ -56,11 +59,14 @@ pub struct NotifyCall {
     pub summary: String,
     pub body: String,
     pub actions: Vec<String>,
+    /// The app asks for no sound.
+    pub suppress_sound: bool,
 }
 
 /// The fake notification server: every `Notify` is recorded and gets the next id.
 struct Notifications {
     calls: Arc<Mutex<Vec<NotifyCall>>>,
+    closed: Arc<Mutex<Vec<u32>>>,
     knobs: Arc<ServerKnobs>,
 }
 
@@ -76,7 +82,7 @@ impl Notifications {
         summary: &str,
         body: &str,
         actions: Vec<String>,
-        _hints: HashMap<String, OwnedVariant>,
+        hints: HashMap<String, OwnedVariant>,
         _expire_timeout: i32,
     ) -> u32 {
         let id = {
@@ -87,6 +93,9 @@ impl Notifications {
                 summary: summary.to_owned(),
                 body: body.to_owned(),
                 actions,
+                suppress_sound: hints
+                    .get("suppress-sound")
+                    .is_some_and(|hint| bool::try_from(hint) == Ok(true)),
             });
             u32::try_from(calls.len()).unwrap_or(u32::MAX)
         };
@@ -105,7 +114,15 @@ impl Notifications {
         id
     }
 
-    fn close_notification(&self, _id: u32) {}
+    /// KDE's: do not disturb is on.
+    #[zbus(property)]
+    fn inhibited(&self) -> bool {
+        self.knobs.inhibited.load(Ordering::SeqCst)
+    }
+
+    fn close_notification(&self, id: u32) {
+        self.closed.lock().unwrap_or_else(PoisonError::into_inner).push(id);
+    }
 
     fn get_capabilities(&self) -> Vec<String> {
         self.knobs.capability_calls.fetch_add(1, Ordering::SeqCst);
@@ -182,12 +199,14 @@ impl FakeSessionBus {
         let client = zbus::block_on(connection::Builder::address(address.as_str()).build())
             .must("a client connection to the private bus");
         let notified = Arc::<Mutex<Vec<NotifyCall>>>::default();
+        let closed = Arc::<Mutex<Vec<u32>>>::default();
         let knobs = Arc::new(ServerKnobs {
             capabilities: Mutex::new(vec!["actions".to_owned(), "body".to_owned()]),
             ..ServerKnobs::default()
         });
         let server = Notifications {
             calls: notified.clone(),
+            closed: closed.clone(),
             knobs: knobs.clone(),
         };
         let notifications = connection::Builder::address(address.as_str())
@@ -203,6 +222,7 @@ impl FakeSessionBus {
             items: Arc::default(),
             notifications,
             notified,
+            closed,
             server: knobs,
         };
         bus.add_host();
@@ -244,6 +264,11 @@ impl FakeSessionBus {
         self.notified.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
+    /// The notifications the app closed (`CloseNotification`), in order.
+    pub fn closed(&self) -> Vec<u32> {
+        self.closed.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
     /// The user clicks notification `id` (`action` `default`) or one of its buttons: the server's broadcast
     /// `ActionInvoked(id, action)` (AC-NOTIF-17).
     pub fn invoke_action(&self, id: u32, action: &str) {
@@ -267,6 +292,11 @@ impl FakeSessionBus {
     pub fn set_capabilities(&self, capabilities: &[&str]) {
         *self.server.capabilities.lock().unwrap_or_else(PoisonError::into_inner) =
             capabilities.iter().map(|c| (*c).to_owned()).collect();
+    }
+
+    /// The user switches do not disturb on or off.
+    pub fn set_inhibited(&self, inhibited: bool) {
+        self.server.inhibited.store(inhibited, Ordering::SeqCst);
     }
 
     /// How many `GetCapabilities` calls the server has answered.

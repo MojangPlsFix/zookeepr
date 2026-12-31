@@ -206,7 +206,12 @@ fn a_slow_git_holds_back_nothing_of_the_worktree_he_looks_at() {
 
     let mut app = start(&left, zookeepr_bin());
     sidebar_is_his(&mut app, &left);
-    assert!(app.driver.layout().has_id("changes.note"), "it says that it loads");
+    assert!(
+        ["changes.note", "changes.row:unstaged/a.txt"]
+            .iter()
+            .any(|id| app.driver.layout().has_id(id)),
+        "it says that it loads, unless they are there already"
+    );
     app.wait("the changes, the branches and the numbers of his", |a| {
         let (stays, his, new) = a.read(|r, cx| {
             let of = |branch| worktree(r, cx, branch);

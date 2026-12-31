@@ -8,12 +8,11 @@ use gpui::{
     Window, WindowBounds,
 };
 
+use super::front::ByItself as _;
 use super::{RootView, UiZoom, to_u16};
-use crate::ui::motion::Slide;
-use crate::ui::panel;
+use crate::ui::{motion, panel};
 use crate::vm::keymap::{KeyLayout, Keymap};
 use crate::vm::metrics::{CellMetrics, ZoomState, ZoomTarget};
-use crate::vm::motion::PANEL_SLIDE_MS;
 use crate::vm::panel::Press;
 use crate::vm::ui_state::{Rect, SAVE_DEBOUNCE_MS};
 use crate::vm::zoom_indicator;
@@ -88,7 +87,7 @@ impl RootView {
         cx.notify();
     }
 
-    /// The panel's width as laid out: the running drag's, the stored one, or 0 while collapsed.
+    /// The panel's width where it stands or is going: the running drag's, the stored one, or 0 while collapsed.
     pub(super) fn panel_width(&self) -> u32 {
         if self.panel_shown() {
             self.shown_panel_width()
@@ -97,7 +96,7 @@ impl RootView {
         }
     }
 
-    /// The panel's width while it is drawn (also while it slides out): the running drag's or the stored one, less
+    /// The panel's width while it is drawn (also on its way out): the running drag's or the stored one, less
     /// in a window too narrow for it (AC-TABS-27).
     pub(super) fn shown_panel_width(&self) -> u32 {
         let width = self.resize.width(self.ui.panel.width);
@@ -120,18 +119,19 @@ impl RootView {
     pub(super) fn fit_panel(&mut self, window: &Window, cx: &mut Context<Self>) {
         let work_min = panel_vm::work_min_width(crate::ui::titlebar::chrome(window, cx));
         let room = panel_vm::room(f32::from(window.viewport_size().width), work_min);
-        if room.is_some() == self.panel_room.is_some() {
-            self.panel_room = room;
+        let squeezes = room.is_some() != self.panel_room.is_some();
+        self.panel_room = room;
+        self.panes.panel.set(self.panel_shown());
+        if !squeezes {
             return;
         }
-        self.panel_room = room;
         self.resize.cancel();
         self.cancel_section_drag(cx);
         self.panel_changed(cx);
     }
 
     /// The panel came or went: the strip's collapsed-panel label and the rail's search button follow.
-    fn panel_changed(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn panel_changed(&mut self, cx: &mut Context<Self>) {
         self.sync_rail_search(cx);
         let label = self.worktree_label(cx);
         let toggle = !self.squeezed();
@@ -155,6 +155,7 @@ impl RootView {
 
     pub(super) fn resize_press(&mut self, event: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
+        self.panes.end();
         let x = f32::from(event.position.x);
         if self.resize.press(event.click_count, x, self.shown_panel_width()) == Press::Reset {
             self.reset_panel_width(cx);
@@ -231,6 +232,7 @@ impl RootView {
         self.projects.update(cx, |p, cx| p.set_keymap(keymap.clone(), cx));
         self.keymap = keymap;
         self.files_keymap(cx);
+        self.refresh_nav(cx);
         self.sync_rail_search(cx);
         cx.notify();
     }
@@ -243,17 +245,17 @@ impl RootView {
         self.resize.cancel();
         self.cancel_section_drag(cx);
         self.ui.panel.visible = !self.ui.panel.visible;
-        let opening = self.ui.panel.visible;
-        self.panel_slide = Slide::start(PANEL_SLIDE_MS, cx).map(|slide| super::PanelSlide { opening, slide });
+        self.panes.panel.turn(self.ui.panel.visible, motion::moves(cx));
+        self.panes.toggled = true;
         self.changed(cx);
         self.panel_changed(cx);
         cx.notify();
     }
 
-    /// The current worktree's name, shown before the tabs while the panel is collapsed. Without one the show-panel tool
+    /// The current worktree's name, shown before the tabs while the panel is collapsed or on its way. Without one the show-panel tool
     /// still stands there: it is the way back.
     pub(super) fn worktree_label(&self, cx: &gpui::App) -> Option<String> {
-        if self.panel_shown() {
+        if self.panel_shown() && !self.panes.panel.moving() {
             return None;
         }
         let projects = self.projects.read(cx);
@@ -262,7 +264,12 @@ impl RootView {
     }
 
     /// Takes the window's current restore bounds into the state (on open and on every move or resize).
-    pub fn record_bounds(&mut self, window: &Window, cx: &mut Context<Self>) {
+    pub fn record_bounds(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let full_screen = window.is_fullscreen();
+        if std::mem::replace(&mut self.full_screen, full_screen) != full_screen {
+            // The strip's caption buttons go and come back.
+            self.refresh_tabs(window, cx);
+        }
         let (bounds, maximized) = match window.window_bounds() {
             WindowBounds::Windowed(b) => (b, false),
             WindowBounds::Maximized(b) => (b, true),
@@ -293,7 +300,7 @@ impl RootView {
                 .timer(Duration::from_millis(SAVE_DEBOUNCE_MS))
                 .await;
             // The root may be gone; it saved everything when the app quit.
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.by_itself(cx, |this, cx| {
                 this.save_task = None;
                 this.save_due(this.now_ms(cx), cx);
             });

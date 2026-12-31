@@ -10,7 +10,7 @@ use super::{
     Env, EnvCore, Expect, FakeCore, apply_delta, base_path, child_argv,
     client::{Client, reap_at_exit},
     screen_lines, screen_path,
-    seed::{Base, FixtureWorktree, Project, Seed, Tab},
+    seed::{Base, FixtureWorktree, Project, Seed, Tab, styled},
     setup, split_key,
 };
 use crate::harness::{
@@ -298,6 +298,14 @@ impl Seeding<'_> {
                 if tab.seen == Some(true) {
                     client.call("terminal.update", json!({ "id": id, "seen": true }));
                 }
+            }
+            if tab.pinned {
+                client.call("terminal.update", json!({ "id": id, "pinned": true }));
+            }
+            if tab.icon.is_some() || tab.color.is_some() {
+                let mut change = json!({ "id": id });
+                styled(&mut change, tab.icon.as_deref(), tab.color.as_deref());
+                client.call("terminal.update", change);
             }
             seed.ids.insert(tab.id.clone(), id);
         }

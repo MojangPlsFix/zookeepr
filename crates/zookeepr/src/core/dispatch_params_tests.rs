@@ -39,7 +39,8 @@ fn metadata_methods_decode_their_params_for_the_model() {
     };
     let want = WorktreeRename {
         id: "w_1".into(),
-        name: "X".into(),
+        name: Some("X".into()),
+        ..WorktreeRename::default()
     };
     let got = op(&mut h, "worktree.rename", json!({"id":"w_1","name":"X"}));
     assert_eq!(got, ProjectOp::WorktreeRename(want, c.clone()));
@@ -220,10 +221,16 @@ fn project_methods_decode_their_params_for_the_model() {
         h.request(4, "project.remove", json!({"id":"p_1"})),
         Action::Project {
             id: 4,
-            op: ProjectOp::Remove(ProjectRemove {
-                id: "p_1".to_owned(),
-                force: false,
-            }),
+            op: ProjectOp::Remove(
+                ProjectRemove {
+                    id: "p_1".to_owned(),
+                    force: false,
+                },
+                Caller {
+                    terminal: Some("t_9f2c1a00".parse().expect("an id")),
+                    cwd: Some("/w".to_owned()),
+                }
+            ),
         }
     );
     assert_eq!(
@@ -268,6 +275,9 @@ fn terminal_methods_decode_their_params_for_the_registry() {
                     title: Some("t".to_owned()),
                     argv: vec!["sh".to_owned(), "-c".to_owned(), "exit 3".to_owned()],
                     focus: false,
+                    icon: None,
+                    color: None,
+                    program: None,
                     cols: None,
                     rows: None,
                 },
@@ -422,24 +432,44 @@ fn terminal_methods_decode_their_params_for_the_registry() {
         h.request(7, "terminal.update", json!({"id":"t_9f2c1a00","order":2})),
         Action::Terminal {
             id: 7,
-            op: TermOp::Update(TerminalUpdate {
-                id: TerminalId::from_u32(0x9f2c_1a00),
-                order: Some(2),
-                title: None,
-                seen: None,
-            }),
+            op: TermOp::Update(
+                TerminalUpdate {
+                    id: TerminalId::from_u32(0x9f2c_1a00),
+                    worktree: None,
+                    order: Some(2),
+                    title: None,
+                    seen: None,
+                    pinned: None,
+                    icon: None,
+                    color: None,
+                },
+                Caller {
+                    terminal: Some(TerminalId::from_u32(0x9f2c_1a00)),
+                    cwd: Some("/w".to_owned()),
+                },
+            ),
         }
     );
     assert_eq!(
         h.request(8, "terminal.update", json!({"id":"t_9f2c1a00","title":"logs"})),
         Action::Terminal {
             id: 8,
-            op: TermOp::Update(TerminalUpdate {
-                id: TerminalId::from_u32(0x9f2c_1a00),
-                order: None,
-                title: Some("logs".to_owned()),
-                seen: None,
-            }),
+            op: TermOp::Update(
+                TerminalUpdate {
+                    id: TerminalId::from_u32(0x9f2c_1a00),
+                    worktree: None,
+                    order: None,
+                    title: Some("logs".to_owned()),
+                    seen: None,
+                    pinned: None,
+                    icon: None,
+                    color: None,
+                },
+                Caller {
+                    terminal: Some(TerminalId::from_u32(0x9f2c_1a00)),
+                    cwd: Some("/w".to_owned()),
+                },
+            ),
         }
     );
     for (n, m) in [
@@ -503,7 +533,7 @@ fn setup_methods_decode_their_harness_and_answer() {
     );
     assert_eq!(
         h.request(5, "setup.remove", json!({"harness":"pi"})),
-        setup(5, SetupOp::Remove(Agent::Pi))
+        setup(5, SetupOp::Remove(Agent::Pi.mark()))
     );
     assert_eq!(
         h.request(6, "setup.answer", json!({"answer":"choose"})),

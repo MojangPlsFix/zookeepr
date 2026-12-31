@@ -140,6 +140,36 @@ fn more_than_four_mib_waiting_is_dropped_for_a_recovery_paint() {
     assert_eq!(flow.uncredited(), WINDOW);
 }
 
+/// The paint after a drop has no history; the client gets that once it has taken everything, and once only.
+#[test]
+fn the_history_follows_a_recovery_once_the_client_has_caught_up() {
+    let mut flow = live();
+    assert_eq!(flow.output(&vec![0; WINDOW]), WINDOW);
+    assert_eq!(flow.output(&vec![0; LIVE_BACKLOG_MAX + 1]), 0);
+    let recovery = flow.painted();
+    assert!(flow.paint_written(recovery).is_empty());
+    assert_eq!(flow.phase(), Phase::Live);
+    assert!(flow.credit(WINDOW as u32 - 5).is_empty());
+    assert_eq!(flow.output(b"ab"), 2);
+    assert!(flow.credit(5).is_empty());
+    assert_eq!(flow.phase(), Phase::Live, "two bytes are on their way");
+    assert!(flow.credit(2).is_empty());
+    assert_eq!(flow.due_paint(), Some(false));
+    let whole = flow.painted();
+    assert!(flow.paint_written(whole).is_empty());
+    assert_eq!(flow.output(b"c"), 1);
+    assert!(flow.credit(1).is_empty());
+    assert_eq!(flow.phase(), Phase::Live);
+    // Nothing was on its way when the recovery went out: no credit will come.
+    let mut flow = Flow::new();
+    let first = flow.painted();
+    assert_eq!(flow.output(&vec![0; LIVE_BACKLOG_MAX + 1]), 0);
+    flow.paint_written(first);
+    let recovery = flow.painted();
+    flow.paint_written(recovery);
+    assert_eq!(flow.due_paint(), Some(false));
+}
+
 #[test]
 fn an_overflow_during_a_paint_asks_for_a_recovery_once_it_is_written() {
     let mut flow = Flow::new();
@@ -158,9 +188,9 @@ fn an_overflow_during_a_paint_asks_for_a_recovery_once_it_is_written() {
     let second = flow.painted();
     assert_eq!(second, first + 1);
     assert_eq!(flow.held(), 0);
-    // The recovery cleared the overflow: this paint goes live.
+    // The recovery cleared the overflow: what is due now is the history.
     assert!(flow.paint_written(second).is_empty());
-    assert_eq!(flow.phase(), Phase::Live);
+    assert_eq!(flow.phase(), Phase::Waiting { recovery: false });
 }
 
 #[test]
@@ -203,6 +233,45 @@ fn an_ended_program_is_painted_without_waiting_then_closed() {
     assert!(flow.is_closed());
 }
 
+/// A program that ended while its window was behind: the last thing it is sent is the screen with its history,
+/// whatever was on its way.
+#[test]
+fn the_history_comes_before_the_close_of_a_stream_that_fell_behind() {
+    let behind = || {
+        let mut flow = live();
+        assert_eq!(flow.output(&vec![0; WINDOW]), WINDOW);
+        assert_eq!(flow.output(&vec![0; LIVE_BACKLOG_MAX + 1]), 0);
+        flow
+    };
+    let end = CloseReason::Exited { code: 0 };
+    let ends = |mut flow: Flow| {
+        assert_eq!(flow.due_paint(), Some(false));
+        let whole = flow.painted();
+        assert_eq!(flow.paint_written(whole), vec![Emit::Close(end.clone())]);
+        assert!(flow.is_closed());
+    };
+    // The recovery is still due.
+    let mut flow = behind();
+    assert_eq!(flow.due_paint(), Some(true));
+    assert!(flow.close(end.clone()).is_empty());
+    ends(flow);
+    // It is on its way, and more came behind it.
+    let mut flow = behind();
+    let recovery = flow.painted();
+    assert_eq!(flow.output(b"ab"), 0);
+    assert!(flow.close(end.clone()).is_empty());
+    assert_eq!(flow.due_paint(), None, "one paint at a time");
+    assert!(flow.paint_written(recovery).is_empty());
+    ends(flow);
+    // It is written, and the client has yet to take what was sent before.
+    let mut flow = behind();
+    let recovery = flow.painted();
+    assert!(flow.paint_written(recovery).is_empty());
+    assert_eq!(flow.phase(), Phase::Live);
+    assert!(flow.close(end.clone()).is_empty());
+    ends(flow);
+}
+
 #[test]
 fn abort_and_detach_drop_what_waits() {
     let mut flow = live();
@@ -239,4 +308,37 @@ fn ended_maps_lost_killed_and_exit_codes() {
     assert_eq!(ended(exit(Some(0), None), false, true), CloseReason::Killed);
     assert_eq!(ended(exit(Some(0), None), true, true), CloseReason::Lost);
     assert_eq!(ended(exit(None, Some(9)), true, false), CloseReason::Lost);
+}
+
+/// A clear waits behind a paint while credit for what came before arrives: it is still one that a resize may meet.
+#[test]
+fn a_clear_behind_a_paint_is_not_over_with_earlier_credit() {
+    let mut flow = live();
+    flow.output(b"first");
+    flow.cleared();
+    assert!(flow.resized(SIZE).is_empty());
+    let paint = flow.painted();
+    assert_eq!(flow.output(b"second"), 0);
+    flow.cleared();
+    flow.credit(5);
+    flow.paint_written(paint);
+    assert!(flow.resized(SIZE).is_empty());
+    assert_eq!(flow.phase(), Phase::Waiting { recovery: false });
+}
+
+/// Cleared and resized while a paint is on its way: what it shows would be cleared in a window of another size.
+#[test]
+fn a_clear_and_a_resize_behind_a_paint_are_followed_by_another() {
+    let mut flow = Flow::new();
+    let paint = flow.painted();
+    flow.output(b"clear");
+    flow.cleared();
+    assert!(flow.resized(SIZE).is_empty());
+    flow.output(b"more");
+    assert!(flow.paint_written(paint).is_empty());
+    assert!(flow.due_paint().is_some());
+    // That covers all of it.
+    let paint = flow.painted();
+    assert!(flow.paint_written(paint).is_empty());
+    assert_eq!(flow.held(), 0);
 }

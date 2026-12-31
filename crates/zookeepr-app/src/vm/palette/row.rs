@@ -8,6 +8,8 @@
 
 use std::borrow::Cow;
 
+use zookeepr_proto::model::Style;
+
 use crate::icons::Icon;
 use crate::vm::keymap::Chord;
 use crate::vm::tabs::TabStatus;
@@ -19,6 +21,8 @@ pub type Span = std::ops::Range<usize>;
 /// visible rows mix kinds (AC-PAL-08); [`Group::Choices`] never has one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Group {
+    /// What was chosen last in the command list, on top of it while nothing is typed (AC-PAL-28).
+    LastUsed,
     /// Create rows, harness rows, path completions, refs, projects: the step's own choices.
     Choices,
     Actions,
@@ -33,6 +37,7 @@ impl Group {
     /// The heading (`copy.group_*`); `None` for [`Group::Choices`].
     pub const fn heading(self) -> Option<&'static str> {
         match self {
+            Group::LastUsed => Some("Last used"),
             Group::Choices => None,
             Group::Actions => Some("Actions"),
             Group::Worktrees => Some("Worktrees"),
@@ -44,6 +49,7 @@ impl Group {
     /// The `palette.group:<slug>` id.
     pub const fn slug(self) -> &'static str {
         match self {
+            Group::LastUsed => "last_used",
             Group::Choices => "choices",
             Group::Actions => "actions",
             Group::Worktrees => "worktrees",
@@ -54,7 +60,7 @@ impl Group {
 }
 
 /// The lead slot left of a row's title.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Lead {
     /// No slot: the title starts at the row padding (actions).
     None,
@@ -62,13 +68,18 @@ pub enum Lead {
     Blank,
     /// A `colors.muted` kind icon (`icons.add`, `icons.branch`, a harness icon, the default folder).
     Icon(Icon),
-    /// A `colors.muted` Symbols Nerd Font glyph the user picked for a group (D31).
-    Glyph(char),
     /// A worktree's roll-up status glyph in the status slot (f3-palette's Worktrees rows).
     Status(TabStatus),
-    /// A row of the search (AC-PAL-25): its status glyph slot (empty without a status), then the `colors.muted` icon of
-    /// its harness, or of a project or worktree.
-    Found { status: Option<TabStatus>, icon: Icon },
+    /// A tab or a group: the user's icon, else the one it has by itself (its program's, the folder), in the user's colour,
+    /// else `colors.muted`.
+    Own(Icon, Style),
+    /// A row of the search (AC-PAL-25): its status glyph slot (empty without a status), then the icon of a tab as for
+    /// [`Lead::Own`], or the `colors.muted` one of a project or worktree.
+    Found {
+        status: Option<TabStatus>,
+        icon: Icon,
+        style: Style,
+    },
 }
 
 /// A row's second line (`metrics.palette.row_height_two_line`): `type.roles.secondary`, with `mono` spans in the
@@ -100,6 +111,10 @@ pub struct PaletteItem {
     pub second: Option<Line>,
     /// Right-aligned `type.roles.time` text when there is no chord (project name, `Open worktree`, age).
     pub end: Option<Cow<'static, str>>,
+    /// Whether `end` has the counters of a branch, which are coloured ([`crate::vm::ahead`]).
+    pub counted: bool,
+    /// Of rows of which one is in force: whether it is this one, which has a check at its end.
+    pub checked: Option<bool>,
     /// Listed for every query, before the ranked rows of its group and without a highlight (the Create rows).
     pub fixed: bool,
     /// Matched but not drawn (a session's harness names).
@@ -122,6 +137,8 @@ impl PaletteItem {
             detail: None,
             second: None,
             end: None,
+            counted: false,
+            checked: None,
             fixed: false,
             keywords: None,
             typed_only: false,
@@ -171,7 +188,16 @@ impl PaletteItem {
         self
     }
 
+    /// An end text with the counters of a branch in it.
+    pub fn counted_end(self, end: impl Into<Cow<'static, str>>) -> PaletteItem {
+        PaletteItem {
+            counted: true,
+            ..self.end(end)
+        }
+    }
+
     pub fn end(mut self, end: impl Into<Cow<'static, str>>) -> PaletteItem {
+        self.counted = false;
         self.end = Some(end.into());
         self
     }

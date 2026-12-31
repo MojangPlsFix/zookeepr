@@ -1,5 +1,6 @@
 # docs/ui/FIXTURES.md `s-tab-overflow`: c3-main + 15 extra shell tabs on `w_ui_mockups` (18 in all); the last one
-# is active (the test selects it). Horizontal scroll keeps it in view; no `+N` chip.
+# is active (the test selects it). Horizontal scroll keeps it in view; `+N` at the
+# edge the others are beyond.
 id = "s-tab-overflow"
 available = "M1"
 base = "base-c3"

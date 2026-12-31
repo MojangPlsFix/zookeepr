@@ -10,6 +10,7 @@ use zookeepr_testkit::{Instance, Journey, Must as _, Sshd, bin_dir};
 
 use crate::env_steps::{live_shell, select_env};
 use crate::git_steps::until;
+use crate::mouse_steps::{dialog, press};
 
 /// The environment of [`zookeepr_testkit::sshd::HOST`].
 pub const SERVER: &str = "ssh:box";
@@ -85,6 +86,16 @@ pub fn rail(state: &Value, env: &str) -> Option<String> {
 pub fn on_server(app: &mut AppDriver) {
     until(app, "the server on the rail", |state| rail(state, SERVER).map(|_| ()));
     select_env(app, SERVER);
+    // The first time the user says that zookeepr may be put there.
+    let asks = until(app, "the server connected, or not set up", |state| {
+        let asks = banner(state).as_deref() == Some("server_not_set_up");
+        (asks || rail(state, SERVER)? == "connected").then_some(asks)
+    });
+    if asks {
+        app.action("server.connect");
+        dialog(app, "Set up zookeepr on Build box?");
+        press(app, "action");
+    }
     back(app);
 }
 
@@ -129,13 +140,12 @@ pub fn agent_tab(app: &mut AppDriver, shell: &str) -> String {
     app.action("tab.new_claude");
     // The welcome of a core that just started may not name the programs yet: then the chooser asks which one.
     let chooses = until(app, "the server's claude", |state| {
-        let programs = state["palette"]["results"].as_array();
+        let programs = state["menu"]["rows"].as_array();
         let chooses = programs.is_some_and(|rows| rows.contains(&json!("harness:claude")));
         (chooses || tabs(state).len() == 2).then_some(chooses)
     });
     if chooses {
-        app.type_text("claude");
-        app.keys("enter");
+        app.click_shown("menu.row:harness:claude");
     }
     until(app, "the agent's tab", |state| {
         let active = state["active_tab"].as_str()?;

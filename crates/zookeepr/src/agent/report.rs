@@ -8,10 +8,15 @@ use zookeepr_proto::agent::SessionReport;
 use zookeepr_proto::ids::TerminalId;
 
 use super::harness::Harness;
+use super::options;
 
 /// The hidden noun and verb, dispatched before the CLI grammar.
 pub const NOUN: &str = "agent";
 pub const VERB: &str = "report-session";
+
+/// The variable in which an extension tells the arguments of its agent, a JSON list. A variable, since the `zookeepr` of a
+/// release before refuses an argument it does not know, and since others can read a command line.
+pub const ARGV_ENV: &str = "ZOOKEEPR_AGENT_ARGV";
 
 /// What follows `report-session`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -99,18 +104,27 @@ pub fn from_hook(
         session_id: Some(session_id),
         path: hook.transcript_path.filter(|path| !path.is_empty()),
         source: hook.source.or_else(|| args.source.clone()),
+        options: None,
         seq,
     })
 }
 
-/// The report of an extension's arguments.
-pub fn from_args(args: &Args, terminal: TerminalId, seq: u64) -> SessionReport {
+/// The options in `argv`, the arguments of the agent itself as [`ARGV_ENV`] holds them. Its prompt and whatever else no
+/// resume repeats end here.
+fn told(harness: &str, argv: &str) -> Option<Vec<String>> {
+    let argv: Vec<String> = serde_json::from_str(argv).ok()?;
+    Some(options::keep(Harness::from_key(harness)?, &argv, &|_| true))
+}
+
+/// The report of an extension's arguments, with `argv` from [`ARGV_ENV`].
+pub fn from_args(args: &Args, argv: Option<&str>, terminal: TerminalId, seq: u64) -> SessionReport {
     SessionReport {
         terminal,
         harness: args.harness.clone(),
         session_id: args.id.clone(),
         path: args.path.clone(),
         source: args.source.clone(),
+        options: argv.and_then(|argv| told(&args.harness, argv)),
         seq,
     }
 }
@@ -173,6 +187,7 @@ mod tests {
                 session_id: Some(U.into()),
                 path: Some("/t.jsonl".into()),
                 source: Some("clear".into()),
+                options: None,
                 seq: 9
             })
         );
@@ -218,7 +233,8 @@ mod tests {
     #[test]
     fn an_extension_reports_its_arguments() {
         let args = parse(&s(&["pi", "--path", "/s.jsonl", "--source", "fork"])).unwrap();
-        let report = from_args(&args, t(), 3);
+        let report = from_args(&args, None, t(), 3);
+        assert_eq!(report.options, None);
         assert_eq!(
             (
                 report.harness.as_str(),
@@ -229,5 +245,12 @@ mod tests {
             ),
             ("pi", None, Some("/s.jsonl"), Some("fork"), 3)
         );
+        let told = |argv: &str| from_args(&args, Some(argv), t(), 3).options;
+        assert_eq!(
+            told(r#"["--no-tools","--api-key","x","fix the login"]"#),
+            Some(s(&["--no-tools"]))
+        );
+        assert_eq!(told("[]"), Some(Vec::new()), "none is an answer");
+        assert_eq!(told("no list"), None);
     }
 }

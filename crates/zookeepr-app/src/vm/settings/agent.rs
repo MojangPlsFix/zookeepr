@@ -14,6 +14,7 @@ use crate::vm::config::keys::{self, Kind, SETTINGS};
 use crate::vm::config::{Config, Problem, Section, keys_path};
 use crate::vm::keymap::{Keymap, NONE};
 use crate::vm::programs;
+use crate::vm::sounds::{self, Choice, SOUNDS};
 
 /// Whose a setting is to change.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,7 +32,7 @@ const LOGIN: &str = "decides whether zookeepr uses the login of an agent program
 const STARTS: &str = "decides which programs start, or how";
 
 /// Every key of `config.toml`. One without a line here is the user's ([`right`]), and a test fails.
-const RIGHTS: [(&str, Right); 29] = [
+const RIGHTS: [(&str, Right); 38] = [
     ("app.start_at_login", Right::User(STARTS)),
     ("app.check_updates", Right::User(NETWORK)),
     ("terminal.font_size", Right::Agent),
@@ -42,6 +43,7 @@ const RIGHTS: [(&str, Right); 29] = [
         "terminal.clipboard_write",
         Right::User("decides what programs may do with your clipboard"),
     ),
+    ("terminal.copy_on_select", Right::Agent),
     ("terminal.closed_tabs", Right::Agent),
     ("terminal.closed_tab_days", Right::Agent),
     ("shell.windows", Right::User(STARTS)),
@@ -64,7 +66,15 @@ const RIGHTS: [(&str, Right); 29] = [
         "agents.update_before_resume",
         Right::User("answers a question that zookeepr asks the user"),
     ),
-    ("notify.os_toasts", Right::Agent),
+    (keys::SHOW, Right::Agent),
+    ("notify.asks", Right::Agent),
+    ("notify.done", Right::Agent),
+    ("notify.failed", Right::Agent),
+    ("notify.commands", Right::Agent),
+    ("notify.sound_asks", Right::Agent),
+    ("notify.sound_done", Right::Agent),
+    ("notify.sound_failed", Right::Agent),
+    ("notify.sound_volume", Right::Agent),
     ("usage.show_remaining", Right::Agent),
     ("usage.claude.enabled", Right::User(LOGIN)),
     ("usage.claude.poll", Right::User(LOGIN)),
@@ -113,10 +123,7 @@ fn named(path: &str, shortcuts: &Shortcuts<'_>) -> Result<Named, ErrorBody> {
         });
     }
     let entry = SECTIONS.iter().find_map(|section| {
-        let mut entries = section.items.iter().filter_map(|item| match item {
-            Item::Key(entry) => Some(entry),
-            Item::Action(_) => None,
-        });
+        let mut entries = section.items.iter().flat_map(Item::entries);
         entries
             .find(|entry| entry.path == path)
             .map(|entry| (section.title, *entry))
@@ -129,7 +136,7 @@ fn named(path: &str, shortcuts: &Shortcuts<'_>) -> Result<Named, ErrorBody> {
             "zookeepr env list, add, edit, hide and remove are about environments and servers"
         }
         Some(first) if first == Section::Programs.name() => {
-            "the user's own programs are his to change, in config.toml; zookeepr terminal new --program NAME starts one"
+            "zookeepr program list, add, edit and remove are about the user's own programs"
         }
         _ => "zookeepr config list has them all",
     };
@@ -170,13 +177,13 @@ impl Named {
                 };
                 Some((
                     ErrorCode::NeedsUser,
-                    format!("“{title}” is the user's to change: it {why}"),
+                    format!("{title} is the user's to change: it {why}"),
                     format!("he changes it in zookeepr's settings under {section}, or in config.toml"),
                 ))
             }
             Right::Command(command) => Some((
                 ErrorCode::BadRequest,
-                format!("“{title}” has a command of its own"),
+                format!("{title} has a command of its own"),
                 command.to_owned(),
             )),
         }
@@ -190,8 +197,11 @@ fn allowed(kind: Kind) -> serde_json::Value {
         Kind::Whole { min, max } => json!({"min": min, "max": max}),
         Kind::Decimal { min, max } => json!({"min": min, "max": max}),
         Kind::Choice(words) => words.iter().map(|word| json!(word.value())).collect(),
+        Kind::Select(all) => all.iter().map(|(value, _)| json!(value)).collect(),
         Kind::Shell => json!("auto, or the path of a shell"),
         Kind::Program => json!("a program with its options, or empty for automatic"),
+        // A file is the user's to choose.
+        Kind::Sound => SOUNDS.iter().map(|sound| sound.id).chain([sounds::NONE]).collect(),
         Kind::Environments => json!("a list of environment ids"),
     }
 }
@@ -232,7 +242,7 @@ impl Settings<'_> {
                 json!(self.shortcuts.now(action)),
                 json!(chords(&Keymap::defaults(), action)),
                 json!("a shortcut such as Ctrl+Shift+Y, or none"),
-                format!("The shortcut of “{}”.", plain_title(title)),
+                format!("The shortcut of {}.", plain_title(title)),
             ),
         };
         let instead = named.refusal().map(|(_, why, hint)| format!("{why}; {hint}"));
@@ -288,6 +298,10 @@ pub fn value(path: &str, text: &str, shortcuts: &Shortcuts<'_>) -> Result<Value,
         return Err(format!("{path} {wrong}"));
     }
     match (setting.kind, value) {
+        // Reading it could reach another computer (`\\\\server\\share`), with the user's sign-in.
+        (Kind::Sound, Value::String(own)) if matches!(sounds::choice(&own), Some(Choice::Own(_))) => Err(format!(
+            "{path}: a file of his own is the user's to choose, in zookeepr's settings"
+        )),
         (Kind::Decimal { min, max }, value) => {
             let n = value.as_float().or_else(|| Some(value.as_integer()? as f64));
             let within = n.filter(|n| (min..=max).contains(n));
@@ -320,11 +334,11 @@ pub fn changed(who: &str, path: &str, (old, new): (&str, &str), shortcuts: &Shor
 }
 
 fn setting_changed(who: &str, title: &str, old: &str, new: &str) -> String {
-    format!("{who} changed the setting “{title}” from {old} to {new}.")
+    format!("{who} changed the setting {title} from {old} to {new}.")
 }
 
 fn shortcut_changed(who: &str, title: &str, old: &str, new: &str) -> String {
-    format!("{who} changed the shortcut of “{title}” from {old} to {new}.")
+    format!("{who} changed the shortcut of {title} from {old} to {new}.")
 }
 
 #[cfg(test)]

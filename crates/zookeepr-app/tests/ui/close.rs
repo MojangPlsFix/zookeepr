@@ -8,9 +8,8 @@
 use std::{cell::Cell, cell::RefCell, rc::Rc};
 
 use gpui::{
-    AppContext as _, Context, Entity, FocusHandle, Focusable as _, InteractiveElement as _, IntoElement, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, PlatformInput, Point, Render, Styled as _,
-    Window, div, px,
+    AppContext as _, Context, Entity, FocusHandle, Focusable as _, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, Styled as _, Window, div,
 };
 use zookeepr_app::{
     ui::{
@@ -66,7 +65,6 @@ struct NoUpdates;
 
 impl TabRequests for NoUpdates {
     fn update_order(&mut self, _: &str, _: usize) {}
-    fn update_title(&mut self, _: &str, _: &str) {}
 }
 
 /// One tab of the fixture and the daemon facts the close rules need.
@@ -122,6 +120,8 @@ fn strip(active: &str) -> StripInput {
                 user_title: None,
                 status: t.status,
                 msg: None,
+                pinned: false,
+                style: Default::default(),
             })
             .collect(),
         active: Some(active.into()),
@@ -148,7 +148,7 @@ fn envs() -> Vec<EnvButton> {
             },
         ],
         servers: Vec::new(),
-        add_server: false,
+        add: None,
         hidden: Vec::new(),
         order: Vec::new(),
         selected: Some("native".into()),
@@ -226,13 +226,17 @@ impl Host {
             Action::RemoveWorktree(request) => self.daemon.borrow_mut().push(Request::WorktreeRemove(request)),
             Action::HideWorktree(request) => self.daemon.borrow_mut().push(Request::WorktreeHide(request)),
             // This harness opens none of these.
-            Action::RemoveProject { .. }
+            Action::RemoveProject(_)
             | Action::RemoveServer { .. }
+            | Action::RemoveDistro { .. }
+            | Action::SetUp { .. }
             | Action::RestartHere
             | Action::Leave
             | Action::StayOpen
             | Action::Paste { .. }
             | Action::Agents(_)
+            | Action::CloseOthers(_)
+            | Action::RestartAgent { .. }
             | Action::UpdateFirst { .. } => {}
         }
     }
@@ -405,44 +409,23 @@ impl Opened {
         self.read(|h, _| h.dialog.is_some())
     }
 
-    fn dispatch(&mut self, event: PlatformInput) {
-        self.driver
-            .cx
-            .update_window(self.driver.window, |_, window, cx| {
-                window.dispatch_event(event, cx);
-            })
-            .unwrap_or_else(|e| panic!("dispatch: {e:#}"));
-        self.driver.cx.run_until_parked();
-    }
-
     fn middle_click(&mut self, id: &str) {
-        let (x, y) = self.driver.bounds_now(id).center();
-        let position = Point { x: px(x), y: px(y) };
-        self.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
-            position,
-            ..Default::default()
-        }));
-        self.dispatch(PlatformInput::MouseDown(MouseDownEvent {
-            button: MouseButton::Middle,
-            position,
-            click_count: 1,
-            ..Default::default()
-        }));
-        self.dispatch(PlatformInput::MouseUp(MouseUpEvent {
-            button: MouseButton::Middle,
-            position,
-            click_count: 1,
-            ..Default::default()
-        }));
+        self.driver.middle_click(id);
     }
 }
 
 fn metric(name: &str) -> f32 {
-    let dialog = Spec::get().raw["metrics"]["dialog"]
-        .as_table()
-        .expect("[metrics.dialog]");
-    dialog[name]
+    metric_of("dialog", name)
+}
+
+fn button_metric(name: &str) -> f32 {
+    metric_of("button", name)
+}
+
+fn metric_of(table: &str, name: &str) -> f32 {
+    let value = &Spec::get().raw["metrics"][table][name];
+    value
         .as_float()
-        .or_else(|| dialog[name].as_integer().map(|i| i as f64))
+        .or_else(|| value.as_integer().map(|i| i as f64))
         .expect(name) as f32
 }

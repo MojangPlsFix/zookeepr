@@ -55,7 +55,7 @@ fn saved_panel(d: &mut Driver) -> (bool, u32) {
 fn run(d: &mut Driver, action: &str) {
     let root = root_of(d);
     d.cx.update_window(d.window, |_, window, cx| {
-        root.update(cx, |r: &mut RootView, cx| r.run_action(action, window, cx))
+        root.update(cx, |r: &mut RootView, cx| r.hand(cx).run_action(action, window, cx))
     })
     .expect("window open");
     d.cx.run_until_parked();
@@ -118,14 +118,14 @@ fn caption_buttons_stay_inside(name: &str, width: f32) {
                 viewport.w >= zookeepr_app::vm::tabs::TAB_MIN_WIDTH - 0.5,
                 "{width}: one tab"
             );
+            let cross = shot.ids_matching("tabs.tab.close:").first().map(|r| r.bounds);
+            assert!(
+                cross.is_some_and(|b| b.w > 0.0 && b.right() <= viewport.right()),
+                "{width}: the tab in front keeps its cross: {cross:?}"
+            );
         } else {
             shot.assert_absent("panel");
             shot.assert_absent("tabs.show_panel");
-            // Below the window's minimum width (the OS keeps it there) the label may have no room left.
-            let min = f32::from(zookeepr_app::ui::titlebar::min_size().width);
-            if width >= min {
-                assert!(shot.has_id("tabs.worktree"), "{width}: the worktree label shows");
-            }
         }
         assert_eq!(
             saved_panel(&mut d),
@@ -137,8 +137,7 @@ fn caption_buttons_stay_inside(name: &str, width: f32) {
 
 /// At 300, 480 and 640 px the caption buttons stay inside the window, and the panel is drawn as wide as fits beside
 /// the work column's minimum (with custom chrome: narrowed at 640, collapsed on its own at 480 and 300): collapsed,
-/// there is no panel, the worktree label shows without the show-panel tool, and `ui.json` still says shown at its
-/// width.
+/// there is no panel and no show-panel tool, and `ui.json` still says shown at its width.
 #[test]
 fn ac_tabs_27_a_caption_buttons_stay_inside_narrow_windows() {
     caption_buttons_stay_inside("ac_tabs_27_a_caption_buttons_stay_inside_narrow_windows", 300.0);
@@ -360,6 +359,17 @@ fn ac_modal_41_the_edit_modals_colors_fit_the_narrowest_window() {
         "c3-edit-custom-color",
         "layout",
         || assert_fits("c3-edit-custom-color", "modal"),
+    );
+}
+
+#[test]
+fn ac_modal_45_the_edit_modal_of_a_tab_fits_the_narrowest_window() {
+    case(
+        "ac_modal_45_the_edit_modal_of_a_tab_fits_the_narrowest_window",
+        Some("AC-MODAL-45"),
+        "s-edit-tab",
+        "layout",
+        || assert_fits("s-edit-tab", "modal"),
     );
 }
 

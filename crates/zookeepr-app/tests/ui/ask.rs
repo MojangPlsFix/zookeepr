@@ -99,7 +99,7 @@ impl Job {
             root.with_questions(
                 env,
                 asking(""),
-                move |_, _| cancelled.set(true),
+                move |_, _, _| cancelled.set(true),
                 move |_, ready, _| *launch.borrow_mut() = Some(ready),
                 cx,
             )
@@ -140,6 +140,11 @@ fn a_password_goes_from_the_field_to_who_asked() {
     app.driver.keys("enter");
     assert!(sheet(&mut app).is_some(), "nothing typed yet");
     // A global chord does nothing over it, and a space is a character.
+    // A double click takes all of a text that is hidden, with the keyboard in it before or not.
+    for keys in ["", "tab"] {
+        app.driver.type_text("wrong one").keys(keys);
+        app.driver.double_click("ask.field");
+    }
     app.driver.type_text("hunter 2").keys("ctrl-shift-p");
     assert!(app.read(|r, _| r.palette().is_none()));
     let facts = app.read(|r, cx| {
@@ -372,6 +377,9 @@ fn cancel_ends_the_link_and_nothing_is_tried_again() {
         a.read(|r, _| r.bridge_pids().iter().all(|(id, _)| id != BUILD))
     });
     assert!(sheet(&mut app).is_none());
+    // Nothing was sent, so nothing was refused.
+    let said = app.driver.text_dump();
+    assert!(said.has("Build box needs you to sign in."), "{:?}", said.strings());
     assert!(matches!(app.phase(), Some(Phase::Disconnected { .. })));
     app.driver.advance(std::time::Duration::from_secs(120));
     assert!(
@@ -459,6 +467,15 @@ mod with_ssh {
         app.driver.type_text("wrong").keys("enter");
         app.wait("the question again", |a| sheet(a).is_some_and(|sheet| sheet.again));
         app.driver.type_text("open sesame").keys("enter");
+        // AC-SSH-104: signed in, zookeepr is not there, and nothing is before the yes.
+        let title = "Set up zookeepr on Build box?";
+        app.wait(title, |a| {
+            a.read(|r, cx| r.dialog(cx).is_some_and(|dialog| dialog.title == title))
+        });
+        assert!(sheet(&mut app).is_none());
+        assert!(!sshd.home().join(".local/share/zookeepr").exists());
+        app.driver.capture();
+        app.driver.click("dialog.btn:action");
         let end_of_it = end(&mut app);
         assert!(matches!(end_of_it, End::NotInstalled(_)), "signed in: {end_of_it:?}");
         assert!(sheet(&mut app).is_none());

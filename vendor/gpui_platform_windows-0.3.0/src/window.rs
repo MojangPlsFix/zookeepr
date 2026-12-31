@@ -62,6 +62,8 @@ pub struct WindowsWindowState {
     pub(crate) frame_request: Arc<FrameRequest>,
     pub input_handler: Cell<Option<PlatformInputHandler>>,
     pub ime_enabled: Cell<bool>,
+    /// zookeepr patch: where the system caret stands, in the client area's pixels; none while this window has none.
+    pub(crate) caret: Cell<Option<RECT>>,
     pub pending_surrogate: Cell<Option<u16>>,
     pub last_reported_modifiers: Cell<Option<Modifiers>>,
     pub last_reported_capslock: Cell<Option<Capslock>>,
@@ -116,6 +118,9 @@ pub(crate) struct WindowsWindowInner {
     pub(crate) platform_window_handle: HWND,
     pub(crate) parent_hwnd: Option<HWND>,
     windows_build_number: u32,
+    /// zookeepr patch: a pop-up opened without the focus. It never takes it, and keeps its lower right corner
+    /// when its size changes.
+    pub(crate) passive: bool,
 }
 
 impl WindowsWindowState {
@@ -179,6 +184,7 @@ impl WindowsWindowState {
             frame_request: FrameRequest::new(frame_wake),
             input_handler: Cell::new(input_handler),
             ime_enabled: Cell::new(true),
+            caret: Cell::new(None),
             pending_surrogate: Cell::new(pending_surrogate),
             last_reported_modifiers: Cell::new(last_reported_modifiers),
             last_reported_capslock: Cell::new(last_reported_capslock),
@@ -333,6 +339,7 @@ impl WindowsWindowInner {
             system_settings: WindowsSystemSettings::new(),
             parent_hwnd: context.parent_hwnd,
             windows_build_number: context.windows_build_number,
+            passive: context.passive,
         }))
     }
 
@@ -468,6 +475,8 @@ struct WindowCreateContext {
     draw_coordinator: Rc<DrawCoordinator>,
     parent_hwnd: Option<HWND>,
     frame_wake: Arc<FrameWake>,
+    /// zookeepr patch.
+    passive: bool,
 }
 
 impl WindowsWindow {
@@ -526,7 +535,15 @@ impl WindowsWindow {
                 .unwrap_or(""),
         );
 
-        let (mut dwexstyle, dwstyle) = if params.kind == WindowKind::PopUp {
+        // zookeepr patch: a pop-up without the focus is a bare one, which Windows gives no frame, no round
+        // corners and no shadow, and never activates.
+        let passive = params.kind == WindowKind::PopUp && !params.focus;
+        let (mut dwexstyle, dwstyle) = if passive {
+            (
+                WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
+                WS_POPUP,
+            )
+        } else if params.kind == WindowKind::PopUp {
             (WS_EX_TOOLWINDOW | WS_EX_TOPMOST, WINDOW_STYLE(0x0))
         } else {
             let mut dwstyle = WS_SYSMENU;
@@ -588,17 +605,29 @@ impl WindowsWindow {
             draw_coordinator,
             parent_hwnd,
             frame_wake,
+            passive,
         };
+        // zookeepr patch: a passive pop-up is created where it belongs, so that it has its monitor's scale
+        // from the start; moved there later, Windows would scale its size once more.
+        let place = passive.then(|| params.bounds.to_device_pixels(display.scale_factor()));
+        let [x, y, width, height] = place.map_or([CW_USEDEFAULT; 4], |place| {
+            [
+                place.origin.x.0,
+                place.origin.y.0,
+                place.size.width.0,
+                place.size.height.0,
+            ]
+        });
         let creation_result = unsafe {
             CreateWindowExW(
                 dwexstyle,
                 WINDOW_CLASS_NAME,
                 &window_name,
                 dwstyle,
-                CW_USEDEFAULT,
-                CW_USEDEFAULT,
-                CW_USEDEFAULT,
-                CW_USEDEFAULT,
+                x,
+                y,
+                width,
+                height,
                 parent_hwnd,
                 None,
                 Some(hinstance.into()),
@@ -619,6 +648,23 @@ impl WindowsWindow {
             hide_dwm_border(hwnd, windows_build_number);
         }
         this.state.border_offset.update(hwnd)?;
+        // zookeepr patch: it stands where it is; only shown, above the other topmost windows.
+        if passive {
+            if params.show {
+                unsafe {
+                    SetWindowPos(
+                        hwnd,
+                        Some(HWND_TOPMOST),
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                    )?
+                };
+            }
+            return Ok(Self { inner: this });
+        }
         let placement =
             retrieve_window_placement(hwnd, display, params.bounds, &this.state.border_offset)?;
         if params.show {
@@ -708,6 +754,33 @@ impl PlatformWindow for WindowsWindow {
 
     fn resize(&mut self, size: Size<Pixels>) {
         let hwnd = self.inner.hwnd;
+        // zookeepr patch: see `passive`.
+        if self.inner.passive {
+            let size = size.to_device_pixels(self.scale_factor());
+            self.inner
+                .executor
+                .spawn(async move {
+                    let mut rect = RECT::default();
+                    unsafe {
+                        GetWindowRect(hwnd, &mut rect)
+                            .and_then(|()| {
+                                SetWindowPos(
+                                    hwnd,
+                                    Some(HWND_TOPMOST),
+                                    rect.right - size.width.0,
+                                    rect.bottom - size.height.0,
+                                    size.width.0,
+                                    size.height.0,
+                                    SWP_NOACTIVATE,
+                                )
+                            })
+                            .context("unable to set the size of a pop-up")
+                            .log_err();
+                    }
+                })
+                .detach();
+            return;
+        }
         let bounds = gpui::bounds(self.bounds().origin, size).to_device_pixels(self.scale_factor());
         let rect = calculate_window_rect(bounds, &self.state.border_offset);
 

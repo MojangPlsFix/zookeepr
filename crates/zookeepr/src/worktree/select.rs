@@ -89,6 +89,7 @@ mod tests {
     fn rec(project: &str, path: &str, branch: Option<&str>) -> Worktree {
         Worktree {
             hidden: false,
+            style: Default::default(),
             id: worktree_id(&EnvId::Native, &EnvPath(path.into())),
             project: project.parse().unwrap(),
             env: EnvId::Native,

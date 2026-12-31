@@ -7,8 +7,12 @@
 //! shortcut being recorded and why the last change was refused. It emits [`SettingsEvent`]; the root writes the file.
 
 mod foot;
+mod heads;
 mod row;
+mod select;
+mod sheet;
 mod side;
+mod typing;
 
 use std::collections::BTreeMap;
 
@@ -21,10 +25,12 @@ use gpui::{
 use toml::Value;
 
 use crate::icons::Icon;
+use crate::ui::press;
 use crate::ui::scrollbar::scrollbar;
 use crate::ui::text_input::{TextInput, TextInputEvent, TextInputStyle};
 use crate::ui::theme::Hairlines as _;
 use crate::ui::{
+    button,
     fonts::{tabular_font, ui_font},
     icons::icon,
     test_ids::{ui_focus_id, ui_id},
@@ -32,10 +38,18 @@ use crate::ui::{
 };
 use crate::vm::a11y::activates;
 use crate::vm::config::keys_path;
+use crate::vm::settings::sheet::steps::Write;
+use crate::vm::settings::sheet::{Kind, Sheet};
 use crate::vm::settings::shortcuts::RECORDING;
 use crate::vm::settings::shown::{SEARCH_ID, SEARCH_PLACEHOLDER, Shown, category_id};
-use crate::vm::settings::{Act, CLOSE_ID, Cell, Look, Page, Row, Section, ServerAct, Step, TITLE, entered};
+use crate::vm::settings::{Act, CLOSE_ID, Cell, Look, Page, Pc, Row, Section, ServerAct, Step, TITLE, entered};
+use crate::vm::sounds;
 use crate::vm::update;
+use crate::vm::variables::PLACES;
+use typing::Editing;
+
+pub use sheet::Part;
+use sheet::Sheets;
 
 // The grid (DECISIONS "The settings page has a grid"): the list and the content beside each other, centred together. What
 // has a fill or a line starts `FILL_INSET` before its text; what takes a value away hangs in the margin behind the content.
@@ -78,11 +92,11 @@ const TRAIL_WIDTH: f32 = CELL_HEIGHT + 52.0;
 const TIGHT: f32 = 2.0 * PADDING + EDIT_WIDTH + COLUMN_GAP + TRAIL_WIDTH;
 /// The entries of a list start this much further in than the row they belong to.
 const INDENT: f32 = 16.0;
-const CLOSE_SIZE: f32 = 24.0;
 const CLOSE_ICON: f32 = 12.0;
 // The switch: a frame with a square knob, as angular as everything else.
 const SWITCH: (f32, f32) = (26.0, 14.0);
 const KNOB: f32 = 8.0;
+const SWITCH_WORD: f32 = 24.0;
 
 /// Where the grid stands in a page that has the list beside the content.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -94,8 +108,9 @@ struct Grid {
 }
 
 impl Grid {
-    fn of(width: f32) -> Grid {
-        let content = (width - (BESIDE - CONTENT_MIN)).clamp(CONTENT_MIN, CONTENT_WIDTH);
+    /// In `width` px, with its lines as in `laid` px.
+    fn of(width: f32, laid: f32) -> Grid {
+        let content = (laid - (BESIDE - CONTENT_MIN)).clamp(CONTENT_MIN, CONTENT_WIDTH);
         let spare = width - SIDE_WIDTH - GRID_GAP - content;
         // In the middle, as soon as the margin behind the content has its room.
         let left = (spare / 2.0).min(spare - MARGIN - PADDING).max(PADDING).floor();
@@ -113,11 +128,23 @@ pub enum SettingsEvent {
         path: String,
         value: Option<Value>,
     },
+    /// Take these keys out of the file.
+    Reset([&'static str; 2]),
     /// Show the environment `id`, or hide it.
     Show {
         id: String,
         shown: bool,
     },
+    /// Choose or play a sound.
+    Sound(sounds::Ask),
+    /// Show the environment variables of this place.
+    Place(String),
+    /// Make this change, and tell the page what came of it ([`SettingsView::written`]).
+    Write(Box<Write>),
+    /// Open the Edit window of this entry, or of a new one.
+    EditEntry(Kind, Option<String>),
+    /// Open the menu of this entry.
+    EntryMenu(Kind, String),
     /// Do this about a newer zookeepr.
     Update(update::Action),
     /// Do this to the server `id`.
@@ -125,16 +152,14 @@ pub enum SettingsEvent {
         id: String,
         what: ServerAct,
     },
+    /// Add the WSL distro `id`, or ask whether to remove it.
+    Distro {
+        id: String,
+        add: bool,
+    },
+    /// Prepare a Windows PC as a server.
+    Pc(Pc),
     Close,
-}
-
-/// A value being typed.
-struct Editing {
-    path: &'static str,
-    /// The field it is typed in.
-    stop: String,
-    before: String,
-    input: Entity<TextInput>,
 }
 
 pub struct SettingsView {
@@ -144,9 +169,15 @@ pub struct SettingsView {
     /// Not even a row's widest control and its `Reset` fit beside each other: `Reset` goes below.
     tight: bool,
     grid: Grid,
+    /// The width its lines are wrapped for, where that is another one than the page's.
+    lines: Option<f32>,
+    /// How far from the rail it begins, and its width.
+    place: (f32, f32),
     search: Entity<TextInput>,
     /// The list of categories is one focus stop.
     categories: FocusHandle,
+    /// Of an empty place of the page: the keys are still the page's.
+    empty: FocusHandle,
     /// The rows' controls and the close button.
     stops: BTreeMap<String, FocusHandle>,
     /// The stop that had the focus in the last frame.
@@ -154,6 +185,13 @@ pub struct SettingsView {
     /// A focused stop that is gone from the page.
     lost: Option<(String, FocusHandle)>,
     editing: Option<Editing>,
+    /// The fields that were left with something wrong in them.
+    left: Vec<Editing>,
+    /// The lists of the environment variables and of the programs.
+    sheets: Sheets,
+    /// The select box whose list is open.
+    open: Option<select::Open>,
+    places: select::Places,
     /// The action whose new shortcut is pressed next.
     recording: Option<&'static str>,
     /// Why the last change of the key at this path was not made.
@@ -180,17 +218,25 @@ impl SettingsView {
             }
         })
         .detach();
+        let sheets = Sheets::new(&page, cx);
         let mut view = Self {
+            sheets,
             shown: Shown::new(page, last),
             narrow: false,
             tight: false,
             grid: Grid::default(),
+            lines: None,
+            place: (0.0, 0.0),
             search,
             categories: cx.focus_handle().tab_stop(true),
+            empty: cx.focus_handle(),
             stops: BTreeMap::new(),
             focused: None,
             lost: None,
             editing: None,
+            left: Vec::new(),
+            open: None,
+            places: Default::default(),
             recording: None,
             refused: None,
             reveal: None,
@@ -207,16 +253,29 @@ impl SettingsView {
         self.shown.page()
     }
 
+    /// The list `kind` as the page has it.
+    pub fn sheet(&self, kind: Kind) -> &Sheet {
+        &self.sheets[kind].sheet
+    }
+
     /// What of the page is in view.
     pub fn shown(&self) -> &Shown {
         &self.shown
     }
 
-    /// The page gets `width` px: too few, and the categories go above the rows.
-    pub fn fit(&mut self, width: f32, cx: &mut Context<Self>) {
-        let now = (width < BESIDE, width < TIGHT, Grid::of(width));
-        if (self.narrow, self.tight, self.grid) != now {
+    /// The page gets `width` px, `left` px from the rail: too few, and the categories go above the rows. While a side pane
+    /// is on its way the page is laid out `hold` px wider (`vm::panes`), and only its place follows.
+    pub fn fit(&mut self, left: f32, width: f32, hold: f32, cx: &mut Context<Self>) {
+        // An open list stands where its field was.
+        if std::mem::replace(&mut self.place, (left, width)) != (left, width) {
+            self.open = None;
+        }
+        let laid = width + hold;
+        let now = (laid < BESIDE, laid < TIGHT, Grid::of(width, laid));
+        let lines = (hold > 0.0).then_some(laid);
+        if (self.narrow, self.tight, self.grid, self.lines) != (now.0, now.1, now.2, lines) {
             (self.narrow, self.tight, self.grid) = now;
+            self.lines = lines;
             cx.notify();
         }
     }
@@ -232,6 +291,7 @@ impl SettingsView {
             self.reveal = self.shown.problem().map(str::to_owned);
         }
         self.sync_stops(cx);
+        self.set_sheets();
         // A broken file takes the field away under the typing.
         if self
             .editing
@@ -277,14 +337,22 @@ impl SettingsView {
         } else if id == category_id(self.shown.category()) {
             Some(self.categories.clone())
         } else {
-            self.stops.get(id).cloned()
+            let typed = self.edit_in(id).map(|edit| edit.input.focus_handle(cx));
+            typed
+                .or_else(|| self.stops.get(id).cloned())
+                .or_else(|| self.sheets.handle_of(id, cx))
         }
     }
 
     /// Puts the focus where the page starts: on its first control, else on its category.
     pub fn focus_first(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let first = self.shown.first_control().and_then(|id| self.stops.get(id));
-        window.focus(first.unwrap_or(&self.categories), cx);
+        let first = self.shown.first_control().and_then(|id| self.handle(id, cx));
+        window.focus(first.as_ref().unwrap_or(&self.categories), cx);
+    }
+
+    /// Whether the keyboard is on the page.
+    pub fn has_keys(&self, window: &Window, cx: &gpui::App) -> bool {
+        self.empty.contains_focused(window, cx)
     }
 
     /// The focus back on the page: the control it was last on or what took its place,
@@ -345,6 +413,18 @@ impl SettingsView {
         let Some(act) = self.page().cell(id).and_then(|cell| cell.act.clone()) else {
             return;
         };
+        self.run(id, act, window, cx);
+    }
+
+    /// Does what the control `id` asks for.
+    fn run(&mut self, id: &str, act: Act, window: &mut Window, cx: &mut Context<Self>) {
+        // The click that left a field comes before the page has looked at it, and may be about the same key.
+        match &act {
+            Act::Set { path, .. } => self.drop_typed(&[path.as_str()]),
+            Act::Reset(paths) => self.drop_typed(paths),
+            _ => {}
+        }
+        self.finish_edit(false, window, cx);
         self.recording = None;
         self.refused = None;
         match act {
@@ -352,88 +432,42 @@ impl SettingsView {
             Act::Close => cx.emit(SettingsEvent::Close),
             Act::Run(action) => cx.emit(SettingsEvent::Run(action)),
             Act::Set { path, value } => cx.emit(SettingsEvent::Set { path, value }),
+            Act::Reset(paths) => cx.emit(SettingsEvent::Reset(paths)),
             Act::Show { id, shown } => cx.emit(SettingsEvent::Show { id, shown }),
             Act::Copy(text) => self.copy(text, cx),
             Act::Open(address) => cx.open_url(&address),
             Act::Update(action) => cx.emit(SettingsEvent::Update(action)),
             Act::Server { id, what } => cx.emit(SettingsEvent::Server { id, what }),
+            Act::Distro { id, add } => cx.emit(SettingsEvent::Distro { id, add }),
+            Act::Pc(pc) => cx.emit(SettingsEvent::Pc(pc)),
             Act::Edit { path, text } => self.edit(path, id, text, window, cx),
             Act::Record(action) => self.recording = Some(action),
+            Act::Select(_) => self.open_list(id, window),
+            Act::Sound(ask) => cx.emit(SettingsEvent::Sound(ask)),
+            Act::Place(id) => cx.emit(SettingsEvent::Place(id)),
         }
         cx.notify();
-    }
-
-    fn edit(&mut self, path: &'static str, stop: &str, text: String, window: &mut Window, cx: &mut Context<Self>) {
-        let name = self.page().cell(stop).map(|cell| cell.name.clone()).unwrap_or_default();
-        let input = cx.new(|cx| TextInput::new("", TextInputStyle::field(), cx).named(name).tab_stop());
-        input.update(cx, |input, cx| {
-            input.set_text(&text, window, cx);
-            input.select_all_text(window, cx);
-        });
-        let handle = input.focus_handle(cx);
-        window.focus(&handle, cx);
-        self.editing = Some(Editing {
-            path,
-            stop: stop.to_owned(),
-            before: text,
-            input,
-        });
-    }
-
-    /// Ends the typing: with Enter, which keeps a wrong text open and says why, or by leaving the field, which saves
-    /// what is right in it.
-    fn finish_edit(&mut self, with_enter: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(edit) = self.editing.take() else { return };
-        self.refused = None;
-        match entered(edit.path, &edit.before, edit.input.read(cx).text()) {
-            Ok(Some(Act::Set { path, value })) => cx.emit(SettingsEvent::Set { path, value }),
-            Ok(_) => {}
-            Err(why) if with_enter => {
-                self.refuse(edit.path, format!("{why}."), cx);
-                self.editing = Some(edit);
-                return;
-            }
-            Err(_) => {}
-        }
-        if with_enter {
-            self.focus_stop(&edit.stop, window, cx);
-        }
-        cx.notify();
-    }
-
-    /// The change that leaving the field being typed in makes: its key and value.
-    pub fn typed(&self, cx: &gpui::App) -> Option<(String, Option<Value>)> {
-        let edit = self.editing.as_ref()?;
-        match entered(edit.path, &edit.before, edit.input.read(cx).text()) {
-            Ok(Some(Act::Set { path, value })) => Some((path, value)),
-            _ => None,
-        }
     }
 
     fn focus_stop(&self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(handle) = self.stops.get(id) {
-            window.focus(handle, cx);
+        if let Some(handle) = self.handle(id, cx) {
+            window.focus(&handle, cx);
         }
     }
 
     /// Escape leaves the typing or empties the search, else it leaves the page; the arrows move within the list the
     /// focus is in: the categories, or the rows and the controls of one.
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.list_key(event, window, cx) {
+            return;
+        }
+        self.take_up(window, cx);
         let key = event.keystroke.key.as_str();
         let plain = !event.keystroke.modifiers.modified();
-        if let Some(edit) = &self.editing {
-            match key {
-                "enter" if plain => self.finish_edit(true, window, cx),
-                "escape" if plain => {
-                    let stop = edit.stop.clone();
-                    self.editing = None;
-                    self.refused = None;
-                    self.focus_stop(&stop, window, cx);
-                }
-                _ => return,
-            }
-            cx.stop_propagation();
-            cx.notify();
+        if self.typing_key(key, plain, window, cx) {
+            return;
+        }
+        if self.sheet_key(event, window, cx) {
             return;
         }
         let searching = self.search.focus_handle(cx).is_focused(window);
@@ -482,6 +516,8 @@ impl SettingsView {
             cx.stop_propagation();
             if let Some(to) = self.shown.moved(&at, step).map(str::to_owned) {
                 self.focus_stop(&to, window, cx);
+            } else if step == Step::Down && at == PLACES {
+                self.focus_part(Kind::Variables, Part::Find, window, cx);
             }
         }
     }
@@ -494,134 +530,14 @@ impl SettingsView {
         if self.categories.is_focused(window) {
             return Some(category_id(self.shown.category()));
         }
+        if let Some((kind, part)) = self.sheets.focused(window, cx) {
+            return Some(part.id(kind));
+        }
         let edited = self.editing.as_ref().map(|edit| edit.stop.clone());
         edited.or_else(|| {
             let found = self.stops.iter().find(|(_, handle)| handle.is_focused(window));
             found.map(|(id, _)| id.clone())
         })
-    }
-
-    fn section_head(&self, section: &Section, first: bool) -> AnyElement {
-        let title = section.title;
-        let head = div()
-            .id(title)
-            .role(Role::Heading)
-            .aria_label(title)
-            // The first one is on a line with the search field beside it.
-            .h(px(if first && !self.narrow {
-                side::SEARCH_HEIGHT
-            } else {
-                HEADER_HEIGHT
-            }))
-            .flex()
-            .items_center()
-            .font(ui_font(500))
-            .text_color(theme::FG_STRONG)
-            .child(title);
-        div()
-            .w_full()
-            .when(!first, |d| d.pt(px(SPACE)))
-            .child(ui_id(head, format!("settings.section:{title}")))
-            .children(section.about.map(|about| {
-                div()
-                    .text_size(px(SMALL_SIZE))
-                    .line_height(px(SMALL_LINE_HEIGHT))
-                    .text_color(theme::MUTED)
-                    .child(about)
-            }))
-            .into_any_element()
-    }
-
-    /// The quiet heading above the first row of a group.
-    fn group_head(title: &'static str) -> AnyElement {
-        let head = div()
-            .id(SharedString::from(format!("settings.group:{title}")))
-            .role(Role::Heading)
-            .aria_label(title)
-            .h(px(HEADER_HEIGHT))
-            .mt(px(SPACE))
-            .flex()
-            .items_center()
-            .font(ui_font(500))
-            .text_size(px(SMALL_SIZE))
-            .text_color(theme::MUTED)
-            .child(title);
-        ui_id(head, format!("settings.group:{title}")).into_any_element()
-    }
-
-    fn head(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let close = self.cell(&self.page().close, window, cx);
-        let glyph = div()
-            .absolute()
-            .top_0()
-            .left_0()
-            .size(px(CLOSE_SIZE))
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(icon(Icon::Close, CLOSE_ICON, theme::MUTED));
-        let title = div()
-            .id("settings.title")
-            .role(Role::Heading)
-            .aria_label(TITLE)
-            .font(ui_font(TITLE_WEIGHT))
-            .text_size(px(TITLE_SIZE))
-            .line_height(px(LINE_HEIGHT))
-            .text_color(theme::FG_STRONG)
-            .child(TITLE);
-        let place = div().flex_none().w_full();
-        let place = if self.narrow {
-            place.px(px(PADDING)).pt(px(PADDING)).pb(px(COLUMN_GAP))
-        } else {
-            place
-                .flex()
-                .child(div().flex_none().w(px(self.grid.left + FILL_INSET)))
-                .pt(px(PADDING))
-                .pb(px(SPACE))
-        };
-        let inside = div()
-            .w_full()
-            // The categories' texts stand below the title, the values end below the button.
-            .map(|d| {
-                if self.narrow {
-                    d.max_w(px(CONTENT_WIDTH)).mx_auto()
-                } else {
-                    d.max_w(px(SIDE_WIDTH - FILL_INSET + GRID_GAP + self.grid.content))
-                }
-            })
-            .flex()
-            .flex_col()
-            .gap(px(COLUMN_GAP))
-            .child(
-                div()
-                    .h(px(HEADER_HEIGHT))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(ui_id(title, "settings.title"))
-                    // The glyph last: the button's hover fill is under it. It ends where the values do.
-                    .child(
-                        div()
-                            .relative()
-                            .size(px(CLOSE_SIZE))
-                            .left(px((CLOSE_SIZE - CLOSE_ICON) / 2.0))
-                            .child(close)
-                            .child(glyph),
-                    ),
-            )
-            .children(self.broken().filter(|_| !self.narrow));
-        place.child(inside).into_any_element()
-    }
-
-    /// The mistake that makes the file unusable: below the title, in a narrow page the first line of the rows, whose
-    /// room it would take.
-    fn broken(&self) -> Option<AnyElement> {
-        let why = self.page().broken.as_ref()?;
-        let line = div()
-            .line_height(px(LINE_HEIGHT))
-            .text_color(theme::BLOCKED.color)
-            .child(format!("{why} Nothing can be changed here meanwhile."));
-        Some(ui_id(line, "settings.broken").into_any_element())
     }
 
     /// Follows the focus: it moves on from a control that is gone, abandoned typing or recording ends, and the row a key
@@ -641,29 +557,38 @@ impl SettingsView {
             cx.defer_in(window, move |this, window, cx| this.focus_stop(&to, window, cx));
             return;
         }
-        if let Some(edit) = &self.editing
-            && !edit.input.focus_handle(cx).is_focused(window)
-        {
-            cx.defer_in(window, |this, window, cx| this.finish_edit(false, window, cx));
+        if self.leaves_field(window, cx) {
             return;
         }
+        self.take_up(window, cx);
         let now = self.focused_stop(window, cx);
+        self.check_list(now.as_deref(), window);
         if let Some(action) = self.recording
             && now != Some(format!("settings.control:{}", keys_path(action)))
+            && !press::postponed(cx, |_, cx| cx.notify())
         {
             self.recording = None;
             self.refused = None;
         }
+        let moved = now.is_some() && now != self.focused && window.last_input_was_keyboard();
+        let in_sheet = Kind::ALL
+            .into_iter()
+            .fold(None, |found, kind| found.or(self.follow_sheet(kind, moved, window, cx)));
         let place = if let Some(id) = self.reveal.take() {
-            self.shown.place(|row| row.id == id)
-        } else if now.is_some() && now != self.focused && window.last_input_was_keyboard() {
+            self.shown.place(|row| row.holds(&id))
+        } else if in_sheet.is_some() {
+            in_sheet
+        } else if moved {
             let focused = |cell: &Cell| Some(&cell.id) == now.as_ref();
             let at_foot = focused(&self.page().foot.cell);
             if !self.narrow {
                 // A window too low for the column scrolls it.
                 let part = match now.as_deref() {
                     Some(SEARCH_ID) => Some(side::SEARCH),
-                    _ if self.categories.is_focused(window) => Some(side::LIST),
+                    _ if self.categories.is_focused(window) => {
+                        self.show_category();
+                        None
+                    }
                     _ => at_foot.then_some(side::FOOT),
                 };
                 if let Some(part) = part {
@@ -708,6 +633,12 @@ impl Render for SettingsView {
                     None => row,
                 });
             }
+            if let Some(kind) = section.sheet {
+                let lines = self.sheet_lines(kind, window, cx).into_iter();
+                // It ends where the values of the rows do.
+                let width = if self.narrow { CONTENT_WIDTH } else { self.grid.content };
+                children.extend(lines.map(|line| div().max_w(px(width)).child(line).into_any_element()));
+            }
         }
         if children.len() == above {
             children.push(Self::nothing_found());
@@ -726,7 +657,9 @@ impl Render for SettingsView {
             .children(children.into_iter().map(|child| {
                 let place = div().flex_none().w_full().pr(px(PADDING));
                 if self.narrow {
-                    place.max_w(px(CONTENT_WIDTH + 2.0 * PADDING)).mx_auto().pl(px(PADDING))
+                    let most = CONTENT_WIDTH + 2.0 * PADDING;
+                    let place = place.max_w(px(most)).mx_auto().pl(px(PADDING));
+                    place.when_some(self.lines, |d, laid| d.w(px(laid.min(most))))
                 } else {
                     place
                         .w(px(GRID_GAP + self.grid.content + MARGIN))
@@ -753,6 +686,7 @@ impl Render for SettingsView {
         };
         let page = div()
             .id("settings.page")
+            .track_focus(&self.empty)
             .tab_group()
             .size_full()
             .flex()

@@ -17,9 +17,14 @@ use crate::vm::tray::menu::View;
 #[cfg(windows)]
 mod dark_menu;
 #[cfg(target_os = "linux")]
+pub mod launcher;
+#[cfg(target_os = "linux")]
 pub mod linux;
 #[cfg(windows)]
 mod net;
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub mod taskbar;
 #[cfg(windows)]
 pub mod windows;
 
@@ -53,14 +58,15 @@ pub type Handle = linux::Tray;
 #[cfg(windows)]
 pub type Handle = windows::Tray;
 
-/// Shows the tray icon. `Ok(None)`: no tray host (a bare Linux window manager); the app then quits on close.
+/// Shows the tray icon, or waits for a tray host to show it in, and whether there is one now: without one (a bare Linux
+/// window manager) the app quits on close.
 #[cfg(target_os = "linux")]
-pub fn start(mark: DevMark, sink: Sink) -> Result<Option<Handle>, String> {
+pub fn start(mark: DevMark, sink: Sink) -> Result<(Handle, TrayHost), String> {
     linux::start(None, mark, sink)
 }
 
 /// Shows the tray icon. The Windows notification area always exists.
 #[cfg(windows)]
-pub fn start(mark: DevMark, sink: Sink) -> Result<Option<Handle>, String> {
-    windows::start(mark, sink).map(Some)
+pub fn start(mark: DevMark, sink: Sink) -> Result<(Handle, TrayHost), String> {
+    windows::start(mark, sink).map(|tray| (tray, TrayHost::Present))
 }

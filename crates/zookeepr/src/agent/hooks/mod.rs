@@ -1,7 +1,7 @@
 //! The session hooks (D41, User decisions 2026-12-19; like Herdr TUI's `src/integration`): of the harnesses the user
 //! set up ([`super::setup`]), each environment's daemon keeps, in that environment's harness config dirs, a
 //! `SessionStart` hook (Claude Code `settings.json`, Codex `hooks.json` with its trust in `config.toml`) or an
-//! extension (omp, Pi) or a plugin (OpenCode) that runs `zookeepr agent report-session` from the terminal's own
+//! extension (omp, Pi) or a plugin (OpenCode) or a file of hooks (Copilot) that runs `zookeepr agent report-session` from the terminal's own
 //! `ZOOKEEPR_BIN_DIR`, so a hand-typed agent's session reaches the daemon of the terminal it runs in. Installed idempotently: our entry is recognised by its command and replaced only
 //! when it differs; everything else in the file stays as it was. `[resume] harness_hooks = false` removes only our
 //! entries and lets none in. Pure: [`sys`] reads and writes the files.
@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use super::harness::{Harness, Hook};
+use super::harness::{Hook, Mark};
 use crate::term::spawn::Os;
 use jsonc::{Malformed, Node};
 
@@ -30,12 +30,13 @@ pub const TIMEOUT_S: u64 = 10;
 const MARK: &str = "agent report-session";
 
 /// The harness variables [`roots`] reads; the daemon takes them from the user's login environment.
-pub const CONFIG_VARS: [&str; 6] = [
+pub const CONFIG_VARS: [&str; 7] = [
     "CLAUDE_CONFIG_DIR",
     "CODEX_HOME",
     "PI_CODING_AGENT_DIR",
     "PI_CONFIG_DIR",
     "OPENCODE_CONFIG_DIR",
+    "COPILOT_HOME",
     "XDG_CONFIG_HOME",
 ];
 
@@ -52,25 +53,19 @@ pub struct Roots {
     pub omp: Option<PathBuf>,
     pub pi: PathBuf,
     pub opencode: PathBuf,
+    pub copilot: PathBuf,
 }
 
-/// Where the hooks of an instance go: an isolated instance (`ZOOKEEPR_HOME` without
-/// `ZOOKEEPR_ALLOW_REAL_HOME=1`, D52) only into its own `<h>/providers/<harness>`; otherwise the harnesses' own
-/// dirs, from the user's login environment (`var`): `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `PI_CODING_AGENT_DIR`
-/// (omp and Pi), `PI_CONFIG_DIR` (omp's dir name) and `OPENCODE_CONFIG_DIR`, else their defaults under `home`
-/// (OpenCode's under `XDG_CONFIG_HOME`, on Windows too).
+/// The config dirs that a harness finds by `var`: `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `PI_CODING_AGENT_DIR`
+/// (omp and Pi), `PI_CONFIG_DIR` (omp's dir name), `OPENCODE_CONFIG_DIR` and `COPILOT_HOME`, else their defaults under `home`
+/// (OpenCode's under `XDG_CONFIG_HOME`, on Windows too), or in an isolated instance (`ZOOKEEPR_HOME` without
+/// `ZOOKEEPR_ALLOW_REAL_HOME=1`, D52) under its own `<h>/providers/<harness>`. The hooks go where the user's login environment
+/// says ([`sys::login_roots`]), an isolated instance's only into its own; the agent of a terminal has those of
+/// [`sys::terminal_roots`].
 pub fn roots(isolated: Option<&Path>, home: &Path, var: &dyn Fn(&str) -> Option<String>) -> Roots {
-    if let Some(h) = isolated {
-        let providers = h.join("providers");
-        return Roots {
-            claude: providers.join("claude"),
-            codex: providers.join("codex"),
-            codex_canonical: true,
-            omp: Some(providers.join("omp").join("agent").join("extensions")),
-            pi: providers.join("pi").join("agent").join("extensions"),
-            opencode: providers.join("opencode"),
-        };
-    }
+    let default = |harness: &str, real: &dyn Fn() -> PathBuf| {
+        isolated.map_or_else(real, |instance| instance.join("providers").join(harness))
+    };
     let dir = |name: &str| {
         var(name)
             .filter(|v| !v.is_empty())
@@ -84,41 +79,43 @@ pub fn roots(isolated: Option<&Path>, home: &Path, var: &dyn Fn(&str) -> Option<
     let agent = dir("PI_CODING_AGENT_DIR");
     let pi = agent
         .clone()
-        .unwrap_or_else(|| home.join(".pi").join("agent"))
+        .unwrap_or_else(|| default("pi", &|| home.join(".pi")).join("agent"))
         .join("extensions");
-    let omp_name = var("PI_CONFIG_DIR")
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| ".omp".to_owned());
-    let omp = agent
-        .unwrap_or_else(|| home.join(omp_name).join("agent"))
-        .join("extensions");
+    let omp_name = var("PI_CONFIG_DIR").filter(|v| !v.is_empty());
+    let omp_home = omp_name.map_or_else(|| default("omp", &|| home.join(".omp")), |name| home.join(name));
+    let omp = agent.unwrap_or_else(|| omp_home.join("agent")).join("extensions");
     Roots {
-        claude: dir("CLAUDE_CONFIG_DIR").unwrap_or_else(|| home.join(".claude")),
-        codex: codex_home.clone().unwrap_or_else(|| home.join(".codex")),
-        codex_canonical: codex_home.is_some(),
+        claude: dir("CLAUDE_CONFIG_DIR").unwrap_or_else(|| default("claude", &|| home.join(".claude"))),
+        codex_canonical: codex_home.is_some() || isolated.is_some(),
+        codex: codex_home.unwrap_or_else(|| default("codex", &|| home.join(".codex"))),
         omp: (omp != pi).then_some(omp),
         pi,
-        opencode: dir("OPENCODE_CONFIG_DIR").unwrap_or_else(|| {
-            let config = dir("XDG_CONFIG_HOME").unwrap_or_else(|| home.join(".config"));
-            config.join("opencode")
-        }),
+        opencode: dir("OPENCODE_CONFIG_DIR")
+            .or_else(|| Some(dir("XDG_CONFIG_HOME")?.join("opencode")))
+            .unwrap_or_else(|| default("opencode", &|| home.join(".config").join("opencode"))),
+        copilot: dir("COPILOT_HOME").unwrap_or_else(|| default("copilot", &|| home.join(".copilot"))),
     }
+}
+
+/// Where the hooks of an instance go: by the user's login environment (`var`), an isolated one's only into its own folders.
+pub fn login(isolated: Option<&Path>, home: &Path, var: &dyn Fn(&str) -> Option<String>) -> Roots {
+    roots(isolated, home, &|name| var(name).filter(|_| isolated.is_none()))
 }
 
 /// The hook command of `harness` on `os`: the terminal's own `zookeepr` (`ZOOKEEPR_BIN_DIR`), so the hook stays
 /// the same across upgrades and always reaches the daemon of the terminal it runs in; outside a zookeepr terminal
 /// it does nothing and exits 0. Unix: POSIX sh. Windows: PowerShell (Claude Code runs it with `"shell":
-/// "powershell"`; Codex through an encoded `powershell` call any shell runs); `zookeepr.exe` inherits the hook's
+/// "powershell"`; Codex through an encoded `powershell` call any shell runs; Copilot from the `powershell` entry of its file); `zookeepr.exe` inherits the hook's
 /// stdin as it is, since piping `$input` re-encodes it (a BOM, `?` for non-ASCII under Windows PowerShell).
-pub fn command(harness: Harness, os: Os) -> String {
-    let key = harness.key();
+pub fn command(harness: &Mark, os: Os) -> String {
+    let key = harness.key;
     match os {
         Os::Unix => format!("[ -z \"$ZOOKEEPR_BIN_DIR\" ] || \"$ZOOKEEPR_BIN_DIR/zookeepr\" {MARK} {key} || true"),
         Os::Windows => {
             let script = format!(
                 "if ($env:ZOOKEEPR_BIN_DIR) {{ & (Join-Path $env:ZOOKEEPR_BIN_DIR 'zookeepr.exe') {MARK} {key} }}"
             );
-            match harness.spec().hook {
+            match harness.hook {
                 Some((Hook::TrustedHooksJson, _)) => {
                     let utf16: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
                     format!(
@@ -154,9 +151,9 @@ pub fn is_ours(command: &str) -> bool {
 }
 
 /// The `SessionStart` matcher group of `harness` on `os`.
-pub fn group(harness: Harness, os: Os) -> Value {
+pub fn group(harness: &Mark, os: Os) -> Value {
     let mut handler = json!({"type": "command", "command": command(harness, os), "timeout": TIMEOUT_S});
-    if matches!(harness.spec().hook, Some((Hook::SettingsJson, _))) && os == Os::Windows {
+    if matches!(harness.hook, Some((Hook::SettingsJson, _))) && os == Os::Windows {
         handler["shell"] = json!("powershell");
     }
     json!({"matcher": MATCHER, "hooks": [handler]})
@@ -310,7 +307,7 @@ pub fn removal_report(done: &[sys::Synced], skills: &[(PathBuf, sys::Done)]) -> 
     let mut out = String::new();
     let mut code = 0;
     for (harness, dir, done) in done {
-        let (name, dir) = (harness.name(), dir.display());
+        let (name, dir) = (harness.name, dir.display());
         match done {
             sys::Done::Removed => out.push_str(&format!("removed the {name} session hook from {dir}\n")),
             sys::Done::Failed(_) => {

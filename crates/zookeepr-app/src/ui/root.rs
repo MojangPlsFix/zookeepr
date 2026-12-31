@@ -28,7 +28,7 @@
 //! tests) the defaults apply and only the given environments exist.
 //!
 //! Tabs (M1.U13, M1.U14): the selected project's tabs are those started in its worktree, wherever they `cd`
-//! since; `tab.rename` opens a palette text step, `tab.move_left`/`tab.move_right` move the visible tab, and a tab
+//! since; `tab.rename` opens the Edit modal, `tab.move_left`/`tab.move_right` move the visible tab, and a tab
 //! whose program exited non-zero keeps its screen under an `Exited with code N` bar with Restart and Close tab.
 
 use std::cell::{Cell, RefCell};
@@ -36,17 +36,12 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::time::Instant;
 
-use gpui::{
-    AnyElement, AnyWindowHandle, Context, Entity, EventEmitter, FocusHandle, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div,
-    px,
-};
+use gpui::{AnyWindowHandle, Context, Entity, EventEmitter, FocusHandle, Subscription, Task, px};
 use serde_json::json;
 use zookeepr_proto::msg::TerminalInfo;
 
 use crate::conn::env::{EnvConn, Update};
 use crate::conn::{Inbox, Incoming, Wire};
-use crate::ui::theme::Hairlines as _;
 use crate::ui::window::dev_mark;
 use crate::ui::{
     close_confirm::ConfirmView,
@@ -55,8 +50,7 @@ use crate::ui::{
     rail::Rail,
     skills::SkillsView,
     tabs::{Tabs, TabsEvent},
-    test_ids::ui_id,
-    text_input, theme,
+    text_input,
     window::AppConfig,
 };
 use crate::vm::close::QuitStop;
@@ -69,22 +63,29 @@ use crate::vm::rail::{EnvState, NativeOs, RailAction, wsl_env_id};
 use crate::vm::saver::Saver;
 use crate::vm::search::Search;
 use crate::vm::tabs::{Chrome, PendingTabs, StripInput, TabRequests};
+use crate::vm::trail::Trail;
+use crate::vm::tree::RowKey;
 use crate::vm::ui_state::UiState;
 
 mod agents;
+mod answers;
 mod app_asks;
 mod app_config;
 mod apply;
 mod ask;
+/// The bars above the terminal.
+mod bar;
 /// The cores' updates, batch by batch, and what of them is drawn.
 mod batch;
 /// Opening a closed tab again.
+mod clones;
 mod closed;
 mod commands;
 mod comment_actions;
 /// The banner about problems in `config.toml` (AC-CONFIG-01).
 mod config;
 /// WSL distros installed or unregistered while the app runs (D37).
+mod distro_add;
 mod distros;
 /// The E2E invariant checker's facts (`$.facts`, testing/E2E.md §2.6).
 #[cfg(feature = "test-hooks")]
@@ -102,11 +103,17 @@ mod flows;
 mod focus;
 mod front;
 mod held_note;
+mod icon_pictures;
 mod keyboard;
 mod keys;
 mod layout;
 mod links;
+/// The small menus, at the pointer or at a button.
+mod menus;
 mod overlays;
+mod page_tab;
+/// The two side panes as they open and close (AC-PANEL-64).
+mod panes;
 mod paste;
 /// The user's own programs in the new-tab menu and the palette.
 mod programs;
@@ -120,6 +127,7 @@ mod server_remove;
 mod servers;
 mod session;
 /// The settings page (AC-CONFIG-07).
+mod set_up;
 mod settings;
 /// The agents' setup: the question, the bar and "Set up all" (User decisions 2026-12-22).
 mod setup;
@@ -127,12 +135,18 @@ mod setup;
 mod skills;
 /// The environment snapshots (`envs/*.json`, M2.D2), and the writes of them and of `ui.json`.
 mod snapshots;
+mod sounds;
 /// Agent status: glyphs, badges, the spinner timer (M3.U3, M3.U4, M3.U10).
 mod status;
+/// A tab's menu, and its pin.
+mod tab_menu;
 mod tabs;
+mod taskbar;
+mod terminal_actions;
 /// OS notifications (M3.U9): toasts from `attention` and `notify`, a click opening the exact tab.
 mod toasts;
 /// The tray menu's content, and where a click outside the window leads.
+mod trail;
 mod tray;
 /// Closing the window without dropping the root (M1.U23): binding to a window, tray-only event handling.
 mod tray_life;
@@ -143,24 +157,22 @@ mod update_first;
 mod updates;
 /// The rail's usage buttons, the usage popover and the reload (M4.U2, M4.U3, M4.U6).
 mod usage;
+mod variables;
 /// Which terminal the user sees (`app.view`).
 mod view;
 /// The terminal zoom pill.
 mod zoom;
 
 pub use distros::follow_distros;
+pub use editing::Editable;
+pub use sounds::Sounds;
+pub use taskbar::Taskbar;
 pub use toasts::Toasts;
 pub use tray::Errand;
 pub use updates::{Jobs as UpdateJobs, follow_updates};
 
 /// `metrics.rail.width`: the rail, excluding its right hairline (D26).
 pub const RAIL_WIDTH: f32 = 44.0;
-
-/// A running panel slide: `opening` (expanding) or collapsing.
-struct PanelSlide {
-    opening: bool,
-    slide: crate::ui::motion::Slide,
-}
 
 /// `metrics.panel.head_height` = `metrics.strip.height` (R0: both 32 px, hairline at y = 31).
 pub const HEAD_HEIGHT: f32 = 32.0;
@@ -200,6 +212,8 @@ const WORKTREE_MOVE_DOWN: &str = "worktree.move_down";
 /// The remove actions `Delete` in the tree runs on its row (AC-TREE-16); their confirmations are M2.U3's.
 pub const WORKTREE_REMOVE: &str = "worktree.remove";
 pub const PROJECT_REMOVE: &str = "project.remove";
+/// The last removal from a list (AC-PROJ-42).
+const PROJECT_UNDO_REMOVE: &str = "project.undo_remove";
 /// Tab and settings actions the root runs once connected.
 const TAB_NEW: &str = "tab.new";
 const TAB_CLOSE: &str = "tab.close";
@@ -216,6 +230,8 @@ const SETTINGS_OPEN: &str = "settings.open";
 const LOGS_OPEN: &str = "logs.open";
 const SKILLS_OPEN: &str = "skills.open";
 const ERRORS_OPEN: &str = "errors.open";
+/// Full screen and back (`F11`, AC-KEY-19).
+const FULL_SCREEN: &str = "window.full_screen";
 const AGENTS_INSTALL_ALL: &str = "agents.install_all";
 const CORE_STOP: &str = "core.stop";
 /// The grid an attach asks for before the terminal area was laid out.
@@ -288,7 +304,7 @@ mod mirrors;
 
 use mirrors::Mirrors;
 
-/// `terminal.update {id, order|title}` from the tab strip, on the selected environment's current link.
+/// `terminal.update {id, order}` from the tab strip, on the selected environment's current link.
 struct TabUpdates {
     wire: Rc<RefCell<Option<Wire>>>,
     next: Rc<Cell<u64>>,
@@ -307,10 +323,6 @@ impl TabUpdates {
 impl TabRequests for TabUpdates {
     fn update_order(&mut self, id: &str, order: usize) {
         self.send(json!({ "id": id, "order": order }));
-    }
-
-    fn update_title(&mut self, id: &str, title: &str) {
-        self.send(json!({ "id": id, "title": title }));
     }
 }
 
@@ -355,6 +367,8 @@ struct Session {
     snapshot_task: Option<Task<()>>,
     /// The worktree the strip was last built for (AC-RAIL-19: the first one shows its remembered tab).
     strip_worktree: Option<String>,
+    /// The same with its environment, once the strip has its tabs.
+    strip_place: Option<crate::ui::files::hub::Place>,
     _pump: Task<()>,
 }
 
@@ -401,11 +415,6 @@ impl Session {
             .find(|e| e.id == id)
             .map(|e| e.state)
     }
-}
-
-/// The add-project refusal when the path's environment has no live connection (a stopped distro, a lost core).
-fn not_connected(env: &str) -> String {
-    format!("{env} is not connected")
 }
 
 /// What discovery reported for environment `id` (M1.W1): the native environment is always up, and so is a distro
@@ -462,6 +471,10 @@ pub struct RootView {
     app_asks: app_asks::AppAsks,
     /// The sidebar "Files and changes" and its tab.
     files: files::FilesUi,
+    /// Where the user was, for back and forward.
+    trail: Trail,
+    /// The pictures that are icons elsewhere, on their way here.
+    icon_pictures: icon_pictures::IconPictures,
     /// The button of the note about waiting messages (`held_note`), and since when it is that one.
     held: Cell<Option<(String, u64)>>,
     /// The open settings page, in the terminal's place.
@@ -476,20 +489,31 @@ pub struct RootView {
     update_first: Option<(u64, bool)>,
     /// The `Environment: <name>` rows of the open command palette.
     chooser: Option<Chooser>,
-    /// The environment whose menu is the open palette.
+    menu: Option<menus::OpenMenu>,
+    /// The environment whose menu is open.
     menu_env: Option<String>,
-    /// The project of the tree row whose menu is the open palette.
-    menu_project: Option<String>,
+    /// The tree row whose menu is open.
+    menu_row: Option<RowKey>,
+    /// The entry of a list of the settings whose menu it is.
+    menu_entry: Option<(crate::vm::settings::sheet::Kind, String)>,
+    /// The tree row the keyboard was on when the palette opened or the action ran.
+    tree_row: Option<RowKey>,
+    /// The tab whose menu is open, with its environment.
+    menu_tab: Option<(String, String)>,
     /// Where the rows of the open search go.
     search: Option<Search>,
     /// The open palette confirmation to start a stopped distro.
     start_prompt: Option<StartPrompt>,
     /// The panel notice's action (`Start Arch`).
     notice_focus: FocusHandle,
+    /// The question which distros run, while it is open.
+    finding_distros: Option<gpui::Task<()>>,
     /// The panel toggle of the panel head (`panel.head.hide`) or, while disconnected, of the strip.
     tool_focus: FocusHandle,
     /// The panel head's `⋯`.
     menu_focus: FocusHandle,
+    /// Around everything in the panel: whether the keyboard is in it.
+    panel_focus: FocusHandle,
     /// The panel's search row.
     search_focus: FocusHandle,
     /// The chrome focus stop the open palette or dialog was opened from (the tree, a rail button, …): closing it
@@ -499,6 +523,7 @@ pub struct RootView {
     config_generation: Option<u64>,
     /// The banner about problems in `config.toml`.
     config_notice: crate::vm::config::Notice,
+    config_told: config::Told,
     _config: Option<Subscription>,
     /// Follows the keyboard layout (PLAN §Keybindings, layout rule).
     _key_layout: Subscription,
@@ -515,16 +540,27 @@ pub struct RootView {
     window_subs: Vec<Subscription>,
     /// The open Edit modal (M2.U5).
     editing: editing::Editing,
+    /// The row whose variables the open list has; `None`: the current worktree's.
+    variables: variables::Shown,
     /// The create/remove notice above the terminal (M2.U3, `term.notice`).
-    notice: Option<crate::vm::remove::Notice>,
+    notice: Option<crate::vm::notice::Notice>,
+    /// What was taken off a list last, for `Undo last removal`.
+    removed: Option<crate::vm::notice::OffList>,
+    /// The user typed in a terminal since he asked for something: a step does not open under his hands.
+    typed_since: bool,
     /// What comes to the front, and whether by him.
     front: front::Front,
     /// What agents did to the servers, the oldest first, until the user dismisses each: shown when `notice` is empty.
-    agent_notices: Vec<crate::vm::remove::Notice>,
+    /// Where `agent.next_blocked` went last.
+    jumped: Option<crate::vm::agents::Jumped>,
+    /// Each with the server it tells of: it goes with it.
+    agent_notices: Vec<(crate::vm::notice::Notice, Option<String>)>,
     /// The notice that goes by itself, and the timer that ends it, while it shows.
-    passing: Option<(crate::vm::remove::Notice, Task<()>)>,
-    /// The panel's collapse or expand slide while it runs (`motion.panel_slide_ms`).
-    panel_slide: Option<PanelSlide>,
+    passing: Option<(crate::vm::notice::Notice, Task<()>)>,
+    /// The window fills the screen, as of its last change.
+    full_screen: bool,
+    /// How far the panel and the sidebar are in.
+    panes: panes::Panes,
     /// Closed overlays while they slide out (`motion.close_slide_ms`).
     leaving: Vec<crate::ui::motion::Leaving>,
     /// The widest the panel may be drawn in the window as it is now; `None` while the window is too narrow for it,
@@ -539,7 +575,7 @@ pub struct RootView {
     /// The update notice; `None` in an instance that does not look for updates.
     updates: Option<updates::UpdateNotice>,
     /// The terminal zoom pill while it shows.
-    zoom_pill: Option<zoom::ZoomPill>,
+    pill: Option<zoom::Pill>,
     /// The image paste in flight.
     image_paste: paste::ImagePaste,
     /// The files on their way to servers.
@@ -550,6 +586,8 @@ pub struct RootView {
     was_covered: bool,
     /// The bound window's title as last set.
     os_title: Option<String>,
+    /// The number on the taskbar's button now.
+    taskbar_count: u32,
     /// What the tray icon says.
     tray: crate::vm::tray::menu::Menu,
 }
@@ -580,6 +618,11 @@ impl RootView {
         self.session.as_ref().is_some_and(|s| s.env().listed())
     }
 
+    /// Whether the selected environment's core told all agents it has ([`EnvConn::harnesses_known`]).
+    pub fn lists_programs(&self) -> bool {
+        self.session.as_ref().is_some_and(|s| s.env().harnesses_known())
+    }
+
     /// Whether the selected environment's tab close still waits for the foreground read that decides it.
     pub fn close_checking(&self) -> bool {
         self.session.as_ref().is_some_and(|s| s.env().close_checking())
@@ -605,14 +648,13 @@ impl RootView {
             .map(|w| w.id.as_str().to_owned())
     }
 
-    /// The tabs of the strip, in order.
+    /// The terminals of the strip, in order.
     pub fn tab_ids(&self, cx: &gpui::App) -> Vec<String> {
-        self.session.as_ref().map_or_else(Vec::new, |s| {
-            s.tabs.read(cx).model().tabs().iter().map(|t| t.id.clone()).collect()
-        })
+        let tabs = self.strip_tabs(cx).into_iter();
+        tabs.filter(|tab| tab.page.is_none()).map(|tab| tab.id).collect()
     }
 
-    /// The tab strip's tabs (id, drawn title, glyph), in strip order.
+    /// The tab strip's tabs (id, drawn title, glyph), in strip order, with the one of a file.
     pub fn strip_tabs(&self, cx: &gpui::App) -> Vec<crate::vm::tabs::Tab> {
         self.session
             .as_ref()
@@ -650,7 +692,7 @@ impl RootView {
     pub fn title(&self, cx: &gpui::App) -> Option<String> {
         self.session
             .as_ref()
-            .map(|s| dev_mark(cx).window_title(s.env().state.title(self.title_count())))
+            .map(|s| dev_mark(cx).window_title(s.env().title(self.title_count())))
     }
 
     /// `(env id, pid)` of every environment's running bridge (`core connect` / `wsl.exe`).
@@ -684,47 +726,4 @@ impl EventEmitter<RootEvent> for RootView {}
 /// A pixel metric as a whole number of px.
 fn to_u16(v: u32) -> u16 {
     u16::try_from(v).unwrap_or(u16::MAX)
-}
-
-/// A bar above the terminal (`metrics.strip.height`): the connection banner, the exited bar. Its children paint no
-/// fill, so its bottom hairline can come first.
-fn bar(window: &Window) -> gpui::Div {
-    div()
-        .relative()
-        .w_full()
-        .h(px(BANNER_HEIGHT))
-        .flex_none()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(8.0))
-        .px(px(TERM_PADDING_X))
-        .hairlines(theme::Sides::BOTTOM, theme::LINE, window)
-}
-
-/// One text action of a [`bar`], with element and `ui_id` `id`, run by `on_click`.
-fn bar_action(
-    id: String,
-    label: String,
-    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
-) -> AnyElement {
-    ui_id(
-        div()
-            .id(SharedString::from(id.clone()))
-            .flex_none()
-            .text_color(theme::FG)
-            .hover(|s| s.text_color(theme::FG_STRONG))
-            .child(label)
-            .on_click(on_click),
-        id,
-    )
-    .into_any_element()
-}
-
-/// A full-size overlay that dims what is under it to base × (1 − `colors.disconnected_dim_opacity`).
-fn dim() -> impl IntoElement {
-    div()
-        .absolute()
-        .inset_0()
-        .bg(theme::BG.alpha(theme::DISCONNECTED_DIM_OPACITY))
 }

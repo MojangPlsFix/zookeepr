@@ -8,9 +8,11 @@
 
 use std::path::Path;
 
-use clap::builder::PossibleValuesParser;
+use clap::builder::{PossibleValue, PossibleValuesParser};
 use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
 use serde_json::{Map, Value, json};
+use zookeepr_proto::agent::AGENT_RESTART;
+use zookeepr_proto::clone::{CloneStart, PROJECT_CLONE, PROJECT_CLONE_CANCEL};
 use zookeepr_proto::closed::{TERMINAL_CLOSED, TERMINAL_REOPEN};
 use zookeepr_proto::model::{Choice, Icon, parse_icon};
 use zookeepr_proto::msg::TERMINAL_NEW;
@@ -23,6 +25,8 @@ use zookeepr_proto::workspace::{
 use super::config::{self, ConfigCmd};
 use super::env::{self, EnvCmd};
 use super::files::{self, ChangesCmd, FilesCmd, Hunks, Show};
+use super::program::{self, ProgramCmd};
+use super::terminal::{SendArgs, Style};
 use crate::agent::harness;
 use crate::core::info::VERSION;
 use crate::ipc::client::{CoreCmd, Then};
@@ -53,7 +57,7 @@ pub struct Cli {
 pub enum Noun {
     /// The core, the caller's terminal context and recent long operations.
     Status,
-    /// Projects: add, list, remove, rename.
+    /// Projects: add, clone, list, remove, rename.
     #[command(subcommand)]
     Project(ProjectCmd),
     /// Worktrees of a project.
@@ -80,6 +84,9 @@ pub enum Noun {
     /// The app's settings: the keys of config.toml. Some are the user's alone to change.
     #[command(subcommand)]
     Config(ConfigCmd),
+    /// The user's own programs in the app's `+` menu. None is started here.
+    #[command(subcommand)]
+    Program(ProgramCmd),
     /// zookeepr's own updates; installing one is the user's click in the app.
     #[command(subcommand)]
     Update(UpdateCmd),
@@ -94,7 +101,7 @@ pub enum Noun {
         #[command(subcommand)]
         cmd: Option<SkillCmd>,
     },
-    /// The core daemon: status, stop, restart.
+    /// The core, which keeps the terminals: status, stop, restart.
     #[command(subcommand)]
     Core(CoreVerb),
     /// The errors of the core and the app here, with the log around each. Nothing is ever sent.
@@ -124,9 +131,23 @@ pub enum ProjectCmd {
         #[arg(long)]
         focus: bool,
     },
+    /// Clone a Git repository and add it; waits until it is done, however long that takes. The answer is that of `add`, with
+    /// `cloned`: false when a checkout of it was there already.
+    Clone {
+        /// https://…, ssh://…, git@host:owner/repo or github.com/owner/repo, without a password or token.
+        address: String,
+        /// The folder it becomes, not there yet or empty. Without it a folder of the repository's name in the current one, as
+        /// `git clone` does.
+        path: Option<String>,
+        /// Show the project in the app.
+        #[arg(long)]
+        focus: bool,
+    },
+    /// Stop a clone; `status` lists its op.
+    CloneCancel { op: String },
     /// List projects in user order.
     List,
-    /// Forget a project; nothing on disk changes.
+    /// Remove a project from the list; nothing on disk changes.
     Remove {
         project: String,
         #[arg(long)]
@@ -138,7 +159,7 @@ pub enum ProjectCmd {
         /// The place from the top, 0 first.
         order: u32,
     },
-    /// Change a project's alias, icon or colour.
+    /// Change a project's name in the list, its icon or colour.
     #[command(group(ArgGroup::new("change").args(["name", "icon", "color"]).required(true).multiple(true)))]
     Rename {
         project: String,
@@ -146,15 +167,6 @@ pub enum ProjectCmd {
         #[command(flatten)]
         style: Style,
     },
-}
-
-/// `--icon` / `--color` (`none` clears).
-#[derive(Debug, Args)]
-pub struct Style {
-    #[arg(long)]
-    pub icon: Option<String>,
-    #[arg(long)]
-    pub color: Option<String>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -186,9 +198,15 @@ pub enum WorktreeCmd {
         #[arg(long)]
         focus: bool,
     },
-    /// Rename a worktree's alias.
-    Rename { worktree: String, name: String },
-    /// Assign a worktree to a manual group, or give it another place in its project.
+    /// Change a worktree's name in the list, its icon or colour; its branch and folder keep theirs.
+    #[command(group(ArgGroup::new("change").args(["name", "icon", "color"]).required(true).multiple(true)))]
+    Rename {
+        worktree: String,
+        name: Option<String>,
+        #[command(flatten)]
+        style: Style,
+    },
+    /// Move a worktree to a group, or give it another place in its project.
     #[command(group(ArgGroup::new("to").args(["group", "order"]).required(true)))]
     Move {
         worktree: String,
@@ -198,7 +216,7 @@ pub enum WorktreeCmd {
         #[arg(long)]
         order: Option<u32>,
     },
-    /// Remove a worktree; refuses a dirty one, or one with a working or blocked agent, without --force.
+    /// Remove a worktree; refuses a dirty one, or one with an agent that works or waits for the user, without --force.
     Remove {
         worktree: String,
         #[arg(long)]
@@ -216,7 +234,7 @@ pub enum UpdateCmd {
 
 #[derive(Debug, Subcommand)]
 pub enum GroupCmd {
-    /// Create a manual group.
+    /// Create a group.
     Create {
         name: String,
         #[arg(long)]
@@ -260,18 +278,6 @@ pub struct Scope {
     pub worktree: Option<String>,
 }
 
-#[derive(Debug, Args)]
-pub struct SendArgs {
-    pub terminal: String,
-    pub text: String,
-    /// Do not press Enter after the text.
-    #[arg(long)]
-    pub no_enter: bool,
-    /// Send at once: even to a blocked agent, or while the user has an unfinished line there.
-    #[arg(long)]
-    pub force: bool,
-}
-
 #[derive(Debug, Subcommand)]
 pub enum TerminalCmd {
     /// Open a terminal (a shell unless a command follows `--`).
@@ -300,7 +306,7 @@ pub enum TerminalCmd {
         terminal: String,
         #[arg(required = true)]
         keys: Vec<String>,
-        /// Press them even in a blocked agent, or Enter into a line the user has not finished.
+        /// Press them even in an agent that waits for the user, or Enter into a line the user has not finished.
         #[arg(long)]
         force: bool,
     },
@@ -320,13 +326,28 @@ pub enum TerminalCmd {
         #[arg(long, value_parser = clap::value_parser!(u32).range(1..=i64::from(MAX_LINES)))]
         lines: Option<u32>,
     },
-    /// Name a tab; an empty name brings the program's title back.
-    Rename { terminal: String, name: String },
-    /// Move a tab to another place among the tabs of its worktree.
+    /// Change a tab's name, its icon or colour; an empty name brings the program's title back.
+    #[command(group(ArgGroup::new("change").args(["name", "icon", "color"]).required(true).multiple(true)))]
+    Rename {
+        terminal: String,
+        name: Option<String>,
+        #[command(flatten)]
+        style: Style,
+    },
+    /// Pin a tab: it stands on top of the app's list of agents, whatever runs in it.
+    Pin { terminal: String },
+    /// Take the pin of a tab away.
+    Unpin { terminal: String },
+    /// Move a tab to another place among the tabs of its worktree, or to another worktree. What runs in it goes on, in the
+    /// folder it is in.
     Move {
         terminal: String,
         /// The place from the left, 0 first.
-        order: u32,
+        #[arg(required_unless_present = "worktree")]
+        order: Option<u32>,
+        /// The worktree it moves to, behind its tabs.
+        #[arg(long)]
+        worktree: Option<String>,
     },
     /// Close a terminal and end what runs in it. What was started there with setsid or tmux goes on, and with nohup
     /// where the program keeps to it (Node programs do not); on Windows nothing does.
@@ -346,9 +367,12 @@ pub enum TerminalCmd {
     },
 }
 
-/// The values of a harness argument: the harness table's keys.
+/// The values of a harness argument: the harness table's keys. One that is no longer supported is not listed, and the
+/// core's answer to it says so.
 fn harness_keys() -> PossibleValuesParser {
-    PossibleValuesParser::new(harness::ALL.map(harness::Harness::key))
+    let listed = harness::supported().map(|harness| PossibleValue::new(harness.key()));
+    let retired = harness::retired().map(|mark| PossibleValue::new(mark.key).hide(true));
+    PossibleValuesParser::new(listed.chain(retired))
 }
 
 /// Displayed agent states.
@@ -384,7 +408,7 @@ pub enum AgentCmd {
         title: Option<String>,
         #[arg(long)]
         focus: bool,
-        /// No notification when the agent is done; blocked and failed still notify.
+        /// No notification when the agent is done; one that waits for the user or failed still notifies.
         #[arg(long)]
         quiet: bool,
         #[arg(last = true)]
@@ -426,6 +450,13 @@ pub enum AgentCmd {
         #[arg(long)]
         check: bool,
     },
+    /// End an agent and start it again in the same conversation (after an update, or for new skills).
+    Restart {
+        terminal: String,
+        /// Also while it works or waits for an answer.
+        #[arg(long)]
+        force: bool,
+    },
     /// Resume a stopped agent, or every one with --all.
     #[command(group(ArgGroup::new("which").args(["terminal", "all"]).required(true)))]
     Resume {
@@ -458,9 +489,9 @@ pub enum SkillCmd {
 
 #[derive(Debug, Subcommand)]
 pub enum CoreVerb {
-    /// The daemon's status; `{"running":false}` when none runs (never starts one).
+    /// The core's status; `{"running":false}` when none runs (never starts one).
     Status,
-    /// Stop the daemon and every terminal; the next start brings them back as after a reboot. Where systemd runs for the user,
+    /// Stop the core and every terminal; the next start brings them back as after a reboot. Where systemd runs for the user,
     /// what was started there with nohup, setsid or tmux ends too. The answer names the agents and programs that ended and do
     /// not come back.
     Stop {
@@ -474,7 +505,7 @@ pub enum CoreVerb {
         #[arg(long, hide = true)]
         removed: bool,
     },
-    /// Restart the daemon with this build; its terminals keep running.
+    /// Restart the core with this build; its terminals keep running.
     Restart {
         /// Refuse with `busy` while terminals or work are live.
         #[arg(long)]
@@ -569,7 +600,7 @@ pub fn plan(noun: Noun, cwd: &Path) -> Plan {
     match noun {
         Noun::Status => wire("status", json!({})),
         Noun::Project(cmd) => project(cmd, cwd),
-        Noun::Worktree(cmd) => worktree(cmd),
+        Noun::Worktree(cmd) => worktree(cmd, cwd),
         Noun::Group(cmd) => group(cmd, cwd),
         Noun::Terminal(cmd) => terminal(cmd, cwd),
         Noun::Agent(cmd) => agent(cmd, cwd),
@@ -577,6 +608,7 @@ pub fn plan(noun: Noun, cwd: &Path) -> Plan {
         Noun::Changes(cmd) => files::changes(cmd),
         Noun::Env(cmd) => env::plan(cmd, cwd),
         Noun::Config(cmd) => config::plan(cmd),
+        Noun::Program(cmd) => program::plan(cmd, cwd),
         Noun::Update(UpdateCmd::Check) => env::update_check(),
         Noun::Notify { text: body, title } => wire(
             "notify",
@@ -623,22 +655,47 @@ fn project(cmd: ProjectCmd, cwd: &Path) -> Plan {
                 focus,
             }),
         ),
+        ProjectCmd::Clone { address, path, focus } => {
+            let into = path.is_none();
+            let path = absolute(cwd, path.as_deref().unwrap_or("."));
+            wire(
+                PROJECT_CLONE,
+                to_value(&CloneStart {
+                    address,
+                    path,
+                    into,
+                    focus,
+                }),
+            )
+        }
+        ProjectCmd::CloneCancel { op } => wire(PROJECT_CLONE_CANCEL, json!({"op": op})),
         ProjectCmd::List => wire(PROJECT_LIST, json!({})),
         ProjectCmd::Remove { project, force } => wire(PROJECT_REMOVE, to_value(&ProjectRemove { id: project, force })),
         ProjectCmd::Move { project, order } => wire(PROJECT_UPDATE, json!({"id": project, "order": order})),
-        ProjectCmd::Rename { project, name, style } => wire(
-            "project.rename",
-            fields([
-                ("id", Some(Value::String(project))),
-                ("name", text(name)),
-                ("icon", icon(style.icon, cwd)),
-                ("color", text(style.color)),
-            ]),
-        ),
+        ProjectCmd::Rename { project, name, style } => rename("project.rename", project, ("name", name), style, cwd),
     }
 }
 
-fn worktree(cmd: WorktreeCmd) -> Plan {
+/// A new name, as the method calls it, icon and colour for `id`.
+fn rename(
+    method: &'static str,
+    id: String,
+    (key, name): (&'static str, Option<String>),
+    style: Style,
+    cwd: &Path,
+) -> Plan {
+    wire(
+        method,
+        fields([
+            ("id", Some(Value::String(id))),
+            (key, text(name)),
+            ("icon", icon(style.icon, cwd)),
+            ("color", text(style.color)),
+        ]),
+    )
+}
+
+fn worktree(cmd: WorktreeCmd, cwd: &Path) -> Plan {
     match cmd {
         WorktreeCmd::List { project, refresh } => wire(
             "worktree.list",
@@ -667,7 +724,9 @@ fn worktree(cmd: WorktreeCmd) -> Plan {
                 ("focus", Some(Value::Bool(focus))),
             ]),
         ),
-        WorktreeCmd::Rename { worktree, name } => wire("worktree.rename", json!({"id": worktree, "name": name})),
+        WorktreeCmd::Rename { worktree, name, style } => {
+            rename("worktree.rename", worktree, ("name", name), style, cwd)
+        }
         WorktreeCmd::Move {
             worktree,
             group: Some(group),
@@ -759,13 +818,14 @@ fn terminal(cmd: TerminalCmd, cwd: &Path) -> Plan {
                     worktree,
                     dir,
                     ("title", text(title)),
+                    ("program", text(program.clone())),
                     ("argv", (!argv.is_empty()).then(|| json!(argv))),
                     ("focus", Some(Value::Bool(focus))),
                 ]),
             };
             match program {
                 Some(name) => Plan::Program {
-                    ask: env::program(name),
+                    ask: program::command_of(name),
                     new,
                 },
                 None => Plan::Wire(new),
@@ -789,8 +849,21 @@ fn terminal(cmd: TerminalCmd, cwd: &Path) -> Plan {
             ]),
         ),
         TerminalCmd::Read { terminal, lines } => read("terminal.read", terminal, lines),
-        TerminalCmd::Rename { terminal, name } => wire(TERMINAL_UPDATE, json!({"id": terminal, "title": name})),
-        TerminalCmd::Move { terminal, order } => wire(TERMINAL_UPDATE, json!({"id": terminal, "order": order})),
+        TerminalCmd::Rename { terminal, name, style } => rename(TERMINAL_UPDATE, terminal, ("title", name), style, cwd),
+        TerminalCmd::Pin { terminal } => wire(TERMINAL_UPDATE, json!({"id": terminal, "pinned": true})),
+        TerminalCmd::Unpin { terminal } => wire(TERMINAL_UPDATE, json!({"id": terminal, "pinned": false})),
+        TerminalCmd::Move {
+            terminal,
+            order,
+            worktree,
+        } => wire(
+            TERMINAL_UPDATE,
+            fields([
+                ("id", Some(json!(terminal))),
+                ("worktree", text(worktree)),
+                ("order", order.map(Value::from)),
+            ]),
+        ),
         TerminalCmd::Close { terminal, force } => wire("terminal.close", json!({"id": terminal, "force": force})),
         TerminalCmd::Closed => wire(TERMINAL_CLOSED, json!({})),
         TerminalCmd::Reopen { terminal, focus } => wire(
@@ -855,6 +928,7 @@ fn agent(cmd: AgentCmd, cwd: &Path) -> Plan {
             wire(AGENT_VERSIONS, to_value(&VersionsParams { harnesses }))
         }
         AgentCmd::Update { harnesses, all, .. } => wire(AGENT_UPDATE, to_value(&UpdateParams { harnesses, all })),
+        AgentCmd::Restart { terminal, force } => wire(AGENT_RESTART, json!({"id": terminal, "force": force})),
         AgentCmd::Resume { terminal: Some(id), .. } => wire("terminal.resume", json!({"id": id})),
         AgentCmd::Resume { terminal: None, .. } => wire("core.resume_all", json!({})),
     }

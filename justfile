@@ -308,6 +308,12 @@ agent-docs:
     {{ python }} ci/agent-docs-check.py --selftest
     {{ python }} ci/agent-docs-check.py
 
+# The website's demo without a browser: every point to its end, and everything that can be pressed once
+# (ci/demo-walk/walk.js, needs node).
+[group('check')]
+demo-walk:
+    node ci/demo-walk/walk.js
+
 # Every changes/*.md is one short line, and product code that differs from `base` comes with one (ci/release-changes.py).
 [group('check')]
 changes-check base="origin/main":
@@ -625,9 +631,10 @@ ui-test *args:
     set -euo pipefail
     {{ UI_PREAMBLE }}
     filters=() repeat=1 elapsed=0
-    # Twice the runner's cores: most cases wait for a core's process or for their turn on one. Windows runs 4, and 3 on
-    # a hosted runner's 4 cores: starting processes keeps those busy, and a case shares them with its cores.
-    threads=8
+    # As many as the cores, 8 at most: a case shares them with its cores' processes, and more at once make each one
+    # take longer than max_test_ms on a hosted runner's 4. Windows runs 4, and 3 on 4 cores.
+    threads=$(nproc)
+    ((threads < 8)) || threads=8
     set -- {{ args }}
     while (($#)); do
         case $1 in
@@ -701,7 +708,7 @@ ui-frames:
         sed -i 's/backends: wgpu::Backends::VULKAN | wgpu::Backends::GL,/backends: wgpu::Backends::VULKAN | wgpu::Backends::GL | wgpu::Backends::DX12,/' "$warp/src/wgpu_context.rs"
         grep -q 'Backends::GL | wgpu::Backends::DX12' "$warp/src/wgpu_context.rs" || { echo "ui-frames: the wgpu instance line moved" >&2; exit 1; }
         trap 'git checkout -q -- Cargo.lock; rm -rf "$warp"' EXIT
-        ZOOKEEPR_TEST_UI_BACKEND=gpu-headless cargo test --release -p zookeepr-app --features ui-test --test ui \
+        ZOOKEEPR_TEST_UI_BACKEND=gpu-headless cargo test --release -p zookeepr-app --no-default-features --features ui-test --test ui \
             --config "patch.crates-io.gpui_renderer_wgpu.path='$(cygpath -m "$warp")'" \
             -- --ignored --exact frames::ui_frames --nocapture
         exit
@@ -710,7 +717,9 @@ ui-frames:
         [[ -n $icd ]] || { echo "lavapipe ICD not found: install mesa-vulkan-drivers" >&2; exit 1; }
         export VK_DRIVER_FILES=$icd ZOOKEEPR_TEST_UI_ADAPTER='llvmpipe,(vulkan)'
     fi
-    ZOOKEEPR_TEST_UI_BACKEND=gpu-headless "${ui_cargo[@]}" --release -- --ignored --exact frames::ui_frames --nocapture
+    # Without the feature `quiet`, which leaves out the line that names the adapter.
+    ZOOKEEPR_TEST_UI_BACKEND=gpu-headless cargo test --locked --release -p zookeepr-app --no-default-features --features test-hooks --test ui \
+        -- --ignored --exact frames::ui_frames --nocapture
 
 # Render UI scenarios (default: all) at every fixture scale to target/ui-shots/<platform>/ without asserting.
 [group('ui')]
@@ -887,6 +896,7 @@ precheck:
     step just test-policy
     step just agent-docs
     step just changes-check
+    step just demo-walk
     step just e2e-coverage
     step just ui-coverage
     step just licenses-check
@@ -911,8 +921,8 @@ ac-ids:
 ac-next area:
     {{ python }} ci/ac-ids-check.py --next {{ area }}
 
-# Failure classes of the last `runs` ci.yml runs against docs/RULES.md (ci/ci-failures.py): flags a class seen on two
-# or more runs that no rule enforces. Needs `gh` signed in; does not write locally.
+# Failure classes of the last `runs` ci.yml runs against docs/RULES.md (ci/ci-failures.py): flags a class that came back
+# after a green run and that no rule enforces. Needs `gh` signed in; writes nothing.
 [group('check')]
 ci-failures runs="100" *args:
     {{ python }} ci/ci-failures.py --runs {{ runs }} {{ args }}

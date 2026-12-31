@@ -1,13 +1,12 @@
-//! A program that may run for minutes (a harness's updater): off the worker pool, so git never waits for it, without a
+//! A program that may run for minutes (a harness's updater, a clone): off the worker pool, so git never waits for it, without a
 //! terminal or input, its output handed over as it comes. It ends within its time, and whatever it started ends with
-//! it: when it exits, when its time is up, and when the daemon stops.
+//! it: when it exits, when its time is up, and when it is stopped.
 
 use std::ffi::OsString;
 use std::io::{Read, Write as _};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -37,8 +36,8 @@ pub struct Tree<'a> {
     pub env: &'a [(OsString, OsString)],
     pub cwd: &'a Path,
     pub timeout: Duration,
-    /// Set once the daemon stops.
-    pub stop: &'a AtomicBool,
+    /// Whether it is to end now: the daemon stops, or nobody wants it any more. Asked all the time.
+    pub stop: &'a dyn Fn() -> bool,
     /// Where the program could outlive a killed daemon, it starts only once this is done; it does not when this fails.
     pub note: Option<Note<'a>>,
 }
@@ -101,7 +100,7 @@ pub fn run(tree: &Tree<'_>, output: &Output) -> Result<End, ExecError> {
             Ok(false) => {}
             Err(err) => break Err(ExecError::Io(err.to_string())),
         }
-        if tree.stop.load(Ordering::Acquire) {
+        if (tree.stop)() {
             break Ok(Some(End::Stopped));
         }
         let left = tree.timeout.saturating_sub(started.elapsed());

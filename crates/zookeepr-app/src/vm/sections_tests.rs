@@ -15,6 +15,8 @@ fn content(attention: usize, agents: usize, folded: usize) -> Content {
         attention: vec![ITEM; attention],
         agents,
         agents_folded: folded,
+        pinned: 0,
+        words: 0.0,
     }
 }
 
@@ -36,13 +38,15 @@ fn spec_values() {
             ATTENTION_MAX_ROWS as f32,
             AGENTS_MAX_FRACTION,
             PROJECTS_MIN_ROWS as f32,
-            SECTION_MIN_ROWS as f32
+            SECTION_MIN_ROWS as f32,
+            PINNED_MAX_ROWS as f32
         ),
         (
             limit("attention_max_rows"),
             limit("agents_max_height_fraction"),
             limit("projects_min_visible_rows"),
-            limit("section_min_rows")
+            limit("section_min_rows"),
+            limit("pinned_max_rows")
         )
     );
     assert_eq!(
@@ -322,6 +326,31 @@ fn agents_grow_past_their_rows() {
     );
 }
 
+/// AC-PANEL-59: Pinned has a row for each pin up to its most, and the other sections share what is below it; in a short window
+/// it gives way before they go below their smallest, down to one row. Without a pin nothing changes.
+#[test]
+fn pinned_stands_above_the_others() {
+    let pinned = |pinned, height| Content {
+        pinned,
+        height,
+        ..content(1, 3, 3)
+    };
+    let of = |pins, height| layout(M, &pinned(pins, height), Caps::default());
+    let (none, two) = (of(0, 728.0), of(2, 728.0));
+    assert_eq!(none.pinned, 0.0);
+    assert_eq!(two.pinned, 24.0 + 2.0 * 24.0);
+    assert_eq!((two.attention, two.agents), (none.attention, none.agents));
+    assert_eq!(two.min_body, none.min_body + 72.0 + 12.0);
+    assert_eq!(of(9, 728.0).pinned, 24.0 + 6.0 * 24.0, "the rest scrolls");
+    // The others at their smallest: Attention's header and item, the gap, Projects' header and three rows, Agents' and one.
+    let smallest = 24.0 + ITEM + 12.0 + 96.0 + 61.0;
+    let short = of(4, smallest + 12.0 + 60.0);
+    assert_eq!((short.pinned, short.agents), (60.0, 61.0));
+    let shorter = of(4, smallest);
+    assert_eq!(shorter.pinned, 48.0);
+    assert!(shorter.min_body > smallest, "the panel scrolls");
+}
+
 /// A press where Projects already has no room to give: the drag cannot shrink the section below its minimum or
 /// grow it at all.
 #[test]
@@ -335,4 +364,43 @@ fn drag_without_room_stays_at_the_minimum() {
     drag.press(Split::Agents, 1, 0.0, M, &c, &l);
     drag.moved(-300.0);
     assert_eq!(drag.caps(Caps::default()).agents, Some(61));
+}
+
+/// AC-PANEL-62: the agents' last words are drawn all or not at all: where every row fits with them under the cap, the user's
+/// or the default one, and in the window; else the list is as tall as without any.
+#[test]
+fn last_words_take_only_room_that_is_left() {
+    let spoken = |agents, words, panel: f32| Content {
+        words,
+        panel,
+        height: panel - 40.0,
+        ..content(0, agents, agents)
+    };
+    // 5 rows are 157 px; 40 % of 768 is 307.
+    let l = layout(M, &spoken(5, 80.0, 768.0), Caps::default());
+    assert!(l.words && l.agents == 237.0, "{l:?}");
+    let l = layout(M, &spoken(10, 80.0, 768.0), Caps::default());
+    assert!(
+        !l.words && l.agents == 277.0 && !l.folded,
+        "no row folds or scrolls for them: {l:?}"
+    );
+    // The user made the list as tall as it takes, or not quite.
+    for (height, words) in [(357, true), (356, false)] {
+        let caps = Caps {
+            agents: Some(height),
+            ..Caps::default()
+        };
+        let l = layout(M, &spoken(10, 80.0, 768.0), caps);
+        assert_eq!((l.words, l.agents), (words, height as f32));
+    }
+    // A short window gives the rows first.
+    let short = Content {
+        height: 300.0,
+        ..spoken(5, 80.0, 768.0)
+    };
+    assert!(!layout(M, &short, Caps::default()).words);
+    assert!(
+        !layout(M, &spoken(5, 0.0, 768.0), Caps::default()).words,
+        "nobody said anything"
+    );
 }

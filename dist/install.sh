@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # zookeepr installer for Linux (M5.B2, D55, AC-PKG-14/15). Per user: nothing is written outside the data directory
-# (~/.local/share), except the opt-in links in ~/.local/bin; sudo is never used.
+# (~/.local/share), except the links in ~/.local/bin; no file of your shell is changed; sudo is never used.
 #
-#   install.sh [--archive FILE] [--checksums FILE] [--version V [--base-url URL]] [--global]
+#   install.sh [--archive FILE] [--checksums FILE] [--version V [--base-url URL]] [--no-link]
 #   install.sh --update DIR
 #   install.sh --uninstall [--purge] [--force]
 #   curl -fsSL https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.sh | bash
@@ -23,7 +23,9 @@
 #
 # Files go to ${XDG_DATA_HOME:-~/.local/share}/zookeepr/{bin,LICENSE,THIRD-PARTY-NOTICES,licenses} (its core/ directory,
 # where the daemon keeps its versioned copies, is never touched), ~/.local/share/applications/zookeepr.desktop and the
-# hicolor icons. --global also links ~/.local/bin/zookeepr and zookeepr-app. Every installed path is listed in
+# hicolor icons. ~/.local/bin/zookeepr and zookeepr-app are links to the programs, for every terminal: made where nothing
+# else has the name, left out (and taken away again) with --no-link, which the app's updates remember. --global, which asked
+# for them once, does nothing more. Every installed path is listed in
 # <install dir>/.install-manifest, which --uninstall follows. --uninstall first stops this install's core and takes its
 # agent setup (session hooks and skills) out of the harness configs; --purge (with --uninstall) also deletes the install dir completely, the
 # state (~/.local/state/zookeepr) and the config (~/.config/zookeepr). A running zookeepr app would start the core
@@ -44,14 +46,15 @@ die() { echo "install.sh: $*" >&2; exit 1; }
 note() { echo "install.sh: $*"; }
 usage() { sed -n '2,/^$/p' "${self:-/dev/null}" | sed '$d; s/^# \{0,1\}//'; }
 
-archive='' checksums='' version='' base_url='' global=0 uninstall=0 purge=0 force=0 update=''
+archive='' checksums='' version='' base_url='' link=1 uninstall=0 purge=0 force=0 update=''
 while (($#)); do
     case $1 in
         --archive) (($# > 1)) || die "$1 needs a value"; archive=$2; shift 2 ;;
         --checksums) (($# > 1)) || die "$1 needs a value"; checksums=$2; shift 2 ;;
         --version) (($# > 1)) || die "$1 needs a value"; version=${2#v}; shift 2 ;;
         --base-url) (($# > 1)) || die "$1 needs a value"; base_url=$2; shift 2 ;;
-        --global) global=1; shift ;;
+        --global) shift ;;
+        --no-link) link=0; shift ;;
         --update) (($# > 1)) || die "$1 needs a value"; update=$2; shift 2 ;;
         --uninstall) uninstall=1; shift ;;
         --purge) purge=1; shift ;;
@@ -63,6 +66,7 @@ done
 ((!purge || uninstall)) || die "--purge goes with --uninstall"
 ((!force || uninstall)) || die "--force goes with --uninstall"
 [[ -z $update ]] || ((!uninstall)) || die "--update does not go with --uninstall"
+((link || !uninstall)) || die "--no-link does not go with --uninstall"
 [[ -n ${HOME:-} && $HOME == /* ]] || die "HOME is not an absolute path"
 
 data=${XDG_DATA_HOME:-}
@@ -74,6 +78,8 @@ bindir=$HOME/.local/bin
 state=${XDG_STATE_HOME:-}; [[ $state == /* ]] || state=$HOME/.local/state
 config=${XDG_CONFIG_HOME:-}; [[ $config == /* ]] || config=$HOME/.config
 LINKS=(zookeepr zookeepr-app)
+NO_LINK=.no-link
+if [[ -n $update && -e $dest/$NO_LINK ]]; then link=0; fi
 
 # ---- uninstall ---------------------------------------------------------------------------------------------------
 
@@ -89,6 +95,40 @@ remove_links() {
             *) note "left $link (it points to $target)" ;;
         esac
     done
+}
+
+# The programs' names for every terminal. The programs are in place already: a link that cannot be made is no failure.
+make_links() {
+    local name to
+    mkdir -p -- "$bindir" || { note "could not make $bindir"; return 0; }
+    for name in "${LINKS[@]}"; do
+        to=$bindir/$name
+        if [[ -e $to || -L $to ]] && [[ ! -L $to || $(readlink "$to") != "$dest"/* ]]; then
+            note "left $to: something that is not ours is there"
+            continue
+        fi
+        ln -sfn -- "$dest/bin/$name" "$to" || note "could not make $to"
+    done
+}
+
+# Where your shell does not look into the folder of the links, the line that changes that. Nothing here writes it for you.
+tell_path() {
+    local shell=${SHELL:-/bin/sh} path file line="export PATH=\"\$HOME/.local/bin:\$PATH\""
+    if [[ ":${PATH:-}:" == *":$bindir:"* ]]; then return 0; fi
+    # Some systems (Ubuntu) look there from the next login on, now that the folder exists.
+    path=$(timeout 5 "$shell" -lc 'printenv PATH' 2>/dev/null </dev/null | tail -n 1) || path=
+    if [[ ":$path:" == *":$bindir:"* ]]; then
+        note "zookeepr is a command in every terminal once you have signed in again"
+        return 0
+    fi
+    case ${shell##*/} in
+        bash) file=~/.bashrc ;;
+        zsh) file=~/.zshrc ;;
+        fish) file=~/.config/fish/config.fish line='fish_add_path ~/.local/bin' ;;
+        *) file=~/.profile ;;
+    esac
+    note "your shell does not look for programs in $bindir; to type zookeepr in every terminal, add this line to $file:"
+    note "    $line"
 }
 
 # Stops this install's core and removes its agent setup (session hooks and skills); never those of the terminal this runs in (a dev instance's,
@@ -490,6 +530,8 @@ put 0644 "$tmp/zookeepr.desktop" applications/zookeepr.desktop
 # Icons: the hicolor tree as shipped (size directories and scalable).
 put_tree "$payload/share/icons/hicolor" icons/hicolor
 
+((link)) || put 0644 /dev/null "zookeepr/$NO_LINK"
+
 # The manifest goes in last: a failed install leaves the previous one (or none) behind.
 cp -- "$staged" "$tmp/manifest"
 put 0644 "$tmp/manifest" "zookeepr/$MANIFEST_NAME"
@@ -501,21 +543,14 @@ while IFS= read -r rel; do
     grep -qxF -- "$rel" "${manifest:?}" || rm -f -- "${data:?}/$rel" || note "could not remove $data/$rel"
 done <"$old"
 
-if ((global)); then
-    mkdir -p -- "$bindir"
-    for name in "${LINKS[@]}"; do
-        link=$bindir/$name
-        if [[ -e $link || -L $link ]] && [[ ! -L $link || $(readlink "$link") != "$dest"/* ]]; then
-            note "left $link: something that is not ours is there"
-            continue
-        fi
-        ln -sfn -- "$dest/bin/$name" "$link"
-    done
-    case ":${PATH:-}:" in *":$bindir:"*) ;; *) note "$bindir is not on your PATH" ;; esac
-fi
+if ((link)); then make_links; else remove_links; fi
 
 note "installed to $dest ($("$dest/bin/zookeepr" --version 2>/dev/null | head -n1 || true))"
-((global)) || note "zookeepr is not on your PATH (it is inside zookeepr's own terminals); --global links it into $bindir"
+if ((!link)); then
+    note "zookeepr is a command only in zookeepr's own terminals (--no-link)"
+elif [[ -z $update ]]; then
+    tell_path
+fi
 if app_runs; then
     note "zookeepr is running: quit and start it again to use the new version"
 elif [[ -n $lacks ]]; then
@@ -582,9 +617,9 @@ drop_tmp() {
 # Whether $1 is a name that zookeepr gives something in one of its folders.
 ours() {
     case $1 in
-        core.json* | workspace.json* | usage.json* | agent-versions.json* | setup.json* | errors.json* | app-errors.json* | tabs.json* | notes.json*) ;;
+        core.json* | workspace.json* | usage.json* | agent-versions.json* | setup.json* | errors.json* | app-errors.json* | tabs.json* | notes.json* | clones.json* | marks.json*) ;;
         ui.json* | config.toml* | core.log* | app.log* | holder.log* | core.lock | spawn.lock | errors.lock | app.lock) ;;
-        harness-hooks-noticed | terminal-bin | terminal-bin.new-* | zookeepr-toast.png) ;;
+        harness-hooks-noticed | copilot-usage | terminal-bin | terminal-bin.new-* | zookeepr-toast.png) ;;
         update/zookeepr-* | update/.zookeepr-update | update/SHA256SUMS | update/unpack.* | update/install.*) ;;
         update/ready | update/error.txt) ;;
         files/t_* | files/.staging* | hooks/*.json* | hooks/lock | resume/programs | resume/*.json* | envs/*.json*) ;;

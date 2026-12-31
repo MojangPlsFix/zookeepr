@@ -1,5 +1,5 @@
-//! A running slide (`vm::motion`): its start on the app clock and the timer that repaints its view once per frame
-//! until it ends. Reduced motion (the OS setting or `ui.reduce_motion`) starts none, so the view draws its end
+//! A running slide (`vm::motion`): its start on the app clock and the display's frames it asks for until it ends, as the
+//! side panes (`root/panes.rs`) and the scrolling terminal do. Reduced motion (the OS setting or `ui.reduce_motion`) starts none, so the view draws its end
 //! state at once. Overlays (the palette, the dialogs, the Edit modal, the Agents page) slide in when they open
 //! and back out when they close ([`OverlaySlide`], [`Leaving`]).
 
@@ -7,8 +7,8 @@ use std::panic::Location;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, AnyView, App, Bounds, ContentMask, Context, Element, ElementId, Entity, Global, GlobalElementId,
-    InspectorElementId, IntoElement, LayoutId, Pixels, Render, Styled, Task, Window, px,
+    AnyElement, AnyView, App, Bounds, ContentMask, Element, ElementId, Entity, GlobalElementId, InspectorElementId,
+    IntoElement, LayoutId, Pixels, Render, Styled, Window, px,
 };
 
 use crate::{
@@ -24,49 +24,48 @@ pub fn reduced(cx: &App) -> bool {
     status_vm::reduce_motion(cx.reduce_motion(), config)
 }
 
-/// Set by the UI harness: slides start only in the tests that ask for them, so every other capture right after
-/// an open or a toggle reads the end state.
-struct NoSlides;
+/// Set by the UI harness: whether slides start.
+#[cfg(feature = "ui-test")]
+struct TestSlides(bool);
 
-impl Global for NoSlides {}
+#[cfg(feature = "ui-test")]
+impl gpui::Global for TestSlides {}
 
 /// Under the UI harness: whether slides start (they do unless turned off here).
 #[cfg(feature = "ui-test")]
 pub fn set_test_slides(cx: &mut App, on: bool) {
-    if on {
-        cx.remove_global::<NoSlides>();
-    } else {
-        cx.set_global(NoSlides);
+    cx.set_global(TestSlides(on));
+}
+
+/// Whether something may move on the way to its end now.
+pub fn moves(cx: &App) -> bool {
+    #[cfg(feature = "ui-test")]
+    if cx.try_global::<TestSlides>().is_some_and(|slides| !slides.0) {
+        return false;
     }
+    !reduced(cx)
 }
 
 pub struct Slide {
     zero: Instant,
     ms: u64,
-    _frames: Task<()>,
 }
 
 impl Slide {
-    /// Starts a slide of `ms` that repaints the view each frame until it ends; `None` under reduced motion.
-    pub fn start<V: 'static>(ms: u64, cx: &mut Context<V>) -> Option<Self> {
-        if reduced(cx) || cx.has_global::<NoSlides>() {
-            return None;
-        }
-        let executor = cx.background_executor().clone();
-        let zero = executor.now();
-        let frames = cx.spawn(async move |this, cx| {
-            while let Some(wait) = motion::next_frame_in(elapsed_ms(zero, executor.now()), ms) {
-                executor.timer(Duration::from_millis(wait)).await;
-                if this.update(cx, |_, cx| cx.notify()).is_err() {
-                    break;
-                }
-            }
-        });
-        Some(Self {
-            zero,
+    /// Starts a slide of `ms`; `None` under reduced motion.
+    pub fn start(ms: u64, cx: &App) -> Option<Self> {
+        moves(cx).then(|| Self {
+            zero: cx.background_executor().now(),
             ms,
-            _frames: frames,
         })
+    }
+
+    /// In every frame that draws it, before it is drawn: the display's next one follows until it ends. Read after that, the
+    /// clock could have it ended where it was drawn on its way.
+    pub fn follow(&self, window: &Window, cx: &App) {
+        if self.elapsed(cx) < self.ms {
+            window.request_animation_frame();
+        }
     }
 
     /// What is left of `distance` px now.
@@ -77,11 +76,6 @@ impl Slide {
     /// How far `distance` px has been covered now (a box going back out).
     pub fn covered(&self, distance: f32, cx: &App) -> f32 {
         motion::covered(distance, self.elapsed(cx), self.ms)
-    }
-
-    /// Whether the slide is still under way.
-    pub fn running(&self, cx: &App) -> bool {
-        self.elapsed(cx) < self.ms
     }
 
     /// When it ends on the app clock.
@@ -111,13 +105,13 @@ pub struct OverlaySlide {
 
 impl OverlaySlide {
     /// The overlay opened: it slides in.
-    pub fn open<V: 'static>(&mut self, cx: &mut Context<V>) {
+    pub fn open(&mut self, cx: &App) {
         self.slide = Slide::start(motion::OPEN_SLIDE_MS, cx);
     }
 
     /// The overlay closed: it slides back out, until the returned instant; `None` under reduced motion (it goes at
     /// once).
-    fn close<V: 'static>(&mut self, cx: &mut Context<V>) -> Option<Instant> {
+    fn close(&mut self, cx: &App) -> Option<Instant> {
         self.slide = Slide::start(motion::CLOSE_SLIDE_MS, cx);
         self.leaving = self.slide.is_some();
         self.slide.as_ref().map(Slide::ends)
@@ -133,7 +127,11 @@ impl OverlaySlide {
     }
 
     /// The overlay's box (`relative`) at its slide's offset.
-    pub fn place<E: Styled>(&self, boxed: E, cx: &App) -> E {
+    pub fn place<E: Styled>(&self, boxed: E, window: &Window, cx: &App) -> E {
+        // The host asks for the frames of one that leaves.
+        if let Some(slide) = self.slide.as_ref().filter(|_| !self.leaving) {
+            slide.follow(window, cx);
+        }
         boxed.top(px(-self.offset(cx)))
     }
 
@@ -157,17 +155,25 @@ pub struct Leaving {
 impl Leaving {
     /// `view` closed: it slides out; `None` under reduced motion, when it goes at once.
     pub fn start<V: Slides>(view: Entity<V>, cx: &mut App) -> Option<Self> {
-        let ends = view.update(cx, |v, cx| v.slides().close(cx))?;
+        let ends = view.update(cx, |v, cx| {
+            cx.notify();
+            v.slides().close(cx)
+        })?;
         Some(Self {
             view: view.into(),
             ends,
         })
     }
 
-    /// The views of `leaving` still sliding out, paint-only ([`Inert`]); those whose slide ended are dropped.
-    pub fn drawn(leaving: &mut Vec<Leaving>, cx: &App) -> Vec<Inert> {
+    /// The views of `leaving` still sliding out, paint-only ([`Inert`]); those whose slide ended are dropped. What is drawn
+    /// here is looked at again in the display's next frame, whatever a clock says by then: one that had ended before its view
+    /// was drawn would stay on the window.
+    pub fn drawn(leaving: &mut Vec<Leaving>, window: &Window, cx: &App) -> Vec<Inert> {
         let now = cx.background_executor().now();
         leaving.retain(|l| now < l.ends);
+        if !leaving.is_empty() {
+            window.request_animation_frame();
+        }
         leaving
             .iter()
             .map(|l| Inert(l.view.clone().into_any_element()))

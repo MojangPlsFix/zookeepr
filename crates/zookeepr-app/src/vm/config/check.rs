@@ -124,6 +124,16 @@ impl Walk<'_> {
             } else {
                 format!("{path}.{name}")
             };
+            if key == keys::OS_TOASTS
+                && let DeValue::Boolean(on) = value.get_ref()
+            {
+                // No mistake of the user's, so nothing is told.
+                if !on && !file.contains_key("show") {
+                    out.insert("show".to_owned(), Value::from("off"));
+                    self.set.insert(keys::SHOW.to_owned());
+                }
+                continue;
+            }
             let Some(slot) = out.get_mut(name) else {
                 let what = match (path.is_empty(), value.get_ref().is_table()) {
                     (_, true) => format!("there is no section [{key}]"),
@@ -147,6 +157,16 @@ impl Walk<'_> {
                 }
                 (Value::Table(slot), DeValue::Table(file)) if key == Section::Environments.name() => {
                     self.environments(file, slot, old.and_then(Value::as_table));
+                }
+                (Value::Table(slot), DeValue::Table(file)) if key == Section::Variables.name() => {
+                    self.variables(file, &key, slot);
+                }
+                (Value::Table(slot), DeValue::Table(file))
+                    if [Section::ProjectVariables, Section::WorktreeVariables]
+                        .map(Section::name)
+                        .contains(&&*key) =>
+                {
+                    self.places(file, &key, slot);
                 }
                 (Value::Table(slot), DeValue::Table(file)) => {
                     let empty = toml::Table::new();
@@ -262,14 +282,13 @@ impl Walk<'_> {
             self.report(at.get(&action).copied().unwrap_or(0), key, what, instead);
         }
         for warning in warnings {
-            if let KeymapWarning::Conflict { chord, kept, dropped } = warning {
-                let (named, offset) = match (at.get(dropped), at.get(kept)) {
-                    (Some(offset), _) => (dropped, *offset),
-                    (None, Some(offset)) => (kept, *offset),
-                    (None, None) => continue,
-                };
+            // A default that gives way to a shortcut of the user's own is what he asked for.
+            if let KeymapWarning::Conflict { chord, kept, dropped } = warning
+                && chords.contains_key(dropped)
+            {
                 let what = format!("{chord} is wanted by both \"{kept}\" and \"{dropped}\"");
-                self.report(offset, Some(keys_path(named)), what, format!("\"{kept}\" has it"));
+                let offset = at.get(dropped).copied().unwrap_or(0);
+                self.report(offset, Some(keys_path(dropped)), what, format!("\"{kept}\" has it"));
             }
         }
         out.extend(chords.into_iter().map(|(action, chord)| (action, Value::String(chord))));

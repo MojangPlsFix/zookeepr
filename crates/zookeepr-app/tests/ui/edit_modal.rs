@@ -5,7 +5,8 @@
 
 use serde_json::json;
 use zookeepr_app::{
-    ui::root::{RootEvent, RootView},
+    ui::edit_modal::ModalEvent,
+    ui::root::{Editable, RootEvent, RootView},
     vm::{
         edit::{ColorPick, Edit, IconPick, Info, Stop},
         tree::RowKey,
@@ -72,11 +73,15 @@ fn ac_modal_01_04_edit_project_layout_and_focus() {
         "layout, interact",
         || {
             let mut app = c3_app(Backend::NoGpu, "ac-modal-01");
-            // The palette action acts on the tree's cursor row (dotfiles, from the fold click) of its kind.
-            assert!(with_root(&mut app, |r, w, cx| r.run_action("project.rename", w, cx)));
+            // Without the keyboard in the tree the action is about the current project, not about dotfiles, folded last.
+            assert!(with_root(&mut app, |r, w, cx| r.hand(cx).run_action(
+                "project.rename",
+                w,
+                cx
+            )));
             assert_eq!(
                 edit(&app).map(|e| e.initial_name().to_owned()).as_deref(),
-                Some("dotfiles")
+                Some("zookeepr")
             );
             app.driver.keys("escape");
             open(&mut app, "project.rename", zk());
@@ -109,9 +114,9 @@ fn ac_modal_01_04_edit_project_layout_and_focus() {
             }
             shot.assert_width("modal.color:clay", metric("modal", "swatch_cell"));
             let (cancel, save) = (shot.bounds_of("modal.btn:cancel"), shot.bounds_of("modal.btn:primary"));
-            assert_eq!(save.x - cancel.right(), metric("modal", "buttons_gap"));
+            assert_eq!(save.x - cancel.right(), metric("button", "gap"));
             assert_eq!(save.right(), modal.right() - 1.0 - metric("modal", "padding"));
-            assert_eq!(save.h, metric("modal", "button_height"));
+            assert_eq!(save.h, metric("button", "height"));
             // AC-MODAL-29: a click on the scrim (over the panel) cancels; nothing is sent.
             app.driver.click("panel.tree.header");
             assert!(edit(&app).is_none());
@@ -211,7 +216,7 @@ fn ac_modal_22_23_24_validation_shows_one_line_and_sends_nothing() {
             let shot = app.driver.capture();
             assert_eq!(
                 edit(&app).and_then(|e| e.error().map(str::to_owned)).as_deref(),
-                Some("Experiments already exists")
+                Some("Experiments already exists.")
             );
             shot.assert_vertical_order(&["modal.name", "modal.error"]);
             let grown = shot.bounds_of("modal").h - before.h;
@@ -235,9 +240,9 @@ fn ac_modal_22_23_24_validation_shows_one_line_and_sends_nothing() {
 }
 
 #[test]
-fn ac_modal_20_21_rename_worktree_and_edit_group() {
+fn ac_modal_20_21_edit_worktree_and_edit_group() {
     case(
-        "ac_modal_20_21_rename_worktree_and_edit_group",
+        "ac_modal_20_21_edit_worktree_and_edit_group",
         Some("AC-MODAL-20"),
         "c3-edit-worktree",
         "unit, probe",
@@ -245,12 +250,11 @@ fn ac_modal_20_21_rename_worktree_and_edit_group() {
             let mut app = c3_app(Backend::NoGpu, "ac-modal-20");
             open(&mut app, "worktree.rename", RowKey::Worktree(W_LOGIN.into()));
             let e = edit(&app).expect("open");
-            assert_eq!((e.title(), e.initial_name()), ("Rename worktree", "Login rework"));
+            assert_eq!((e.title(), e.initial_name()), ("Edit worktree", "Login rework"));
             let shot = app.driver.capture();
             assert!(shot.has_id("modal.info"));
             shot.assert_absent("modal.name.icon");
-            shot.assert_absent("modal.icons");
-            shot.assert_absent("modal.colors");
+            assert!(shot.has_id("modal.icons") && shot.has_id("modal.colors"));
             // The alias is selected: typing replaces it.
             app.driver.type_text("Login").keys("enter");
             assert_eq!(
@@ -380,7 +384,7 @@ fn ac_modal_20_c3_edit_worktree_scenario() {
         "unit",
         || {
             let e = scenario_modal("c3-edit-worktree");
-            assert_eq!((e.title(), e.initial_name()), ("Rename worktree", "Login rework"));
+            assert_eq!((e.title(), e.initial_name()), ("Edit worktree", "Login rework"));
             assert_eq!(e.info(), Some(&Info::Branch("feat/login".into())));
         },
     );
@@ -396,7 +400,7 @@ fn ac_modal_22_c3_rename_scenario_shows_the_error() {
         || {
             let e = scenario_modal("c3-rename");
             assert_eq!(e.title(), "New group in zookeepr");
-            assert_eq!(e.error(), Some("Experiments already exists"));
+            assert_eq!(e.error(), Some("Experiments already exists."));
         },
     );
 }
@@ -580,7 +584,9 @@ fn m2_u5_remove_group_sends_group_remove() {
                 [("group.remove", json!({"project": P_ZK, "group": "Experiments"}))]
             );
             // From the current worktree's group.
-            with_root(&mut app, |r, w, cx| r.open_worktree(crate::tree::W_REPLAY, w, cx));
+            with_root(&mut app, |r, w, cx| {
+                r.hand(cx).open_worktree(crate::tree::W_REPLAY, w, cx)
+            });
             assert!(with_root(&mut app, |r, _, cx| r.handles("group.remove", cx)));
         },
     );
@@ -629,4 +635,46 @@ fn ac_modal_16_choose_image_refuses_other_files_and_sends_an_image() {
             );
         },
     );
+}
+
+/// AC-MODAL-16: the chosen file goes to the window that asked for it, not to another one opened by then.
+#[test]
+fn ac_modal_16_a_chosen_image_goes_to_the_window_that_asked() {
+    // The harness's context cannot answer a chooser.
+    let mut cx = gpui::TestAppContext::single();
+    cx.update(|cx| zookeepr_app::ui::text_input::bind_keys(cx).expect("the text keys"));
+    let window = cx.add_window(|window, cx| RootView::new(Default::default(), None, window, cx));
+    let (projects, worktrees) = crate::tree::c3();
+    let open = |cx: &mut gpui::TestAppContext, key: RowKey| {
+        let opened = window.update(cx, |root, window, cx| {
+            root.set_tree(&projects, &worktrees, cx);
+            root.edit_thing(&Editable::Row(key), window, cx)
+        });
+        assert!(opened.expect("the window"));
+    };
+    let ask = |cx: &mut gpui::TestAppContext| {
+        let modal = window.read_with(cx, |root, _| root.edit_modal().cloned());
+        let modal = modal.expect("the window").expect("open");
+        modal.update(cx, |_, cx| cx.emit(ModalEvent::ChooseImage));
+        cx.run_until_parked();
+    };
+    let icon = |cx: &mut gpui::TestAppContext| {
+        let icon = window.read_with(cx, |root, cx| {
+            root.edit_modal().map(|m| m.read(cx).edit().icon().clone())
+        });
+        icon.expect("the window").expect("open")
+    };
+    let answer = |cx: &mut gpui::TestAppContext| {
+        cx.simulate_path_prompt_response(|_| Some(vec!["/home/n/split-16.png".into()]));
+        cx.run_until_parked();
+    };
+    open(&mut cx, zk());
+    ask(&mut cx);
+    open(&mut cx, RowKey::Worktree(W_LOGIN.into()));
+    let before = icon(&mut cx);
+    answer(&mut cx);
+    assert_eq!(icon(&mut cx), before, "it was asked for the project");
+    ask(&mut cx);
+    answer(&mut cx);
+    assert!(matches!(icon(&mut cx), IconPick::Image(path) if path.ends_with("split-16.png")));
 }

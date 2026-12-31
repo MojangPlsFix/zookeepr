@@ -3,7 +3,7 @@
 
 use zookeepr_proto::model::{Project, ProjectKind, WaitsFor};
 
-use crate::vm::remove::{Notice, NoticeKind};
+use crate::vm::notice::{Notice, NoticeKind};
 
 /// Whether worktrees can be made in `project`.
 pub fn has_worktrees(project: &Project) -> bool {

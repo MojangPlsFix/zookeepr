@@ -239,23 +239,23 @@ fn ac_rail_04_05_icon_ink_by_state_and_selection() {
     // native muted, selected Ubuntu fg_strong, stopped Arch faint.
     assert_eq!(tones, [Tone::Muted, Tone::FgStrong, Tone::Faint]);
     assert_eq!(model.selected().map(|e| e.id.as_str()), Some("wsl:Ubuntu"));
-    // A selected stopped or starting environment stays faint (AC-STATE-06).
+    // The selected one is never weak, whatever its state (AC-STATE-36).
     let mut input = c3();
     input.selected = Some("wsl:Arch".into());
     assert_eq!(
         RailModel::build(&input).selected().map(EnvButton::tone),
-        Some(Tone::Faint)
+        Some(Tone::FgStrong)
     );
     input.distros[1].state = EnvState::Starting;
     assert_eq!(
         RailModel::build(&input).selected().map(EnvButton::tone),
-        Some(Tone::Faint)
+        Some(Tone::FgStrong)
     );
     input.selected = Some("native".into());
     input.native = Some(EnvState::Starting);
     assert_eq!(
         RailModel::build(&input).selected().map(EnvButton::tone),
-        Some(Tone::Faint)
+        Some(Tone::FgStrong)
     );
     input.native = Some(EnvState::Connected);
     assert_eq!(
@@ -282,14 +282,14 @@ fn ac_rail_13_tooltips() {
     input.distros[1].state = EnvState::Starting;
     input.notes.insert(
         "wsl:Ubuntu".into(),
-        "Terminals in Ubuntu won't survive closing WSL windows".into(),
+        "Terminals in Ubuntu end when its WSL windows close.".into(),
     );
     let model = RailModel::build(&input);
     assert_eq!(model.envs[2].tooltip.title, "WSL · Arch (starting)");
     assert_eq!(model.envs[2].tooltip.note, None);
     assert_eq!(
         model.envs[1].tooltip.note.as_deref(),
-        Some("Terminals in Ubuntu won't survive closing WSL windows")
+        Some("Terminals in Ubuntu end when its WSL windows close.")
     );
 }
 
@@ -694,16 +694,13 @@ fn servers_are_listed_with_their_letters_and_what_their_connection_does() {
 fn a_server_is_added_below_the_environments() {
     let input = RailInput {
         native: Some(EnvState::Connected),
-        add_server: true,
+        add: Some("Add server"),
         ..RailInput::default()
     };
     let model = RailModel::build(&input);
     assert_eq!(model.stops(), [Stop::Env("native".into()), Stop::Add, Stop::Config]);
     assert_eq!(model.tooltip(&Stop::Add).title, "Add server");
-    assert_eq!(
-        model.navigate(&Stop::Add, NavKey::Activate),
-        Nav::Act(RailAction::AddServer)
-    );
+    assert_eq!(model.navigate(&Stop::Add, NavKey::Activate), Nav::Act(RailAction::Add));
     assert_eq!(Stop::Add.element_id(), "rail.add");
 }
 

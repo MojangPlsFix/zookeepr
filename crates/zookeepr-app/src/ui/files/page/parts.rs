@@ -7,9 +7,10 @@ use gpui::{
     AnyElement, App, ClickEvent, Context, InteractiveElement as _, IntoElement as _, ParentElement as _, Pixels, Point,
     Role, SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
 };
+use zookeepr_proto::files::ChangeId;
 
 use super::super::look;
-use super::{FilesPage, Measure, ui_key};
+use super::{FOLD_KEY, FilesPage, Measure, ui_key};
 use crate::icons::Icon;
 use crate::ui::files::code;
 use crate::ui::icons::icon;
@@ -18,6 +19,7 @@ use crate::ui::tabs::tooltip;
 use crate::ui::test_ids::ui_id;
 use crate::ui::theme;
 use crate::vm::files::doc::{Row, Side};
+use crate::vm::files::state::Page;
 use crate::vm::files::view::{CodeView, Hit};
 
 const STAGE: &str = "Stage this change";
@@ -36,6 +38,34 @@ impl FilesPage {
             .or_else(|| view.gone_to().filter(in_sight))
             .or(view.sticky().map(|(at, _)| at))?;
         Some(view.blocks.get(at)?.path().to_owned())
+    }
+
+    /// The changed file the keys are about: the one he went to while it is in sight, else the one at the top. Not the one under
+    /// the pointer, which rests while the files move past it.
+    pub(super) fn file_read(&self, cx: &App) -> Option<usize> {
+        let files = self.hub.read(cx).files();
+        let view = files.view().filter(|_| files.page() == Some(&Page::Changes))?;
+        let in_sight = |at: &usize| view.seen().iter().any(|seen| seen.block == *at);
+        view.gone_to()
+            .filter(in_sight)
+            .or(view.sticky().map(|(at, _)| at))
+            .filter(|at| view.blocks[*at].id().is_some())
+    }
+
+    /// The same by its name.
+    pub fn change_read(&self, cx: &App) -> Option<ChangeId> {
+        let at = self.file_read(cx)?;
+        self.hub.read(cx).files().changes.blocks[at].id().cloned()
+    }
+
+    /// The key that folds the file he reads; false for any other.
+    pub(super) fn file_key(&self, key: &str, cx: &mut Context<Self>) -> bool {
+        let Some(at) = self.file_read(cx).filter(|_| key == FOLD_KEY) else {
+            return false;
+        };
+        self.hub
+            .update(cx, |hub, cx| hub.act(cx, |files, _| files.changes.turn_fold(at)));
+        true
     }
 
     /// The change under the pointer.
@@ -113,9 +143,9 @@ impl FilesPage {
             .flex()
             .items_center()
             .justify_center()
-            .bg(theme::FILL_SELECTED)
-            .hover(|s| s.bg(theme::FILL_HOVER))
-            .cursor_pointer()
+            // Over the line, so it has a fill of its own.
+            .bg(theme::FILL_HOVER)
+            .hover(|s| s.bg(theme::FILL_SELECTED))
             .occlude()
             // A line that reaches here ends before the button.
             .child(
@@ -127,7 +157,7 @@ impl FilesPage {
                     .w(px(look::PADDING))
                     .bg(block.line(rows.start, side).map_or(theme::BG, code::behind)),
             )
-            .child(icon(glyph, look::ICON_SMALL, theme::FG_STRONG))
+            .child(icon(glyph, look::ICON_SMALL, theme::MUTED))
             .tooltip(move |_, cx| tooltip(&format!("{label}  {key}"), cx))
             .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                 this.hub.update(cx, |hub, cx| {

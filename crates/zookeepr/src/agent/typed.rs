@@ -117,7 +117,8 @@ fn same_session(a: &TypedAgent, b: &TypedAgent) -> bool {
 /// What the record keeps after the validated report `new`, given the one it holds (`current`): `new` replaces it
 /// (a `/clear` or a fork starts another session), unless it is not newer. The same session reported again (the
 /// resumed agent's own start) stays marked as resumed until its early window has passed. `options` are those of the
-/// process that reports ([`super::options`]); where it was not found, the ones held for this harness stay.
+/// process that reports ([`super::options`]); where they are not known, the ones held for this harness stay. Held by the
+/// agent's own word they may be another process's, and without any nobody knows them ([`options::unknown`]).
 pub fn accept(
     current: Option<&TypedAgent>,
     new: TypedAgent,
@@ -127,13 +128,13 @@ pub fn accept(
         Some(current) if current.seq >= new.seq => Err(Refused::Stale),
         current => Ok(TypedAgent {
             resumed: current.is_some_and(|current| current.resumed && same_session(current, &new)),
-            options: options
-                .or_else(|| {
-                    current
-                        .filter(|current| current.harness == new.harness)
-                        .map(|current| current.options.clone())
-                })
-                .unwrap_or_default(),
+            options: options.unwrap_or_else(|| {
+                let held = current.filter(|current| current.harness == new.harness);
+                match held.map(|held| held.options.clone()) {
+                    Some(held) if !options::are_told(&held) => held,
+                    held => options::unknown(held.unwrap_or_default()),
+                }
+            }),
             ..new
         }),
     }
@@ -236,7 +237,8 @@ pub fn show(rec: &mut TerminalRec, reported: &TypedAgent) {
 /// The conversation `rec`'s agent has, in a tab of its own or typed into a shell; `None` when no session is known.
 pub fn session(rec: &TerminalRec) -> Option<Session<'_>> {
     match &rec.kind {
-        TermKind::Shell => reported(rec),
+        // A command that was lost came back as a shell, whatever its record keeps of it.
+        TermKind::Shell | TermKind::Command { .. } => reported(rec),
         TermKind::Agent { harness, session_id } => shown(rec).or_else(|| {
             (!session_id.is_empty()).then_some(Session {
                 harness,
@@ -244,7 +246,7 @@ pub fn session(rec: &TerminalRec) -> Option<Session<'_>> {
                 file: None,
             })
         }),
-        TermKind::Command { .. } | TermKind::Unknown => None,
+        TermKind::Unknown => None,
     }
 }
 

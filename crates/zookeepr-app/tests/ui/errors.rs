@@ -10,7 +10,7 @@ use zookeepr_proto::handshake::{Handshake, Persistence};
 use zookeepr_proto::msg::{Reply, Response};
 
 use crate::harness::case;
-use crate::resume::{open, script, shell};
+use crate::resume::{Frames, open, script, shell};
 use crate::state::App;
 use crate::state_banner::welcome;
 
@@ -21,14 +21,14 @@ fn error(message: &str, last_ms: u64) -> Value {
 }
 
 /// The app over a core that keeps errors and answers request `id` with `reply` after its first lists.
-fn app(name: &str, id: u64, reply: Reply) -> App {
+fn app(name: &str, id: u64, reply: Reply) -> (Frames, App) {
     let mut welcome = welcome(Persistence::Durable, false);
     if let Handshake::Welcome(welcome) = &mut welcome {
         welcome.features = vec![ERRORS_LIST.to_owned()];
     }
     let mut bytes = script(&welcome, &[], vec![shell(1)]);
     encode_msg(&mut bytes, &Response { id, reply }).expect("encode the answer");
-    open("s-errors", name, &bytes, TAB).0
+    open("s-errors", name, &bytes, TAB)
 }
 
 /// The request id of the first `errors.list`: it follows the settings, the display, the subscription and two lists.
@@ -43,7 +43,7 @@ fn ac_err_05_the_count_at_the_gear_opens_the_list_and_goes() {
         "interact",
         || {
             let listed = json!({"errors": [error("cannot write", 10), error("cannot read", 20)]});
-            let mut app = app("errors", ERRORS_REQUEST, Reply::Ok(listed));
+            let (_log, mut app) = app("errors", ERRORS_REQUEST, Reply::Ok(listed));
             app.wait("the count", |a| a.read(|r, cx| r.errors_shown(cx).1) == 2);
             let shot = app.driver.capture();
             shot.assert_vertical_order(&["rail.errors", "rail.config"]);
@@ -83,7 +83,7 @@ fn ac_rail_24_the_update_stands_above_the_count() {
         "layout, interact",
         || {
             let listed = json!({"errors": [error("cannot write", 10)]});
-            let mut app = app("both", ERRORS_REQUEST, Reply::Ok(listed));
+            let (_log, mut app) = app("both", ERRORS_REQUEST, Reply::Ok(listed));
             app.wait("the count", |a| a.read(|r, cx| r.errors_shown(cx).1) == 1);
             crate::update::watch(&mut app.driver, crate::update::offer(), None, true);
             app.wait("the button", |a| a.driver.capture().has_id("rail.update"));
@@ -108,10 +108,10 @@ fn ac_err_05_a_refused_action_says_so_in_the_window() {
         || {
             // An answer to nothing the connection waits for: the strip's own rename or move.
             let refused = ErrorBody::new(ErrorCode::Internal, "disk full");
-            let mut app = app("refused", 1 << 48, Reply::Err(refused));
+            let (_log, mut app) = app("refused", 1 << 48, Reply::Err(refused));
             let notice = |a: &mut App| a.read(|r, _| r.notice().map(|n| n.text.clone()));
             app.wait("the notice", |a| {
-                notice(a).as_deref() == Some("Could not change the tab: disk full")
+                notice(a).as_deref() == Some("Could not change the tab: disk full.")
             });
             assert!(app.driver.capture().has_id("term.notice"));
         },

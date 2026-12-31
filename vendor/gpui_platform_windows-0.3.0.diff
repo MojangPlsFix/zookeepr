@@ -1,6 +1,76 @@
+diff -r a/gpui_platform_windows-0.3.0/Cargo.toml b/gpui_platform_windows-0.3.0/Cargo.toml
+--- a/gpui_platform_windows-0.3.0/Cargo.toml	2026-12-30 18:18:39.352488063 +0100
++++ b/gpui_platform_windows-0.3.0/Cargo.toml	2026-12-30 18:18:39.379131083 +0100
+@@ -140,6 +140,10 @@
+     "const_new",
+ ]
+ 
++# zookeepr patch: grapheme clusters for missing-glyph reports (`direct_write.rs`); already in GPUI's tree.
++[target.'cfg(target_os = "windows")'.dependencies.unicode-segmentation]
++version = "1"
++
+ [target.'cfg(target_os = "windows")'.dependencies.uuid]
+ version = "1.1"
+ features = [
+diff -r a/gpui_platform_windows-0.3.0/src/clipboard.rs b/gpui_platform_windows-0.3.0/src/clipboard.rs
+--- a/gpui_platform_windows-0.3.0/src/clipboard.rs	2026-12-30 17:21:17.124784375 +0100
++++ b/gpui_platform_windows-0.3.0/src/clipboard.rs	2026-12-30 17:21:17.145620318 +0100
+@@ -210,29 +210,10 @@
+         set_clipboard_bytes(item.bytes(), format)?;
+     }
+ 
+-    // Also provide a PNG copy for broad compatibility.
+-    // SVG can't be rasterized by the image crate, so skip it.
+-    if item.format != ImageFormat::Svg && native_format != Some(*CLIPBOARD_PNG_FORMAT) {
+-        if let Some(png_bytes) = convert_to_png(item.bytes(), item.format) {
+-            set_clipboard_bytes(&png_bytes, *CLIPBOARD_PNG_FORMAT)?;
+-        }
+-    }
++    // zookeepr patch: no PNG copy beside another format, which would be every decoder and encoder of `image` once more.
+     Ok(())
+ }
+ 
+-fn convert_to_png(bytes: &[u8], format: ImageFormat) -> Option<Vec<u8>> {
+-    let img_format = gpui_to_image_format(format)?;
+-    let image = image::load_from_memory_with_format(bytes, img_format)
+-        .map_err(|e| log::warn!("Failed to decode image for PNG conversion: {e}"))
+-        .ok()?;
+-    let mut buf = Vec::new();
+-    image
+-        .write_to(&mut std::io::Cursor::new(&mut buf), image::ImageFormat::Png)
+-        .map_err(|e| log::warn!("Failed to encode PNG: {e}"))
+-        .ok()?;
+-    Some(buf)
+-}
+-
+ fn read_string() -> Option<ClipboardEntry> {
+     // Normalize to LF so that apps the same line endings on every platform.
+     let text = get_clipboard_string(CF_UNICODETEXT.0 as u32)?.replace("\r\n", "\n");
+@@ -327,21 +308,6 @@
+     }
+ }
+ 
+-fn gpui_to_image_format(value: ImageFormat) -> Option<image::ImageFormat> {
+-    match value {
+-        ImageFormat::Png => Some(image::ImageFormat::Png),
+-        ImageFormat::Jpeg => Some(image::ImageFormat::Jpeg),
+-        ImageFormat::Webp => Some(image::ImageFormat::WebP),
+-        ImageFormat::Gif => Some(image::ImageFormat::Gif),
+-        ImageFormat::Bmp => Some(image::ImageFormat::Bmp),
+-        ImageFormat::Tiff => Some(image::ImageFormat::Tiff),
+-        other => {
+-            log::warn!("No image crate equivalent for format: {other:?}");
+-            None
+-        }
+-    }
+-}
+-
+ struct ClipboardGuard;
+ 
+ impl ClipboardGuard {
 diff -r a/gpui_platform_windows-0.3.0/src/direct_manipulation.rs b/gpui_platform_windows-0.3.0/src/direct_manipulation.rs
---- a/gpui_platform_windows-0.3.0/src/direct_manipulation.rs	2006-07-24 03:21:28.000000000 +0200
-+++ b/gpui_platform_windows-0.3.0/src/direct_manipulation.rs	2026-12-15 03:34:58.452983636 +0100
+--- a/gpui_platform_windows-0.3.0/src/direct_manipulation.rs	2026-12-30 18:18:39.362777511 +0100
++++ b/gpui_platform_windows-0.3.0/src/direct_manipulation.rs	2026-12-30 18:18:39.397707652 +0100
 @@ -105,6 +105,14 @@
          }
      }
@@ -17,8 +87,8 @@ diff -r a/gpui_platform_windows-0.3.0/src/direct_manipulation.rs b/gpui_platform
          unsafe {
              self.update_manager.Update(None).log_err();
 diff -r a/gpui_platform_windows-0.3.0/src/direct_write.rs b/gpui_platform_windows-0.3.0/src/direct_write.rs
---- a/gpui_platform_windows-0.3.0/src/direct_write.rs	2026-12-18 03:39:32.861284504 +0100
-+++ b/gpui_platform_windows-0.3.0/src/direct_write.rs	2026-12-18 03:39:32.863124848 +0100
+--- a/gpui_platform_windows-0.3.0/src/direct_write.rs	2026-12-30 18:18:39.361169470 +0100
++++ b/gpui_platform_windows-0.3.0/src/direct_write.rs	2026-12-30 18:18:39.387881085 +0100
 @@ -2,13 +2,14 @@
      borrow::Cow,
      ffi::{c_uint, c_void},
@@ -339,7 +409,18 @@ diff -r a/gpui_platform_windows-0.3.0/src/direct_write.rs b/gpui_platform_window
                      format.SetFontFallback(fallbacks)?;
                  }
                  if let Some(tab_interval) = tab_interval {
-@@ -1097,14 +1177,67 @@
+@@ -671,7 +751,9 @@
+                 0.0,
+                 0.0,
+             )?;
+-            let width = px(renderer_context.width);
++            // zookeepr patch: the hair (`next_up`) by which every second run's size is larger adds as little to the width, and
++            // rounded up that is a whole pixel. 1/1024 px is less than anything drawn and more than that.
++            let width = px((renderer_context.width * 1024.0).round() / 1024.0);
+             let runs = renderer_context.finish_runs();
+ 
+             Ok(LineLayout {
+@@ -1097,14 +1179,67 @@
      }
  
      fn all_font_names(&self, components: &DirectWriteComponents) -> Vec<String> {
@@ -409,7 +490,7 @@ diff -r a/gpui_platform_windows-0.3.0/src/direct_write.rs b/gpui_platform_window
  }
  
  struct ColorLayer {
-@@ -1418,10 +1551,27 @@
+@@ -1418,10 +1553,27 @@
                              .select_and_cache_font(context.components, &font)
                              .ok_or_else(|| Error::new(DWRITE_E_NOFONT, "Failed to create font"))?,
                      };
@@ -441,7 +522,7 @@ diff -r a/gpui_platform_windows-0.3.0/src/direct_write.rs b/gpui_platform_window
                      windows::core::Result::Ok(font_id)
                  },
                  Ok,
-@@ -1690,11 +1840,12 @@
+@@ -1690,11 +1842,12 @@
      }
  }
  
@@ -458,7 +539,7 @@ diff -r a/gpui_platform_windows-0.3.0/src/direct_write.rs b/gpui_platform_window
          _ => unreachable!(),
      }
  }
-@@ -1969,7 +2120,163 @@
+@@ -1969,7 +2122,163 @@
          Ok(())
      }
  
@@ -623,9 +704,47 @@ diff -r a/gpui_platform_windows-0.3.0/src/direct_write.rs b/gpui_platform_window
          let platform_text_system = Arc::new(DirectWriteTextSystem::new()?);
          let text_system =
 diff -r a/gpui_platform_windows-0.3.0/src/events.rs b/gpui_platform_windows-0.3.0/src/events.rs
---- a/gpui_platform_windows-0.3.0/src/events.rs	2006-07-24 03:21:28.000000000 +0200
-+++ b/gpui_platform_windows-0.3.0/src/events.rs	2026-12-15 05:00:13.077737481 +0100
-@@ -251,6 +251,9 @@
+--- a/gpui_platform_windows-0.3.0/src/events.rs	2026-12-30 18:18:39.365721977 +0100
++++ b/gpui_platform_windows-0.3.0/src/events.rs	2026-12-30 18:18:39.413647070 +0100
+@@ -94,8 +94,19 @@
+             // whichever window was active before the click. If that handler consumes the
+             // press, `DefWindowProc` never sees it, so the window is never activated at all.
+             // So, let's eagerly activate the window.
++            // zookeepr patch: a click in a pop-up that was opened without the focus leaves it where it is.
++            WM_MOUSEACTIVATE if self.passive => Some(MA_NOACTIVATE as isize),
+             WM_MOUSEACTIVATE => Some(MA_ACTIVATE as isize),
+             WM_ACTIVATE => self.handle_activate_msg(wparam),
++            // zookeepr patch: the system caret comes with the next frame and goes with the focus.
++            WM_SETFOCUS => {
++                self.state.frame_request.request();
++                None
++            }
++            WM_KILLFOCUS => {
++                self.place_caret(handle, None);
++                None
++            }
+             WM_CREATE => self.handle_create_msg(handle),
+             WM_MOVE => self.handle_move_msg(handle, lparam),
+             WM_SIZE => self.handle_size_msg(wparam, lparam),
+@@ -134,6 +145,17 @@
+             WM_NCMBUTTONUP => {
+                 self.handle_nc_mouse_up_msg(handle, MouseButton::Middle, wparam, lparam)
+             }
++            // zookeepr patch: the side buttons over the caption, which upstream leaves out.
++            WM_NCXBUTTONDOWN | WM_NCXBUTTONDBLCLK => {
++                self.handle_xbutton_msg(handle, wparam, lparam, |this, handle, button, lparam| {
++                    this.handle_nc_mouse_down_msg(handle, button, wparam, lparam)
++                })
++            }
++            WM_NCXBUTTONUP => {
++                self.handle_xbutton_msg(handle, wparam, lparam, |this, handle, button, lparam| {
++                    this.handle_nc_mouse_up_msg(handle, button, wparam, lparam)
++                })
++            }
+             WM_LBUTTONDOWN => self.handle_mouse_down_msg(handle, MouseButton::Left, lparam),
+             WM_RBUTTONDOWN => self.handle_mouse_down_msg(handle, MouseButton::Right, lparam),
+             WM_MBUTTONDOWN => self.handle_mouse_down_msg(handle, MouseButton::Middle, lparam),
+@@ -251,6 +273,9 @@
          } else {
              should_resize_renderer = true;
          }
@@ -635,7 +754,7 @@ diff -r a/gpui_platform_windows-0.3.0/src/events.rs b/gpui_platform_windows-0.3.
  
          self.handle_size_change(new_size, scale_factor, should_resize_renderer);
          Some(0)
-@@ -266,7 +269,9 @@
+@@ -266,7 +291,9 @@
  
          self.state.logical_size.set(new_logical_size);
          if should_resize_renderer {
@@ -646,7 +765,69 @@ diff -r a/gpui_platform_windows-0.3.0/src/events.rs b/gpui_platform_windows-0.3.
          }
          if let Some(mut callback) = self.state.callbacks.resize.take() {
              callback(new_logical_size, scale_factor);
-@@ -1354,7 +1359,9 @@
+@@ -695,6 +722,61 @@
+         }
+     }
+ 
++    /// zookeepr patch: the system caret stands where the text cursor was drawn, so that Windows opens
++    /// the clipboard history, the emoji panel and voice typing there. It is never shown.
++    fn update_caret(&self, handle: HWND) {
++        let takes_text = self.state.ime_enabled.get() && unsafe { GetFocus() } == handle;
++        let caret = takes_text
++            .then(|| {
++                self.with_input_handler_and_scale_factor(|input_handler, scale_factor| {
++                    let selection = input_handler.selected_text_range(false)?;
++                    let at = if selection.reversed {
++                        selection.range.start
++                    } else {
++                        selection.range.end
++                    };
++                    let bounds = input_handler.bounds_for_range(at..at)?;
++                    Some(caret_rect(bounds, scale_factor))
++                })
++            })
++            .flatten();
++        self.place_caret(handle, caret);
++    }
++
++    fn place_caret(&self, handle: HWND, caret: Option<RECT>) {
++        let old = self.state.caret.get();
++        if caret == old {
++            return;
++        }
++        self.state.caret.set(caret);
++        let Some(caret) = caret else {
++            unsafe { DestroyCaret() }.log_err();
++            return;
++        };
++        let size = |rect: RECT| (rect.right - rect.left, rect.bottom - rect.top);
++        let (width, height) = size(caret);
++        if old.map(size) != Some((width, height))
++            && let Err(error) = unsafe { CreateCaret(handle, None, width, height) }
++        {
++            log::error!("no system caret: {error}");
++            self.state.caret.set(None);
++            return;
++        }
++        unsafe { SetCaretPos(caret.left, caret.top) }.log_err();
++        // While a text is composed the IME's windows stay where it began.
++        let composing = ImeContext::get(handle)
++            .is_some_and(|ctx| unsafe { ImmGetCompositionStringW(*ctx, GCS_COMPSTR, None, 0) } > 0);
++        if !composing {
++            self.update_ime_position(
++                handle,
++                POINT {
++                    x: caret.left,
++                    y: caret.top + height / 2,
++                },
++            );
++        }
++    }
++
+     fn update_ime_enabled(&self, handle: HWND) {
+         let ime_enabled = self
+             .with_input_handler(|input_handler| input_handler.query_accepts_text_input())
+@@ -1354,7 +1436,9 @@
          let graphics = lparam.0 as *const GraphicsSession;
          // The sender keeps the graphics handle alive for the synchronous message.
          let graphics = unsafe { &*graphics };
@@ -657,7 +838,7 @@ diff -r a/gpui_platform_windows-0.3.0/src/events.rs b/gpui_platform_windows-0.3.
              panic!("Device lost: {err}");
          }
          // Make sure the first `draw_window` after recovery (whether it comes
-@@ -1367,6 +1374,8 @@
+@@ -1367,6 +1451,8 @@
  
      fn handle_dm_pointer_hit_test(&self, wparam: WPARAM) -> Option<isize> {
          self.state.direct_manipulation.on_pointer_hit_test(wparam);
@@ -666,7 +847,7 @@ diff -r a/gpui_platform_windows-0.3.0/src/events.rs b/gpui_platform_windows-0.3.
          None
      }
  
-@@ -1379,16 +1388,21 @@
+@@ -1379,16 +1465,21 @@
              }
              // Validate the region so a nested message pump doesn't keep
              // re-dispatching WM_PAINT for the still-invalid region in a busy
@@ -692,7 +873,7 @@ diff -r a/gpui_platform_windows-0.3.0/src/events.rs b/gpui_platform_windows-0.3.
  
          let events = self.state.direct_manipulation.drain_events();
          if !events.is_empty() {
-@@ -1404,7 +1418,9 @@
+@@ -1404,7 +1495,9 @@
          if force_render {
              // Re-enable drawing after a device loss recovery. The forced render
              // will rebuild the scene with fresh atlas textures.
@@ -703,9 +884,63 @@ diff -r a/gpui_platform_windows-0.3.0/src/events.rs b/gpui_platform_windows-0.3.
          }
          let (signal_at, signal_source) = self.state.frame_signal.take().map_or(
              (None, FrameRequestSource::NativeCallback),
+@@ -1419,6 +1512,7 @@
+ 
+         self.state.callbacks.request_frame.set(Some(request_frame));
+         self.update_ime_enabled(handle);
++        self.update_caret(handle);
+         unsafe { ValidateRect(Some(handle), None).ok().log_err() };
+ 
+         Some(0)
+@@ -1510,6 +1604,18 @@
+     }
+ }
+ 
++/// zookeepr patch: `bounds` in the client area's pixels, at least one wide and high.
++fn caret_rect(bounds: Bounds<Pixels>, scale_factor: f32) -> RECT {
++    let device = |logical: Pixels| (logical.as_f32() * scale_factor).round() as i32;
++    let (left, top) = (device(bounds.left()), device(bounds.top()));
++    RECT {
++        left,
++        top,
++        right: device(bounds.right()).max(left + 1),
++        bottom: device(bounds.bottom()).max(top + 1),
++    }
++}
++
+ struct ImeContext {
+     hwnd: HWND,
+     himc: HIMC,
+@@ -1855,3 +1961,26 @@
+         .log_err();
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::{Bounds, RECT, caret_rect, point, px, size};
++
++    /// zookeepr patch: the system caret is in the pixels of the display's scale, and never empty.
++    #[test]
++    fn a_caret_is_in_the_pixels_of_its_display() {
++        let at = |width: f32, scale: f32| {
++            let cell = Bounds::new(point(px(273.), px(71.)), size(px(width), px(17.)));
++            let RECT {
++                left,
++                top,
++                right,
++                bottom,
++            } = caret_rect(cell, scale);
++            [left, top, right, bottom]
++        };
++        assert_eq!(at(8., 1.), [273, 71, 281, 88]);
++        assert_eq!(at(8., 1.5), [410, 107, 422, 132]);
++        assert_eq!(at(0., 1.5), [410, 107, 411, 132]);
++    }
++}
 diff -r a/gpui_platform_windows-0.3.0/src/gpui_platform_windows.rs b/gpui_platform_windows-0.3.0/src/gpui_platform_windows.rs
---- a/gpui_platform_windows-0.3.0/src/gpui_platform_windows.rs	2006-07-24 03:21:28.000000000 +0200
-+++ b/gpui_platform_windows-0.3.0/src/gpui_platform_windows.rs	2026-12-15 09:59:51.955168476 +0100
+--- a/gpui_platform_windows-0.3.0/src/gpui_platform_windows.rs	2026-12-30 18:18:39.362499664 +0100
++++ b/gpui_platform_windows-0.3.0/src/gpui_platform_windows.rs	2026-12-30 18:18:39.389707652 +0100
 @@ -34,5 +34,7 @@
  pub(crate) use wrapper::*;
  
@@ -715,8 +950,8 @@ diff -r a/gpui_platform_windows-0.3.0/src/gpui_platform_windows.rs b/gpui_platfo
  
  pub(crate) use windows::Win32::Foundation::HWND;
 diff -r a/gpui_platform_windows-0.3.0/src/keyboard.rs b/gpui_platform_windows-0.3.0/src/keyboard.rs
---- a/gpui_platform_windows-0.3.0/src/keyboard.rs	2006-07-24 03:21:28.000000000 +0200
-+++ b/gpui_platform_windows-0.3.0/src/keyboard.rs	2026-12-15 13:45:48.758962365 +0100
+--- a/gpui_platform_windows-0.3.0/src/keyboard.rs	2026-12-30 18:18:39.362067043 +0100
++++ b/gpui_platform_windows-0.3.0/src/keyboard.rs	2026-12-30 18:18:39.388584780 +0100
 @@ -2,7 +2,8 @@
  use gpui_util::collections::FxHashMap;
  use windows::Win32::UI::{
@@ -780,7 +1015,7 @@ diff -r a/gpui_platform_windows-0.3.0/src/keyboard.rs b/gpui_platform_windows-0.
  const CANDIDATE_VKEYS: &[VIRTUAL_KEY] = &[
      VK_OEM_3,
      VK_OEM_MINUS,
-@@ -368,4 +407,90 @@
+@@ -368,4 +407,101 @@
          assert_eq!(mapped.key(), "4");
          assert_eq!(*mapped.modifiers(), Modifiers::control_shift());
      }
@@ -846,6 +1081,17 @@ diff -r a/gpui_platform_windows-0.3.0/src/keyboard.rs b/gpui_platform_windows-0.
 +        }
 +    }
 +
++    /// zookeepr patch: a program that types for the user, as the clipboard history does, may leave
++    /// the scan code out.
++    #[test]
++    fn a_key_without_a_scan_code_is_its_letter() {
++        use super::get_keystroke_key;
++        use windows::Win32::UI::Input::KeyboardAndMouse::VK_V;
++        let mut modifiers = Modifiers::control();
++        let key = get_keystroke_key(VK_V, 0, &mut modifiers);
++        assert_eq!((key.as_deref(), modifiers), (Some("v"), Modifiers::control()));
++    }
++
 +    /// zookeepr patch: the keystrokes German keys deliver: Shift on a digit is dropped for the
 +    /// symbol, and the numpad's `+` and `-` are the characters.
 +    #[test]
@@ -872,8 +1118,8 @@ diff -r a/gpui_platform_windows-0.3.0/src/keyboard.rs b/gpui_platform_windows-0.
 +    }
  }
 diff -r a/gpui_platform_windows-0.3.0/src/platform.rs b/gpui_platform_windows-0.3.0/src/platform.rs
---- a/gpui_platform_windows-0.3.0/src/platform.rs	2006-07-24 03:21:28.000000000 +0200
-+++ b/gpui_platform_windows-0.3.0/src/platform.rs	2026-12-15 05:00:46.141407027 +0100
+--- a/gpui_platform_windows-0.3.0/src/platform.rs	2026-12-30 18:18:39.363110733 +0100
++++ b/gpui_platform_windows-0.3.0/src/platform.rs	2026-12-30 18:18:39.399759302 +0100
 @@ -37,11 +37,13 @@
  use crate::graphics::{GraphicsSession, WINDOWING_REQUIRES_D3D11};
  use crate::*;
@@ -1122,8 +1368,8 @@ diff -r a/gpui_platform_windows-0.3.0/src/platform.rs b/gpui_platform_windows-0.
  
  struct PlatformWindowCreateContext {
 diff -r a/gpui_platform_windows-0.3.0/src/vsync.rs b/gpui_platform_windows-0.3.0/src/vsync.rs
---- a/gpui_platform_windows-0.3.0/src/vsync.rs	2006-07-24 03:21:28.000000000 +0200
-+++ b/gpui_platform_windows-0.3.0/src/vsync.rs	2026-12-23 12:04:36.001863050 +0100
+--- a/gpui_platform_windows-0.3.0/src/vsync.rs	2026-12-30 18:18:39.365404605 +0100
++++ b/gpui_platform_windows-0.3.0/src/vsync.rs	2026-12-30 18:18:39.413535569 +0100
 @@ -1,5 +1,10 @@
  use std::{
 -    sync::LazyLock,
@@ -1252,7 +1498,7 @@ diff -r a/gpui_platform_windows-0.3.0/src/vsync.rs b/gpui_platform_windows-0.3.0
  mod tests {
      use super::*;
 +    use std::rc::Rc;
-+
+ 
 +    /// zookeepr patch: a provider whose waits all return at once with `succeeded`, and how often it slept.
 +    fn early(interval: Duration, succeeded: bool) -> (VSyncProvider, Rc<Cell<usize>>) {
 +        let sleeps = Rc::new(Cell::new(0));
@@ -1267,7 +1513,7 @@ diff -r a/gpui_platform_windows-0.3.0/src/vsync.rs b/gpui_platform_windows-0.3.0
 +    }
 +
 +    /// zookeepr patch: a frame asked for after a pause is drawn at the vblank that comes at once.
-+    #[test]
+     #[test]
 +    fn an_early_vblank_after_a_pause_is_not_slept_over() {
 +        let interval = Duration::from_millis(5);
 +        let (provider, sleeps) = early(interval, true);
@@ -1300,8 +1546,8 @@ diff -r a/gpui_platform_windows-0.3.0/src/vsync.rs b/gpui_platform_windows-0.3.0
 +        assert_eq!(provider.wait_for_vsync(), FrameRequestSource::LocalSchedule);
 +        assert_eq!(sleeps.get(), 1);
 +    }
- 
-     #[test]
++
++    #[test]
      fn successful_compositor_wait_reports_native_callback() {
          let provider = VSyncProvider {
 +            sleep: Box::new(std::thread::sleep),
@@ -1319,9 +1565,9 @@ diff -r a/gpui_platform_windows-0.3.0/src/vsync.rs b/gpui_platform_windows-0.3.0
              f: Box::new(|| {
                  std::thread::sleep(VSYNC_INTERVAL_THRESHOLD * 2);
 diff -r a/gpui_platform_windows-0.3.0/src/window.rs b/gpui_platform_windows-0.3.0/src/window.rs
---- a/gpui_platform_windows-0.3.0/src/window.rs	2006-07-24 03:21:28.000000000 +0200
-+++ b/gpui_platform_windows-0.3.0/src/window.rs	2026-12-15 05:00:22.485737019 +0100
-@@ -58,6 +58,8 @@
+--- a/gpui_platform_windows-0.3.0/src/window.rs	2026-12-30 18:18:39.364836887 +0100
++++ b/gpui_platform_windows-0.3.0/src/window.rs	2026-12-30 18:18:39.404413592 +0100
+@@ -58,8 +58,12 @@
  
      pub callbacks: Callbacks,
      pub frame_signal: Arc<PlatformFrameSignal>,
@@ -1329,8 +1575,12 @@ diff -r a/gpui_platform_windows-0.3.0/src/window.rs b/gpui_platform_windows-0.3.
 +    pub(crate) frame_request: Arc<FrameRequest>,
      pub input_handler: Cell<Option<PlatformInputHandler>>,
      pub ime_enabled: Cell<bool>,
++    /// zookeepr patch: where the system caret stands, in the client area's pixels; none while this window has none.
++    pub(crate) caret: Cell<Option<RECT>>,
      pub pending_surrogate: Cell<Option<u16>>,
-@@ -67,7 +69,9 @@
+     pub last_reported_modifiers: Cell<Option<Modifiers>>,
+     pub last_reported_capslock: Cell<Option<Capslock>>,
+@@ -67,7 +71,9 @@
      pub last_visibility: Cell<Option<WindowVisibility>>,
      pub direct_manipulation: DirectManipulationHandler,
  
@@ -1341,7 +1591,15 @@ diff -r a/gpui_platform_windows-0.3.0/src/window.rs b/gpui_platform_windows-0.3.
      /// Set when the next `draw_window` call must be treated as a forced
      /// render. Used after a GPU device-lost recovery, where the next frame
      /// must both re-enable drawing (via `mark_drawable`) and bypass the GPUI
-@@ -117,7 +121,7 @@
+@@ -112,12 +118,15 @@
+     pub(crate) platform_window_handle: HWND,
+     pub(crate) parent_hwnd: Option<HWND>,
+     windows_build_number: u32,
++    /// zookeepr patch: a pop-up opened without the focus. It never takes it, and keeps its lower right corner
++    /// when its size changes.
++    pub(crate) passive: bool,
+ }
+ 
  impl WindowsWindowState {
      fn new(
          hwnd: HWND,
@@ -1350,7 +1608,7 @@ diff -r a/gpui_platform_windows-0.3.0/src/window.rs b/gpui_platform_windows-0.3.
          window_params: &CREATESTRUCTW,
          current_cursor: Option<HCURSOR>,
          cursor_visible: Arc<AtomicBool>,
-@@ -125,6 +129,7 @@
+@@ -125,6 +134,7 @@
          min_size: Option<Size<Pixels>>,
          appearance: WindowAppearance,
          draw_coordinator: Rc<DrawCoordinator>,
@@ -1358,7 +1616,7 @@ diff -r a/gpui_platform_windows-0.3.0/src/window.rs b/gpui_platform_windows-0.3.
      ) -> Result<Self> {
          let scale_factor = {
              let monitor_dpi = unsafe { GetDpiForWindow(hwnd) } as f32;
-@@ -144,10 +149,7 @@
+@@ -144,10 +154,7 @@
          };
          let border_offset = WindowBorderOffset::default();
          let restore_from_minimized = None;
@@ -1370,15 +1628,18 @@ diff -r a/gpui_platform_windows-0.3.0/src/window.rs b/gpui_platform_windows-0.3.
          let callbacks = Callbacks::default();
          let input_handler = None;
          let pending_surrogate = None;
-@@ -174,6 +176,7 @@
+@@ -174,8 +181,10 @@
              min_size,
              callbacks,
              frame_signal: Arc::new(PlatformFrameSignal::new()),
 +            frame_request: FrameRequest::new(frame_wake),
              input_handler: Cell::new(input_handler),
              ime_enabled: Cell::new(true),
++            caret: Cell::new(None),
              pending_surrogate: Cell::new(pending_surrogate),
-@@ -257,7 +260,29 @@
+             last_reported_modifiers: Cell::new(last_reported_modifiers),
+             last_reported_capslock: Cell::new(last_reported_capslock),
+@@ -257,7 +266,29 @@
      }
  }
  
@@ -1408,7 +1669,7 @@ diff -r a/gpui_platform_windows-0.3.0/src/window.rs b/gpui_platform_windows-0.3.
      pub(crate) fn unregister(&self) {
          if let Some(platform) = self.platform.upgrade() {
              platform.unregister_window(self.hwnd);
-@@ -278,7 +303,7 @@
+@@ -278,7 +309,7 @@
      fn new(context: &mut WindowCreateContext, hwnd: HWND, cs: &CREATESTRUCTW) -> Result<Rc<Self>> {
          let state = WindowsWindowState::new(
              hwnd,
@@ -1417,7 +1678,7 @@ diff -r a/gpui_platform_windows-0.3.0/src/window.rs b/gpui_platform_windows-0.3.
              cs,
              context.current_cursor,
              context.cursor_visible.clone(),
-@@ -286,6 +311,7 @@
+@@ -286,6 +317,7 @@
              context.min_size,
              context.appearance,
              context.draw_coordinator.clone(),
@@ -1425,7 +1686,15 @@ diff -r a/gpui_platform_windows-0.3.0/src/window.rs b/gpui_platform_windows-0.3.
          )?;
  
          Ok(Rc::new(Self {
-@@ -438,9 +464,10 @@
+@@ -307,6 +339,7 @@
+             system_settings: WindowsSystemSettings::new(),
+             parent_hwnd: context.parent_hwnd,
+             windows_build_number: context.windows_build_number,
++            passive: context.passive,
+         }))
+     }
+ 
+@@ -438,9 +471,12 @@
      platform: Weak<WindowsPlatformInner>,
      appearance: WindowAppearance,
      windows_build_number: u32,
@@ -1434,10 +1703,12 @@ diff -r a/gpui_platform_windows-0.3.0/src/window.rs b/gpui_platform_windows-0.3.
      draw_coordinator: Rc<DrawCoordinator>,
      parent_hwnd: Option<HWND>,
 +    frame_wake: Arc<FrameWake>,
++    /// zookeepr patch.
++    passive: bool,
  }
  
  impl WindowsWindow {
-@@ -468,6 +495,7 @@
+@@ -468,6 +504,7 @@
              windows_build_number,
              graphics,
              draw_coordinator,
@@ -1445,7 +1716,24 @@ diff -r a/gpui_platform_windows-0.3.0/src/window.rs b/gpui_platform_windows-0.3.
          } = creation_info;
          register_window_class(icon);
          let parent_hwnd = if params.kind == WindowKind::Dialog {
-@@ -519,7 +547,12 @@
+@@ -498,7 +535,15 @@
+                 .unwrap_or(""),
+         );
+ 
+-        let (mut dwexstyle, dwstyle) = if params.kind == WindowKind::PopUp {
++        // zookeepr patch: a pop-up without the focus is a bare one, which Windows gives no frame, no round
++        // corners and no shadow, and never activates.
++        let passive = params.kind == WindowKind::PopUp && !params.focus;
++        let (mut dwexstyle, dwstyle) = if passive {
++            (
++                WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
++                WS_POPUP,
++            )
++        } else if params.kind == WindowKind::PopUp {
+             (WS_EX_TOOLWINDOW | WS_EX_TOPMOST, WINDOW_STYLE(0x0))
+         } else {
+             let mut dwstyle = WS_SYSMENU;
+@@ -519,7 +564,12 @@
  
              (dwexstyle, dwstyle)
          };
@@ -1459,15 +1747,100 @@ diff -r a/gpui_platform_windows-0.3.0/src/window.rs b/gpui_platform_windows-0.3.
              dwexstyle |= WS_EX_NOREDIRECTIONBITMAP;
          }
  
-@@ -554,6 +587,7 @@
+@@ -554,17 +604,30 @@
              graphics,
              draw_coordinator,
              parent_hwnd,
 +            frame_wake,
++            passive,
          };
++        // zookeepr patch: a passive pop-up is created where it belongs, so that it has its monitor's scale
++        // from the start; moved there later, Windows would scale its size once more.
++        let place = passive.then(|| params.bounds.to_device_pixels(display.scale_factor()));
++        let [x, y, width, height] = place.map_or([CW_USEDEFAULT; 4], |place| {
++            [
++                place.origin.x.0,
++                place.origin.y.0,
++                place.size.width.0,
++                place.size.height.0,
++            ]
++        });
          let creation_result = unsafe {
              CreateWindowExW(
-@@ -1062,23 +1096,49 @@
+                 dwexstyle,
+                 WINDOW_CLASS_NAME,
+                 &window_name,
+                 dwstyle,
+-                CW_USEDEFAULT,
+-                CW_USEDEFAULT,
+-                CW_USEDEFAULT,
+-                CW_USEDEFAULT,
++                x,
++                y,
++                width,
++                height,
+                 parent_hwnd,
+                 None,
+                 Some(hinstance.into()),
+@@ -585,6 +648,23 @@
+             hide_dwm_border(hwnd, windows_build_number);
+         }
+         this.state.border_offset.update(hwnd)?;
++        // zookeepr patch: it stands where it is; only shown, above the other topmost windows.
++        if passive {
++            if params.show {
++                unsafe {
++                    SetWindowPos(
++                        hwnd,
++                        Some(HWND_TOPMOST),
++                        0,
++                        0,
++                        0,
++                        0,
++                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
++                    )?
++                };
++            }
++            return Ok(Self { inner: this });
++        }
+         let placement =
+             retrieve_window_placement(hwnd, display, params.bounds, &this.state.border_offset)?;
+         if params.show {
+@@ -674,6 +754,33 @@
+ 
+     fn resize(&mut self, size: Size<Pixels>) {
+         let hwnd = self.inner.hwnd;
++        // zookeepr patch: see `passive`.
++        if self.inner.passive {
++            let size = size.to_device_pixels(self.scale_factor());
++            self.inner
++                .executor
++                .spawn(async move {
++                    let mut rect = RECT::default();
++                    unsafe {
++                        GetWindowRect(hwnd, &mut rect)
++                            .and_then(|()| {
++                                SetWindowPos(
++                                    hwnd,
++                                    Some(HWND_TOPMOST),
++                                    rect.right - size.width.0,
++                                    rect.bottom - size.height.0,
++                                    size.width.0,
++                                    size.height.0,
++                                    SWP_NOACTIVATE,
++                                )
++                            })
++                            .context("unable to set the size of a pop-up")
++                            .log_err();
++                    }
++                })
++                .detach();
++            return;
++        }
+         let bounds = gpui::bounds(self.bounds().origin, size).to_device_pixels(self.scale_factor());
+         let rect = calculate_window_rect(bounds, &self.state.border_offset);
+ 
+@@ -1062,23 +1169,49 @@
      }
  
      fn draw(&self, scene: &Scene) {
@@ -1521,7 +1894,7 @@ diff -r a/gpui_platform_windows-0.3.0/src/window.rs b/gpui_platform_windows-0.3.
      }
  
      fn get_raw_handle(&self) -> HWND {
-@@ -1086,7 +1146,7 @@
+@@ -1086,7 +1219,7 @@
      }
  
      fn gpu_specs(&self) -> Option<GpuSpecs> {
@@ -1530,16 +1903,3 @@ diff -r a/gpui_platform_windows-0.3.0/src/window.rs b/gpui_platform_windows-0.3.
      }
  
      fn update_ime_position(&self, bounds: Bounds<Pixels>) {
---- a/gpui_platform_windows-0.3.0/Cargo.toml	2006-07-24 03:21:28.000000000 +0200
-+++ b/gpui_platform_windows-0.3.0/Cargo.toml	2026-12-15 09:59:51.954481846 +0100
-@@ -140,6 +140,10 @@
-     "const_new",
- ]
- 
-+# zookeepr patch: grapheme clusters for missing-glyph reports (`direct_write.rs`); already in GPUI's tree.
-+[target.'cfg(target_os = "windows")'.dependencies.unicode-segmentation]
-+version = "1"
-+
- [target.'cfg(target_os = "windows")'.dependencies.uuid]
- version = "1.1"
- features = [

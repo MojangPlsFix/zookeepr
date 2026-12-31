@@ -48,7 +48,7 @@ fn id(path: &str) -> String {
 
 fn term(n: u32, worktree: &str) -> TerminalRec {
     TerminalRec {
-        line_unfinished: None,
+        input_left: None,
         id: TermId::from_u32(n),
         worktree: EnvPath(worktree.to_owned()),
         kind: TermKind::Shell,
@@ -66,6 +66,11 @@ fn term(n: u32, worktree: &str) -> TerminalRec {
         quiet: false,
         unread_hold: false,
         typed_agent: None,
+        pinned: false,
+        pinned_here: false,
+        program: None,
+        folders: Default::default(),
+        style: Default::default(),
     }
 }
 

@@ -170,7 +170,7 @@ const WAYS: [Way; 12] = [
             let (root, window) = (repo.app.root.clone(), repo.app.driver.window);
             let cx = &mut repo.app.driver.cx;
             cx.update_window(window, |_, window, cx| {
-                root.update(cx, |r, cx| assert!(r.run_action("changes.split", window, cx)));
+                root.update(cx, |r, cx| assert!(r.hand(cx).run_action("changes.split", window, cx)));
             })
             .expect("the window");
         },
@@ -302,7 +302,7 @@ fn the_box_is_there_again_after_another_worktree() {
         let (root, window) = (repo.app.root.clone(), repo.app.driver.window);
         let cx = &mut repo.app.driver.cx;
         cx.update_window(window, |_, window, cx| {
-            root.update(cx, |r, cx| r.open_worktree(to, window, cx))
+            root.update(cx, |r, cx| r.hand(cx).open_worktree(to, window, cx))
         })
         .expect("the window");
         repo.app.wait("the worktree", |a| {

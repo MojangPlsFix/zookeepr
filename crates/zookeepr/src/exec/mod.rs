@@ -25,6 +25,16 @@ pub const DEFAULT_MAX_OUTPUT: usize = 1024 * 1024;
 /// Default wall-clock limit.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// Requests to a program that answers them on its stdout: each is written once the one before has its answer, and stdin is
+/// closed after the last one's, not before, for a program that stops at the end of its input.
+#[derive(Debug, Clone)]
+pub struct Dialogue {
+    /// Each request with its number.
+    pub requests: Vec<(u32, Vec<u8>)>,
+    /// Whether the output so far has the answer to the request of that number.
+    pub answered: fn(&str, u32) -> bool,
+}
+
 /// One command to run.
 #[derive(Debug, Clone)]
 pub struct ExecRequest {
@@ -32,6 +42,8 @@ pub struct ExecRequest {
     pub cwd: Option<PathBuf>,
     /// Bytes written to the child's stdin, then closed; `None` gives it an empty stdin.
     pub stdin: Option<Vec<u8>>,
+    /// What is written to the child's stdin instead, one after another.
+    pub dialogue: Option<Dialogue>,
     pub timeout: Duration,
     /// Bytes kept per output stream; the rest is dropped and a marker appended.
     pub max_output: usize,
@@ -54,6 +66,7 @@ impl ExecRequest {
             argv: argv.into_iter().map(Into::into).collect(),
             cwd: None,
             stdin: None,
+            dialogue: None,
             timeout: DEFAULT_TIMEOUT,
             max_output: DEFAULT_MAX_OUTPUT,
             env: Vec::new(),
@@ -92,6 +105,13 @@ impl ExecRequest {
     #[must_use]
     pub fn stdin(mut self, bytes: impl Into<Vec<u8>>) -> Self {
         self.stdin = Some(bytes.into());
+        self
+    }
+
+    /// Ask `dialogue` on stdin.
+    #[must_use]
+    pub fn dialogue(mut self, dialogue: Dialogue) -> Self {
+        self.dialogue = Some(dialogue);
         self
     }
 

@@ -304,6 +304,8 @@ impl FileTree {
         match key {
             ListKey::Up => self.step(at, false),
             ListKey::Down => self.step(at, true),
+            ListKey::First => self.step(None, true),
+            ListKey::Last => self.step(Some(self.rows.len()), false),
             ListKey::Leave => Outcome::Leave,
             ListKey::Activate | ListKey::Right | ListKey::Left => {
                 let Some(row) = row else { return Outcome::None };

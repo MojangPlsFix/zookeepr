@@ -1,9 +1,10 @@
 //! The workspace model's requests (projects, worktrees, groups; M1.D11, M2.D1, M2.P8), as [`super::on_msg`] decodes them.
 
+use zookeepr_proto::clone::{CloneCancel, ClonePlan};
 use zookeepr_proto::handshake::Caller;
 use zookeepr_proto::workspace::{
-    GroupCreate, GroupRemove, GroupRename, ProjectAdd, ProjectRemove, ProjectRename, ProjectUpdate, WorktreeHide,
-    WorktreeList, WorktreeMove, WorktreeRename, WorktreeUpdate,
+    GroupCreate, GroupRemove, GroupRename, ProjectAdd, ProjectRemove, ProjectRename, ProjectUndoRemove, ProjectUpdate,
+    WorktreeHide, WorktreeList, WorktreeMove, WorktreeRename, WorktreeUpdate,
 };
 use zookeepr_proto::worktree::WorktreeBranches;
 
@@ -12,7 +13,8 @@ use zookeepr_proto::worktree::WorktreeBranches;
 pub enum ProjectOp {
     Add(ProjectAdd),
     List,
-    Remove(ProjectRemove),
+    Remove(ProjectRemove, Caller),
+    UndoRemove(ProjectUndoRemove),
     Update(ProjectUpdate),
     WorktreeList(WorktreeList),
     WorktreeUpdate(WorktreeUpdate, Caller),
@@ -27,16 +29,22 @@ pub enum ProjectOp {
     GroupRename(GroupRename, Caller),
     GroupRemove(GroupRemove, Caller),
     WorktreeBranches(WorktreeBranches),
+    ClonePlan(ClonePlan),
+    CloneCancel(CloneCancel),
 }
 
 impl ProjectOp {
     /// Whether performing it may wait on git or on programs exiting: it then runs off the connection's reader
     /// thread, so the link's attach streams keep flowing (git `project.add`, `worktree.list`, `worktree.branches`,
-    /// `project.remove`).
+    /// `project.remove`), or on a launch (`project.undo_remove`).
     pub fn blocks(&self) -> bool {
         match self {
             ProjectOp::Add(params) => !params.folder,
-            ProjectOp::Remove(_) | ProjectOp::WorktreeList(_) | ProjectOp::WorktreeBranches(_) => true,
+            ProjectOp::Remove(..)
+            | ProjectOp::UndoRemove(_)
+            | ProjectOp::WorktreeList(_)
+            | ProjectOp::WorktreeBranches(_)
+            | ProjectOp::ClonePlan(_) => true,
             _ => false,
         }
     }

@@ -83,6 +83,19 @@ pub const AGENT_WAIT: &str = "agent.wait";
 /// until its tab is left and entered (D39). `conflict` while it works, is blocked or has no finished turn. Also the
 /// `welcome.features` entry of a daemon that takes it.
 pub const AGENT_MARK_UNREAD: &str = "agent.mark_unread";
+/// `agent.restart` [`AgentRestart`] → [`crate::msg::TerminalInfo`]: ends the agent and starts it again in its tab, in the
+/// same conversation. `conflict` where it would not come back with that. Also the `welcome.features` entry of a daemon that
+/// takes it.
+pub const AGENT_RESTART: &str = "agent.restart";
+
+/// `agent.restart` params: `force` also ends one that works or waits for an answer, or whose shell runs something in its
+/// background.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentRestart {
+    pub id: TerminalId,
+    #[serde(default)]
+    pub force: bool,
+}
 
 /// `agent.list` params: only the agents of one project or one worktree (selectors), and/or showing one state.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -252,6 +265,10 @@ pub struct SessionReport {
     /// How the session started (`startup`, `resume`, `clear`, `compact`, `fork`, …), as the harness says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
+    /// The options the agent was started with, as it tells them itself: its command line may no longer hold them. Only those
+    /// that a resume repeats.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub options: Option<Vec<String>>,
     /// Increases with every report (the reporter's wall clock in ns): a lower one than the last accepted is stale.
     pub seq: u64,
 }

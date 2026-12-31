@@ -52,6 +52,18 @@ impl TempRoot {
     }
 }
 
+impl TempRoot {
+    /// The last run was one of a program of the same version that was built a second before this one.
+    fn built_before(&self) {
+        let path = self.0.join("app-errors.json");
+        let build = self.read().run.expect("the run that vanished").build;
+        let (version, built) = build.split_once(' ').expect("a version and when it was built");
+        let older = format!("{version} {}", built.parse::<u64>().expect("seconds") - 1);
+        let text = std::fs::read_to_string(&path).expect("app-errors.json");
+        std::fs::write(&path, text.replace(&build, &older)).expect("written");
+    }
+}
+
 impl Drop for TempRoot {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
@@ -172,7 +184,11 @@ fn a_crash_of_the_last_run_is_told_once() {
     assert_eq!(crashes(&home), [(ended.clone(), 1)], "once");
     home.run("vanish", "before the logout");
     home.run("close", "after it");
-    assert_eq!(crashes(&home), [(ended, 1)], "a logout is no crash");
+    assert_eq!(crashes(&home), [(ended.clone(), 1)], "a logout is no crash");
+    home.run("vanish", "s");
+    home.built_before();
+    home.run("close", "s");
+    assert_eq!(crashes(&home), [(ended, 1)], "nor is a newer build of this version");
     home.run("panic", "s");
     home.run("close", "s");
     let found = crashes(&home);

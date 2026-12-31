@@ -25,6 +25,7 @@ fg_strong = "#f0f0f0"       # R0 --fg-strong; tok:26
 fg = "#d0d0d0"              # R0 --fg; tok:25
 muted = "#8a8a8a"           # R0 --muted (6.1:1 on black, 5.0:1 on fill_selected); tok:27
 faint = "#6b6b6b"           # R0 --faint (3.9:1, icons and stopped states only); c3:9; f3:5 (tok:28 legacy #4a4a4a is superseded)
+disabled = "#3a3a3a"        # user 2026-12-29: the sign of a button that cannot do anything now, the value of line_strong; exempt from non_text_contrast_min
 scroll_thumb = "#2a2a2a"    # PLAN §Theme tokens (scroll indicator, terminal only)
 caret = "#f0f0f0"           # R5 caret is a 1 px fg_strong bar; c3:63; f3:73
 picker_handle = "#ffffff"   # custom colour picker ring and hue bar borders; c3:157-158 (only inside the picker)
@@ -37,9 +38,9 @@ disconnected_dim_opacity = 0.60  # PLAN §States "frames frozen, dimmed 60 %"
 # Which tokens may colour text in chrome (R0: three text greys; R10: colour only on glyphs; R13 error action text).
 text_tokens = ["fg_strong", "fg", "muted"]                  # R0; Do/Don't "3 text greys"
 text_tokens_state = ["error", "blocked"]                     # R6 error line, R13 destructive action, R10 usage >= 80/90 %, rail badge
-icon_only_tokens = ["faint"]                                 # R0 "--faint … icons only"
+icon_only_tokens = ["faint", "disabled"]                     # R0 "--faint … icons only"
 # Neutral chrome colours: anything else in a chrome region must be a status colour, swatch, or an exempt region.
-chrome_neutrals = ["bg", "line", "line_strong", "fill_hover", "fill_selected", "input_selection", "fg_strong", "fg", "muted", "faint"]
+chrome_neutrals = ["bg", "line", "line_strong", "fill_hover", "fill_selected", "input_selection", "fg_strong", "fg", "muted", "faint", "disabled"]
 
 # Colours that must never appear in chrome regions (R0 deleted tokens; DESIGN-NOTES §2 trope 13 off-palette hues;
 # flows-v2/layout-c2 fixes). Terminal grid pixels are exempt (ANSI palette may legitimately contain #e5c07b).
@@ -77,8 +78,8 @@ added_word = "#1b4a2f"      # agent: the words in it that changed
 removed_word = "#5a2027"
 moved = "#141a2c"           # agent: a line that stands elsewhere now
 moved_number = "#8696bb"
-plus = "#65de9a"            # numbers and signs beside added lines, A, +n
-minus = "#ff727c"           # the same of removed ones, D, −n
+plus = "#65de9a"            # numbers and signs beside added lines, A, +n; ↑n (user 2026-12-29, AC-TREE-30)
+minus = "#ff727c"           # the same of removed ones, D, −n; ↓n, "n behind" (user 2026-12-29, AC-TREE-30)
 changed = "#ffc044"         # M, R
 keyword = "#c89aff"
 string = "#65de9a"
@@ -169,7 +170,7 @@ scale = 1.0                 # scenario contract
 narrow_width = 900          # tok:57 .window.narrow (scenario c3-collapsed)
 narrow_height = 700         # tok:57
 short_height = 480          # PROPOSED: s-short-window height for PLAN "At short heights … scroll the panel"
-min_width = 349             # accepted default 2026-12-17 (AC-TABS-27): rail 44 + hairline 1 + work column minimum 304 (3 × caption 46 + drag gap 46 + add 32 + tab_min_width 88)
+min_width = 460             # accepted default 2026-12-17 (AC-TABS-27): rail 44 + hairline 1 + work column minimum 415 (3 × caption 46 + narrow_drag_gap 24 + arrows 64 + add 32 + front_min_width 115 + the number beside it 42); 349 before the arrows (agent, 2026-12-29, AC-TABS-45)
 min_height = 360            # accepted default 2026-12-17 (AC-TABS-27): the OS stops a resize below min_width × min_height
 
 [metrics.rail]
@@ -216,6 +217,37 @@ section_header_gap = 4      # c3:65 (title to count)
 section_gap = 12            # R12 "separated by 12 px of space"; c3:66
 agents_padding_top = 4      # c3:89
 agents_padding_bottom = 8   # c3:89
+agent_words_line = 16       # agent, 2026-12-29: the last words of an agent under its name, starting below its icon (AC-PANEL-62)
+
+# The select box of the settings page (user, 2026-12-29; AC-CONFIG-25). Its frame and height are the other fields'.
+[metrics.select]
+width = 148                 # with the play button beside it as wide as a field being typed in
+list_width = 200            # at least; it ends where the field does
+list_max_height = 320       # a longer list scrolls
+
+# zookeepr's own notification (user, 2026-12-30: the picture he approved; AC-NOTIF-27). Its lines, colours, sign and icon are the
+# panel's, its frame that of a button.
+[metrics.notice]
+width = 432                 # less where the work area is narrower
+gap = 8                     # between two
+margin = 16                 # agent: from the edges of the work area
+padding = 12
+line_height = 20
+line_gap = 4                # above the message, and above the place
+sign_box = 16               # status.lead_slot
+part_gap = 8                # between the sign, the icon, the title, the time and the cross
+
+[metrics.menu]
+# The small menu of what the user points at, and the list of a select box (user, 2026-12-29; the lengths are the palette's).
+min_width = 220             # user, 2026-12-29: the picture he chose
+max_width = 440             # of a menu; a longer name is cut
+row_height = 28
+row_height_two_line = 44    # a link's: where it leads stands under its first row
+padding_y = 4               # above the first row and below the last
+padding_x = 12              # of a row
+row_gap = 8                 # icon to name
+end_gap = 24                # name to shortcut, at least
+edge = 8                    # room kept to the window's edge
 
 [metrics.files]
 # The sidebar "Files and changes" and the page of its tab (user 2026-12-27; the draft's lengths, sizes set by the agent).
@@ -238,6 +270,50 @@ comment_padding = 8      # agent, 2026-12-27: above and below it
 number_padding = 12         # beside the line numbers
 code_padding = 8            # before the code
 split_min = 720             # the narrowest page with two columns
+
+[metrics.pages]
+# The pages of a PDF on the page of the files (agent, 2026-12-28).
+around = 24.0               # beside them, above the first and below the last
+between = 16.0
+full = 1.5                  # px of a point at 100 %, where there is room: A4 is 893 wide
+paper = "#ffffff"           # a page, until it is drawn too
+
+[metrics.compare]
+# A changed picture among the changes (agent, 2026-12-28): the old one and the new one.
+beside_min = 520            # the narrowest page with the two side by side
+height_max = 320            # a picture is drawn no higher
+waiting = 96                # the room of one that is still to come
+
+[metrics.table]
+# A CSV or TSV file as a table (agent, 2026-12-28): in the terminal's font, at its zoom.
+cell_x = 12                 # around the text of a cell
+row_extra = 6               # a row is higher than a line of code by this
+width_max = 40              # a column is no wider, in characters
+
+[metrics.markdown]
+# A Markdown file on the page of the files (agent, 2026-12-28), at 100 %: all of it goes along with the size of the terminal's text.
+text = 13
+line = 20
+headings = [18, 16, 14, 13, 13, 13]
+width = 680                 # a line of text is no longer
+margin = 24                 # beside the text; a sixteenth of a page under 384
+top = 24
+bottom = 48
+gap = 12                    # between two paragraphs
+gap_tight = 4               # between the items of a list without empty lines
+gap_heading = 24            # above the first two levels, a rule and the footnotes
+gap_below = 8               # below a heading, between the other items
+item = 20                   # what an item's text is moved to the right
+quote = 16                  # the same of a quote
+bar = 2                     # the line beside it
+code = 12                   # around the code
+cell_x = 12                 # around the text of a cell
+cell_y = 4
+ground = 16                 # around a picture on a light ground
+picture_gap = 8
+task = 12                   # the box of a task
+bullet = 5                  # the dot of an item
+diagram = 0.75              # a wider one is made smaller down to this, and scrolled to the side from there
 
 [metrics.attention]
 padding_y = 4               # c3:68
@@ -264,7 +340,12 @@ tab_padding_x = 12          # c3:96
 tab_gap = 8                 # c3:96
 tab_min_width = 88          # R7; PLAN §Tab strip; c3:96
 tab_max_width = 200         # R7; PLAN §Tab strip; c3:96
+more_padding_x = 4          # agent, 2026-12-29: around the number of the tabs out of sight (AC-TABS-35)
+more_gap = 4                # between the sign of a state and that number, for which there is always room
+more_between_min = 44       # half a tab: what the two numbers leave between them, else there are none
 add_button = 32             # c3:101 (32×32)
+front_min_width = 115       # agent, 2026-12-29: a tab with its sign, the beginning of its name and its cross; the drag gap and the panel give way for it (AC-TABS-45)
+narrow_drag_gap = 24        # agent, 2026-12-29: what is left of the drag gap then, at least
 caption_button_width = 46   # PLAN §Tab strip "46×32 caption buttons"; c3:103
 caption_button_height = 32  # c3:103
 collapsed_toggle_width = 32 # c3:105 (.wt .tool, shown when the panel is collapsed)
@@ -284,6 +365,7 @@ padding_y = 4
 padding_y = 8               # user 2026-12-26 (c3:107 and f3:63 drew 12)
 padding_x = 8               # user 2026-12-26 (c3:107 and f3:63 drew 16)
 scroll_thumb_width = 3      # PLAN §Rendering pipeline "3 px scroll thumb only when scrolled"
+newest = { bottom = 12, height = 24, text = 12, icon = 14, padding_x = 8 }  # user 2026-12-29 (sizes: agent): the button to the newest line, in the middle while scrolled back
 # Cell metrics (user 2026-12-14; PLAN §Rendering pipeline 4): Ghostty's rule, cell height = round(ascent − descent + line gap),
 # width = round(advance), then × line_height and rounded again. Values below are the bundled JetBrains Mono at
 # type.terminal_size (13 px), scale 1, zoom 100 %, line_height 1.0. The mockups draw 18 px lines (c3:108, f3:226): reference only.
@@ -332,6 +414,11 @@ info_margin_top = 4         # c3:137
 error_padding_top = 4       # c3:138
 error_line_height = 16      # c3:138
 styled_indent = 22          # c3:139 (14 px icon + 8 px gap)
+second_lines = 5            # agent, 2026-12-31: the value of a variable; more scroll
+second_line = 20            # agent, 2026-12-31
+second_label_height = 16    # agent, 2026-12-31: `Name`, `Value`, `Command`
+second_margin_top = 12      # agent, 2026-12-31
+second_inset = [8, 4]       # agent, 2026-12-31: from the edge of the value to its text
 label_height = 24           # c3:140
 label_margin_top = 16       # c3:140
 icon_columns = 10           # c3:145
@@ -345,10 +432,16 @@ swatch_gap = 4              # c3:149
 custom_padding_x = 8        # c3:151
 glyph_row_height = 28       # c3:161
 glyph_row_padding_x = 16    # c3:161
-buttons_margin_top = 24     # c3:167
-buttons_gap = 8             # c3:167
-button_height = 28          # c3:168
-button_padding_x = 12       # c3:168
+
+[metrics.button]
+# Every button of a dialog, page, card or bar (`ui/button.rs`; user 2026-12-29: one look for one thing). A 1 px line_strong frame, the
+# fill under the pointer, the main one in weight 500, Cancel as bright as the rest.
+height = 28                 # c3:168, f3:91
+padding_x = 12              # c3:168
+gap = 8                     # c3:167, f3:90; also between the lines when the buttons take two
+margin_top = 24             # c3:167, f3:90: above a row of them
+small_height = 24           # in a bar, and a word without a frame
+glyph = 24                  # what of a sign without a word takes a click, however small it is drawn
 
 [metrics.picker]
 gap = 16                    # c3:153
@@ -369,9 +462,6 @@ top = 248                   # f3:87 (horizontally centred, left 430); less where
 edge = 16                   # agent, 2026-12-23: kept free above and below it in a low window; what then does not fit of the text scrolls (AC-MODAL-39)
 body_margin_top = 8         # f3:89
 body_line_height = 20       # f3:89
-buttons_margin_top = 24     # f3:90
-buttons_gap = 8             # f3:90; also between the lines when the buttons take two (agent, 2026-12-24)
-button_height = 28          # f3:91
 option_margin_top = 12      # PROPOSED (user 2026-12-15 checkbox): the "Also delete branch" row under the sentence
 option_box = 14             # PROPOSED: checkbox square (metrics.icon_box), 1 px line_strong border, codicon check in fg_strong when checked
 option_gap = 8              # PROPOSED: box to label
@@ -480,7 +570,7 @@ tab_active = { size = 13, weight = 400, family = "ui", color = "fg_strong" }    
 tab_inactive = { size = 13, weight = 400, family = "ui", color = "muted" }                       # R7; c3:96
 time = { size = 12, weight = 400, family = "ui", color = "muted", tabular = true }               # R0; c3:91
 branch = { size = 12, weight = 400, family = "mono", color = "muted" }                           # R0, R8; c3:80
-git_counters = { size = 12, weight = 400, family = "mono", color = "muted" }                     # R8; c3:81
+git_counters = { size = 12, weight = 400, family = "mono", color = "muted" }                     # R8; c3:81; the ↑ and ↓ in it have colors.code.plus and minus (user 2026-12-29)
 path = { size = 12, weight = 400, family = "mono", color = "muted" }                             # R0; f3:281
 palette_query = { size = 15, weight = 400, family = "ui", color = "fg_strong", line_height = 20 } # R0, R14; f3:70
 palette_path = { size = 15, weight = 400, family = "ui", color = "muted" }                       # R14; f3:71
@@ -489,7 +579,7 @@ dialog_title = { size = 15, weight = 600, family = "ui", color = "fg_strong", li
 dialog_body = { size = 13, weight = 400, family = "ui", color = "fg", line_height = 20 }         # R13; f3:89
 modal_label = { size = 12, weight = 500, family = "ui", color = "muted" }                        # R6; c3:140
 modal_error = { size = 12, weight = 400, family = "ui", color = "error", line_height = 16 }      # R6; c3:138
-button = { size = 13, weight = 400, family = "ui", color = "muted" }                             # c3:168 (f3:91 dialog buttons use fg)
+button = { size = 13, weight = 400, family = "ui", color = "fg" }                                # f3:91; Cancel too, wherever it stands (user, 2026-12-29)
 button_primary = { size = 13, weight = 500, family = "ui", color = "fg_strong" }                 # c3:169
 button_destructive = { size = 13, weight = 400, family = "ui", color = "error" }                 # R13; f3:93
 button_focused = { size = 13, weight = 400, family = "ui", color = "fg_strong" }                 # R13; f3:92
@@ -507,20 +597,22 @@ spinner_period_ms = 1000       # one smooth turn (user 2026-12-17, amends D27's 
 spinner_fps = 60               # most presents/s while only the spinner moves; GPU rotation, no redraw (2026-12-17)
 spinner_static_deg = 0         # reduced motion or hidden: static glyph. CONFLICT: c3:37 leaves 0°, f3:14 leaves 45°
 max_animation_fps = 60         # PLAN §Performance budgets "Working indicator ≤ 60 fps" (= max_fps)
-animations = ["working_spinner", "panel_slide", "open_slide", "close_slide"]  # D27 as amended by the user 2026-12-17: the spinner and minimal slides (closing slides too, user 2026-12-17)
+animations = ["working_spinner", "panel_slide", "open_slide", "close_slide", "wheel_glide"]  # D27 as amended by the user 2026-12-17: the spinner and minimal slides (closing slides too, user 2026-12-17)
 transition_ms = 0              # D27: hover, focus, tab switches and terminal content change at once; DESIGN-NOTES §2 "200–300 ms transitions" rejected
-panel_slide_ms = 150           # user 2026-12-17: the side panel slides (ease-out cubic) when it collapses or expands
+panel_slide_ms = 200           # user 2026-12-17, 2026-12-30: the panel and the sidebar of the files open and close (ease-out quadratic), and what stands beside them goes with their edge (AC-PANEL-64)
 open_slide_ms = 120            # user 2026-12-17: palette, row menu and dialogs slide in when they open
 close_slide_ms = 80            # user 2026-12-17 (retest): closing, they slide back up open_slide_px (ease-out cubic), then go
+wheel_glide_ms = 120           # user 2026-12-29: a turn of the wheel moves the terminal by pixels for this long (ease-out cubic); reduced motion: whole lines at once
 open_slide_px = 6              # the open slide starts this far above the box's place, the close slide ends there
 zoom_pill_ms = 1200            # user 2026-12-17: the terminal zoom pill shows this long after the last zoom change; one one-shot timer, re-armed by each change, none while idle (AC-TERM-12)
 setup_summary_ms = 6000        # user 2026-12-23: what a "Set up all" did goes by itself after this long when nothing failed or was skipped; one one-shot timer while it shows (AC-PANEL-51)
 update_first_wait_ms = 8000    # agent, 2026-12-23: the question before the restore waits this long for an environment that is starting, so that one question names them all; one one-shot timer (AC-MODAL-39)
 caret_blink = false            # R5 "does not blink"
 cursor_blink = false           # D23; fixed, no switch (scope review)
-max_fps = 60                   # PLAN §Performance defaults: 60 fps cap (fixed)
+max_fps = 60                   # PLAN §Performance defaults: 60 fps cap (fixed); what moves under the user's hand (the slides, the panes, the wheel) is drawn once per refresh of the display (2026-12-30)
 agents_time_tick_s = 60        # M3.U1 "time-since with a 60 s tick only while focused"
 status_coalesce_hz = 4         # M1.T8 "coalesced to ≤ 4 Hz per field"
+command_arc_ms = 1000          # agent, 2026-12-29: a command shows that it runs from then on, so that one done sooner does not flash the arc; one one-shot timer (AC-TABS-41)
 activity_hz = 1                # M1.T8
 drain_pacing_ms = 6            # M1.U10
 render_hold_cap_ms = 1000      # PLAN §Rendering pipeline 2
@@ -537,6 +629,7 @@ reduce_motion_sources = ["os", "ui.reduce_motion"]  # D27; PLAN §config [ui] re
 "tab.new_omp" = "Ctrl+Shift+4"
 "tab.new_pi" = "Ctrl+Shift+5"
 "tab.new_opencode" = "none"          # agent 2026-12-25: no chord, Ctrl+Shift+6 is Ctrl+^ (Vim's other file) to every program
+"tab.new_copilot" = "none"           # agent 2026-12-30: the same
 "tab.close" = "Ctrl+Shift+W"
 "tab.reopen" = "Ctrl+Shift+R"         # agent 2026-12-27: open the last closed tab again; a letter, so free on every layout
 "tab.closed" = "none"                 # palette only: the list of closed tabs
@@ -550,12 +643,15 @@ reduce_motion_sources = ["os", "ui.reduce_motion"]  # D27; PLAN §config [ui] re
 "sidebar.focus" = "Ctrl+Shift+E"
 "agents.focus" = "Ctrl+Shift+A"
 "sidebar.toggle" = "Ctrl+Shift+B"
+"nav.back" = "none"                  # user 2026-12-29: palette, the arrows and the side buttons of a mouse (AC-TABS-45)
+"nav.forward" = "none"
 "files.toggle" = "Ctrl+Shift+G"      # user 2026-12-27: the sidebar "Files and changes"
 "change.next" = "Ctrl+Shift+."       # agent 2026-12-27: `>` and `<` on a US keyboard, free on every layout
 "change.prev" = "Ctrl+Shift+,"
 "edit.copy" = "Ctrl+Shift+C"
 "edit.paste" = ["Ctrl+Shift+V", "Ctrl+V"]   # Ctrl+V: D29 exception (user decision 2026-12-18), like Windows Terminal; "none" or one chord gives ^V back to programs
 "edit.find" = "Ctrl+Shift+F"         # user 2026-12-24, as in Windows Terminal: the line that finds in the terminal
+"terminal.clear" = "Ctrl+Shift+L"      # user 2026-12-29 (the key: agent): the history and what stands above the prompt go
 "scroll.page_up" = "Ctrl+Shift+PageUp"      # user 2026-12-22: keyboard scrolling of the visible terminal
 "scroll.page_down" = "Ctrl+Shift+PageDown"
 "scroll.top" = "Ctrl+Shift+Home"
@@ -563,8 +659,8 @@ reduce_motion_sources = ["os", "ui.reduce_motion"]  # D27; PLAN §config [ui] re
 "scroll.prompt_prev" = "none"        # palette only: the previous / next OSC 133 prompt
 "scroll.prompt_next" = "none"
 "project.add" = "none"               # palette only
-"tab.rename" = "none"                # palette only (AC-TABS-23)
-"agent.next_blocked" = "none"        # palette only (M3.U7): the next blocked agent, oldest first
+"tab.rename" = "none"                # its menu and the palette (AC-TABS-23)
+"agent.next_blocked" = "Ctrl+Shift+J"  # user 2026-12-29: the next agent that needs the user, finished ones too (AC-KEY-18); none before
 "tab.move_left" = "none"             # palette only; also drag in the strip (AC-TABS-24)
 "tab.move_right" = "none"
 "config.reload" = "none"             # palette only (AC-STATE-26)
@@ -572,6 +668,7 @@ reduce_motion_sources = ["os", "ui.reduce_motion"]  # D27; PLAN §config [ui] re
 "zoom.in" = ["Ctrl+=", "Ctrl++"]     # D29 exception (user decision 2026-12-14); Ctrl++ is Ctrl+Shift+= as GPUI reports it
 "zoom.out" = "Ctrl+-"                # D29 exception; rebind or "none" when a program needs Ctrl+- (Ctrl+Shift+- stays the terminal's)
 "zoom.reset" = "Ctrl+0"              # D29 exception
+"window.full_screen" = "F11"         # D29 exception (user decision 2026-12-29); "none" gives F11 to the programs
 
 [keys.list]
 # Keys inside a focused list (tree, agents, palette, pickers); PLAN §Keybindings sidebar.focus notes.
@@ -592,7 +689,7 @@ confirm_default = "Cancel"           # R13 "Cancel (focused by default)"
 
 [keys.rules]
 global_patterns = ["Ctrl+Shift+*", "Ctrl+Tab", "Ctrl+Shift+Tab"]   # D29
-global_exceptions = ["Ctrl+=", "Ctrl++", "Ctrl+-", "Ctrl+0", "Ctrl+V"]   # D29 zoom exception (user decision 2026-12-14) and Ctrl+V paste (user decision 2026-12-18): global although forbidden_global matches some
+global_exceptions = ["Ctrl+=", "Ctrl++", "Ctrl+-", "Ctrl+0", "Ctrl+V", "F11"]   # D29 zoom exception (user decision 2026-12-14), Ctrl+V paste (user decision 2026-12-18) and full screen (user decision 2026-12-29): global although forbidden_global matches some
 forbidden_global = ["Ctrl+<letter>", "Ctrl+<digit>", "Alt+<letter>", "Alt+<digit>", "Escape", "Shift+Tab", "F1-F24", "Ctrl+Shift+-"]  # D29; PLAN §Keybindings
 known_collisions = { pi_linux = ["Ctrl+Shift+P", "Ctrl+Shift+O"], legacy_nul = ["Ctrl+Shift+2"] }  # D29, D30b; PLAN §Keybindings
 dispatch_order = ["palette", "global", "focused_list", "terminal"]  # PLAN §Palette and action registry
@@ -610,6 +707,8 @@ tab_max_width = 200              # R7; PLAN §Tab strip
 tab_title_max_chars = 40         # PLAN §Tab strip "sanitized OSC title … ≤ 40 chars"
 tab_tooltip_title_max_chars = 200  # user 2026-12-22: the tab tooltip shows the longer title (AC-TABS-28)
 attention_max_rows = 2           # M3.U2 "at most 2 visible rows plus a +N entry"
+pinned_max_rows = 6              # agent, 2026-12-29: more pinned rows scroll (AC-PANEL-59)
+palette_last_used = 5            # agent, 2026-12-29: actions under "Last used" (AC-PAL-28)
 agents_max_height_fraction = 0.40  # M3.U1 "40 % height cap + scroll"
 projects_min_visible_rows = 3    # approved by the user 2026-12-14: M3.U2 minimum PROJECTS area under the default caps; once a splitter stored a cap Projects gives down to its header (user 2026-12-17)
 section_min_rows = 1             # user 2026-12-14: Attention and Agents are never dragged below their header plus this many rows (AC-PANEL-42)
@@ -621,7 +720,13 @@ glyph_table_max_kib = 300        # PLAN §Edit modal "approximately 100–300 Ki
 status_msg_max_bytes = 2048      # PLAN §Agents "msg ≤ 2 KiB"
 placeholder_max_chars = 24       # accepted default (scope review): R5 "short" placeholder, as a number (AC-PAL-21, AC-COPY-08, AC-COPY-14)
 lru_attached_tabs = 2            # D8
+command_notice_s = 30            # agent, 2026-12-29: a command that ran shorter tells no end (AC-NOTIF-23)
 notify_rate_limit_s = 5          # D30 "one per terminal per 5 s"
+notify_settle_s = 1              # agent, 2026-12-30: an agent that asks or is done for less than that is not told of (AC-NOTIF-26)
+notices = 3                      # user, 2026-12-30: zookeepr's own notifications at once; a further one takes the place of the oldest
+notice_life_s = 8                # user, 2026-12-30: how long one stands (AC-NOTIF-28)
+notice_away_s = 60               # user, 2026-12-30: without input for so long nobody is there, and the time does not start
+notice_message_lines = 2         # user, 2026-12-30
 tray_agents = 3                  # user 2026-12-22: agents named in the tray menu before "+N more"
 tray_name_max_chars = 32         # agent 2026-12-23: program, project and worktree in the tray menu
 quit_names = 3                   # agent 2026-12-26: programs named in the question of Quit zookeepr; more are counted behind them
@@ -658,14 +763,14 @@ golden_yiq_threshold = 0.10      # pixelmatch per-pixel threshold
 golden_max_diff_fraction = 0.001 # fraction of differing pixels allowed (advisory until baselines are approved)
 golden_max_cluster_px = 64       # largest 8-connected cluster of differing pixels
 max_test_ms = 2000               # per UI test
-suite_budget_s = 60              # whole UI suite
+suite_budget_s = 120             # whole UI suite; user 2026-12-31 (60 before, for 1,000 tests)
 area_budget_s = 15               # per AC area
 
 # ---------------------------------------------------------------------------------------------------------------
 [a11y]
 text_contrast_min = 4.5          # D30a WCAG AA (1.4.3) normal text
 large_text_contrast_min = 3.0    # WCAG AA large text (not used: the largest UI text is 15 px)
-non_text_contrast_min = 3.0      # WCAG 1.4.11: icons, status glyphs, focus indicators
+non_text_contrast_min = 3.0      # WCAG 1.4.11: icons, status glyphs, focus indicators; not colors.disabled (1.4.11 exempts inactive controls)
 status_contrast_min = 7.9        # D27
 focus_ring_px = 1                # D30a "visible 1 px focus ring"; R3; R5; R13
 scales = [1.0, 1.25, 1.5, 2.0]   # M1.U9, M3.U2, M5.U2 "125–200 % scaling"
@@ -708,7 +813,7 @@ pi = false               # user 2026-12-27: Pi's own mark, in no font; the asset
 omp = false              # user 2026-12-27: omp's own mark, the same
 opencode = false         # agent 2026-12-25: OpenCode's mark, the same
 shell = "ea85"           # codicon terminal; c3:206
-copilot = "ec1e"         # c3:206
+copilot = "ec1e"         # c3:206: the usage of Copilot, and the agent (user 2026-12-30)
 env_windows = false      # user 2026-12-27: today's mark, the same; the font has the one before Windows 11
 env_ubuntu = "f31b"      # f3:160 (CONFLICT: c3:300 uses generic Linux f17c)
 env_linux = "f17c"       # c3:300, generic Linux distro
@@ -725,25 +830,30 @@ comment = "ea6b"         # codicon comment: a file with comments, how many wait
 edit = "ea73"            # codicon edit: the text of a comment
 split_view = "eb56"      # codicon split-horizontal: old lines beside the new ones
 whitespace = "eb7d"      # codicon whitespace: hide spacing changes
+code = "eac4"            # codicon code: the code of a Markdown file or an SVG (agent, 2026-12-28)
 chevron_down = "eab4"    # R8; c3:283; the newer match (find line)
 chevron_up = "eab7"      # the older match (find line; user 2026-12-24)
 chevron_right = "eab6"   # R8; c3:283
 chevron_left = "eab5"    # back to icons; c3:439
+arrow_left = "ea9b"      # user 2026-12-29: back, at the start of the strip (AC-TABS-45)
+arrow_right = "ea9c"     # the same: forward
 close = "ea76"           # tab ×, toast ×; c3:393; f3:211
 add = "ea60"             # tab +, Create branch rows; c3:397; f3:281
 more = "ea7c"            # codicon ellipsis: R2's row action `⋯` on worktree rows (user, 2026-12-16)
+play = "eb2c"            # user, 2026-12-29: cod-play, an outline like the other buttons'; plays a sound in the settings (AC-CONFIG-23)
+pinned = "eba0"          # agent, 2026-12-29: codicon pinned, at the end of a row of Pinned (AC-PANEL-59)
 minimize = "eaba"        # PLAN chrome-minimize; c3:399
 maximize = "eab9"        # chrome-maximize; c3:399
 window_close = "eab8"    # chrome-close; c3:399
-refresh = "eb37"         # usage ↻ (tooltip "Refresh"); c3:411
+refresh = "eb37"         # usage ↻ (copy.tooltip_refresh); c3:411
 branch = "f418"          # palette branch rows; f3:263
-branch_info = "ec6f"     # Rename worktree info line; c3:486
 image = "eaea"           # Choose image…; c3:443
 none = "eabd"            # colour None; c3:451
 disconnected = "ead0"    # PLAN §States banner glyph (U+EAD0)
 folder = "f0256"         # md-folder: the default project/group icon (default_project_icon) as an asset
 loading = "eb19"         # status.working.glyph (spinning); its asset puts the ring centre on the box centre (Icon::flip)
 check = "eab2"           # status.done.glyph; checked option (close confirm); installed skill
+check_all = "ebb1"       # agent, 2026-12-29: codicon check-all, "Mark everything as read" at the Attention header (AC-PANEL-61)
 circle = "ebb5"          # status.idle.glyph
 error = "ea87"           # status.error.glyph
 update = "ebff"          # skill with an update available; the rail's update button (AC-RAIL-24)
@@ -780,15 +890,25 @@ search_placeholder = "Search everything"       # R5; user 2026-12-22: the panel'
 search_end_project = "Project"                 # accepted default (2026-12-22): end text of a search row that is a project
 search_end_worktree = "Worktree"               # accepted default (2026-12-22): the same for a worktree
 branch_placeholder = "Branch name"             # R5; DESIGN-NOTES flows-v2 fix 1a
+section_pinned = "Pinned"                      # user 2026-12-29: on top of the panel, only while something is pinned (AC-PANEL-59)
 section_attention = "Attention"                # R9; c3:324
 section_projects = "Projects"                  # R9; c3:332
 section_agents = "Agents"                      # R9; c3:336
 no_matches = "No matches"                      # R4
+term_newest = "Newest"                          # user 2026-12-29: the button to the newest line, behind a chevron down
 find_placeholder = "Find in terminal"          # accepted default (2026-12-23): the find line and its palette action
 find_placeholder_screen = "Find on this screen"   # the same over a full-screen program, which has no history
 find_none_screen = "Not on this screen"        # the same without a match
 tooltip_find_older = "Older match  Up, Enter"   # user 2026-12-24 (words: agent): the find line's up button
 tooltip_find_newer = "Newer match  Down, Shift+Enter"   # the same: its down button
+find_in_file = "Find in this file"             # agent, 2026-12-29 (AC-FILES-84): the find line over the page of the files and its palette action there
+find_in_changes = "Find in the changes"
+tooltip_find_prev = "Previous match  Up, Shift+Enter"   # the same: its up button
+tooltip_find_next = "Next match  Down, Enter"
+find_no_text = "Find does not look into pictures and PDFs."   # the notice where the page has no text
+files_last_opened = "Last opened"              # agent, 2026-12-29 (AC-FILES-86): over the files in the empty field `Find a file`
+change_folded = ["Large", "Generated"]         # agent, 2026-12-29 (AC-FILES-89): at the header of a file that folded by itself
+tooltip_fold = ["Fold  F", "Unfold  F"]
 link_hint = "Ctrl+click to open"               # user 2026-12-24: the tooltip of a link in the terminal, under its address when that is told
 empty_projects = "No projects added."          # R16; f3:206; chosen over PLAN's "No projects" (user 2026-12-14)
 empty_projects_action = "Add project…"         # R16; f3:207
@@ -820,12 +940,23 @@ update_not_ours = "zookeepr cannot replace this installation. Update it the way 
 update_actions = ["Update now", "Copy command", "Close"]  # accepted default (2026-12-22): the card's one button: offer, no installer of ours, news
 tooltip_errors_one = "1 new error"             # the count at the gear (AC-ERR-05)
 tooltip_errors = "{count} new errors"          # AC-ERR-05
+tooltip_add_env = "Add WSL distro or server"   # user 2026-12-29 (words: agent): the rail's + while a distro can be added, and the step it opens; else server_title (AC-RAIL-26, AC-RAIL-29)
+set_up_title = ["Set up zookeepr in {name}?", "Set up zookeepr on {name}?"]  # user, 2026-12-29: before zookeepr is put into a distro, or on a server, for the first time (AC-RAIL-29, AC-SSH-104)
+set_up_action = "Set up"
+set_up_does = ["Puts zookeepr's program and command into your folder there.", "Puts zookeepr's program into your folder there."]  # user, 2026-12-29 (words: agent): the second for a server that runs Windows
+set_up_starts = "Starts {name}."  # user, 2026-12-29 (words: agent): behind it, for a stopped distro
+set_up_wanted = "{who} wants to connect it."  # agent, 2026-12-29: before it, when a command wants the server (AC-CLI-66)
+set_up_running = "Setting up {name}…"  # user, 2026-12-29 (words: agent): while it is put into a distro
+distro_add_server = "Server over SSH…"         # agent, 2026-12-29: the step's last row, which opens the server dialog
+distro_states = ["Running", "Stopped", "Hidden"]  # agent, 2026-12-29: at the end of a distro's row, once it is known
 tooltip_env_menu = "Environment menu"          # agent, 2026-12-25: the panel head's ⋯ (AC-PANEL-58)
 tooltip_env_done_one = "1 agent done"          # user 2026-12-18: environment tooltip line, done agents not seen yet (AC-RAIL-07)
 tooltip_env_done = "{n} agents done"           # user 2026-12-18: the same line above one agent (AC-RAIL-07)
 tooltip_close_tab = "Close tab  Ctrl+Shift+W"  # c3:393
+tooltip_go = ["Back to {place}", "Forward to {place}"]  # user 2026-12-29: the arrows at the start of the strip (AC-TABS-45)
+tooltip_nowhere = ["Nowhere to go back to", "Nowhere to go forward to"]  # user 2026-12-29: the same without a place to go to
 tooltip_new_tab = "New tab  Ctrl+Shift+T"      # f3:254 (c3:397 omits the chord)
-tooltip_refresh = "Refresh"                    # R12; c3:411
+tooltip_refresh = "Reload usage"                    # R12; c3:411
 caption_minimize = "Minimize"                  # c3:399; accessible name only, no tooltip (user 2026-12-23)
 caption_maximize = "Maximize"                  # as caption_minimize
 caption_close = "Close"                        # as caption_minimize
@@ -836,9 +967,11 @@ usage_ago_fixture = "3m ago"                   # R12; c3:411
 usage_rows = ["5-hour", "Weekly", "Weekly · Sonnet", "Premium requests"]   # DESIGN-NOTES layout-c2 fix 12; c3:405-408
 modal_edit_project = "Edit project"            # R6; c3:474
 modal_edit_group = "Edit group"                # PROPOSED by symmetry with "Edit project" (D31 one Edit modal per project, group, worktree)
-modal_rename_worktree = "Rename worktree"      # c3:485
+modal_edit_worktree = "Edit worktree"          # user 2026-12-29 (AC-MODAL-20)
+modal_edit_tab = "Edit tab"                    # user 2026-12-29 (AC-MODAL-45)
 modal_new_group = "New group in {project}"     # c3:489
 modal_edit_environment = "Edit environment"    # agent, 2026-12-25 (AC-MODAL-43)
+modal_own = ["Add variable", "Edit variable", "Add program", "Edit program"]  # user, 2026-12-31 (AC-CONFIG-27, AC-CONFIG-28)
 modal_save = "Save"                            # c3:474
 modal_create_group = "Create group"            # c3:489
 modal_cancel = "Cancel"                        # R6; c3:466
@@ -849,12 +982,12 @@ modal_custom_icon_label = "Custom icon"        # c3:439
 modal_choose_image = "Choose image…"           # R6; c3:443
 modal_custom_colour = "Custom"                 # R6; c3:454
 modal_back_tooltip = "Back to icons"           # c3:439
-error_duplicate_group = "{name} already exists"  # R6; c3:490
+error_duplicate_group = "{name} already exists."  # R6; c3:490
 confirm_title_working = "Close a working agent?"   # R13; f3:319
 confirm_body_working = "{harness} is still working in {worktree}. Closing the tab stops it."  # f3:320
 confirm_action_close_tab = "Close tab"         # R13; f3:321
 confirm_title_running = "Close a running program?"   # accepted default (user, 2026-12-14): shell with a foreground child (AC-TABS-13)
-confirm_title_blocked = "Close a blocked agent?"     # accepted default (user, 2026-12-14): agent waiting for the user (AC-TABS-20)
+confirm_title_blocked = "Close an agent that waits for you?"     # accepted default (user, 2026-12-14): agent waiting for the user (AC-TABS-20)
 confirm_title_quit = "Quit zookeepr?"   # user, 2026-12-26: only when something would be lost (AC-MODAL-40); also after a stop that not every environment followed (AC-SSH-56)
 confirm_body_quit = "{unknown} {starting} {interrupted} {unsure} {ends} {jobs} {rest} {servers}"   # agent, 2026-12-26: the sentences below, each only when it says something
 confirm_quit_interrupted = ["1 agent stops in the middle of its work. It comes back with its conversation.", "{n} agents stop in the middle of their work. They come back with their conversation."]
@@ -863,7 +996,7 @@ confirm_quit_ends = ["{what} ends and does not come back by itself.", "{what} en
 confirm_quit_agents = ["1 agent", "{n} agents"]      # {what}, joined by " and ": an older core, resume off, or a session zookeepr does not know
 confirm_quit_programs = ["1 program", "{n} programs"]
 confirm_quit_jobs = ["1 shell may have programs in its background, which end.", "{n} shells may have programs in their background, which end."]   # an older core does not tell
-confirm_quit_names = " ({names})"      # after the programs, joined by ", "; up to limits.quit_names
+confirm_quit_names = " ({names})"      # after the agents (their tabs' titles) and the programs, joined by ", "; up to limits.quit_names
 confirm_quit_names_more = " ({names} and {n} more)"   # instead of it when there are more, or some have no name
 confirm_quit_rest = "Everything else comes back."   # only when that is so of everything that runs
 confirm_quit_servers = "What runs on your servers goes on."   # AC-SSH-56: when something runs on one
@@ -883,6 +1016,9 @@ confirm_option_delete_branch = "Also delete branch {branch}"   # user 2026-12-15
 confirm_body_hide_running = "{program} is still running in {worktree}. Removing it from the list stops it."   # accepted default (user, 2026-12-16): Remove from list while a program runs (title copy.confirm_title_running)
 confirm_title_remove_server = "Remove a server?"       # agent, 2026-12-24 (AC-SSH-42)
 confirm_action_remove_server = "Remove server"         # agent, 2026-12-24
+confirm_title_remove_distro = "Remove a WSL distro?"   # agent, 2026-12-29 (AC-RAIL-31)
+confirm_action_remove_distro = "Remove distro"         # agent, 2026-12-29
+distro_stays = "zookeepr's program, its records and the setup of your agents stay there: add the distro again and everything is back."  # agent, 2026-12-29: behind what runs there now
 confirm_option_uninstall = "Also stop everything and remove zookeepr there"   # agent, 2026-12-24: checkbox, off by default; not offered while the server is not connected (AC-SSH-42, AC-SSH-43)
 confirm_title_discard = "Discard uncommitted changes?"   # accepted default (user, 2026-12-16): after the core's dirty_worktree refusal
 confirm_body_discard = "{worktree} has uncommitted changes. Deleting it anyway discards them."   # accepted default (user, 2026-12-16)
@@ -909,6 +1045,9 @@ notice_creating = "Creating {branch}…"                 # PROPOSED: term.notice
 notice_deleting = "Deleting {worktree}…"               # PROPOSED: term.notice while worktree.remove runs
 notice_create_failed = "Could not create {branch}: {message}"   # PROPOSED
 notice_remove_failed = "Could not remove {name}: {message}"     # PROPOSED: worktree or project refusal (timeout, caller_inside, …)
+notice_off_list = "{name} removed."                      # user 2026-12-29: a project, worktree or group taken off the list, for 10 s, with notice_undo (AC-PROJ-42)
+notice_undo = "Undo"
+notice_undo_failed = "Could not bring {name} back: {message}"   # agent, 2026-12-29
 notice_main_refused = "{worktree} is the main checkout and stays."   # PROPOSED: is_main_worktree
 notice_locked_refused = "{worktree} is locked and stays."            # PROPOSED: locked_worktree
 notice_leftover = "{path} was left behind."            # PROPOSED: leftover_path, with the reveal action
@@ -919,36 +1058,50 @@ notice_no_worktrees = "{name} is a folder without a git repository. Run git init
 notice_no_worktrees_yet = "No worktrees in {name} yet: git is not installed there."
 notice_plain_folder = "{name} is a plain folder. To use worktrees, add its git repository as a project."
 notice_drvfs = "{name} is on a Windows drive, which is slow in WSL. Prefer the Windows environment."   # DECISIONS 2026-12-18 (M5.X3): a git project added in a WSL environment under /mnt/<drive>
-sending = ["Sending {what} to {server}", "Sending {what} to {server}, {n} of {total}"]   # agent, 2026-12-27 (AC-SSH-87): the line over a terminal on a server, with "{percent} %" and Cancel; {what} = the file's name | "the picture"; one, several
+sending = ["Sending {what} to {server}…", "Sending {what} to {server}, {n} of {total}…"]   # agent, 2026-12-27 (AC-SSH-87): the line over a terminal on a server, with "{percent}%" and Cancel; {what} = the file's name | "the picture"; one, several
 sending_waits = "{what} waits to be sent to {server}"   # agent, 2026-12-27: another paste to that server comes first; {what} = a file's name | "{n} files" | "the picture"
 notice_not_sent = "Could not send {what} to {server}: {reason}"   # agent, 2026-12-24 (AC-SSH-58)
 notice_sent_unseen = "Sent {what} to {server}, but its tab is not shown: {paths}"   # agent, 2026-12-24
-link_on_server = "This address is on {server}, not on this PC."   # agent, 2026-12-24 (AC-SSH-59): tooltip and notice of a link in a terminal on a server
-link_file_on_server = "This file is on {server}, not on this PC."
+link_on_server = "This address is on {server}, not on this computer."   # agent, 2026-12-24 (AC-SSH-59): tooltip and notice of a link in a terminal on a server
+link_file_on_server = "This file is on {server}, not on this computer."
+notice_cloning = "Cloning {name}, {percent}%…"         # user 2026-12-28: term.clone; no number before git gives one; "unpacking" and "writing files" before it in git's later steps
+notice_cancel = "Cancel"                               # user 2026-12-28: its action
+notice_clone_lost = "The core ended while it cloned {name}."   # agent, 2026-12-28 (AC-PROJ-40)
 notice_dismiss = "Dismiss"                             # PROPOSED: term.notice action
-reveal_windows = "Open in Explorer"                    # PROPOSED: worktree.reveal and the leftover notice on Windows (explorer.exe; WSL paths via the wslpath -w mapping)
-reveal_linux = "Open folder"                           # PROPOSED: the same on Linux (xdg-open)
+reveal_windows = "Show folder in Explorer"                    # PROPOSED: worktree.reveal and the leftover notice on Windows (explorer.exe; WSL paths via the wslpath -w mapping)
+reveal_linux = "Show folder in file manager"                           # PROPOSED: the same on Linux (xdg-open)
+palette_add_project_placeholder = "Folder or Git address"   # user 2026-12-28
+palette_clone_choose = "Clone {name}…"                 # user 2026-12-28: the row of an address; it goes on to the folder
+palette_clone_path = "Clone {name} to ›"               # user 2026-12-28: that step's path; its first row reads "Clone to {path}" or "Add {path}"
+palette_clone_to_placeholder = "Folder"                # agent, 2026-12-28
+palette_clone_pending = "Looking at the folder…"       # agent, 2026-12-28: end text after an Enter that came before the core's answer
+palette_clone_older = "The core there cannot clone yet"   # agent, 2026-12-28 (AC-STATE-33)
+palette_clone_restart = "Click Restart core above the terminal, then add the address again."
+palette_clone_update = "It is older than this window. Update zookeepr there, or clone in a terminal and add the folder."
 palette_new_worktree_path = "New worktree ›"   # R14; f3:280
 create_branch_row = "Create branch {name} from {base}"   # f3:281
 create_branch_from_row = "Create branch {name} from…"    # f3:282
 group_local = "Local branches"                 # R14; f3:283
 group_remote = "Remote branches"               # R14; f3:285
 group_actions = "Actions"                      # f3:267
+group_last_used = "Last used"                  # user 2026-12-29: on top of the palette until something is typed (AC-PAL-28)
 group_worktrees = "Worktrees"                  # f3:275
 open_worktree_end = "Open worktree"            # f3:284, f3:301
-harness_names = ["Shell", "Claude Code", "Codex", "omp", "Pi", "OpenCode"]   # new-tab chooser order, approved by the user 2026-12-14 (PLAN §Tab strip), OpenCode added at its end (user 2026-12-25; the place: agent); only programs on PATH are listed. f3:291-295's order belonged to the superseded f3-new-worktree-agent step
-quick_launch_actions = ["New shell tab", "New Claude Code tab", "New Codex tab", "New omp tab", "New Pi tab", "New OpenCode tab"]  # PROPOSED (Orca's "New <agent> tab"): palette titles of tab.new_shell … tab.new_opencode (AC-TABS-25)
+harness_names = ["Shell", "Claude Code", "Codex", "omp", "Pi", "OpenCode", "Copilot"]   # new-tab chooser order, approved by the user 2026-12-14 (PLAN §Tab strip), OpenCode and Copilot added at its end (user 2026-12-25 and 2026-12-30; the places: agent); only programs on PATH are listed. f3:291-295's order belonged to the superseded f3-new-worktree-agent step
+harness_unsupported = "zookeepr no longer supports {name}."   # user 2026-12-29: the line of an agent's tab whose program zookeepr no longer supports, with Shell and Close tab (AC-STATE-37)
+restriction_lost = "Not started again: a restriction {name} was started with cannot be set again."   # agent, 2026-12-30: the line of an agent's tab that would come back with more access than it had, with Shell and Close tab (AC-RESUME-49)
+quick_launch_actions = ["New shell tab", "New Claude Code tab", "New Codex tab", "New omp tab", "New Pi tab", "New OpenCode tab", "New Copilot tab"]  # PROPOSED (Orca's "New <agent> tab"): palette titles of tab.new_shell … tab.new_copilot (AC-TABS-25)
 tray_open = "Open zookeepr"                    # D12; f3:338
-tray_answer = "1 agent waits for your answer"  # agent 2026-12-23: sessions that wait for the answer to update_first_title; the first row
-tray_answer_count = "{n} agents wait for your answer"
+tray_answer = "1 agent comes back after your answer"  # agent 2026-12-23: sessions that wait for the answer to update_first_title; the first row
+tray_answer_count = "{n} agents come back after your answer"
 tray_more = "+{n} more"                        # user 2026-12-22: agents that need the user past limits.tray_agents
 tray_agent = "{harness} · {project} › {worktree}"  # agent 2026-12-23: the row of an agent that needs the user
-tray_counts = ["{n} blocked", "{n} working", "{n} resuming", "{n} done"]  # user 2026-12-22: joined by " · ", zeros left out; blocked only in the tooltip
-tray_usage = "{provider} {n} %"                # user 2026-12-22: joined by " · "
-tray_settings = "Settings"                     # user 2026-12-22
+tray_counts = ["1 waits for you", "{n} wait for you", "{n} working", "{n} resuming", "{n} done"]  # user 2026-12-22: joined by " · ", zeros left out; those that wait only in the tooltip
+tray_usage = "{provider} {n}%"                # user 2026-12-22: joined by " · "
+tray_settings = "Open settings"                     # user 2026-12-22
 tray_update = "Update to {version}…"           # user 2026-12-22; the ellipsis 2026-12-25: it opens the card, which asks
 tray_quit = "Quit zookeepr (stops terminals)"  # user 2026-12-26: the one Quit; the palette's entry too
-toast_title_blocked = "{worktree} needs input" # f3:345
+toast_title_blocked = "{worktree} waits for you" # f3:345
 toast_attribution = "{harness} · {project} · {env}"  # f3:347
 window_title = "zookeepr"                      # D30
 window_title_attention = "({n}) zookeepr"      # D30
@@ -962,7 +1115,7 @@ restart_core_action_one = "Restart core (1 terminal keeps running)"  # agent, 20
 restart_core_ends_action = "Restart core (ends {n} terminals)"  # "PTY holder now", pre-holder cores (Main, 2026-12-19; exact wording is a DECISIONS string): the action for a core without `pty_holder` in its features, whose restart ends its terminals
 restart_core_ends_action_one = "Restart core (ends 1 terminal)"  # agent, 2026-12-23: restart_core_ends_action for one terminal
 update_restarting_title = "Restarting the core…"   # the pending banner once confirmed (AC-STATE-12)
-update_pending_title = "Core update pending"   # PLAN §States (normalized copy approved by the user); pending and refused/mismatch banners (AC-STATE-12, AC-STATE-13)
+update_pending_title = "Core update pending."   # PLAN §States (normalized copy approved by the user); pending and refused/mismatch banners (AC-STATE-12, AC-STATE-13)
 resumed_command_note = "Previous command {command} ended; not re-run"   # accepted default (scope review): PLAN §Persistence command row, normalized (AC-STATE-21)
 palette_command_placeholder = "Type a command" # accepted default (scope review): command-mode placeholder (AC-PAL-21); <= limits.placeholder_max_chars
 toast_body = "{msg}"                           # sanitized status message; the tab title when there is no message (AC-TRAY-17)
@@ -970,9 +1123,52 @@ toast_title_error = "{worktree} hit an error"  # accepted default (scope review;
 toast_title_done = "{worktree} is done"        # accepted default (scope review)
 action_reset_panel_width = "Reset panel width" # PROPOSED: palette action panel.reset_width (AC-PANEL-33)
 action_reset_panel_sections = "Reset panel sections"  # PROPOSED: palette action panel.reset_sections (AC-PANEL-43)
-action_agent_skills = "Manage agents"          # user 2026-12-22 (D47): palette action (AC-PANEL-34, AC-RAIL-15); verb-first, no AC-COPY-03 exemption
+action_agent_skills = "Open agents page"          # user 2026-12-22 (D47): palette action (AC-PANEL-34, AC-RAIL-15); verb-first, no AC-COPY-03 exemption
 action_set_up_all_agents = "Set up all agents"  # user 2026-12-22: palette action agents.install_all (AC-PANEL-51), no chord
 action_mark_unread = "Mark as unread"          # user 2026-12-22: palette action agent.mark_unread (AC-PANEL-47), no chord
+menu_rows = ["Edit…", "Environment variables…", "Copy path", "Copy relative path", "Copy branch", "Move to worktree…", "Move to group…", "Pin", "Unpin", "Close others", "Close", "Remove…", "Remove", "Hide", "Connect", "Disconnect", "Open", "Fold", "Unfold", "Stage", "Unstage", "Give to agent…", "Compare with…", "Show as list", "Show as tree"]  # user 2026-12-29 (AC-MENU-06; "Variables…" user, 2026-12-30): what a menu says for the longer names of the palette
+action_pin_tab = ["Pin tab", "Unpin tab"]      # agent, 2026-12-29: tab.pin in the menu of a tab and the palette (AC-TABS-34), no chord
+action_restart_agent = "Restart agent"        # user, 2026-12-29: agent.restart in the menu of an agent's tab and the palette (AC-RESUME-47), no chord
+restart_agent = [["Restart a working agent?", "{harness} is still working in {worktree}."], ["Restart an agent that waits for you?", "{harness} waits for you in {worktree}."], ["Restart the agent?", "{program} runs in the background of its shell."]]  # agent, 2026-12-29: title and first sentence of the question; then "Restarting stops it. {harness} then comes back in the same conversation." and the button "Restart agent"
+action_undo_removal = "Undo last removal"      # agent, 2026-12-29: project.undo_remove, no chord (AC-PROJ-42)
+action_mark_read = "Mark everything as read"   # user 2026-12-29: palette action agents.mark_read and the button at the Attention header (AC-PANEL-61), no chord
+action_next_waiting = "Next agent that needs you"      # user 2026-12-29: agent.next_blocked, Ctrl+Shift+J (AC-KEY-18)
+action_full_screen = ["Enter full screen", "Leave full screen"]  # user 2026-12-29: window.full_screen, F11 (AC-KEY-19)
+action_copy_path = "Copy path of worktree"     # user 2026-12-29: worktree.copy_path, no chord (AC-TREE-29)
+action_copy_branch = "Copy branch of worktree"  # user 2026-12-29: worktree.copy_branch, no chord (AC-TREE-29)
+tabs_more = ["{n} more tab to the {side}", "{n} more tabs to the {side}"]      # agent, 2026-12-29: tooltip and accessible name of the number at an edge of the strip; ` · Waits for you: <title>` follows when one of them asks (AC-TABS-35)
+tabs_more_both = ["{n} more tab", "{n} more tabs"]   # user, 2026-12-29 (AC-TABS-43): with pinned tabs, where one number counts both sides
+tooltip_unpin_tab = "Unpin tab"                      # user, 2026-12-29 (AC-TABS-43): the pin of a pinned tab
+tab_exit_code = "Exit code {n}"                      # user, 2026-12-29 (AC-TABS-41): the second line of the error sign's tooltip, where an agent has its message
+variables_title = "Environment variables"      # user, 2026-12-31: the page of the settings (AC-CONFIG-27); in a menu with "…"
+variables_for = ["For", "New terminals and agents get them.", "Its new terminals and agents get them."]  # user, 2026-12-31: the place, and its line for all terminals and for one place
+variables_places = ["All terminals", "Project {name}", "Worktree {project} › {name}"]  # agent, 2026-12-31: what they can be for
+variables_find = "Find a variable"             # user, 2026-12-31
+variables_paste = "Paste .env"                 # user, 2026-12-31
+variables_add = "Add"                          # user, 2026-12-31
+variables_none = "No variables yet."           # agent, 2026-12-31
+variables_name = "Name"                         # user, 2026-12-31: over the fields of its window
+variables_value = "Value"                       # user, 2026-12-31
+variables_named = "For {place}"                 # agent, 2026-12-31: in the window, whom it is for: `For all terminals`, `For project shop`
+variables_kept = "Kept as plain text in config.toml."  # user, 2026-12-31: under the value
+variables_set_for = "Set for {whose}."         # agent, 2026-12-31: in its place, for one of a wider place
+variables_own = "Change it here"               # user, 2026-12-31: gives this place one of its own with the same value
+variables_undo = "Undo"                        # agent, 2026-12-31: after a paste or `Remove`
+variables_no_text = "There is no text to paste."  # agent, 2026-12-31
+variables_gone = ["{name} is no longer in config.toml.", "{place} is no longer there."]  # agent, 2026-12-31: at the name when `Save` finds that it, or its project or worktree, went meanwhile
+variables_odd = "It has {what}, which cannot be typed here. Change it in config.toml."  # agent, 2026-12-31: a value with a tab or another control character
+variables_twins = ["On Windows {name} is used in its place.", "On Windows it is used in place of {name}."]  # agent, 2026-12-31: in the place of `variables_kept`, for one of all terminals that only differs in capitals from another one
+variables_removed = "{name} removed."            # agent, 2026-12-31: before `Undo`
+variables_back = "Taken back."                 # agent, 2026-12-31: after `Undo`
+variables_stays = "{names} was changed since and stays as it is."  # agent, 2026-12-31: likewise
+programs_title = "Programs"                    # user, 2026-12-31: the page of the settings (AC-CONFIG-28), built as that of the variables
+programs_about = "Start them from + or the palette. Keyboard shortcuts has a line for each."  # agent, 2026-12-31
+programs_find = "Find a program"               # agent, 2026-12-31
+programs_none = "No programs yet."             # agent, 2026-12-31
+programs_command = "Command"                    # user, 2026-12-31: over the second field of its window
+programs_note = "No shell reads it: $ and | are plain text. Quotes keep spaces."  # agent, 2026-12-31: under it
+palette_tab_to_worktree = "Move tab to worktree"     # user, 2026-12-29 (AC-TABS-40): the path of the step
+close_others_title = "Close the other tabs?"         # user, 2026-12-29 (AC-TABS-39)
 action_open_settings = "Open settings"         # agent, 2026-12-22: palette action settings.open (AC-CONFIG-07)
 settings_title = "Settings"                    # agent, 2026-12-22: heading of the settings page
 settings_search = "Search settings"            # user, 2026-12-23: the search field over the categories (AC-CONFIG-16)
@@ -980,47 +1176,68 @@ settings_actions = [["Version", "Check now"], ["Config file", "Open"], ["Servers
 settings_servers = ["Connect", "Disconnect", "Edit", "Remove"]  # agent, 2026-12-24: the buttons on a server's row (AC-SSH-66)
 settings_groups = ["Tabs", "Worktrees", "Projects and groups", "Agents and attention", "Panel", "Files and changes", "Terminal", "Environments and servers", "App", "Your programs"]  # user (groups) and agent (names), 2026-12-27: the headings of the shortcuts (AC-CONFIG-20)
 settings_remove_shortcut = "Remove shortcut"   # agent, 2026-12-27: the tooltip of the cross beside a shortcut; its accessible name goes on with "of <action>" (AC-CONFIG-12)
-server_title = "Add server"                    # agent, 2026-12-24: the server dialog (AC-SSH-40), and the tooltip of rail.add too (AC-RAIL-26)
+server_title = "Add server"                    # agent, 2026-12-24: the server dialog (AC-SSH-40), and the tooltip of rail.add where no distro can be added (AC-RAIL-26)
 server_fields = ["Address", "Name (optional)"] # agent, 2026-12-24: its labels
 server_address_placeholder = "user@server"     # agent, 2026-12-24
 server_hint = "A server or PC you reach with SSH: user@server, with :port if needed, or a name from ~/.ssh/config."  # agent, 2026-12-24: under the fields until something happens
-server_setup = ["Copy the setup for a Windows PC", "Set up this PC as a server"]  # agent, 2026-12-27 (AC-SSH-101): quiet lines under the hint, in the app for Windows only
-server_setup_told = ["Copied. Paste it into PowerShell as administrator on that PC; it begins with '# Lets your other computers connect'. It opens that PC to sign-ins with your key and with passwords.", "Copied. Paste it into PowerShell as administrator on that PC; it begins with '# Lets your other computers connect'. It opens that PC to sign-ins with passwords.", "Windows may ask you first. Then a window opens this PC to sign-ins with passwords and says how to connect."]  # agent, 2026-12-27
+pc_this = ["Reach this PC from another one", "Opens this PC to SSH sign-ins, so that zookeepr on your other computers can connect to it.", "Open this PC"]  # user, 2026-12-29 (words: agent): settings, Environments, on Windows only (AC-SSH-101): title, what it is for, button
+pc_other = ["Reach another Windows PC from here", "Copies a text that you run on that PC. Then add the PC as a server above.", "Copy"]  # agent, 2026-12-29: below it
+pc_told = ["Copied. Paste it into PowerShell as administrator on that PC; it begins with '# Lets your other computers connect'. It opens that PC to sign-ins with your key and with passwords.", "Copied. Paste it into PowerShell as administrator on that PC; it begins with '# Lets your other computers connect'. It opens that PC to sign-ins with passwords.", "Windows may ask you first. Then a window opens this PC to sign-ins with passwords and says how to connect."]  # agent, 2026-12-27
 server_buttons = ["Add", "Try again", "OK"]  # agent, 2026-12-24: the right button: adding, after a failure, after the note about root
-server_progress = ["Checking {name}…", "Installing zookeepr on {name}, {percent} %…", "Starting zookeepr on {name}…"]  # agent, 2026-12-24
+server_progress = ["Checking {name}…", "Setting up {name}, {percent}%…", "Starting zookeepr on {name}…"]  # agent, 2026-12-24
 server_removing = "Removing zookeepr from {name}…"  # agent, 2026-12-24: while the ticked removal runs (AC-SSH-43)
 server_removed = "zookeepr is gone from {name}."      # agent, 2026-12-24
 server_root = "Connected. You sign in as root: agents there can change everything on this server."  # agent, 2026-12-24 (AC-SSH-44)
 server_administrator = "Connected. You sign in as an administrator: programs on that PC can use this to get all rights there. A normal account is safer."  # agent, 2026-12-27 (AC-SSH-102): once, when it is added
-server_connecting = "Connecting to {name}"   # agent, 2026-12-24 (AC-SSH-48): panel and banner; while the program is sent, server_progress
-server_installing = "Installing zookeepr, {percent} %"   # agent, 2026-12-24: the panel, which has the server's name above
+server_connecting = "Connecting to {name}…"   # agent, 2026-12-24 (AC-SSH-48): panel and banner; while the program is sent, server_progress
+server_installing = "Setting up, {percent}%…"   # agent, 2026-12-24: the panel, which has the server's name above
 server_away = ["{name} does not answer. zookeepr keeps trying.", "{name} was not found on the network. zookeepr keeps trying.", "{name} takes no SSH connections now. zookeepr keeps trying.", "The connection to {name} is lost. zookeepr connects again."]  # agent, 2026-12-24: the banner of a server the app tries again: no answer, no address, nobody listens, a connection that ended
 server_waits = ["{name} needs you to sign in.", "This computer does not know {name} yet. Connect and compare its fingerprint."]  # agent, 2026-12-24: an attempt of the app's own needed an answer; the button is Connect
 server_same = ["{name} is the same server as {other}.", "{name} is this computer.", "{name} is {other} on this computer."]  # agent, 2026-12-24 (AC-SSH-73): an entry that leads to another one's core
 server_stopped = "All terminals on {name} were stopped outside this window."  # agent, 2026-12-25 (AC-SSH-77): the button is stopped_elsewhere_action
-server_gone = "zookeepr was removed from {name}. Connecting installs it there again."  # agent, 2026-12-26 (AC-SSH-83): another app removed it there, now or while this one was closed
-server_gone_action = "Install again"  # agent, 2026-12-26
+server_gone = "zookeepr was removed from {name}."  # agent, 2026-12-26 (AC-SSH-83): another app removed it there, now or while this one was closed
+server_not_set_up = "zookeepr is not set up on {name}."  # agent, 2026-12-29 (AC-SSH-104): nobody said yes yet
+server_set_up_action = "Set up…"  # agent, 2026-12-29: the button of both; the question follows
 server_changed = "The identity of {name} has changed, so zookeepr does not connect."  # agent, 2026-12-24 (AC-SSH-48): "Show details" opens ask_*'s dialog about it
 server_return = "After a restart of the server its agents come back once zookeepr is connected."  # agent, 2026-12-24 (AC-SSH-54): the tooltip of a server that is away, under what ssh said
 server_logout = ["Programs on {name} end when you disconnect.", "Changing {name} so that its programs keep running…", "On {name} only an administrator may change this. Run {command} there once, then try again.", "Programs on {name} end when you disconnect. zookeepr cannot change that there.", "What is open on {name} now still ends when you disconnect. What you start from now on keeps running."]  # agent, 2026-12-24 (AC-SSH-55): offered, asked, refused with a command, refused, only for what starts later
 server_actions = ["Try now", "Try again", "Remove server", "Keep them running", "Copy command", "Show details", "Show it"]  # agent, 2026-12-24: the buttons of these banners, beside Connect
 network_login = ["zookeepr was started here over the network, so programs cannot use the logins that Windows keeps, such as git's.", "zookeepr was started here over the network, so programs cannot use the logins that Windows keeps, such as git's. Update zookeepr to restart it here.", "zookeepr on {name} was started over the network, so programs there cannot use the logins that Windows keeps, such as git's."]  # agent, 2026-12-27 (AC-SSH-100): the hint of "Windows PCs as servers"
-network_login_actions = ["Restart it here", "Got it"]  # agent, 2026-12-27: the first only on this computer
+command_hidden = "To use zookeepr in other terminals on {name}, add ~/.local/bin to the PATH in your shell's settings."  # agent, 2026-12-28 (AC-WSL-62): a notice, once for each distro and server
+network_login_actions = ["Restart it here", "Dismiss"]  # agent, 2026-12-27: the first only on this computer
 confirm_title_restart_here = "Restart zookeepr here?"  # agent, 2026-12-27: its body is that of confirm_title_quit
 confirm_action_restart_here = "Restart"        # agent, 2026-12-27
+sounds = [["zebra-crossing", "Zebra crossing", "Tick tick, now you may walk"], ["giraffe", "Giraffe", "Up, up, up the long neck"], ["hippo", "Hippo", "Two bubbles come up"], ["elephant-bloom", "Elephant Bloom", "A fluttering trumpet fans into a chord"], ["gecko", "Gecko", "Little tongue clicks turn into thumb piano"], ["owl", "Owl", "Hoo-hoo on bamboo, a bell far away"], ["zookeepers-keys", "Zookeeper's keys", "A small jingle: the gate is open"], ["peanut", "Peanut", "Crack, and a happy pop"], ["flamingo", "Flamingo", "One thin leg wobbles and stands"], ["zebra", "Zebra", "Kwa-ha! Two hooves tap underneath"], ["woodpecker", "Woodpecker", "A hollow drumroll ends in rosewood"], ["penguin", "Penguin", "Two reedy voices tuck into harmony"], ["sloth", "Sloth", "A tiny yawn, then nothing"], ["turtle", "Turtle", "Knocks twice and goes back inside"], ["big-step", "Big step", "An elephant sits down softly"], ["cat-purr", "Cat Purr", "A velvet purr under muted piano"]]  # user, 2026-12-29: the 16 sounds he chose, each with its value in config.toml, its name and its line (AC-CONFIG-23)
+settings_play = "Play"                         # user, 2026-12-29: tooltip of the button beside a sound
+settings_sound_own = "Choose a file…"          # user, 2026-12-29: last entry of the list of sounds
+settings_sound_wrong = "this is not a WAV file that can be played"  # agent, 2026-12-29: said at the row, after "Not taken: "
+taskbar_waiting = ["1 agent waits for you", "{n} agents wait for you"]  # agent, 2026-12-29: what a screen reader says for the number on the taskbar (AC-TRAY-34)
+toast_title_command = ["✓ {command}", "✗ {command}", "{command}"]  # user, 2026-12-29: a long command worked, failed, ended without saying which (AC-NOTIF-23); the signs of done and error
+toast_body_command = ["Worked, took {time}", "Failed after {time}", "Ended after {time}"]  # agent, 2026-12-29
+notice_title_command = ["{command} is done", "{command} failed", "{command} ended"]  # user, 2026-12-30 (failed) and agent: zookeepr's own notification draws the sign
+notice_body_command = "After {time}"           # user, 2026-12-30
+notice_place = "{project} · {env}"             # user, 2026-12-30: its last line; the logo says which agent it is
+notice_close = "Close"                         # agent, 2026-12-30: tooltip of its cross
+notify_show = ["zookeepr", "System", "Only sound", "Off"]  # user, 2026-12-30: who shows notifications (AC-CONFIG-23)
+settings_show = ["zookeepr shows them, with its own sounds.", "Your desktop shows them, with zookeepr's sounds. It lets no program show its own in a corner.", "Windows shows them, with its own sound.", "Your desktop shows them, with its own sound.", "Nothing is shown. You only hear zookeepr's sounds.", "Nothing is shown or played."]  # user, 2026-12-30 (1, 3, 6) and agent: under that row; the second on GNOME's Wayland, the fourth on Linux
+settings_told = "Tell me when"                 # user, 2026-12-30: the quiet heading over the four events
+settings_told_sound = "Sounds like done or failed."  # user, 2026-12-30: behind the line of a long command, while zookeepr's sounds are heard
 settings_news = "What's new"                   # user, 2026-12-24: the page of the running version's release; a quiet button in the version's row (user, 2026-12-25; AC-CONFIG-18)
-settings_copied = "Copied"                     # user, 2026-12-24: in place of the version's first line for 2 s after a click copied it (AC-CONFIG-19)
+settings_copied = "Copied"                     # user, 2026-12-24: in place of the version's first line for 2 s after a click copied it (AC-CONFIG-19); user 2026-12-29: also the pill over the terminal (AC-TERM-35)
 settings_copy_version = "Copy version info"    # user, 2026-12-25: the tooltip of the version below the list of the settings' pages
 settings_other_core = ["Runs zookeepr {version}.", "Runs zookeepr {version} until Restart core."]  # user, 2026-12-25: in its environment's row under Environments; the second while the restart is offered
 agent_servers = ["{who} added the server “{name}” ({address}).", "{who} removed the server “{name}”.", "{who} changed the address of “{name}” to {address}."]  # agent, 2026-12-25 (AC-CLI-48): the notice after `zookeepr env …`; each stays until it is dismissed, with copy.tray_more for the ones behind it
-agent_settings = ["{who} changed the setting “{title}” from {old} to {new}.", "{who} changed the shortcut of “{title}” from {old} to {new}."]  # agent, 2026-12-28 (AC-CLI-53): the notice after `zookeepr config set` and `reset`, which stays like those of agent_servers
+agent_distro_removed = "{who} removed the WSL distro “{name}” from the list."  # agent, 2026-12-29 (AC-CLI-64): as agent_servers
+agent_settings = ["{who} changed the setting {title} from {old} to {new}.", "{who} changed the shortcut of {title} from {old} to {new}."]  # agent, 2026-12-28 (AC-CLI-53): the notice after `zookeepr config set` and `reset`, which stays like those of agent_servers
+agent_taken_off = ["{who} removed the project “{name}” from the list.", "{who} removed the worktree “{name}” from the list.", "{who} removed the group “{name}” from the list."]  # agent, 2026-12-31 (AC-PROJ-42): what a command took off the list, as agent_servers, with notice_undo
+agent_tabs_closed = [" Its tab was closed.", " Its {n} tabs were closed."]  # behind agent_taken_off; nothing where there was none
+agent_programs = ["{who} added the program “{name}”. It runs “{command}”.", "{who} removed the program “{name}”. It ran “{command}”.", "{who} renamed the program “{old}” to “{new}”.", "{who} changed the program “{name}” from “{old}” to “{new}”.", "{who} changed the icon or colour of the program “{name}”."]  # agent, 2026-12-31 (AC-CLI-70): as agent_servers; of a command its first 200 characters and how many are left out
 agent_who = ["The terminal “{title}”", "A zookeepr command"]  # agent, 2026-12-25: who that was; the title at most 40 characters
 settings_recording = "Press the keys"          # agent, 2026-12-22: a shortcut's field while it waits for the new chord (AC-CONFIG-12)
-palette_rename_tab_path = "Rename tab ›"       # PROPOSED: palette step path, by symmetry with "New worktree ›" (AC-TABS-23)
-palette_zoom_row = "Zoom: {percent} %"         # user decision 2026-12-14: one row per type.zoom step, sets the terminal zoom (AC-A11Y-09)
-palette_ui_zoom_row = "UI zoom: {percent} %"   # user decision 2026-12-14: one row per type.zoom step, sets the rail, panel and tab strip text zoom
+palette_zoom_row = "Zoom: {percent}%"         # user decision 2026-12-14: one row per type.zoom step, sets the terminal zoom (AC-A11Y-09)
+palette_ui_zoom_row = "UI zoom: {percent}%"   # user decision 2026-12-14: one row per type.zoom step, sets the rail, panel and tab strip text zoom
 palette_environment_row = "Environment: {name}"  # palette chooser row per rail environment (M1.U17, D37); a `Label: value` choice row (AC-COPY-03)
-skills_statuses = ["Not set up", "Set up", "Setup outdated", "Edited by you", "Setup failed"]  # D47, user 2026-12-22, words 2026-12-23: one per harness, skill and session hook together; a failed one shows its reason
+skills_statuses = ["Not set up", "Ready", "Setup outdated", "Edited by you", "Setup failed"]  # D47, user 2026-12-22, words 2026-12-23: one per harness, skill and session hook together; a failed one shows its reason
 skills_actions = ["Set up", "Update setup", "Remove"]  # D47; the setup alone, `Update` is the version's (`skills_updates`); at most one per row (AC-PANEL-35)
 errors_title = "Errors"                        # heading of the list of kept errors (AC-ERR-06)
 errors_about = "Kept on this computer. Nothing is sent by itself: a report opens in your browser, for you to read and send."
@@ -1035,13 +1252,14 @@ skills_sessions_end_shell = "Anything else in the tab ends too."  # after it, wh
 skills_sessions_end_busy = "Waits while {agents} is busy."  # after it, when an agent works or asks
 skills_waits_for = "Starts once {agents} is done. Waits 10 minutes at most."  # while it waits (AC-PANEL-57)
 skills_sessions_stuck = "{agents} has no session to come back to. Send it a message or close it, then update."  # agent, 2026-12-23: the tabs that stand in the way, and no other (AC-PANEL-55)
-skills_runs_in_restart = "Runs in {agents}. Click “Restart core” above the terminal, then update here with {it} open."  # agent, 2026-12-24: instead, under an older core that cannot tell what comes back, while its restart is offered ({it}: it or them; AC-PANEL-55)
+skills_sessions_limited = "{agents} keeps running as it is: the limits it was started with cannot be set again. Close it, then update."  # agent, 2026-12-30: instead, or after it, for one that would come back with more access than it has (AC-PANEL-55)
+skills_runs_in_restart = "Runs in {agents}. Click Restart core above the terminal, then update here with {it} open."  # agent, 2026-12-24: instead, under an older core that cannot tell what comes back, while its restart is offered ({it}: it or them; AC-PANEL-55)
 skills_runs_in = "Runs in {agents}. Quit {it} there to update."  # the same without that offer
 skills_sessions_updating = "Its sessions come back when this ends. The updater is stopped after 10 minutes."  # beside `Updating…` with ended sessions (AC-PANEL-57)
 skills_start_env = "Start {distro} to set up its agents"  # stopped environment on the Agents page (AC-PANEL-38)
 skills_title = "Agents"                    # user 2026-12-22: page heading (M3.U12, D47)
 skills_about = "Set up, agents come back after a restart and can use zookeepr commands."  # user 2026-12-22: what the setup is for, one line
-skills_hooks_off = "harness_hooks = false in config.toml: agents you type yourself don't come back."  # under an environment's head (AC-PANEL-35)
+skills_hooks_off = "harness_hooks = false in config.toml: agents you type yourself do not come back."  # under an environment's head (AC-PANEL-35)
 skills_older_core = "An older zookeepr core runs here: until it restarts, only the skill is shown."  # an alpha 2 core (AC-PANEL-52)
 skills_none = "No agents found here."          # an environment without a harness (AC-PANEL-35)
 setup_title = "Set up your agents?"            # user 2026-12-22: asked once (AC-PANEL-48)
@@ -1056,7 +1274,7 @@ update_first_body = "A newer version is there. Their sessions wait for your answ
 update_first_line = "{harness} in {env}: {from} → {to}, {count} sessions"  # `in {env}` only with several environments
 update_first_answers = ["Update and resume", "Resume without updating"]  # user, 2026-12-23: the Agents page's words
 update_first_failed = "{harness} in {env} was not updated: {reason}"  # the notice bar, once (AC-STATE-28)
-fixture_accounts = ["you@example.com", "mojangplsfix"]  # AC-COPY-07: the only accounts fixtures may use
+fixture_accounts = ["you@example.com", "mojangplsfix", "octo-made-up", "mona-made-up"]  # AC-COPY-07: the only accounts fixtures may use; the last two are the two of one Copilot (s-usage-accounts, agent 2026-12-30)
 realism_forbidden = ["alex", "lorem", "foo@", "user@"]  # PROPOSED: AC-COPY-07 placeholder-data markers
 forbidden_phrases = [                          # DESIGN-NOTES §2 tropes 8, 9, 15, 18; R15; R16; R17
   "Enter to save", "Esc to cancel", "Cancel is the default action", "navigate", "Tab change field",
@@ -1068,3 +1286,30 @@ forbidden_characters = ["!"]                   # R17 "No exclamation marks" (sta
 proper_nouns = ["zookeepr", "WSL", "Windows", "Linux", "Ubuntu", "Arch", "Claude", "Claude Code", "Codex", "Copilot", "Pi", "omp", "OpenCode",
                 "Sonnet", "Symbols Nerd Font", "Nerd Font", "PNG", "SVG", "ConPTY", "Start", "Explorer", "Enter",
                 "UI"]  # sentence-case check allow-list; "UI" (acronym) for copy.palette_ui_zoom_row, user zoom decision 2026-12-14
+
+# ---------------------------------------------------------------------------------------------------------------
+[words]
+# One word for one thing (user, 2026-12-29; DECISIONS "One look for one thing"): what the app does not say, as a pattern, and
+# what it says instead. `ci/test-policy.py` (rule `one-look`) reads it.
+avoid = [
+  ['\b[Bb]locked\b', "an agent waits for you"],
+  ['\b[Nn]eeds? (?:your )?(?:input|answer)\b', "an agent waits for you"],
+  ["\\b(?:[Cc]an|[Ww]on|[Dd]on|[Dd]oes|[Ii]s|[Aa]re|[Dd]id|[Hh]as|[Cc]ould|[Ww]ould|[Dd]oesn|[Ii]sn|[Aa]ren|[Dd]idn|[Hh]asn|[Cc]ouldn|[Ww]ouldn)'t\\b", "write it out: cannot, does not"],
+  ['[\d}] %', "a number and its % stand together"],
+  ['\b[KMG]iB\b', "KB, MB, GB"],
+  ['^Got it$', "Dismiss"],
+  ['^Refresh\b', "Reload"],
+  ['^Manage\b', "Open … page"],
+]
+
+# ---------------------------------------------------------------------------------------------------------------
+[signs]
+# Every sign the app draws, but the marks of the agents, which the harness table has. The set is closed (user, 2026-12-29): a new
+# sign, dot or filled shape is shown to him in a picture first, and stands here only after his yes. The same rule reads it.
+drawn = [
+  "add", "arrow_left", "arrow_right", "branch", "check", "check_all", "chevron_down", "chevron_left", "chevron_right", "chevron_up", "circle",
+  "claude", "close", "code", "comment", "config", "copilot", "diff", "disconnected", "edit", "env_arch", "env_linux",
+  "env_ubuntu", "env_windows", "error", "file", "files_toggle", "filter", "folder", "image", "loading", "maximize",
+  "minimize", "modified", "more", "none", "openai", "panel_toggle", "pinned", "play", "refresh", "remove", "search", "shell",
+  "split_view", "update", "whitespace", "window_close",
+]

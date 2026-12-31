@@ -63,11 +63,11 @@ fn readings_are_served_only_for_an_enabled_provider_while_watched() {
     // Isolated mode keeps outbound calls off unless `ZOOKEEPR_ALLOW_NETWORK=1`: its providers watch no credential.
     let off = Plan::of(&home.layout, false, None);
     let transport: Arc<dyn Transport> = fixture.clone();
-    let offline = providers(&off, &transport);
+    let offline = providers(&off, &transport, server.agents(), &Arc::default());
     assert_eq!(offline.len(), 3);
     assert!(offline.iter().all(|p| p.credential_files().is_empty()));
     let plan = Plan::of(&home.layout, false, Some("1"));
-    server.register_usage(providers(&plan, &transport));
+    server.register_usage(providers(&plan, &transport, server.agents(), &Arc::default()));
 
     let mut app = Client::connect(&home, "app");
     assert_eq!(

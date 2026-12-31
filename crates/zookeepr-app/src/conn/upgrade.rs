@@ -94,6 +94,39 @@ mod tests {
         requests.iter().map(|r| r.m.as_str()).collect()
     }
 
+    /// The banner counts what runs now, not what ran when the core refused the silent restart.
+    #[test]
+    fn the_banner_counts_the_terminals_of_now() {
+        let (mut c, link, rx) = conn();
+        c.on_item(link, welcome(OLD, 1), 1);
+        let guarded = requests(&rx)[0].id;
+        c.on_item(
+            link,
+            reply(guarded, Reply::Err(err(ErrorCode::Busy, Some(busy(1, 0))))),
+            2,
+        );
+        let action = |c: &EnvConn| c.banner(3).expect("the update banner").actions();
+        assert_eq!(
+            action(&c),
+            ["Restart core (1 terminal keeps running)"],
+            "not listed yet"
+        );
+        let subscribed = requests(&rx).iter().find(|r| r.m == "events.subscribe").map(|r| r.id);
+        c.on_item(
+            link,
+            reply(subscribed.expect("subscribed"), Reply::Ok(json!({"seq": 0}))),
+            2,
+        );
+        let list = requests(&rx).iter().find(|r| r.m == "terminal.list").map(|r| r.id);
+        let tab = |id: &str, running: bool| {
+            json!({"id": id, "title": "x", "env": "native", "cwd": "/", "kind": "shell", "running": running,
+                "persistence": "durable"})
+        };
+        let tabs = json!([tab("t_1", true), tab("t_2", true), tab("t_3", false)]);
+        c.on_item(link, reply(list.expect("listed"), Reply::Ok(tabs)), 3);
+        assert_eq!(action(&c), ["Restart core (2 terminals keep running)"]);
+    }
+
     /// The `core.restart` requests among `requests`, by their `if_idle`.
     fn restarts(requests: &[Request]) -> Vec<Value> {
         requests
@@ -134,7 +167,7 @@ mod tests {
 
     /// The user acts on everything a connection offers: shows a tab, opens one, pushes its view and settings.
     fn act(c: &mut EnvConn) {
-        c.show(Some("t_00000001"), (100, 30));
+        c.show(Some("t_00000001"), (100, 30), |_| false);
         c.new_terminal(Some("/w"), &[], Some((100, 30)));
         c.push_view(crate::vm::conn_state::EnvView {
             visible: true,

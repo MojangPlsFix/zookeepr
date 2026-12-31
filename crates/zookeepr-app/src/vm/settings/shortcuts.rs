@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use crate::vm::keymap::{ALLOWED_CHORDS, Chord, KeyLayout, Keymap, KeymapWarning, NONE};
+use crate::vm::tabs::{self, AGENTS, around};
 
 /// An unbound action's shortcut.
 pub const NONE_LABEL: &str = "None";
@@ -14,28 +15,28 @@ pub const PROGRAMS: &str = "Your programs";
 /// `copy.settings_recording`: the shortcut's field while it waits for the keys.
 pub const RECORDING: &str = "Press the keys";
 
+const TABS_BEFORE: [&str; 2] = ["tab.new", "tab.new_shell"];
+const TABS_AFTER: [&str; 14] = [
+    "tab.close",
+    "tab.close_others",
+    "tab.reopen",
+    "tab.closed",
+    "tab.next",
+    "tab.prev",
+    "nav.back",
+    "nav.forward",
+    "tab.rename",
+    "tab.copy_path",
+    "tab.to_worktree",
+    "tab.pin",
+    "tab.move_left",
+    "tab.move_right",
+];
+const TABS: [&str; TABS_BEFORE.len() + AGENTS + TABS_AFTER.len()] = around(&TABS_BEFORE, &tabs::ACTIONS, &TABS_AFTER);
+
 /// `copy.settings_groups`, each with its actions in the page's order. An action without a place here fails `fast_settings`.
 pub const GROUPS: [(&str, &[&str]); 9] = [
-    (
-        "Tabs",
-        &[
-            "tab.new",
-            "tab.new_shell",
-            "tab.new_claude",
-            "tab.new_codex",
-            "tab.new_omp",
-            "tab.new_pi",
-            "tab.new_opencode",
-            "tab.close",
-            "tab.reopen",
-            "tab.closed",
-            "tab.next",
-            "tab.prev",
-            "tab.rename",
-            "tab.move_left",
-            "tab.move_right",
-        ],
-    ),
+    ("Tabs", &TABS),
     (
         "Worktrees",
         &[
@@ -47,6 +48,8 @@ pub const GROUPS: [(&str, &[&str]); 9] = [
             "worktree.move_up",
             "worktree.move_down",
             "worktree.reveal",
+            "worktree.copy_path",
+            "worktree.copy_branch",
             "worktree.remove",
         ],
     ),
@@ -58,6 +61,7 @@ pub const GROUPS: [(&str, &[&str]); 9] = [
             "project.move_up",
             "project.move_down",
             "project.remove",
+            "project.undo_remove",
             "group.create",
             "group.rename",
             "group.remove",
@@ -68,6 +72,8 @@ pub const GROUPS: [(&str, &[&str]); 9] = [
         &[
             "agent.next_blocked",
             "agent.mark_unread",
+            "agent.restart",
+            "agents.mark_read",
             "skills.open",
             "agents.install_all",
             "usage.refresh",
@@ -94,8 +100,12 @@ pub const GROUPS: [(&str, &[&str]); 9] = [
             "change.prev",
             "changes.base",
             "changes.split",
+            "changes.as_list",
+            "changes.as_tree",
             "changes.spacing",
             "file.show",
+            "file.code",
+            "change.fold",
             "changes.stage",
             "changes.unstage",
             "changes.stage_part",
@@ -121,6 +131,7 @@ pub const GROUPS: [(&str, &[&str]); 9] = [
             "edit.copy",
             "edit.paste",
             "edit.find",
+            "terminal.clear",
             "scroll.page_up",
             "scroll.page_down",
             "scroll.top",
@@ -143,6 +154,8 @@ pub const GROUPS: [(&str, &[&str]); 9] = [
             "server.connect",
             "server.disconnect",
             "server.remove",
+            "distro.add",
+            "distro.remove",
         ],
     ),
     (
@@ -150,7 +163,9 @@ pub const GROUPS: [(&str, &[&str]); 9] = [
         &[
             "palette.open",
             "session.goto",
+            "window.full_screen",
             "settings.open",
+            "variables.open",
             "config.open",
             "config.reload",
             "update.check",

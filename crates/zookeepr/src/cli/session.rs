@@ -16,7 +16,8 @@ use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::frame::{Kind, Origin, encode_msg, read_frame};
 use zookeepr_proto::handshake::{Caller, Handshake, Hello, Role};
 use zookeepr_proto::layout::{Env, Layout};
-use zookeepr_proto::msg::{Request, decode_daemon_msg};
+use zookeepr_proto::msg::{DaemonMsg, Request, decode_daemon_msg};
+use zookeepr_proto::since;
 
 use super::args::{Call, WAIT_TIMEOUT_S};
 use super::outcome::{self, DEADLINE_HOOK, Inbound, Opening, REQUEST_ID};
@@ -108,6 +109,11 @@ pub fn call(layout: &Layout, call: &Call, caller: Caller, exe: &Path) -> Result<
     let mut conn = connect(layout, &env, exe, &hello)?;
     loop {
         let got = conn.rx.recv_timeout(deadline.saturating_sub(start.elapsed()));
+        if let Ok(Ok(answer)) = &got
+            && let Some(refused) = refusal(call, answer)
+        {
+            return Err(refused);
+        }
         match outcome::opening(got, conn.answered.load(Ordering::Acquire), start.elapsed()) {
             Opening::Send => {
                 let mut asked = write(&mut conn.sock, &request)
@@ -115,7 +121,7 @@ pub fn call(layout: &Layout, call: &Call, caller: Caller, exe: &Path) -> Result<
                 loop {
                     let cut = matches!(&asked, Err(err) if err.code == ErrorCode::Unavailable);
                     if !cut || !matches!(call.method, "terminal.wait" | "agent.wait") {
-                        return asked;
+                        return asked.map_err(|err| outcome::unanswered(call.method, err));
                     }
                     let Some(mut next) = successor(layout, &env, &hello, start, deadline) else {
                         return asked;
@@ -134,6 +140,23 @@ pub fn call(layout: &Layout, call: &Call, caller: Caller, exe: &Path) -> Result<
             Opening::TimedOut => return Err(outcome::timeout(call.method, deadline, None)),
         }
     }
+}
+
+/// Why `call` is not sent to the core that answered `hello` with `answer`: one that runs on after an update does not know
+/// it, or drops a part of it and answers that all is done.
+fn refusal(call: &Call, answer: &DaemonMsg) -> Option<ErrorBody> {
+    let features = match answer {
+        DaemonMsg::Welcome(welcome) => &welcome.features,
+        DaemonMsg::Refused(refused) => &refused.features,
+        _ => return None,
+    };
+    since::lacks(features, call.method, &call.params).map(|_| {
+        ErrorBody::new(
+            ErrorCode::NotAvailable,
+            "the running core is older than this command and cannot do this; nothing was changed",
+        )
+        .with_hint("zookeepr core restart brings it up to date; its terminals keep running")
+    })
 }
 
 /// `call` with the seconds of its wait that are left after `elapsed`.
@@ -228,6 +251,25 @@ mod tests {
         fn flush(&mut self) -> std::io::Result<()> {
             Ok(())
         }
+    }
+
+    /// AC-CLI-69: a core that runs on after an update is told nothing it would drop or not know, and the command says so.
+    #[test]
+    fn an_older_core_is_not_asked_for_what_it_cannot_do() {
+        let answer = |features: &[&str]| {
+            let refused = serde_json::json!({"refused": {"code": "proto_mismatch", "have": 1, "build": "old",
+                "live_terminals": 0, "features": features}});
+            decode_daemon_msg(refused.to_string().as_bytes()).expect("an answer")
+        };
+        let call = |method, params| Call { method, params };
+        let pin = call("terminal.update", serde_json::json!({"id": "t_1", "pinned": true}));
+        let refused = refusal(&pin, &answer(&["terminal.closed"])).expect("refused");
+        assert_eq!(refused.code, ErrorCode::NotAvailable);
+        assert!(refused.hint.is_some_and(|hint| hint.contains("core restart")));
+        assert_eq!(refusal(&pin, &answer(&["terminal.pin"])), None);
+        // What it could do before.
+        let title = call("terminal.update", serde_json::json!({"id": "t_1", "title": "x"}));
+        assert_eq!(refusal(&title, &answer(&[])), None);
     }
 
     /// A core gone under the write is left to the reader, which reports the connection's end (and may relaunch);

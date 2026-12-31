@@ -20,8 +20,12 @@ const PAINT_MAX: usize = MAX_PAYLOAD - 4;
 /// would be lost. `None` where not even the screen fits: that terminal comes back from its last output.
 pub fn screen(vt: &Terminal, pictures: &Pictures) -> Option<Screen> {
     let paint = vt.repaint_within(PAINT_MAX - STATE_ROOM).ok()??;
-    let mut bytes = pictures.hand_over(vt, PAINT_MAX - paint.bytes.len());
-    bytes.extend(paint.bytes);
+    // Last before the paint: a core that does not know this record reads none behind it.
+    let mut painted = Vec::new();
+    write(&mut painted, &Record::MouseOrder, &[]);
+    painted.extend(paint.bytes);
+    let mut bytes = pictures.hand_over(vt, PAINT_MAX - painted.len());
+    bytes.extend(painted);
     Some(Screen {
         cols: paint.cols,
         rows: paint.rows,
@@ -46,6 +50,8 @@ enum Record {
     State(Box<State>),
     /// A command whose end has not come.
     Unfinished { too_long: bool, closing: bool },
+    /// The paint behind this ends with the mouse modes in force. The cores up to alpha 7 wrote them by their numbers.
+    MouseOrder,
 }
 
 fn write(out: &mut Vec<u8>, record: &Record, data: &[u8]) {
@@ -134,6 +140,7 @@ impl Pictures {
     /// Takes over what [`Pictures::hand_over`] wrote and writes the repaint after it to `vt`.
     pub fn take_over(&mut self, vt: &mut Terminal, mut bytes: &[u8]) {
         let mut command = None;
+        let mut mouse_ordered = false;
         let mut pictures = Vec::new();
         while let Some((record, data, rest)) = read(bytes) {
             bytes = rest;
@@ -165,6 +172,7 @@ impl Pictures {
                         closing,
                     });
                 }
+                Record::MouseOrder => mouse_ordered = true,
             }
         }
         // The last used came first.
@@ -173,13 +181,35 @@ impl Pictures {
             store.put(self.terminal, key, picture);
         }
         drop(store);
-        vt.write(bytes);
+        if mouse_ordered {
+            vt.write(bytes);
+        } else {
+            write_unordered(vt, bytes);
+        }
         if let Some(command) = command {
             vt.resume_unfinished(command);
         }
         self.seen[usize::from(vt.is_alt_screen().unwrap_or(false))] = vt.stamps_generation();
         self.count(vt);
     }
+}
+
+/// Writes a paint that has the mouse modes by their numbers to `vt`. Of a format with 1006 and one with 1015 the last one set
+/// counts, which was lost: a program that sets both, as btop does, falls back to 1015 and sets 1006 last.
+fn write_unordered(vt: &mut Terminal, paint: &[u8]) {
+    const SGR: &[u8] = b"\x1b[?1006h";
+    const URXVT: &[u8] = b"\x1b[?1015h";
+    let find = |bytes: &[u8], mode: &[u8]| bytes.windows(mode.len()).position(|at| at == mode);
+    let mut rest = paint;
+    if find(paint, SGR).is_some() {
+        while let Some(at) = find(rest, URXVT) {
+            let (before, after) = rest.split_at(at + URXVT.len());
+            vt.write(before);
+            vt.write(SGR);
+            rest = after;
+        }
+    }
+    vt.write(rest);
 }
 
 /// Whether output that starts anywhere starts inside a graphics command: its data run on to the string's end. They would
@@ -196,6 +226,57 @@ pub fn starts_inside(output: &[u8]) -> bool {
 mod tests {
     use super::super::{IMAGES_MAX, Image, InText, STAMP_PLACES_MAX, Shown};
     use super::*;
+
+    /// The mouse modes that `vt` paints, in that order, until the last one, which is in force.
+    fn mouse_modes(vt: &Terminal) -> Vec<String> {
+        let paint = vt.repaint_final(0).expect("a repaint").bytes;
+        let paint = String::from_utf8_lossy(&paint).into_owned();
+        let modes = paint.split("\x1b[?").filter_map(|part| part.split_once('h'));
+        let modes = modes.map(|(mode, _)| mode.to_owned());
+        modes.filter(|mode| ["1006", "1015"].contains(&mode.as_str())).collect()
+    }
+
+    fn taken_over(paint: &[u8]) -> Terminal {
+        let mut vt = Terminal::new(20, 8, zookeepr_vt::Hooks::new()).expect("a terminal");
+        Pictures::new().take_over(&mut vt, paint);
+        vt
+    }
+
+    #[test]
+    fn the_mouse_format_set_last_goes_on_in_the_next_core() {
+        for (set, last) in [
+            ("\x1b[?1015h\x1b[?1006h", Some("1006")),
+            ("\x1b[?1006h\x1b[?1015h", Some("1015")),
+            ("\x1b[?1015h", Some("1015")),
+            ("", None),
+        ] {
+            let mut vt = Terminal::new(20, 8, zookeepr_vt::Hooks::new()).expect("a terminal");
+            vt.write(set.as_bytes());
+            let handed = screen(&vt, &Pictures::new()).expect("it fits");
+            let next = taken_over(&handed.paint);
+            assert_eq!(mouse_modes(&next).last().map(String::as_str), last, "{set:?}");
+            assert_eq!(mouse_modes(&next), mouse_modes(&vt), "{set:?}");
+        }
+    }
+
+    /// A core up to alpha 7 painted them by their numbers, whichever was set last. The output goes on inside a sequence.
+    #[test]
+    fn of_an_older_core_1006_counts_where_1015_is_on_too() {
+        for (paint, last) in [
+            (&b"\x1b[?1002h\x1b[?1006h\x1b[?1015htext\x1b[3"[..], "1006"),
+            (
+                b"\x1b[?1006h\x1b[?1015h\x1b[?1049h\x1b[?1006h\x1b[?1015htext\x1b[3",
+                "1006",
+            ),
+            (b"\x1b[?1015htext\x1b[3", "1015"),
+            (b"\x1b[?1006htext\x1b[3", "1006"),
+        ] {
+            let mut next = taken_over(paint);
+            next.write(b"1mX");
+            assert_eq!(mouse_modes(&next).last().map(String::as_str), Some(last), "{paint:?}");
+            assert_eq!(next.read_text(9).expect("text").trim(), "textX", "{paint:?}");
+        }
+    }
 
     #[test]
     fn a_paint_as_large_as_it_may_be_is_a_frame_as_large_as_it_may_be() {

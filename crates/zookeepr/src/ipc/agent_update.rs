@@ -14,9 +14,9 @@ use zookeepr_proto::update::{
     VersionsParams,
 };
 
-use super::resumer::returning;
+use super::resumer::{refusal, returning};
 use super::server::Shared;
-use crate::agent::harness::{ALL, Harness, Updates};
+use crate::agent::harness::{Harness, Updates, supported};
 use crate::agent::update::gate::Updating;
 use crate::agent::update::sessions::session;
 use crate::agent::update::sys::{self, Found, Place};
@@ -45,7 +45,7 @@ fn latest(shared: &Shared, found: &Found) -> Option<(Release, u64)> {
 
 /// The installed ones of `harnesses`, looked at side by side, their publishers asked when an answer is due.
 fn survey(shared: &Shared, harnesses: &[Harness], place: &Place) -> Vec<Found> {
-    let roots = shared.setup.roots();
+    let roots = shared.setup.login_roots();
     let found: Vec<Found> = thread::scope(|scope| {
         let looks: Vec<_> = harnesses
             .iter()
@@ -80,14 +80,15 @@ pub(super) fn in_terminals(shared: &Shared, harness: Harness) -> Vec<RunningIn> 
     running(harness, &terminals, &reported, &|info| {
         let mut back = returning.iter();
         let back = back.find(|(id, of, _)| *id == info.id && *of == harness);
-        session(info, back.map(|(.., back)| *back))
+        let limited = || record(&info.id).is_some_and(|rec| refusal(shared, rec).is_some());
+        session(info, back.map(|(.., back)| *back), back.is_none() && limited())
     })
 }
 
 /// The installed and the published version of `harness` when an updater of ours can install a newer one. Its version is
 /// read; nobody is asked for the published one.
 pub(super) fn outdated(shared: &Shared, harness: Harness) -> Option<(String, String)> {
-    let roots = shared.setup.roots();
+    let roots = shared.setup.login_roots();
     let locate = || shared.agents.locate(harness);
     let found = shared.updates.look(harness, locate, roots.as_ref(), &place(shared))?;
     let (latest, _) = latest(shared, &found)?;
@@ -158,7 +159,11 @@ fn missing(shared: &Shared, harness: Harness) -> ErrorBody {
 /// `agent.versions`.
 pub fn versions(shared: &Shared, params: &VersionsParams) -> Result<AgentVersions, ErrorBody> {
     let wanted = named(&params.harnesses)?;
-    let wanted = if wanted.is_empty() { ALL.to_vec() } else { wanted };
+    let wanted = if wanted.is_empty() {
+        supported().collect()
+    } else {
+        wanted
+    };
     let found = survey(shared, &wanted, &place(shared));
     let rows = found.iter().map(|found| {
         let harness = found.harness;
@@ -310,7 +315,8 @@ impl Shared {
         }
         let shared = Arc::clone(self);
         let spawned = thread::Builder::new().name("zk-agent-check".to_owned()).spawn(move || {
-            let found = survey(&shared, &ALL, &place(&shared));
+            let every: Vec<Harness> = supported().collect();
+            let found = survey(&shared, &every, &place(&shared));
             for found in &found {
                 if let Some(warning) = too_old(found.harness, found.version.as_ref()) {
                     tracing::warn!("{warning}: zookeepr agent update {}", found.harness.key());

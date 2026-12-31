@@ -55,11 +55,20 @@ fn an_agent_changes_looks_and_amounts_alone() {
             "terminal.line_height",
             "terminal.scrollback_lines",
             "terminal.scrollback_max_bytes",
+            "terminal.copy_on_select",
             "terminal.closed_tabs",
             "terminal.closed_tab_days",
             "shell_integration.enabled",
             "resume.max_parallel_agents",
-            "notify.os_toasts",
+            "notify.show",
+            "notify.asks",
+            "notify.done",
+            "notify.failed",
+            "notify.commands",
+            "notify.sound_asks",
+            "notify.sound_done",
+            "notify.sound_failed",
+            "notify.sound_volume",
             "usage.show_remaining",
             "ui.reduce_motion",
             "log.level",
@@ -73,7 +82,7 @@ fn an_agent_changes_looks_and_amounts_alone() {
         let refused = |path| may_change(path, s.shortcuts).unwrap_err();
         let shell = refused("shell.unix");
         assert_eq!(shell.code, ErrorCode::NeedsUser);
-        assert!(shell.message.contains("“Shell on Linux” is the user's"), "{shell:?}");
+        assert!(shell.message.contains("Shell on Linux is the user's"), "{shell:?}");
         assert!(shell.hint.unwrap().contains("under Terminal"));
         let hidden = refused("environments.hidden");
         assert_eq!(hidden.code, ErrorCode::BadRequest);
@@ -84,7 +93,7 @@ fn an_agent_changes_looks_and_amounts_alone() {
         assert_eq!(program.code, ErrorCode::NeedsUser);
         assert!(program.hint.unwrap().contains("under Keyboard shortcuts"));
         for (path, hint) in [
-            ("programs", "--program"),
+            ("programs", "zookeepr program"),
             ("servers.box.destination", "zookeepr env"),
             ("environments.native.name", "zookeepr env"),
             ("terminal.colour", "config list"),
@@ -117,6 +126,11 @@ fn a_setting_is_listed_with_its_value_and_what_it_takes() {
         assert_eq!(
             s.get("terminal.line_height").unwrap().allowed,
             json!({"min": 0.8, "max": 2.0})
+        );
+        let sounds = s.get("notify.sound_asks").unwrap();
+        assert_eq!(
+            (&sounds.value, sounds.allowed.as_array().map(Vec::len)),
+            (&json!("owl"), Some(17))
         );
         let lines = s.get("terminal.scrollback_lines").unwrap();
         assert!(lines.about.ends_with("Applies to new terminals."), "{}", lines.about);
@@ -153,6 +167,8 @@ fn a_value_is_written_as_in_the_file_or_without_quotes() {
             ("ui.reduce_motion", "true", Value::Boolean(true)),
             ("log.level", "debug", Value::String("debug".into())),
             ("log.level", "\"debug\"", Value::String("debug".into())),
+            ("notify.sound_done", "penguin", Value::String("penguin".into())),
+            ("notify.sound_done", "none", Value::String("none".into())),
             ("keys.tab.new", "ctrl+shift+y", Value::String("Ctrl+Shift+Y".into())),
             ("keys.tab.new", "None", Value::String("none".into())),
         ] {
@@ -166,6 +182,14 @@ fn a_value_is_written_as_in_the_file_or_without_quotes() {
             ("terminal.line_height", "nan", "must be a number"),
             ("ui.reduce_motion", "yes", "must be true or false"),
             ("log.level", "loud", "must be \"error\", \"warn\""),
+            ("notify.sound_done", "moo", "must be the name of a sound"),
+            (
+                "notify.sound_done",
+                r"\\elsewhere\x\ding.wav",
+                "is the user's to choose",
+            ),
+            ("notify.sound_done", "/home/zk/ding.wav", "is the user's to choose"),
+            ("notify.sound_volume", "101", "must be from 0 to 100"),
             ("keys.tab.new", "Y", "only Ctrl+Shift"),
             ("keys.tab.new", "hello", "Ctrl+Shift+Y"),
             ("keys.tab.new", "Ctrl+Shift+W", "the shortcut of Close tab"),
@@ -182,16 +206,16 @@ fn the_user_reads_what_was_changed_and_what_it_was() {
     with(&config, |s| {
         let words = |path| words(path, &config, s.shortcuts);
         assert_eq!(words("terminal.font_size"), "13 px");
-        assert_eq!(words("notify.os_toasts"), "On");
+        assert_eq!(words("notify.show"), "zookeepr");
         assert_eq!(words("keys.tab.new"), "Ctrl+Shift+T");
         let told = |path, new| changed("W", path, (&words(path), new), s.shortcuts);
         assert_eq!(
             told("terminal.font_size", "15 px"),
-            "W changed the setting “Font size” from 13 px to 15 px."
+            "W changed the setting Font size from 13 px to 15 px."
         );
         assert_eq!(
             told("keys.tab.new", "none"),
-            "W changed the shortcut of “New tab” from Ctrl+Shift+T to none."
+            "W changed the shortcut of New tab from Ctrl+Shift+T to none."
         );
     });
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/ui/ui-spec.toml");

@@ -7,7 +7,7 @@
 //!   reorders it; that is the Attention strip's job.
 //! - An agent is a terminal with a harness (`agent spawn`, or an OSC 7501 `app` naming one) or a status record. The
 //!   Agents list holds them all, cached data of stopped environments included (AC-PANEL-25); past its height cap
-//!   the idle ones fold into one `+n idle` row (AC-PANEL-26).
+//!   the idle ones fold into one `+n idle` row (AC-PANEL-26). What the user pinned has a section of its own (`vm/pinned.rs`).
 //! - Attention (AC-PANEL-20): the blocked agents (an unseen error counts) oldest first, then the done-unseen ones
 //!   oldest first. A stale environment (drawn from its snapshot, M2.D2) raises none: its statuses are old news.
 //!   The app derives the strip from the daemons' `status` records; the attention events of M3.A11 are for
@@ -15,7 +15,7 @@
 
 use std::cmp::Reverse;
 
-use zookeepr_proto::model::{ProjectView, StatusView, Worktree};
+use zookeepr_proto::model::{ProjectView, StatusView, Style, Worktree};
 use zookeepr_proto::msg::TerminalInfo;
 
 use crate::vm::attention::can_mark_unread;
@@ -29,6 +29,9 @@ use crate::vm::tabs::{Harness, TabStatus, sanitize_title};
 pub const CRUMB: &str = " › ";
 /// Between a session's place and its agent message.
 pub const DOT: &str = " · ";
+
+/// What the mark of a pinned row says.
+pub const PINNED: &str = "Pinned";
 
 /// One environment's lists, as the rail shows it.
 #[derive(Clone, Copy, Debug)]
@@ -65,6 +68,10 @@ pub struct Session {
     /// The program's icon: an agent harness, else the shell's.
     pub harness: Harness,
     pub agent: bool,
+    /// The user pinned its tab.
+    pub pinned: bool,
+    /// The icon and colour the user gave its tab. The lists of agents show `harness` whatever he chose.
+    pub style: Style,
     pub status: Option<TabStatus>,
     /// Its latest finished turn was seen: `agent.mark_unread` applies ([`can_mark_unread`]).
     pub markable: bool,
@@ -103,6 +110,16 @@ impl Session {
         matches!(self.status, None | Some(TabStatus::Idle))
     }
 
+    /// What its row in the Agents list says, and what stands dim beside that: where an agent works, with the branch; of a
+    /// plain terminal its title and then where it is, as it is there for what runs in it.
+    pub fn row_label(&self) -> (&str, Option<&str>) {
+        if self.agent || self.title.is_empty() {
+            (&self.label, self.label_branch())
+        } else {
+            (&self.title, Some(&self.label))
+        }
+    }
+
     /// The branch to show beside the label: only where the label is the worktree's name, not its project's.
     pub fn label_branch(&self) -> Option<&str> {
         self.branch.as_deref().filter(|_| self.label == self.worktree_name)
@@ -116,14 +133,25 @@ impl Session {
         }
     }
 
-    /// The tooltip of an Agents row (`Claude Code · ui-mockups`).
-    pub fn agent_tooltip(&self) -> String {
-        format!("{}{DOT}{}", self.harness.name(), self.named())
+    /// What stands under its name in the Agents list where there is room (AC-PANEL-62): what the agent said last, once it
+    /// rests. While it waits for the user Attention has it, and while it works it changes every few seconds.
+    pub fn last_words(&self) -> Option<&str> {
+        let rests = match self.status {
+            None | Some(TabStatus::Idle) => true,
+            Some(TabStatus::Working | TabStatus::Resuming) => false,
+            Some(TabStatus::Blocked | TabStatus::Error | TabStatus::Done) => self.stale,
+        };
+        self.msg.as_deref().filter(|_| self.agent && rests)
     }
 
-    /// The tooltip of an Attention row (`Open ui-mockups · Claude Code`, AC-PANEL-22).
-    pub fn attention_tooltip(&self) -> String {
-        format!("Open {}{DOT}{}", self.named(), self.harness.name())
+    /// The tooltip of its row (`Claude Code · ui-mockups`).
+    pub fn agent_tooltip(&self) -> String {
+        let what = if self.agent {
+            self.harness.name()
+        } else {
+            self.row_label().0
+        };
+        format!("{what}{DOT}{}", self.named())
     }
 }
 
@@ -174,6 +202,8 @@ fn session(env: &EnvLists<'_>, t: &TerminalInfo, place: Option<(&ProjectView, &W
         tab: t.id.as_str().to_owned(),
         title: sanitize_title(&t.title),
         agent: harness.is_some() || view.is_some(),
+        pinned: t.pinned,
+        style: t.style.clone(),
         harness: harness.unwrap_or(Harness::Shell),
         status: status::shown(view, resume::resuming(t.state.as_ref())),
         markable: view.is_some_and(can_mark_unread),
@@ -233,19 +263,33 @@ pub fn agents(sessions: &[Session]) -> Vec<&Session> {
     sessions.iter().filter(|s| s.agent).collect()
 }
 
-/// Whether the panel lists draw `old` at `old_ms` and `new` at `new_ms` alike: the same agents in the same order, each
-/// with the same age, and the same Attention order. What only the search shows (a shell, a title) is not drawn there.
+/// Whether the panel lists draw `old` at `old_ms` and `new` at `new_ms` alike: the same agents and pins in the same order,
+/// each with the same age, and the same Attention order. What only the search shows (a shell, a title) is not drawn there.
 pub fn drawn_alike((old, old_ms): (&[Session], u64), (new, new_ms): (&[Session], u64)) -> bool {
     fn drawn(s: &Session, now_ms: u64) -> impl PartialEq {
         let row = (&s.env, &s.env_label, &s.tab, &s.label, &s.branch, &s.msg);
-        (row, s.stale, s.harness, s.status, s.age(now_ms))
+        (
+            row,
+            s.row_label(),
+            s.stale,
+            // The other lists show the program's own.
+            s.pinned.then_some(&s.style),
+            s.harness,
+            s.status,
+            s.age(now_ms),
+        )
     }
     fn places(sessions: &[Session]) -> impl Iterator<Item = (&str, &str)> {
         attention(sessions)
             .into_iter()
             .map(|s| (s.env.as_str(), s.tab.as_str()))
     }
-    let (old_rows, new_rows) = (agents(old), agents(new));
+    let listed = |sessions| {
+        let mut rows = agents(sessions);
+        rows.extend(sessions.iter().filter(|s| s.pinned && !s.agent));
+        rows
+    };
+    let (old_rows, new_rows) = (listed(old), listed(new));
     old_rows.len() == new_rows.len()
         && old_rows
             .iter()
@@ -254,38 +298,67 @@ pub fn drawn_alike((old, old_ms): (&[Session], u64), (new, new_ms): (&[Session],
         && places(old).eq(places(new))
 }
 
+/// Where an agent is in [`attention`]: the lowest is first.
+type Rank = (u8, u64, u64);
+
+fn rank(s: &Session) -> Option<Rank> {
+    let first = match s.status.filter(|_| !s.stale)? {
+        status if counts_blocked(status) => 0,
+        TabStatus::Done => 1,
+        _ => return None,
+    };
+    let since = s.since_ms.unwrap_or(0);
+    Some((first, since.max(s.known_ms), since))
+}
+
 /// The Attention strip (AC-PANEL-20): blocked (unseen errors included) oldest first, then done-unseen oldest
 /// first; none from a stale environment. One that has waited since before its environment was known ranks from then on,
 /// among its like by the time it gives.
 pub fn attention(sessions: &[Session]) -> Vec<&Session> {
-    let mut items: Vec<((u8, u64, u64), &Session)> = sessions
-        .iter()
-        .filter(|s| !s.stale)
-        .filter_map(|s| {
-            let rank = match s.status? {
-                status if counts_blocked(status) => 0,
-                TabStatus::Done => 1,
-                _ => return None,
-            };
-            let since = s.since_ms.unwrap_or(0);
-            Some(((rank, since.max(s.known_ms), since), s))
-        })
-        .collect();
+    let mut items: Vec<(Rank, &Session)> = sessions.iter().filter_map(|s| Some((rank(s)?, s))).collect();
     items.sort_by_key(|&(key, _)| key);
     items.into_iter().map(|(_, s)| s).collect()
 }
 
-/// `agent.next_blocked`: the blocked agents (unseen errors included) of the connected environments, oldest first
-/// whatever the list's order, and the one after `current` (environment id, tab id) in that cycle, wrapping. The
-/// oldest when `current` is not blocked; `None` when no agent is.
-pub fn next_blocked<'a>(sessions: &'a [Session], current: Option<(&str, &str)>) -> Option<&'a Session> {
-    let blocked: Vec<&Session> = attention(sessions)
-        .into_iter()
-        .filter(|s| s.status.is_some_and(counts_blocked))
-        .collect();
-    let at = current.and_then(|(env, tab)| blocked.iter().position(|s| s.env == env && s.tab == tab));
-    let next = at.map_or(0, |i| (i + 1) % blocked.len().max(1));
-    blocked.get(next).copied()
+/// `agent.next_blocked`: what [`attention`] lists, in its order (who asks first, then what finished), and the one after
+/// `current` (environment id, tab id) in that cycle, wrapping, with the place it has there. `last` is where the user came by
+/// this before: a result he looked at leaves the list, and it goes on from there all the same while he is still at it. The
+/// first when `current` waits for nothing; `None` when no agent does.
+pub fn next_waiting<'a>(
+    sessions: &'a [Session],
+    current: Option<(&str, &str)>,
+    last: Option<&Jumped>,
+) -> Option<(&'a Session, Jumped)> {
+    let waiting = attention(sessions);
+    let at = current.and_then(|(env, tab)| waiting.iter().position(|s| s.env == env && s.tab == tab));
+    let left = last.filter(|last| current == Some((&last.env, &last.tab)));
+    let next = match (at, left) {
+        (Some(at), _) => at + 1,
+        (None, Some(left)) => waiting.partition_point(|s| rank(s).is_some_and(|rank| rank < left.rank)),
+        (None, None) => 0,
+    };
+    let to = *waiting.get(next).or(waiting.first())?;
+    let jumped = Jumped {
+        env: to.env.clone(),
+        tab: to.tab.clone(),
+        rank: rank(to)?,
+    };
+    Some((to, jumped))
+}
+
+/// The agent [`next_waiting`] went to, and where it was in Attention then.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Jumped {
+    env: String,
+    tab: String,
+    rank: Rank,
+}
+
+/// `agents.mark_read`: the agents of `sessions` whose result was not looked at yet, done or failed. One that asks something
+/// is not among them: it goes on waiting for its answer.
+pub fn unread(sessions: &[Session]) -> Vec<&Session> {
+    let result = |s: &&Session| matches!(s.status, Some(TabStatus::Done | TabStatus::Error));
+    sessions.iter().filter(|s| !s.stale).filter(result).collect()
 }
 
 /// One row of the Agents list.
@@ -371,4 +444,4 @@ pub fn by_recency(sessions: &[Session]) -> Vec<&Session> {
 
 #[cfg(test)]
 #[path = "agents_tests.rs"]
-mod tests;
+pub(super) mod tests;

@@ -1,5 +1,7 @@
 //! Terminal records in `workspace.json`: the worktree they join, debounced cwd/title, moves inside a worktree.
 
+use zookeepr_proto::model::EnvPath;
+
 use super::*;
 
 fn ids_on_disk(doc: &Value) -> Vec<String> {
@@ -169,5 +171,77 @@ fn terminal_moves_stay_inside_their_worktree() {
     assert_eq!(
         svc.move_terminal(&TermId::from_u32(9), 0).unwrap_err().code,
         ErrorCode::TerminalNotFound
+    );
+}
+
+/// AC-CLI-67: a tab goes behind the tabs of another worktree, on the disk at once, and nothing else of it changes.
+#[test]
+fn a_tab_moves_to_another_worktree() {
+    let tmp = TempDir::new();
+    let mut svc = open(&tmp);
+    let (a, b) = (tmp.dir("a"), tmp.dir("b"));
+    svc.add_project(&a, None, true).unwrap();
+    svc.add_project(&b, None, true).unwrap();
+    for (n, dir) in [(1, &a), (2, &a), (3, &b)] {
+        svc.record_terminal(term(n, dir)).unwrap();
+    }
+    let to = EnvPath(b.clone());
+    let moved = svc.move_to_worktree(&TermId::from_u32(1), &to).unwrap();
+    assert_eq!(moved.events.len(), 2, "both projects");
+    let doc = json(&tmp.state());
+    assert_eq!(tab_order(&doc, 0), ["t_00000002"]);
+    assert_eq!(tab_order(&doc, 1), ["t_00000003", "t_00000001"]);
+    assert_eq!(ids_on_disk(&doc), ["t_00000002", "t_00000003", "t_00000001"]);
+    let rec = &doc["terminals"][2];
+    assert_eq!(
+        (&rec["worktree"], &rec["start_cwd"]),
+        (&Value::from(b), &Value::from(a))
+    );
+
+    assert!(
+        svc.move_to_worktree(&TermId::from_u32(1), &to)
+            .unwrap()
+            .events
+            .is_empty()
+    );
+    let nowhere = EnvPath(tmp.dir("nowhere"));
+    assert_eq!(
+        svc.move_to_worktree(&TermId::from_u32(1), &nowhere).unwrap_err().code,
+        ErrorCode::WorktreeNotFound
+    );
+    assert_eq!(tab_order(&json(&tmp.state()), 1), ["t_00000003", "t_00000001"]);
+}
+
+/// AC-TABS-43: a pin moves the tab, and the project says so. AC-PERSIST-35: a tab that comes back is in the worktree it was
+/// in, also when its shell stood in another folder.
+#[test]
+fn a_pinned_tab_moves_and_one_that_comes_back_is_where_it_was() {
+    let tmp = TempDir::new();
+    let mut svc = open(&tmp);
+    let (a, b) = (tmp.dir("a"), tmp.dir("b"));
+    for dir in [&a, &b] {
+        svc.add_project(dir, None, true).unwrap();
+    }
+    for n in 1..=3 {
+        svc.record_terminal(term(n, &a)).unwrap();
+    }
+    let pinned = svc
+        .update_terminal(&TermId::from_u32(3), |rec| rec.pinned = true)
+        .unwrap();
+    assert!(matches!(&pinned.events[..], [ProjectEvent::Upsert { project }] if project.project.root.as_str() == a));
+    assert_eq!(
+        tab_order(&json(&tmp.state()), 0),
+        ["t_00000003", "t_00000001", "t_00000002"]
+    );
+    let other = svc.update_terminal(&TermId::from_u32(3), |rec| rec.quiet = true);
+    assert!(other.unwrap().events.is_empty());
+
+    let mut back = term(4, &b);
+    back.worktree = EnvPath(a.clone());
+    back.pinned = true;
+    svc.record_terminal(back).unwrap();
+    assert_eq!(
+        tab_order(&json(&tmp.state()), 0),
+        ["t_00000003", "t_00000004", "t_00000001", "t_00000002"]
     );
 }

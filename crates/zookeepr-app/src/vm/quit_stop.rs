@@ -57,7 +57,7 @@ const UNKNOWN: &str =
     "zookeepr does not know yet what runs here. Running programs end and do not come back by themselves.";
 const STARTING: &str = "zookeepr is still connecting. What runs where it is not connected yet goes on.";
 const NOTHING: &str = "Nothing is lost any more.";
-/// `limits.quit_names`: more programs than these are counted behind them.
+/// `limits.quit_names`: more agents or programs than these are counted behind them.
 const NAMED: usize = 3;
 /// `limits.quit_name_max_chars`.
 const NAME_MAX_CHARS: usize = 24;
@@ -106,8 +106,8 @@ pub struct Stake {
     interrupted: usize,
     /// Agents that come back and never said what they do.
     unsure: usize,
-    /// Agents that do not come back by themselves.
-    agents: usize,
+    /// Agents that do not come back by themselves, by their tabs' titles.
+    agents: Vec<String>,
     /// The programs that do not, by name.
     programs: Vec<String>,
     /// Shells, also under an agent, that may run something in the background, of a core that does not tell.
@@ -137,13 +137,14 @@ impl Stake {
                 runs = true;
                 let agent = t.agent().is_some();
                 match t.lost(env.resumes) {
-                    Some(Lost::Agent(_)) => stake.agents += 1,
+                    Some(Lost::Agent(_)) => stake.agents.push(short_name(&t.title, NAME_MAX_CHARS)),
                     Some(Lost::Program(name)) => stake.programs.push(short_name(name, NAME_MAX_CHARS)),
                     None if agent && t.status.is_none() => stake.unsure += 1,
                     None if agent && in_a_turn(t) => stake.interrupted += 1,
                     None => {
                         rest = true;
-                        returns &= env.resumes;
+                        // A tab opened for a client of tmux or screen does not come back; its sessions go on.
+                        returns &= env.resumes && (agent || t.kind == TerminalKind::Shell);
                     }
                 }
                 // Whatever is in front.
@@ -166,7 +167,7 @@ impl Stake {
 
     /// Whether everything comes back as it was, so that there is nothing to ask.
     pub fn is_nothing(&self) -> bool {
-        self.interrupted + self.unsure + self.agents + self.programs.len() + self.untold == 0
+        self.interrupted + self.unsure + self.agents.len() + self.programs.len() + self.untold == 0
             && !self.unknown
             && !self.starting
     }
@@ -187,26 +188,13 @@ impl Stake {
                     said.push(form(forms, n));
                 }
             }
-            let programs = self.programs.len();
-            let mut what = Vec::new();
-            if self.agents > 0 {
-                what.push(form(AGENTS, self.agents));
-            }
-            if programs > 0 {
-                let names = self.programs.iter().filter(|name| !name.is_empty());
-                let names: Vec<&str> = names.take(NAMED).map(String::as_str).collect();
-                let more = programs - names.len();
-                let names = match (names.len(), more) {
-                    (0, _) => String::new(),
-                    (_, 0) => NAMES.replace("{names}", &names.join(", ")),
-                    _ => NAMES_MORE
-                        .replace("{names}", &names.join(", "))
-                        .replace("{n}", &more.to_string()),
-                };
-                what.push(form(PROGRAMS, programs) + &names);
-            }
+            let ending = [(AGENTS, &self.agents), (PROGRAMS, &self.programs)];
+            let ending = ending.into_iter().filter(|(_, names)| !names.is_empty());
+            let what: Vec<String> = ending
+                .map(|(forms, names)| form(forms, names.len()) + &named(names))
+                .collect();
             if !what.is_empty() {
-                let ends = ENDS[usize::from(self.agents + programs > 1)];
+                let ends = ENDS[usize::from(self.agents.len() + self.programs.len() > 1)];
                 said.push(ends.replace("{what}", &what.join(" and ")));
             }
             if self.untold > 0 {
@@ -231,6 +219,19 @@ fn in_a_turn(t: &TerminalInfo) -> bool {
 
 fn form(forms: Forms, n: usize) -> String {
     forms[usize::from(n != 1)].replace("{n}", &n.to_string())
+}
+
+/// The first of `names` in parentheses, and how many more there are; one without a name is only counted.
+fn named(names: &[String]) -> String {
+    let shown = names.iter().filter(|name| !name.is_empty());
+    let shown: Vec<&str> = shown.take(NAMED).map(String::as_str).collect();
+    match (shown.len(), names.len() - shown.len()) {
+        (0, _) => String::new(),
+        (_, 0) => NAMES.replace("{names}", &shown.join(", ")),
+        (_, more) => NAMES_MORE
+            .replace("{names}", &shown.join(", "))
+            .replace("{n}", &more.to_string()),
+    }
 }
 
 /// The question of `Quit zookeepr` about `stake`.

@@ -159,6 +159,12 @@ fn test_block_releases_on_eof_and_signals() {
     signal(&plain, "HUP");
     assert_eq!(wait_status(&mut plain).code(), Some(0), "SIGHUP releases");
 
+    let mut read = Command::new(BLOCK).stdout(Stdio::piped()).spawn().unwrap();
+    wait_handlers(read.id(), &[SIGHUP, SIGTERM]);
+    assert!(still_running(&mut read), "somebody can read its output");
+    drop(read.stdout.take());
+    assert_eq!(wait_status(&mut read).code(), Some(0), "it ends with whoever reads it");
+
     let mut ignoring = Command::new(BLOCK).arg("--ignore-hup").spawn().unwrap();
     wait_handlers(ignoring.id(), &[SIGHUP, SIGTERM]);
     signal(&ignoring, "HUP");

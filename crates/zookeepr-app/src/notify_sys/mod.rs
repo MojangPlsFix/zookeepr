@@ -1,5 +1,5 @@
 //! OS notifications IO (M3.U9, D30): Windows toasts under the app's AppUserModelID ([`windows`]), Linux
-//! `org.freedesktop.Notifications` over D-Bus ([`linux`]). Each sends from a thread of its own and reports a click
+//! `org.freedesktop.Notifications` over D-Bus ([`linux`]). Each works on a thread of its own and reports a click
 //! as [`TrayEvent::Toast`] through the tray's [`Sink`], which wakes the UI thread. No decisions live here: payloads,
 //! the route and click targets are `vm/attention.rs`, the encodings and the Huddle image `vm/toast.rs`.
 //!
@@ -8,8 +8,11 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::time::Duration;
 
 use crate::tray_sys::{Sink, TrayEvent};
+use crate::vm::attention::{Order, Route};
 use crate::vm::toast::HUDDLE_PNG;
 
 #[cfg(target_os = "linux")]
@@ -37,11 +40,33 @@ pub fn write_icon(dir: &Path) -> io::Result<PathBuf> {
     Ok(path)
 }
 
-/// The platform's notifications.
-#[cfg(target_os = "linux")]
-pub type Handle = linux::Notifier;
-#[cfg(windows)]
-pub type Handle = windows::Notifier;
+/// How long an app that goes waits for its toasts to go: a desktop that does not answer holds nobody up.
+const LAST_WAIT: Duration = Duration::from_millis(500);
+
+/// The platform's notifications: orders for its thread, which parks for the life of the app.
+pub struct Handle {
+    orders: mpsc::Sender<Task>,
+    route: Route,
+}
+
+/// An order, and who is told when it is done.
+type Task = (Order, Option<mpsc::Sender<()>>);
+
+impl Handle {
+    pub fn route(&self) -> Route {
+        self.route
+    }
+
+    /// Queues `order`; the last one ([`Order::WithdrawAll`]) is waited for.
+    pub fn carry_out(&self, order: Order) {
+        let last = order == Order::WithdrawAll;
+        let (told, done) = mpsc::channel();
+        // The thread only ends with what it needs to show anything, which it logged.
+        if self.orders.send((order, last.then_some(told))).is_ok() && last {
+            let _ = done.recv_timeout(LAST_WAIT);
+        }
+    }
+}
 
 /// Starts the platform's notifications with the Huddle image written into `state_dir`. A click on toast `id`
 /// reaches `sink` as `TrayEvent::Toast(id)`.
@@ -66,7 +91,8 @@ pub fn start(state_dir: &Path, sink: Sink) -> Result<Handle, String> {
         None => write_icon(state_dir).map_err(|e| format!("{}: {e}", state_dir.join(ICON_FILE).display()))?,
     };
     let own_home = std::env::var_os("ZOOKEEPR_HOME").is_some_and(|home| !home.is_empty());
-    windows::start(&icon, own_home, clicks(sink))
+    let group = crate::vm::toast::group(&state_dir.to_string_lossy());
+    windows::start(&icon, own_home, &group, clicks(sink))
 }
 
 /// The click callback the platform threads call with a toast id.

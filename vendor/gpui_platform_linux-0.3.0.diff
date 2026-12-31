@@ -1,7 +1,15 @@
 diff -r a/gpui_platform_linux-0.3.0/Cargo.toml b/gpui_platform_linux-0.3.0/Cargo.toml
---- a/gpui_platform_linux-0.3.0/Cargo.toml	2026-12-27 10:43:39.821456198 +0100
-+++ b/gpui_platform_linux-0.3.0/Cargo.toml	2026-12-27 10:43:39.827200608 +0100
-@@ -144,17 +144,7 @@
+--- a/gpui_platform_linux-0.3.0/Cargo.toml	2026-12-30 14:49:56.474179437 +0100
++++ b/gpui_platform_linux-0.3.0/Cargo.toml	2026-12-30 14:49:56.497589287 +0100
+@@ -48,7 +48,6 @@
+     "wayland-client",
+     "wayland-cursor",
+     "wayland-protocols",
+-    "wayland-protocols-plasma",
+     "wayland-protocols-wlr",
+     "filedescriptor",
+     "xkbcommon/wayland",
+@@ -144,17 +143,7 @@
  features = ["std"]
  default-features = false
  
@@ -20,9 +28,32 @@ diff -r a/gpui_platform_linux-0.3.0/Cargo.toml b/gpui_platform_linux-0.3.0/Cargo
  [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.open]
  version = "5.2.0"
  optional = true
+@@ -218,11 +207,7 @@
+ ]
+ optional = true
+ 
+-[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.wayland-protocols-plasma]
+-version = "0.3.9"
+-features = ["client"]
+-optional = true
+-
++# zookeepr patch: `wayland-protocols-plasma` is gone (the KDE blur protocol, src/linux/wayland/window.rs).
+ [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.wayland-protocols-wlr]
+ version = "0.3.9"
+ features = ["client"]
+diff -r a/gpui_platform_linux-0.3.0/src/gpui_platform_linux.rs b/gpui_platform_linux-0.3.0/src/gpui_platform_linux.rs
+--- a/gpui_platform_linux-0.3.0/src/gpui_platform_linux.rs	2026-12-30 14:49:56.495668342 +0100
++++ b/gpui_platform_linux-0.3.0/src/gpui_platform_linux.rs	2026-12-30 14:49:56.521220546 +0100
+@@ -2,3 +2,6 @@
+ mod linux;
+ 
+ pub use linux::{current_platform, linux_platform};
++// zookeepr patch: asked before a notification window is opened.
++#[cfg(feature = "wayland")]
++pub use linux::has_layer_shell;
 diff -r a/gpui_platform_linux-0.3.0/src/linux/display_connection.rs b/gpui_platform_linux-0.3.0/src/linux/display_connection.rs
---- a/gpui_platform_linux-0.3.0/src/linux/display_connection.rs	2026-12-27 10:43:39.821205552 +0100
-+++ b/gpui_platform_linux-0.3.0/src/linux/display_connection.rs	2026-12-27 10:43:39.835203058 +0100
+--- a/gpui_platform_linux-0.3.0/src/linux/display_connection.rs	2026-12-30 14:49:56.486991684 +0100
++++ b/gpui_platform_linux-0.3.0/src/linux/display_connection.rs	2026-12-30 14:49:56.520148031 +0100
 @@ -122,6 +122,15 @@
          )
      }
@@ -40,8 +71,8 @@ diff -r a/gpui_platform_linux-0.3.0/src/linux/display_connection.rs b/gpui_platf
          dispatch!(self, connection => connection.displays(), headless(connection) => connection.displays())
      }
 diff -r a/gpui_platform_linux-0.3.0/src/linux/keyboard.rs b/gpui_platform_linux-0.3.0/src/linux/keyboard.rs
---- a/gpui_platform_linux-0.3.0/src/linux/keyboard.rs	2026-12-27 10:43:39.821011984 +0100
-+++ b/gpui_platform_linux-0.3.0/src/linux/keyboard.rs	2026-12-27 10:43:39.840919816 +0100
+--- a/gpui_platform_linux-0.3.0/src/linux/keyboard.rs	2026-12-30 14:49:56.487992423 +0100
++++ b/gpui_platform_linux-0.3.0/src/linux/keyboard.rs	2026-12-30 14:49:56.520307193 +0100
 @@ -20,3 +20,170 @@
          Self { name }
      }
@@ -214,8 +245,8 @@ diff -r a/gpui_platform_linux-0.3.0/src/linux/keyboard.rs b/gpui_platform_linux-
 +    }
 +}
 diff -r a/gpui_platform_linux-0.3.0/src/linux/platform.rs b/gpui_platform_linux-0.3.0/src/linux/platform.rs
---- a/gpui_platform_linux-0.3.0/src/linux/platform.rs	2026-12-27 10:43:39.820936100 +0100
-+++ b/gpui_platform_linux-0.3.0/src/linux/platform.rs	2026-12-27 10:43:39.841294608 +0100
+--- a/gpui_platform_linux-0.3.0/src/linux/platform.rs	2026-12-30 14:49:56.488461092 +0100
++++ b/gpui_platform_linux-0.3.0/src/linux/platform.rs	2026-12-30 14:49:56.520384029 +0100
 @@ -50,7 +50,6 @@
  pub(crate) const DOUBLE_CLICK_INTERVAL: Duration = Duration::from_millis(400);
  #[cfg(any(feature = "wayland", feature = "x11"))]
@@ -358,8 +389,8 @@ diff -r a/gpui_platform_linux-0.3.0/src/linux/platform.rs b/gpui_platform_linux-
          let event_loop = EventLoop::<()>::try_new()?;
          let (common, _, _) = LinuxCommon::new(event_loop.get_signal());
 diff -r a/gpui_platform_linux-0.3.0/src/linux/system_notifications.rs b/gpui_platform_linux-0.3.0/src/linux/system_notifications.rs
---- a/gpui_platform_linux-0.3.0/src/linux/system_notifications.rs	2026-12-27 10:43:39.820833956 +0100
-+++ b/gpui_platform_linux-0.3.0/src/linux/system_notifications.rs	2026-12-27 10:43:39.843977529 +0100
+--- a/gpui_platform_linux-0.3.0/src/linux/system_notifications.rs	2026-12-30 14:49:56.491209075 +0100
++++ b/gpui_platform_linux-0.3.0/src/linux/system_notifications.rs	2026-12-30 14:49:56.520676905 +0100
 @@ -1,154 +1,26 @@
 -//! System notifications over the XDG notifications D-Bus interface, via
 -//! `notify-rust`.
@@ -527,9 +558,61 @@ diff -r a/gpui_platform_linux-0.3.0/src/linux/system_notifications.rs b/gpui_pla
 -    }
 -}
 diff -r a/gpui_platform_linux-0.3.0/src/linux/wayland/client.rs b/gpui_platform_linux-0.3.0/src/linux/wayland/client.rs
---- a/gpui_platform_linux-0.3.0/src/linux/wayland/client.rs	2026-12-27 10:43:39.820699941 +0100
-+++ b/gpui_platform_linux-0.3.0/src/linux/wayland/client.rs	2026-12-27 10:43:39.834513658 +0100
-@@ -1266,6 +1266,14 @@
+--- a/gpui_platform_linux-0.3.0/src/linux/wayland/client.rs	2026-12-30 14:49:56.486396314 +0100
++++ b/gpui_platform_linux-0.3.0/src/linux/wayland/client.rs	2026-12-30 14:49:56.520004739 +0100
+@@ -77,7 +77,7 @@
+     wp::fractional_scale::v1::client::{wp_fractional_scale_manager_v1, wp_fractional_scale_v1},
+     xdg::dialog::v1::client::xdg_dialog_v1::XdgDialogV1,
+ };
+-use wayland_protocols_plasma::blur::client::{org_kde_kwin_blur, org_kde_kwin_blur_manager};
++// zookeepr patch: no `wayland-protocols-plasma`: the KDE blur protocol is left out.
+ use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_layer_surface_v1};
+ use xkbcommon::xkb::ffi::XKB_KEYMAP_FORMAT_TEXT_V1;
+ use xkbcommon::xkb::{self, KEYMAP_COMPILE_NO_FLAGS, Keycode};
+@@ -256,7 +256,6 @@
+         Option<wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1>,
+     pub decoration_manager: Option<zxdg_decoration_manager_v1::ZxdgDecorationManagerV1>,
+     pub layer_shell: Option<zwlr_layer_shell_v1::ZwlrLayerShellV1>,
+-    pub kde_blur_manager: Option<org_kde_kwin_blur_manager::OrgKdeKwinBlurManager>,
+     pub background_effects_manager:
+         Option<ext_background_effect_manager_v1::ExtBackgroundEffectManagerV1>,
+     pub text_input_manager: Option<zwp_text_input_manager_v3::ZwpTextInputManagerV3>,
+@@ -267,6 +266,14 @@
+     pub frame_ping: Ping,
+ }
+ 
++/// zookeepr patch: what the compositor this process connected to last has.
++static LAYER_SHELL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++
++/// zookeepr patch: whether the Wayland compositor has `zwlr_layer_shell_v1`; `None` before a connection to one.
++pub fn has_layer_shell() -> Option<bool> {
++    LAYER_SHELL.get().copied()
++}
++
+ impl Globals {
+     fn new(
+         globals: GlobalList,
+@@ -276,6 +283,9 @@
+         frame_ping: Ping,
+     ) -> anyhow::Result<Self> {
+         let dialog_v = XdgWmDialogV1::interface().version;
++        let layer_shell = globals.bind(&qh, 1..=5, ()).ok();
++        // zookeepr patch: the compositor stays the same as long as the session.
++        LAYER_SHELL.get_or_init(|| layer_shell.is_some());
+         Ok(Globals {
+             activation: globals.bind(&qh, 1..=1, ()).ok(),
+             compositor: globals
+@@ -307,8 +317,7 @@
+             viewporter: globals.bind(&qh, 1..=1, ()).ok(),
+             fractional_scale_manager: globals.bind(&qh, 1..=1, ()).ok(),
+             decoration_manager: globals.bind(&qh, 1..=1, ()).ok(),
+-            layer_shell: globals.bind(&qh, 1..=5, ()).ok(),
+-            kde_blur_manager: globals.bind(&qh, 1..=1, ()).ok(),
++            layer_shell,
+             background_effects_manager: globals.bind(&qh, 1..=1, ()).ok(),
+             text_input_manager: globals.bind(&qh, 1..=1, ()).ok(),
+             gesture_manager: globals.bind(&qh, 1..=3, ()).ok(),
+@@ -1266,6 +1275,14 @@
          Box::new(self.0.borrow().keyboard_layout.clone())
      }
  
@@ -544,9 +627,21 @@ diff -r a/gpui_platform_linux-0.3.0/src/linux/wayland/client.rs b/gpui_platform_
      pub(crate) fn displays(&self) -> Vec<Rc<dyn PlatformDisplay>> {
          self.0
              .borrow()
+@@ -1695,11 +1712,9 @@
+ delegate_noop!(WaylandClientStatePtr: ignore zxdg_decoration_manager_v1::ZxdgDecorationManagerV1);
+ delegate_noop!(WaylandClientStatePtr: ignore zwlr_layer_shell_v1::ZwlrLayerShellV1);
+ delegate_noop!(WaylandClientStatePtr: ignore xdg_positioner::XdgPositioner);
+-delegate_noop!(WaylandClientStatePtr: ignore org_kde_kwin_blur_manager::OrgKdeKwinBlurManager);
+ delegate_noop!(WaylandClientStatePtr: ignore ext_background_effect_manager_v1::ExtBackgroundEffectManagerV1);
+ delegate_noop!(WaylandClientStatePtr: ignore ext_background_effect_surface_v1::ExtBackgroundEffectSurfaceV1);
+ delegate_noop!(WaylandClientStatePtr: ignore zwp_text_input_manager_v3::ZwpTextInputManagerV3);
+-delegate_noop!(WaylandClientStatePtr: ignore org_kde_kwin_blur::OrgKdeKwinBlur);
+ delegate_noop!(WaylandClientStatePtr: ignore wp_viewporter::WpViewporter);
+ delegate_noop!(WaylandClientStatePtr: ignore wp_viewport::WpViewport);
+ 
 diff -r a/gpui_platform_linux-0.3.0/src/linux/wayland/clipboard.rs b/gpui_platform_linux-0.3.0/src/linux/wayland/clipboard.rs
---- a/gpui_platform_linux-0.3.0/src/linux/wayland/clipboard.rs	2026-12-27 10:43:39.820654735 +0100
-+++ b/gpui_platform_linux-0.3.0/src/linux/wayland/clipboard.rs	2026-12-27 10:43:39.832692056 +0100
+--- a/gpui_platform_linux-0.3.0/src/linux/wayland/clipboard.rs	2026-12-30 14:49:56.482190153 +0100
++++ b/gpui_platform_linux-0.3.0/src/linux/wayland/clipboard.rs	2026-12-30 14:49:56.519768451 +0100
 @@ -117,6 +117,14 @@
          Some(ClipboardItem::new_string(result))
      }
@@ -584,10 +679,104 @@ diff -r a/gpui_platform_linux-0.3.0/src/linux/wayland/clipboard.rs b/gpui_platfo
              .or_else(|| offer.read_image(&self.connection))?;
  
          self.cached_primary_read = Some(item.clone());
+diff -r a/gpui_platform_linux-0.3.0/src/linux/wayland/window.rs b/gpui_platform_linux-0.3.0/src/linux/wayland/window.rs
+--- a/gpui_platform_linux-0.3.0/src/linux/wayland/window.rs	2026-12-30 14:49:56.485789854 +0100
++++ b/gpui_platform_linux-0.3.0/src/linux/wayland/window.rs	2026-12-30 14:49:56.519888899 +0100
+@@ -30,7 +30,6 @@
+     wp::fractional_scale::v1::client::wp_fractional_scale_v1,
+     xdg::dialog::v1::client::xdg_dialog_v1::XdgDialogV1,
+ };
+-use wayland_protocols_plasma::blur::client::org_kde_kwin_blur;
+ use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1;
+ 
+ use crate::linux::wayland::{display::WaylandDisplay, serial::SerialKind};
+@@ -114,7 +113,6 @@
+     pub surface: wl_surface::WlSurface,
+     app_id: Option<String>,
+     appearance: WindowAppearance,
+-    kde_blur: Option<org_kde_kwin_blur::OrgKdeKwinBlur>,
+     background_effects: Option<ext_background_effect_surface_v1::ExtBackgroundEffectSurfaceV1>,
+     viewport: Option<wp_viewport::WpViewport>,
+     outputs: FxHashMap<ObjectId, Output>,
+@@ -621,7 +619,6 @@
+             children: FxHashMap::default(),
+             surface,
+             app_id: options.app_id,
+-            kde_blur: None,
+             background_effects: None,
+             viewport,
+             globals,
+@@ -795,11 +792,6 @@
+ 
+         state.renderer.take();
+ 
+-        // Destroy blur first, this has no dependencies.
+-        if let Some(blur) = &state.kde_blur {
+-            blur.release();
+-        }
+-
+         // Destroy background effects, this has no dependencies.
+         if let Some(background_effects) = &state.background_effects {
+             background_effects.destroy();
+@@ -2520,10 +2512,8 @@
+         state.surface.set_opaque_region(None);
+     }
+ 
+-    // Prefer the ext-background-effect protocol, as it is DE agnostic and
+-    // replaces the deprecated kde-blur protocol, which is no longer supported
+-    // since KDE Plasma 6.7.
+-    // https://invent.kde.org/plasma/kwin/-/commit/7f9e0aa1cd2c2ab4fea1097800893b6f780089eb
++    // zookeepr patch: only the ext-background-effect protocol. The deprecated kde-blur protocol, which upstream falls back to,
++    // is left out: its description is under the LGPL.
+     if let Some(ref background_effects_manager) = state.globals.background_effects_manager {
+         if state.background_appearance == WindowBackgroundAppearance::Blurred {
+             if state.background_effects.is_none() {
+@@ -2548,20 +2538,6 @@
+         } else if let Some(background_effects) = state.background_effects.take() {
+             background_effects.destroy();
+         }
+-    } else if let Some(ref blur_manager) = state.globals.kde_blur_manager {
+-        if state.background_appearance == WindowBackgroundAppearance::Blurred {
+-            if state.kde_blur.is_none() {
+-                log::debug!("Using kde-blur protocol");
+-                let blur = blur_manager.create(&state.surface, &state.globals.qh, ());
+-                state.kde_blur = Some(blur);
+-            }
+-            state.kde_blur.as_ref().unwrap().commit();
+-        } else {
+-            blur_manager.unset(&state.surface);
+-            if let Some(b) = state.kde_blur.take() {
+-                b.release()
+-            }
+-        }
+     }
+ 
+     region.destroy();
+diff -r a/gpui_platform_linux-0.3.0/src/linux/wayland.rs b/gpui_platform_linux-0.3.0/src/linux/wayland.rs
+--- a/gpui_platform_linux-0.3.0/src/linux/wayland.rs	2026-12-30 14:49:56.490946106 +0100
++++ b/gpui_platform_linux-0.3.0/src/linux/wayland.rs	2026-12-30 14:49:56.520629685 +0100
+@@ -10,6 +10,8 @@
+ pub mod layer_shell;
+ 
+ pub(crate) use client::*;
++// zookeepr patch.
++pub use client::has_layer_shell;
+ 
+ use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::Shape;
+ 
 diff -r a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs b/gpui_platform_linux-0.3.0/src/linux/x11/client.rs
---- a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs	2026-12-27 10:43:39.820209609 +0100
-+++ b/gpui_platform_linux-0.3.0/src/linux/x11/client.rs	2026-12-27 10:43:39.846425752 +0100
-@@ -241,6 +241,7 @@
+--- a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs	2026-12-31 05:25:51.196536925 +0100
++++ b/gpui_platform_linux-0.3.0/src/linux/x11/client.rs	2026-12-31 05:25:51.212612008 +0100
+@@ -227,6 +227,8 @@
+     pub(crate) pre_edit_text: Option<String>,
+     pub(crate) composing: bool,
+     pub(crate) pre_key_char_down: Option<Keystroke>,
++    // zookeepr patch: the key that went down last and is not up yet, whose next press is a repeat.
++    pub(crate) key_down: Option<xproto::Keycode>,
+     pub(crate) cursor_handle: cursor::Handle,
+     pub(crate) cursor_styles: FxHashMap<xproto::Window, CursorStyle>,
+     pub(crate) cursor_cache: FxHashMap<CursorStyle, Option<xproto::Cursor>>,
+@@ -241,6 +243,7 @@
      pub(crate) clipboard: Clipboard,
      pub(crate) clipboard_item: Option<ClipboardItem>,
      pub(crate) xdnd_state: Xdnd,
@@ -595,7 +784,20 @@ diff -r a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs b/gpui_platform_linu
  }
  
  #[derive(Clone)]
-@@ -458,6 +459,23 @@
+@@ -388,6 +391,12 @@
+         xcb_connection.prefetch_extension_information(render::X11_EXTENSION_NAME)?;
+         xcb_connection.prefetch_extension_information(xinput::X11_EXTENSION_NAME)?;
+ 
++        // zookeepr patch: asks to be told of a changed screen.
++        let root = xcb_connection.setup().roots[x_root_index].root;
++        xcb_connection
++            .randr_select_input(root, randr::NotifyMask::SCREEN_CHANGE)?
++            .ignore_error();
++
+         // Announce to X server that XInput up to 2.4 is supported.
+         // Version 2.4 is needed for gesture events (GesturePinchBegin/Update/End).
+         // The server responds with the highest version it supports; if < 2.4,
+@@ -458,6 +467,23 @@
              ),
          )?;
  
@@ -619,7 +821,7 @@ diff -r a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs b/gpui_platform_linu
          let xkb_context = new_xkb_context()?;
          let xkb_device_id = xkbc::x11::get_core_keyboard_device_id(&xcb_connection);
          let xkb_state = {
-@@ -491,6 +509,8 @@
+@@ -491,6 +517,8 @@
          let compositor_gpu = detect_compositor_gpu(&xcb_connection, screen);
  
          let xcb_connection = Rc::new(xcb_connection);
@@ -628,7 +830,15 @@ diff -r a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs b/gpui_platform_linu
  
          let ximc = X11rbClient::init(Rc::clone(&xcb_connection), x_root_index, None).ok();
          let xim_handler = if ximc.is_some() {
-@@ -556,10 +576,11 @@
+@@ -541,6 +569,7 @@
+                 compose_state,
+                 pre_edit_text: None,
+                 pre_key_char_down: None,
++                key_down: None, // zookeepr patch
+                 composing: false,
+ 
+                 cursor_handle,
+@@ -556,10 +585,11 @@
                  clipboard,
                  clipboard_item: None,
                  xdnd_state: Xdnd::default(),
@@ -641,7 +851,7 @@ diff -r a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs b/gpui_platform_linu
          let xcb_connection = connection.0.0.borrow().xcb_connection.clone();
          xcb_flush(&xcb_connection);
          Ok(connection)
-@@ -574,10 +595,34 @@
+@@ -574,10 +604,34 @@
          &self,
          handle: &LoopHandle<'static, ()>,
          background_executor: gpui::BackgroundExecutor,
@@ -676,7 +886,68 @@ diff -r a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs b/gpui_platform_linu
          // Safety: Safe if xcb::Connection always returns a valid fd
          let fd = unsafe { FdWrapper::new(Rc::clone(&xcb_connection)) };
          let token = handle
-@@ -1652,6 +1697,11 @@
+@@ -887,6 +941,19 @@
+ 
+     fn handle_event(&self, event: Event) -> Option<()> {
+         match event {
++            // zookeepr patch: monitors came, went or changed.
++            Event::RandrScreenChangeNotify(_) => {
++                let common = self.0.borrow().common.clone();
++                let callback = common.borrow_mut().callbacks.displays_changed.take();
++                if let Some(mut callback) = callback {
++                    callback();
++                    common
++                        .borrow_mut()
++                        .callbacks
++                        .displays_changed
++                        .get_or_insert(callback);
++                }
++            }
+             Event::UnmapNotify(event) => {
+                 let mut state = self.0.borrow_mut();
+                 if let Some(window_ref) = state.windows.get_mut(&event.window) {
+@@ -1083,6 +1150,7 @@
+                 // Set last scroll values to `None` so that a large delta isn't created if scrolling is done outside the window (the valuator is global)
+                 reset_all_pointer_device_scroll_positions(&mut state.pointer_device_states);
+                 state.keyboard_focused_window = None;
++                state.key_down = None; // zookeepr patch: its release goes to another window
+                 if let Some(compose_state) = state.compose_state.as_mut() {
+                     compose_state.reset();
+                 }
+@@ -1159,6 +1227,8 @@
+                 state.pre_key_char_down.take();
+                 let key_event_state = xkb_state_for_key_event(&state.xkb, event.state);
+ 
++                // zookeepr patch: with detectable autorepeat a press without a release before it is a repeat.
++                let mut is_held = false;
+                 let keystroke = {
+                     let code = event.detail.into();
+                     let mut keystroke = keystroke_from_xkb(&key_event_state, modifiers, code);
+@@ -1167,6 +1237,7 @@
+                     if keysym.is_modifier_key() {
+                         return Some(());
+                     }
++                    is_held |= state.key_down.replace(event.detail) == Some(event.detail); // zookeepr patch
+ 
+                     if let Some(mut compose_state) = state.compose_state.take() {
+                         compose_state.feed(keysym);
+@@ -1210,13 +1281,14 @@
+                 drop(state);
+                 window.handle_input(PlatformInput::KeyDown(gpui::KeyDownEvent {
+                     keystroke,
+-                    is_held: false,
++                    is_held, // zookeepr patch
+                     prefer_character_input: false,
+                 }));
+             }
+             Event::KeyRelease(event) => {
+                 let window = self.get_window(event.event)?;
+                 let mut state = self.0.borrow_mut();
++                state.key_down.take_if(|down| *down == event.detail); // zookeepr patch
+ 
+                 let modifiers = modifiers_from_state(event.state);
+                 state.modifiers = modifiers;
+@@ -1652,6 +1724,11 @@
          Box::new(state.keyboard_layout.clone())
      }
  
@@ -688,7 +959,7 @@ diff -r a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs b/gpui_platform_linu
      pub(crate) fn displays(&self) -> Vec<Rc<dyn PlatformDisplay>> {
          let state = self.0.borrow();
          let setup = state.xcb_connection.setup();
-@@ -1736,6 +1786,7 @@
+@@ -1736,6 +1813,7 @@
              parent_window,
              supports_xinput_gestures,
              is_bgr,
@@ -696,7 +967,7 @@ diff -r a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs b/gpui_platform_linu
          )?;
          check_reply(
              || "Failed to set XdndAware property",
-@@ -2067,22 +2118,37 @@
+@@ -2067,22 +2145,37 @@
                      let Some(client) = this.get_client() else {
                          return calloop::timer::TimeoutAction::Drop;
                      };
@@ -735,8 +1006,8 @@ diff -r a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs b/gpui_platform_linu
                      // Take into account that some frames have been skipped
                      let now = Instant::now();
 diff -r a/gpui_platform_linux-0.3.0/src/linux/x11/clipboard.rs b/gpui_platform_linux-0.3.0/src/linux/x11/clipboard.rs
---- a/gpui_platform_linux-0.3.0/src/linux/x11/clipboard.rs	2026-12-27 10:43:39.820052460 +0100
-+++ b/gpui_platform_linux-0.3.0/src/linux/x11/clipboard.rs	2026-12-27 10:43:39.845281146 +0100
+--- a/gpui_platform_linux-0.3.0/src/linux/x11/clipboard.rs	2026-12-30 14:49:56.492223119 +0100
++++ b/gpui_platform_linux-0.3.0/src/linux/x11/clipboard.rs	2026-12-30 14:49:56.520858700 +0100
 @@ -56,6 +56,8 @@
  static CLIPBOARD: Mutex<Option<GlobalClipboard>> = parking_lot::const_mutex(None);
  
@@ -860,9 +1131,47 @@ diff -r a/gpui_platform_linux-0.3.0/src/linux/x11/clipboard.rs b/gpui_platform_l
  fn into_unknown<E: std::fmt::Display>(error: E) -> Error {
      Error::Unknown {
          description: error.to_string(),
+diff -r a/gpui_platform_linux-0.3.0/src/linux/x11/display.rs b/gpui_platform_linux-0.3.0/src/linux/x11/display.rs
+--- a/gpui_platform_linux-0.3.0/src/linux/x11/display.rs	2026-12-30 14:49:56.491907861 +0100
++++ b/gpui_platform_linux-0.3.0/src/linux/x11/display.rs	2026-12-30 14:49:56.520805368 +0100
+@@ -1,6 +1,8 @@
+ use anyhow::Context as _;
+ use uuid::Uuid;
+-use x11rb::{connection::Connection as _, xcb_ffi::XCBConnection};
++use x11rb::{
++    connection::Connection as _, protocol::xproto::ConnectionExt as _, xcb_ffi::XCBConnection,
++};
+ 
+ use gpui::{Bounds, DisplayId, Pixels, PlatformDisplay, Size, px};
+ 
+@@ -22,13 +24,22 @@
+             .roots
+             .get(x_screen_index)
+             .with_context(|| format!("No screen found with index {x_screen_index}"))?;
++        // zookeepr patch: the setup has the size of when the app connected.
++        let (width, height) = xcb
++            .get_geometry(screen.root)
++            .ok()
++            .and_then(|asked| asked.reply().ok())
++            .map_or(
++                (screen.width_in_pixels, screen.height_in_pixels),
++                |now| (now.width, now.height),
++            );
+         Ok(Self {
+             x_screen_index,
+             bounds: Bounds {
+                 origin: Default::default(),
+                 size: Size {
+-                    width: px(screen.width_in_pixels as f32 / scale_factor),
+-                    height: px(screen.height_in_pixels as f32 / scale_factor),
++                    width: px(width as f32 / scale_factor),
++                    height: px(height as f32 / scale_factor),
+                 },
+             },
+             uuid: Uuid::from_bytes([0; 16]),
 diff -r a/gpui_platform_linux-0.3.0/src/linux/x11/window.rs b/gpui_platform_linux-0.3.0/src/linux/x11/window.rs
---- a/gpui_platform_linux-0.3.0/src/linux/x11/window.rs	2026-12-27 10:43:39.819799259 +0100
-+++ b/gpui_platform_linux-0.3.0/src/linux/x11/window.rs	2026-12-27 10:43:39.846035551 +0100
+--- a/gpui_platform_linux-0.3.0/src/linux/x11/window.rs	2026-12-30 14:49:56.494743708 +0100
++++ b/gpui_platform_linux-0.3.0/src/linux/x11/window.rs	2026-12-30 14:49:56.520997272 +0100
 @@ -29,7 +29,7 @@
  };
  
@@ -872,7 +1181,7 @@ diff -r a/gpui_platform_linux-0.3.0/src/linux/x11/window.rs b/gpui_platform_linu
  };
  
  use super::{X11Display, XINPUT_ALL_DEVICE_GROUPS, XINPUT_ALL_DEVICES};
-@@ -311,12 +311,31 @@
+@@ -311,12 +311,33 @@
      }
  }
  
@@ -901,18 +1210,34 @@ diff -r a/gpui_platform_linux-0.3.0/src/linux/x11/window.rs b/gpui_platform_linu
      xcb: Rc<XCBConnection>,
      pub(crate) x_window: xproto::Window,
 +    pub(crate) frame_demand: Rc<FrameDemand>,
++    /// zookeepr patch.
++    popup: bool,
  }
  
  impl rwh::HasWindowHandle for RawWindow {
-@@ -939,6 +958,7 @@
+@@ -554,7 +575,8 @@
+                 visual.depth,
+                 x_window,
+                 visual_set.root,
+-                (bounds.origin.x.0 + 2) as i16,
++                // zookeepr patch: a pop-up opens where it is told to.
++                (bounds.origin.x.0 + if params.kind == WindowKind::PopUp { 0 } else { 2 }) as i16,
+                 bounds.origin.y.0 as i16,
+                 bounds.size.width.0 as u16,
+                 bounds.size.height.0 as u16,
+@@ -939,8 +961,11 @@
          parent_window: Option<X11WindowStatePtr>,
          supports_xinput_gestures: bool,
          is_bgr: bool,
 +        frame_ping: calloop::ping::Ping,
      ) -> anyhow::Result<Self> {
++        let popup = params.kind == WindowKind::PopUp;
          let ptr = X11WindowStatePtr {
++            popup,
              state: Rc::new(RefCell::new(X11WindowState::new(
-@@ -962,6 +982,11 @@
+                 handle,
+                 client,
+@@ -962,6 +987,11 @@
              callbacks: Rc::new(RefCell::new(Callbacks::default())),
              xcb: xcb.clone(),
              x_window,
@@ -924,7 +1249,36 @@ diff -r a/gpui_platform_linux-0.3.0/src/linux/x11/window.rs b/gpui_platform_linu
          };
  
          let state = ptr.state.borrow_mut();
-@@ -1778,6 +1803,15 @@
+@@ -1472,6 +1502,28 @@
+         let width = size.width.0 as u32;
+         let height = size.height.0 as u32;
+ 
++        // zookeepr patch: a pop-up keeps its lower right corner, and comes above the others again.
++        if self.0.popup {
++            let geometry = self.0.xcb.get_geometry(self.0.x_window);
++            if let Some(old) = get_reply(|| "X11 GetGeometry failed.", geometry).log_err() {
++                let right = i32::from(old.x) + i32::from(old.width);
++                let bottom = i32::from(old.y) + i32::from(old.height);
++                let configure = xproto::ConfigureWindowAux::new()
++                    .x(right - size.width.0)
++                    .y(bottom - size.height.0)
++                    .width(width)
++                    .height(height)
++                    .stack_mode(xproto::StackMode::ABOVE);
++                check_reply(
++                    || "X11 ConfigureWindow of a pop-up failed.",
++                    self.0.xcb.configure_window(self.0.x_window, &configure),
++                )
++                .log_err();
++                xcb_flush(&self.0.xcb);
++            }
++            return;
++        }
++
+         check_reply(
+             || {
+                 format!(
+@@ -1778,6 +1830,15 @@
          self.0.callbacks.borrow_mut().button_layout_changed = Some(callback);
      }
  
@@ -940,3 +1294,16 @@ diff -r a/gpui_platform_linux-0.3.0/src/linux/x11/window.rs b/gpui_platform_linu
      fn draw(&self, scene: &Scene) {
          let mut inner = self.0.state.borrow_mut();
          let inner = &mut *inner;
+diff -r a/gpui_platform_linux-0.3.0/src/linux.rs b/gpui_platform_linux-0.3.0/src/linux.rs
+--- a/gpui_platform_linux-0.3.0/src/linux.rs	2026-12-30 14:49:56.495938836 +0100
++++ b/gpui_platform_linux-0.3.0/src/linux.rs	2026-12-30 14:49:56.521258007 +0100
+@@ -25,6 +25,9 @@
+ pub(crate) use text_system::*;
+ #[cfg(feature = "wayland")]
+ pub(crate) use wayland::*;
++// zookeepr patch.
++#[cfg(feature = "wayland")]
++pub use wayland::has_layer_shell;
+ #[cfg(feature = "x11")]
+ pub(crate) use x11::*;
+ 

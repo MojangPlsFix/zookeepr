@@ -46,7 +46,7 @@ fn from_refs(out: &str, current: Option<&str>) -> Bases {
     Bases {
         usual,
         branches,
-        behind: None,
+        ..Bases::default()
     }
 }
 
@@ -62,11 +62,42 @@ fn pair(found: &Bases) -> Option<(String, String)> {
     (has(&local) && has(&remote)).then_some((local, remote))
 }
 
-/// The local branches, then the remotes', the latest commit first, and the one a new branch most likely left.
+/// The remote branch that the local branch `name` follows: its upstream, else the one of its name at `origin`.
+fn followed(view: &View<'_>, found: &Bases, name: &str) -> Option<String> {
+    let has = |name: &str| found.branches.iter().any(|branch| branch == name);
+    let full = format!("{LOCAL}{name}");
+    // A name that is a remote's branch has no such ref and prints nothing.
+    let upstream = view
+        .read(&["for-each-ref", "--format=%(refname)%00%(upstream)", &full])
+        .ok()?;
+    let upstream = upstream.0.lines().find_map(|line| {
+        let (of, upstream) = line.split_once('\0')?;
+        (of == full).then(|| upstream.to_owned())
+    })?;
+    match upstream.strip_prefix(REMOTE) {
+        Some(remote) => Some(remote.to_owned()),
+        // One that follows another local branch is no older than that.
+        None if !upstream.is_empty() => None,
+        None => Some(format!("origin/{name}")),
+    }
+    .filter(|remote| has(remote))
+}
+
+/// How many commits of the remote branch `of` the local `branch` lacks, by one walk; `None` for none, and when git cannot
+/// say, as the rest of the answer is as good without it.
+fn behind(view: &View<'_>, branch: String, of: String) -> Option<Behind> {
+    let range = format!("{LOCAL}{branch}..{REMOTE}{of}");
+    let (count, _) = view.read(&["rev-list", "--count", &range, "--"]).ok()?;
+    let count = count.trim().parse().ok().filter(|&count| count > 0)?;
+    Some(Behind { branch, of, count })
+}
+
+/// The local branches, then the remotes', the latest commit first, and the one a new branch most likely left; of the
+/// branch `against` how old it is here.
 ///
 /// # Errors
 /// git's.
-pub fn bases(view: &View<'_>) -> Result<Bases, ErrorBody> {
+pub fn bases(view: &View<'_>, against: Option<&str>) -> Result<Bases, ErrorBody> {
     let (refs, _) = view.read(&[
         "for-each-ref",
         "--sort=-committerdate",
@@ -77,15 +108,14 @@ pub fn bases(view: &View<'_>) -> Result<Bases, ErrorBody> {
     let head = view.git(&["symbolic-ref", "--quiet", "--short", "HEAD"])?;
     let current = (head.code == Some(0)).then(|| head.stdout.trim());
     let mut found = from_refs(&refs, current);
-    if let Some((branch, of)) = pair(&found) {
-        let range = format!("{LOCAL}{branch}..{REMOTE}{of}");
-        // One walk, of this pair alone; without its number the branches are as good.
-        let count = view.read(&["rev-list", "--count", &range, "--"]).ok();
-        let count = count
-            .and_then(|(count, _)| count.trim().parse().ok())
-            .filter(|&count| count > 0);
-        found.behind = count.map(|count| Behind { branch, of, count });
-    }
+    let usual = pair(&found);
+    let compared = against.and_then(|name| Some((name.to_owned(), followed(view, &found, name)?)));
+    found.compared = compared.clone().and_then(|(branch, of)| behind(view, branch, of));
+    found.behind = if usual == compared {
+        found.compared.clone()
+    } else {
+        usual.and_then(|(branch, of)| behind(view, branch, of))
+    };
     Ok(found)
 }
 
@@ -109,7 +139,7 @@ mod tests {
             Bases {
                 usual: None,
                 branches: vec!["topic".into()],
-                behind: None,
+                ..Bases::default()
             }
         );
         let of = |out, current| pair(&from_refs(out, Some(current)));

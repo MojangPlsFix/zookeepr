@@ -5,7 +5,7 @@ use gpui::Entity;
 use zookeepr_app::ui::root::RootView;
 use zookeepr_app::vm::palette::{Mode, Step};
 
-use crate::harness::{Scenario, Spec, case, config::MemConfig, render::Driver};
+use crate::harness::{Scenario, Spec, case, render::Driver};
 use crate::pal::{metric, new_worktree_from, overlays, palette, rows};
 use crate::tree::root_of;
 
@@ -13,15 +13,15 @@ fn run(driver: &mut Driver, root: &Entity<RootView>, id: &str) {
     let ran = driver
         .cx
         .update_window(driver.window, |_, window, cx| {
-            root.update(cx, |r, cx| r.run_action(id, window, cx))
+            root.update(cx, |r, cx| r.hand(cx).run_action(id, window, cx))
         })
         .expect("window open");
     assert!(ran, "{id} ran");
     driver.cx.run_until_parked();
 }
 
-/// AC-PAL-13: add project, move to group, the ref picker and starting a stopped distro all open
-/// palette steps; no other surface opens for them.
+/// AC-PAL-13: add project, move to group and the ref picker all open palette steps; no other surface opens for them. (The
+/// question before a distro starts: `env_snapshot.rs::ac_pal_18_go_to_session_in_a_stopped_distro_jumps_once_started`.)
 #[test]
 fn ac_pal_13_a_add_and_move_are_palette_steps() {
     case(
@@ -60,80 +60,6 @@ fn ac_pal_13_b_the_ref_picker_is_a_palette_step() {
             assert!(matches!(p.mode(), Mode::Text(Step::From(..))), "{:?}", p.mode());
             assert_eq!(overlays(&mut from), (true, false, false), "the ref picker");
         },
-    );
-}
-
-/// AC-PAL-13: starting a stopped distro asks in the palette.
-#[test]
-fn ac_pal_13_c_starting_a_distro_is_a_palette_step() {
-    case(
-        "ac_pal_13_c_starting_a_distro_is_a_palette_step",
-        Some("AC-PAL-13"),
-        "s-wsl-stopped",
-        "interact",
-        || {
-            stopped_distro_asks_in_the_palette();
-        },
-    );
-}
-
-/// `s-wsl-stopped`: the stopped `wsl:Arch`'s `Start Arch` opens a palette confirmation.
-fn stopped_distro_asks_in_the_palette() {
-    use zookeepr_app::conn::env::EnvSpec;
-    use zookeepr_app::ui::window::AppConfig;
-    use zookeepr_app::vm::config::ConfigPaths;
-    use zookeepr_app::vm::rail::{Distro, EnvState};
-
-    let dir = crate::panel::state_dir("ac-pal-13-stopped");
-    let config = AppConfig::new(
-        Box::new(MemConfig::default()),
-        ConfigPaths::new(&dir.join("cfg"), &dir.join("state")),
-        vec![Distro {
-            name: "Arch".into(),
-            state: EnvState::Stopped,
-            guid: None,
-        }],
-    );
-    let mut app = crate::panel::open_root(crate::harness::Backend::NoGpu, &dir);
-    app.driver.cx.update(|cx| cx.set_global(config));
-    let arch = zookeepr_app::conn::Launch {
-        label: "Arch".into(),
-        program: dir.join("no-zookeepr-here"),
-        args: Vec::new(),
-        env: Vec::new(),
-        clear_env: false,
-        deploy: None,
-        zookeepr: None,
-    };
-    let envs = vec![
-        EnvSpec {
-            id: "native".into(),
-            name: "native".into(),
-            launch: None,
-        },
-        EnvSpec {
-            id: "wsl:Arch".into(),
-            name: "Arch".into(),
-            launch: Some(arch),
-        },
-    ];
-    let root = app.root.clone();
-    app.driver
-        .cx
-        .update_window(app.driver.window, |_, window, cx| {
-            root.update(cx, |r, cx| r.connect(envs, None, window, cx))
-        })
-        .expect("connect");
-    app.driver.frame();
-    app.driver.click("rail.env:wsl:Arch");
-    app.driver.click("panel.notice.action:stopped");
-    let d = &mut app.driver;
-    let p = palette(d).expect("the start confirmation");
-    assert!(matches!(p.mode(), Mode::Confirm { .. }), "{:?}", p.mode());
-    assert_eq!(
-        overlays(d),
-        (true, false, false),
-        "starting a distro asks in the palette"
     );
 }
 

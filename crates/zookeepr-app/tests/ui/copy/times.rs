@@ -39,7 +39,7 @@ fn ages(dump: &crate::harness::text::TextDump) -> Vec<String> {
 
 /// The sessions (`vm::agents::Session`) of data base `base` (`base-c3`, `base-f3`), every environment, from its
 /// projects, worktrees and tabs with the fixture's own `since`; and the base's fixed clock in Unix ms.
-fn fixture_sessions(base: &str) -> (Vec<Session>, u64) {
+pub(crate) fn fixture_sessions(base: &str) -> (Vec<Session>, u64) {
     let text = std::fs::read_to_string(ui_dir().join("fixtures").join(format!("{base}.toml"))).expect("base file");
     let table: toml::Table = toml::from_str(&text).expect("base toml");
     let rows = |key: &str| table[key].as_array().cloned().unwrap_or_default();
@@ -85,6 +85,8 @@ fn fixture_sessions(base: &str) -> (Vec<Session>, u64) {
                 title: id("title"),
                 harness: Harness::from_id(&id("harness")).expect("a harness"),
                 agent: id("kind") == "agent",
+                pinned: false,
+                style: Default::default(),
                 status,
                 markable: false,
                 msg: field(tab, "msg"),
@@ -173,7 +175,13 @@ fn ac_copy_09_a_agent_and_session_times_from_the_fixed_clock() {
             .map(age_of);
             let shot = Scenario::new("c3-main").render();
             let dump = shot.text();
-            assert_eq!(ages(dump), listed, "c3-main Agents list: {:?}", dump.flow());
+            // The two that wait are shaped with Attention, before the list: the order of the rows is AC-PANEL-24's.
+            let sorted = |mut times: Vec<String>| {
+                times.sort();
+                times
+            };
+            let shown = sorted(ages(dump));
+            assert_eq!(shown, sorted(listed.to_vec()), "c3-main Agents list: {:?}", dump.flow());
 
             // f3-go-to-session: the rows the query `plan` leaves, titles first, each most recent first.
             let (sessions, now) = fixture_sessions("base-f3");

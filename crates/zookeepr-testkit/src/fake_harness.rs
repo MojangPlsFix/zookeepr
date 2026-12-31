@@ -6,7 +6,7 @@
 use std::path::Path;
 
 /// The harnesses the fake plays.
-pub const HARNESSES: [&str; 5] = ["claude", "codex", "pi", "omp", "opencode"];
+pub const HARNESSES: [&str; 6] = ["claude", "codex", "pi", "omp", "opencode", "copilot"];
 
 /// The minimum versions of research/agents.md §5 (the first with OSC 7501), printed by `--version` unless the plan
 /// sets `[<harness>] version`.
@@ -17,6 +17,7 @@ pub fn min_version(harness: &str) -> Option<&'static str> {
         "pi" => Some("1.1.0"),
         "omp" => Some("18.10.3"),
         "opencode" => Some("2.1.0"),
+        "copilot" => Some("1.0.107"),
         _ => None,
     }
 }
@@ -28,6 +29,7 @@ pub fn version_line(harness: &str, version: Option<&str>) -> String {
         "claude" => format!("{v} (Claude Code)"),
         "codex" => format!("codex-cli {v}"),
         "opencode" => format!("opencode v{v}"),
+        "copilot" => format!("GitHub Copilot CLI {v}.\nRun 'copilot update' to check for updates."),
         _ => v.to_owned(),
     }
 }
@@ -40,6 +42,7 @@ pub fn npm_entry(harness: &str) -> Option<&'static str> {
         "pi" => Some("@earendil-works/pi-coding-agent/dist/cli.js"),
         "omp" => Some("@oh-my-pi/pi-coding-agent/dist/cli.js"),
         "opencode" => Some("@opencode/cli/bin/opencode.exe"),
+        "copilot" => Some("@github/copilot/npm-loader.js"),
         _ => None,
     }
 }
@@ -106,7 +109,7 @@ pub enum Mode {
     Resume,
     /// The newest session of this harness in this directory (`--continue`, `codex resume --last`).
     Continue,
-    /// `pi`/`omp --session-id U`: opens or creates `U`.
+    /// `pi`/`omp`/`copilot --session-id U`: opens or creates `U`.
     Open,
     Help,
     Version,
@@ -176,7 +179,7 @@ pub fn invocation(harness: &str, argv: &[String]) -> Invocation {
             }
             // A hand-typed omp or Pi session resumes from its session file (D41): the fake's sessions are
             // `<h>/fake/sessions/<id>`, so the file's name is the id.
-            ("omp", flag) if flag.starts_with("--resume=") => {
+            ("omp" | "copilot", flag) if flag.starts_with("--resume=") => {
                 inv.mode = Mode::Resume;
                 inv.session = Some(file_session(&flag["--resume=".len()..]));
             }
@@ -192,6 +195,10 @@ pub fn invocation(harness: &str, argv: &[String]) -> Invocation {
             ("opencode", flag) if flag.starts_with("--prompt=") => {
                 inv.prompt = Some(flag["--prompt=".len()..].to_owned());
             }
+            // Copilot has no operand.
+            ("copilot", flag) if flag.starts_with("--interactive=") => {
+                inv.prompt = Some(flag["--interactive=".len()..].to_owned());
+            }
             (_, "--continue" | "-c") => inv.mode = Mode::Continue,
             // Claude takes `--settings <json|file>`: its value is not the prompt.
             ("claude", SETTINGS_FLAG) => {
@@ -201,7 +208,7 @@ pub fn invocation(harness: &str, argv: &[String]) -> Invocation {
             _ => {}
         }
     }
-    if harness != "opencode" {
+    if !matches!(harness, "opencode" | "copilot") {
         inv.prompt = positional.into_iter().next();
     }
     inv
@@ -359,6 +366,20 @@ mod tests {
         let shim = npm_shim("opencode").unwrap_or_default();
         assert!(
             shim.ends_with("CALL :find_dp0\r\n\"%dp0%\\node_modules\\@opencode\\cli\\bin\\opencode.exe\"   %*\r\n")
+        );
+    }
+
+    #[test]
+    fn copilot_takes_its_prompt_as_an_option() {
+        assert_eq!(
+            inv("copilot", &["--session-id", "U", "--interactive=--help"]),
+            (Mode::Open, some("U"), some("--help"))
+        );
+        assert_eq!(inv("copilot", &["--resume=U"]), (Mode::Resume, some("U"), None));
+        assert_eq!(inv("copilot", &["update"]), (Mode::New, None, None));
+        assert_eq!(
+            version_line("copilot", None).lines().next(),
+            Some("GitHub Copilot CLI 1.0.107.")
         );
     }
 

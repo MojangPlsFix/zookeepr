@@ -250,23 +250,16 @@ fn ac_tree_21_collapsed_project_shows_its_blocked_count() {
                 row.right() - at.right() <= 12.0 + shot.layout_tolerance(),
                 "right-aligned: {at:?} in {row:?}"
             );
-            // It reads 1: the ink after its padding is that glyph's (another `1` elsewhere in the window would prove
-            // nothing).
-            let padding = crate::layout::metric("tree", "counters_padding");
-            let text = Rect {
-                x: at.x + padding,
-                w: at.w - padding,
-                ..at
-            };
+            // It reads 1: its ink is that glyph's (another `1` elsewhere in the window would prove nothing).
             let size = Spec::get().raw["type"]["roles"]["section_count"]["size"].as_integer();
             let run = TextRun {
                 text: "1".into(),
                 font: ui_font(500),
                 size: size.expect("type.roles.section_count.size") as f32,
-                origin: (text.x, text.y),
+                origin: (at.x, at.y),
             };
             let one = calibrate_text(&shot, &run, status("blocked"), token("bg"));
-            shot.probe_glyph(text, &one, token("bg"), status("blocked"));
+            shot.probe_glyph(at, &one, token("bg"), status("blocked"));
             // No plate: only the row background and the digit's blend with it.
             shot.scan_region(Some(at), &[token("bg"), status("blocked")], &[]);
             // Unfolded projects and a dotfiles without a blocked agent (c3-main: idle) show no count.
@@ -468,8 +461,8 @@ fn ac_stat_16_the_glyph_tooltip_names_the_state_and_the_message() {
             let lines = text.strings();
             let at = lines
                 .iter()
-                .position(|l| l == "Blocked")
-                .unwrap_or_else(|| panic!("no `Blocked` line: {lines:?}"));
+                .position(|l| l == "Waits for you")
+                .unwrap_or_else(|| panic!("no `Waits for you` line: {lines:?}"));
             // The message follows the state, unless the Attention row shaped the same line earlier in the frame
             // (GPUI shapes an identical line once per frame, however often it is drawn).
             let msg = "Allow edit to docs/PLAN.md?";

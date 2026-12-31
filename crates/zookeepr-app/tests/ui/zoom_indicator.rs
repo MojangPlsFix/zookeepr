@@ -14,9 +14,7 @@ const PILL: &str = "term.zoom_pill";
 
 fn open(slides: bool) -> Driver {
     let mut driver = Scenario::new(SCENARIO).backend(Backend::NoGpu).open();
-    driver
-        .cx
-        .update(|cx| zookeepr_app::ui::motion::set_test_slides(cx, slides));
+    driver.slides(slides);
     driver.capture();
     driver
 }
@@ -31,7 +29,7 @@ fn run(driver: &mut Driver, action: &str) {
     let ran = driver
         .cx
         .update_window(driver.window, |_, window, cx| {
-            root.update(cx, |r, cx| r.run_action(action, window, cx))
+            root.update(cx, |r, cx| r.hand(cx).run_action(action, window, cx))
         })
         .expect("window open");
     assert!(ran, "{action} runs");

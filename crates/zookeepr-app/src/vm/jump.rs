@@ -144,6 +144,7 @@ pub fn branches_source(
                 remote: b.remote,
                 checkout,
                 end,
+                behind: b.upstream.clone().map(|of| (b.behind, of)),
             }
         })
         .collect();
@@ -173,6 +174,7 @@ pub fn worktree_source(project: &ProjectView, worktrees: &[Worktree], home: &str
                     path: Some(tilde(w.path.as_str(), home)),
                 }),
                 end: None,
+                behind: None,
             })
         })
         .collect();
@@ -217,6 +219,7 @@ mod tests {
     fn worktree(id: &str, project: &str, name: &str, branch: Option<&str>, main: bool) -> Worktree {
         Worktree {
             hidden: false,
+            style: Default::default(),
             id: id.parse().expect("worktree id"),
             project: project.parse().expect("project id"),
             env: EnvId::Wsl("Ubuntu".into()),
@@ -269,7 +272,7 @@ mod tests {
         );
         // The tree's roll-up glyph leads the row; a worktree without an agent keeps the slot empty (D27).
         assert_eq!(
-            (login.group, login.lead),
+            (login.group, login.lead.clone()),
             (Group::Worktrees, Lead::Status(TabStatus::Working))
         );
         assert_eq!(items[1].lead, Lead::Blank);
@@ -322,17 +325,9 @@ mod tests {
         assert_eq!(harness_of("harness:nope"), None);
         assert_eq!(harness_of("codex"), None);
         assert_eq!(harness_key(Harness::Pi), "harness:pi");
-        assert_eq!(
-            Harness::ALL.map(quick_launch),
-            [
-                "tab.new_shell",
-                "tab.new_claude",
-                "tab.new_codex",
-                "tab.new_omp",
-                "tab.new_pi",
-                "tab.new_opencode"
-            ]
-        );
+        for h in Harness::ALL {
+            assert_eq!(quick_launch(h), format!("tab.new_{}", h.id()));
+        }
     }
 
     #[test]
@@ -392,6 +387,7 @@ mod tests {
                 ("origin/hotfix/login-fix", true, None, Some("2d")),
             ]
         );
+        assert_eq!(source.branches[1].behind, Some((3, "origin/feat/login-sso".into())));
         // AC-WT-08: a checkout the app has not listed still opens, by its id, with no path to show.
         assert_eq!(
             source.branches[2].checkout,

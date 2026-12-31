@@ -29,6 +29,33 @@ Microsoft.Windows.Console.ConPTY 1.25.261221001 (MIT), Windows only (conpty.dll 
 AWS-LC, built from the crate aws-lc-sys 0.48.0 and linked statically into zookeepr: licenses/AWS-LC-LICENSE.txt (its complete
   licence with the copyright lines of its parts; the crate list below shows only the general texts)
 
+In the crates that draw a PDF, embedded in zookeepr-app:
+- The standard fonts, by Foxit, from PDFium (BSD-3-Clause): licenses/Foxit-fonts-PDFium-BSD-3-Clause.txt
+- CMap resources by Adobe (BSD-3-Clause): licenses/Adobe-CMaps-BSD-3-Clause.txt
+
+In the crates that draw a Mermaid diagram (merman), in zookeepr-app: code copied, translated or generated from other
+projects, and the licence each comes under:
+- Mermaid (MIT): licenses/merman/mermaid-MIT.txt
+- DOMPurify (Apache-2.0, the one of its two licences that merman chose): licenses/merman/DOMPurify-Apache-2.0.txt
+- sanitize-url (MIT): licenses/merman/sanitize-url-MIT.txt
+- d3-path (ISC): licenses/merman/d3-path-ISC.txt
+- d3-shape (ISC): licenses/merman/d3-shape-ISC.txt
+- ego-tree, in the crate roxmltree (ISC): licenses/merman/roxmltree-ego-tree-ISC.txt
+
+Wayland protocol descriptions from which code in zookeepr-app (Linux) is generated, in the crates wayland-protocols and
+wayland-protocols-wlr, under HPND-sell-variant:
+- wlr layer shell: licenses/wayland/wlr-layer-shell-HPND-sell-variant.txt
+- text input, version 3: licenses/wayland/text-input-v3-HPND-sell-variant.txt
+- pointer gestures: licenses/wayland/pointer-gestures-HPND-sell-variant.txt
+
+Further notices that crates ship beside their own licence:
+- The list of HTML character names in htmlize, by WHATWG (CC BY 4.0, or BSD-3-Clause where it is part of source code),
+  in zookeepr-app: licenses/crates/htmlize-entities-WHATWG.txt
+- Code from Tokio and its authors in atomic-waker and futures-lite: licenses/crates/atomic-waker-third-party.txt
+- Code from the Rust project in parking: licenses/crates/parking-third-party.txt
+- Code from the Rust project and MIO in uds_windows (Windows only): licenses/crates/uds_windows-third-party.txt
+- Tables of the Unicode data in regex-syntax: licenses/crates/regex-syntax-Unicode.txt
+
 Fonts, embedded unmodified:
 - Geist 1.900 (OFL-1.1): licenses/Geist-OFL-1.1.txt, licenses/Geist-LICENSE-2023-Vercel.txt
 - JetBrains Mono 2.304 (OFL-1.1): licenses/JetBrainsMono-OFL-1.1.txt

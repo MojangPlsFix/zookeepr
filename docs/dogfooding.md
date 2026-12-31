@@ -26,6 +26,9 @@
 - `just dogfood-check` proves this. It starts a canary instance, runs the dev workflows with the canary terminal's
   variables, then checks that the canary saw no connection, lost no process and had no file changed.
 
+- `zookeepr` is on every terminal's `PATH` as the daily driver's command: in a distro and on Linux the link `~/.local/bin/zookeepr`, on
+  Windows the install folder in the user's `Path`. Name a dev build by its path (`target/debug/zookeepr`) or use `just`: the bare name is never the one you built.
+
 ## Safe inside a zookeepr terminal
 
 - Builds, `just test-unit`, `just test-int`, `just e2e`, `just ui-test`, `just dev`, `ci/win.sh …`.

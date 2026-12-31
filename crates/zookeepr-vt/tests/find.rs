@@ -377,3 +377,49 @@ fn a_marked_prompt_tells_whether_something_is_typed_at_it() {
     assert_eq!(t.prompt_input_empty().unwrap(), None);
     assert!(t.has_prompts().unwrap());
 }
+
+/// AC-NOTIF-23: what was typed is read above what its command prints, over the rows it wrapped to, without the prompt before
+/// and beside it; the line of an earlier prompt is not mistaken for it.
+#[test]
+fn the_line_whose_command_began_is_read_from_the_screen() {
+    let mut t = term(12, 8);
+    let read = |t: &zookeepr_vt::Terminal, max| t.typed_line(max).unwrap();
+    assert_eq!(read(&t, 99), None);
+    t.write(b"\x1b]133;A\x07$ \x1b]133;B\x07ls\r\n\x1b]133;C\x07out\r\n\x1b]133;D;0\x07");
+    assert_eq!(read(&t, 99).as_deref(), Some("ls"));
+    // Two lines of prompt, one drawn at the right, a line that wraps and one that goes on.
+    t.write(b"\x1b]133;A\x07top\r\n$ \x1b]133;P;k=r\x07\x1b[10Gzz\x1b[3G\x1b]133;B\x07");
+    t.write("npm\x1b[K\r\n\x1b]133;P;k=s\x07> \x1b]133;B\x07run bü1234567\r\n\x1b]133;C\x07more\r\n".as_bytes());
+    assert_eq!(read(&t, 99).as_deref(), Some("npm run bü1234567"));
+    assert_eq!(read(&t, 5).as_deref(), Some("npm r"));
+    t.write(b"\x1b[?1049h");
+    assert_eq!(read(&t, 99), None, "a program draws");
+}
+
+/// A view that stands between two rows shows a part of one more: its matches count too, wherever it stands.
+#[test]
+fn the_row_below_the_viewport_is_searched_with_it() {
+    // Wide, so that a page holds few rows.
+    let mut t = term(200, 5);
+    let rows = 800;
+    for n in 0..rows {
+        t.write(format!("row {n}\r\n").as_bytes());
+    }
+    t.find("row").unwrap();
+    while t.find_step().unwrap() {}
+    for top in 0..rows - 5 {
+        t.scroll_viewport(Scroll::Row(top)).unwrap();
+        let whole = t.found().unwrap().unwrap().matches.len();
+        let found = t.found_in_view(true).unwrap().unwrap();
+        let starts: Vec<u16> = found.matches.iter().map(|m| m.start.1).collect();
+        assert_eq!((whole, starts), (5, vec![0, 1, 2, 3, 4, 5]), "from row {top}");
+        assert_eq!(found.total, rows);
+        assert_eq!(t.scrollbar().unwrap().offset, top as u64);
+    }
+    t.scroll_viewport(Scroll::Bottom).unwrap();
+    assert_eq!(
+        t.found_in_view(true).unwrap().unwrap().matches.len(),
+        4,
+        "nothing is below"
+    );
+}

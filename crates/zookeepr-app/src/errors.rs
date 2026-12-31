@@ -166,6 +166,13 @@ pub fn start(state: &Path, config: &Path, fs: fn() -> Box<dyn UiFs>) -> KeepLaye
     KeepLayer { keeper, recorder }
 }
 
+/// This very program: its version and when it was built, so that one put in its place is another also with the same version.
+fn program() -> String {
+    let built = std::env::current_exe().and_then(|exe| exe.metadata()?.modified());
+    let since = built.ok().and_then(|at| at.duration_since(UNIX_EPOCH).ok());
+    since.map_or_else(|| BUILD.to_owned(), |since| format!("{BUILD} {}", since.as_secs()))
+}
+
 /// Notes that this run started, and tells how the last one ended when it neither closed nor said why. `session` names
 /// the login or boot. Off the calling thread, which draws the first frame.
 pub fn begin_run(session: String) {
@@ -173,7 +180,7 @@ pub fn begin_run(session: String) {
     let noted = thread::Builder::new().name("zk-run".to_owned()).spawn(move || {
         let now = Run {
             since_ms: now_ms(),
-            build: BUILD.to_owned(),
+            build: program(),
             session,
         };
         match service.files.change(|file| file.begin(now)) {

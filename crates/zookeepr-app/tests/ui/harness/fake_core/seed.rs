@@ -122,6 +122,10 @@ pub(super) struct FixtureWorktree {
     pub(super) files: Option<String>,
     #[serde(default)]
     pub(super) comments: Vec<Comment>,
+    #[serde(default)]
+    pub(super) icon: Option<String>,
+    #[serde(default)]
+    pub(super) color: Option<String>,
 }
 
 /// A comment on the changes of a worktree. An agent's is one of a terminal that ran before.
@@ -188,9 +192,15 @@ pub(super) struct Group {
     pub(super) order: Vec<String>,
 }
 
-/// A curated icon name as the wire stores it: the Material Design glyph name (`owl` → `md-owl`).
-pub(super) fn glyph_name(icon: &str) -> String {
-    format!("md-{icon}")
+/// Puts the fixture's icon and colour into a request; the wire has a curated icon by its Material Design name (`owl` →
+/// `md-owl`).
+pub(super) fn styled(params: &mut Value, icon: Option<&str>, color: Option<&str>) {
+    if let Some(icon) = icon {
+        params["icon"] = json!(format!("md-{icon}"));
+    }
+    if let Some(color) = color {
+        params["color"] = json!(color);
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -223,6 +233,13 @@ pub(super) struct Tab {
     /// `false`: a result not yet looked at; `true` marks a done or error result seen.
     #[serde(default)]
     pub(super) seen: Option<bool>,
+    /// The user pinned it.
+    #[serde(default)]
+    pub(super) pinned: bool,
+    #[serde(default)]
+    pub(super) icon: Option<String>,
+    #[serde(default)]
+    pub(super) color: Option<String>,
     /// A command tab's command line (`s-resuming`: `cargo watch -x test`).
     #[serde(default)]
     pub(super) command: Option<String>,
@@ -339,23 +356,13 @@ impl Seed<'_> {
         }
         if project.icon.is_some() || project.color.is_some() {
             let mut params = json!({ "id": id });
-            if let Some(icon) = &project.icon {
-                params["icon"] = json!(glyph_name(icon));
-            }
-            if let Some(color) = &project.color {
-                params["color"] = json!(color);
-            }
+            styled(&mut params, project.icon.as_deref(), project.color.as_deref());
             client.call("project.rename", params);
         }
         let groups: Vec<&Group> = self.base.group.iter().filter(|g| g.project == project.id).collect();
         for group in &groups {
             let mut params = json!({ "project": id, "name": group.name });
-            if let Some(icon) = &group.icon {
-                params["icon"] = json!(glyph_name(icon));
-            }
-            if let Some(color) = &group.color {
-                params["color"] = json!(color);
-            }
+            styled(&mut params, group.icon.as_deref(), group.color.as_deref());
             client.call("group.create", params);
             let key = format!("{id}/{}", group.name);
             if !group.open {
@@ -376,8 +383,13 @@ impl Seed<'_> {
                 .and_then(|l| l["id"].as_str())
                 .unwrap_or_else(|| panic!("{}: {} not listed in {listed}", project.id, w.id));
             self.ids.insert(w.id.clone(), real.to_owned());
+            let mut change = json!({ "id": real });
             if w.alias {
-                client.call("worktree.rename", json!({ "id": real, "name": w.name }));
+                change["name"] = json!(w.name);
+            }
+            styled(&mut change, w.icon.as_deref(), w.color.as_deref());
+            if change.as_object().is_some_and(|change| change.len() > 1) {
+                client.call("worktree.rename", change);
             }
         }
         for group in &groups {

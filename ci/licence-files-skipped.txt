@@ -1,0 +1,45 @@
+# Licence files that crates of THIRD-PARTY-NOTICES ship beside their own licence, and protocol descriptions (XML) with a
+# copyright block that is not MIT's, that need no copy in licenses/
+# (`just licenses-check`, rule nested-texts). `<crate>/<path in the crate> <why>`; `*` matches any text, no version is
+# named. A new such file fails the check: copy its text to licenses/ and name it in about.hbs, or list it here.
+
+# merman's index of the texts beside it.
+merman-*/THIRD_PARTY_NOTICES.md  index of the files in THIRD_PARTY_LICENSES/
+# merman: parts of diagrams and styles that our features do not build (Cargo.toml of zookeepr-app).
+merman-*/THIRD_PARTY_LICENSES/rough-rs/LICENSE  the hand-drawn look (feature rough-svg) is off
+merman-*/THIRD_PARTY_LICENSES/roughjs/LICENSE  the hand-drawn look (feature rough-svg) is off
+merman-*/THIRD_PARTY_LICENSES/venn-js/LICENSE  no Venn diagrams
+merman-*/THIRD_PARTY_LICENSES/fmin/LICENSE  no Venn diagrams
+merman-*/THIRD_PARTY_LICENSES/d3-sankey/LICENSE  no Sankey diagrams
+merman-*/THIRD_PARTY_LICENSES/d3-hierarchy/LICENSE  no treemaps
+merman-*/THIRD_PARTY_LICENSES/cytoscape/LICENSE  no architecture diagrams
+merman-*/THIRD_PARTY_LICENSES/cytoscape-fcose/LICENSE  no architecture diagrams
+merman-*/THIRD_PARTY_LICENSES/non-layered-tidy-tree-layout/LICENSE  no mind maps
+merman-*/THIRD_PARTY_LICENSES/zenuml-core/LICENSE  no ZenUML diagrams
+merman-render-sequence/assets/zenuml/LICENSE  no ZenUML diagrams
+# Plain Apache-2.0 of a fork that THIRD-PARTY-NOTICES lists as a crate of its own.
+merman-*/THIRD_PARTY_LICENSES/unicode-linebreak/LICENSE  the licence of the crate merman-unicode-linebreak
+
+# Not in what we build.
+cosmic-text/fonts/*-LICENSE  fonts of its examples and tests; none is embedded
+fontdb/tests/*  fonts of its tests
+ttf-parser/tests/*  fonts of its tests
+tiff/tests/*  images of its tests
+gpui/examples/*  a picture of an example
+wayland-scanner/tests/*  a protocol of its tests
+freetype-sys/freetype2/*  FreeType is not linked into the app
+self_cell/LICENSE-GPLv2  the other licence; taken under Apache-2.0
+# CC0 asks for no notice.
+hayro-interpret/assets/CGATS_LICENSE.txt  CC0
+hayro-jpeg2000/assets/LICENSE.txt  CC0
+# Named above with its twin, or in another copy.
+futures-lite/LICENSE-THIRD-PARTY  the text of licenses/crates/atomic-waker-third-party.txt
+# Wayland protocols of which the app has no code: the crates generate all of them, the linker keeps what is used.
+wayland-protocols-wlr/wlr-protocols/unstable/wlr-data-control-unstable-v1.xml  not used
+wayland-protocols-wlr/wlr-protocols/unstable/wlr-foreign-toplevel-management-unstable-v1.xml  not used
+wayland-protocols-wlr/wlr-protocols/unstable/wlr-gamma-control-unstable-v1.xml  not used
+wayland-protocols-wlr/wlr-protocols/unstable/wlr-input-inhibitor-unstable-v1.xml  not used
+wayland-protocols-wlr/wlr-protocols/unstable/wlr-output-management-unstable-v1.xml  not used
+wayland-protocols/protocols/staging/ext-data-control/ext-data-control-v1.xml  not used
+wayland-protocols/protocols/staging/ext-foreign-toplevel-list/ext-foreign-toplevel-list-v1.xml  not used
+wayland-protocols/protocols/staging/ext-workspace/ext-workspace-v1.xml  not used

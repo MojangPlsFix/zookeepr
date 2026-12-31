@@ -11,8 +11,8 @@ use view_repo::Repo;
 use zookeepr::changes;
 use zookeepr_proto::error::ErrorCode;
 use zookeepr_proto::files::{
-    Against, Change, ChangeGroup, ChangeId, ChangeKind, Changes, ChangesDiff, EndingChange, FileDiff, LineEnding,
-    LineKind,
+    Against, Behind, Change, ChangeGroup, ChangeId, ChangeKind, Changes, ChangesDiff, EndingChange, FileDiff,
+    LineEnding, LineKind,
 };
 
 use ChangeGroup::{Branch, Staged, Unstaged};
@@ -503,7 +503,7 @@ fn what_it_can_be_compared_with() {
     repo.git(&["branch", "topic"]);
     repo.git(&["update-ref", "refs/remotes/origin/trunk", "HEAD"]);
     repo.git(&["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk"]);
-    let bases = changes::bases(&repo.view()).unwrap();
+    let bases = changes::bases(&repo.view(), None).unwrap();
     assert_eq!(bases.usual.as_deref(), Some("origin/trunk"));
     assert_eq!(bases.branches, ["main", "topic", "origin/trunk"]);
     assert_eq!(bases.behind, None);
@@ -512,11 +512,42 @@ fn what_it_can_be_compared_with() {
     repo.write("f", "2\n");
     repo.git(&["commit", "-qam", "two"]);
     repo.git(&["update-ref", "refs/remotes/origin/trunk", "HEAD"]);
-    let behind = changes::bases(&repo.view()).unwrap().behind.expect("behind");
-    assert_eq!(
-        (behind.branch.as_str(), behind.of.as_str(), behind.count),
-        ("trunk", "origin/trunk", 1)
-    );
+    let behind = |of: Option<Behind>| of.map(|b| (b.branch, b.of, b.count));
+    let trunk = Some(("trunk".to_owned(), "origin/trunk".to_owned(), 1));
+    let bases = changes::bases(&repo.view(), Some("trunk")).unwrap();
+    assert_eq!((behind(bases.behind), behind(bases.compared)), (trunk.clone(), trunk));
+}
+
+/// AC-FILES-76: how old the branch is that is compared with, beside the usual one: by its upstream, whatever that is
+/// called, else by the remote branch of its name. A remote's branch, one that follows a local one and one that is up to
+/// date have no age.
+#[test]
+fn how_old_the_branch_is_that_is_compared_with() {
+    let repo = Repo::with(&[("f", "0\n")]);
+    for old in ["next", "release", "even", "stacked", "alone"] {
+        repo.git(&["branch", old]);
+    }
+    for at in 1..=3 {
+        repo.write("f", format!("{at}\n"));
+        repo.git(&["commit", "-qam", "more"]);
+        repo.git(&["update-ref", &format!("refs/remotes/origin/at-{at}"), "HEAD"]);
+    }
+    repo.git(&["update-ref", "refs/remotes/origin/next", "origin/at-2"]);
+    repo.git(&["update-ref", "refs/remotes/origin/even", "next"]);
+    repo.git(&["config", "remote.origin.url", "nowhere"]);
+    repo.git(&["config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"]);
+    repo.git(&["branch", "-q", "--set-upstream-to=origin/at-3", "release"]);
+    repo.git(&["branch", "-q", "--set-upstream-to=main", "stacked"]);
+    let age = |name: &str| {
+        let compared = changes::bases(&repo.view(), Some(name)).unwrap().compared;
+        compared.map(|b| (b.branch, b.of, b.count))
+    };
+    let told = |name: &str, of: &str, count| Some((name.to_owned(), of.to_owned(), count));
+    assert_eq!(age("next"), told("next", "origin/next", 2));
+    assert_eq!(age("release"), told("release", "origin/at-3", 3));
+    for none in ["even", "stacked", "alone", "origin/next", "nothing", "--all"] {
+        assert_eq!(age(none), None, "{none}");
+    }
 }
 
 /// More files than the list takes have no sum: a part of it would be a wrong number.
